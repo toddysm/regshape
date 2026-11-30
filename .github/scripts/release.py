@@ -368,9 +368,17 @@ def verify_artifact(
     attempt: str,
     artifact_id: str,
 ) -> None:
-    """Bind immutable artifact selection to an originating release workflow run."""
+    """Bind immutable artifact selection to an originating release workflow run.
+
+    Accept GitHub's bare or ref-qualified workflow path. The run/artifact commit
+    and retained record are checked independently of that optional ref suffix.
+    """
     for value in (run_id, attempt, artifact_id):
         positive(value)
+    workflow_path = run.get("path")
+    if not isinstance(workflow_path, str):
+        raise ReleaseError("The originating release workflow path is missing.")
+    workflow, separator, ref = workflow_path.partition("@")
     workflow_run = artifact.get("workflow_run")
     if (
         artifact.get("id") != int(artifact_id)
@@ -380,7 +388,8 @@ def verify_artifact(
         or workflow_run.get("id") != int(run_id)
         or run.get("id") != int(run_id)
         or run.get("event") != "release"
-        or run.get("path") != ".github/workflows/publish.yml"
+        or workflow != ".github/workflows/publish.yml"
+        or (separator and not ref)
         or workflow_run.get("head_sha") != run.get("head_sha")
     ):
         raise ReleaseError(

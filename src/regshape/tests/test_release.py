@@ -438,6 +438,26 @@ def test_wrong_originating_run(
 
 
 @pytest.mark.parametrize(
+    "workflow_path",
+    [
+        ".github/workflows/publish.yml",
+        ".github/workflows/publish.yml@main",
+        ".github/workflows/publish.yml@refs/tags/v0.1.1",
+    ],
+)
+def test_ref_qualified_originating_workflow(
+    release: ModuleType,
+    publication: PublicationInputs,
+    monkeypatch: pytest.MonkeyPatch,
+    workflow_path: str,
+) -> None:
+    """GitHub's bare and ref-qualified run paths select the same verified release workflow."""
+    publication["run"]["path"] = workflow_path
+    monkeypatch.setattr(release, "published_files", lambda version: {})
+    assert release.prepare_publication(**publication) == ("0.1.1", 2)
+
+
+@pytest.mark.parametrize(
     "field,value",
     [
         ("result", "failed"),
