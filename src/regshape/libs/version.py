@@ -7,25 +7,23 @@ Packaging owns record creation; this module validates it without modifying it.
 
 from __future__ import annotations
 
-import json
 import lzma
 import os
-import re
 import stat
 import zipfile
 import zlib
 from dataclasses import dataclass
-from datetime import date
 from importlib import metadata
 from pathlib import Path
 from typing import IO, Literal
 
+from regshape._build_metadata import MAX_RECORD_BYTES, validate_record
 from regshape.libs.errors import VersionInfoError
 
 __all__ = ["VersionInfo", "get_version_info"]
 
 _BUILD_RECORD = "regshape-build.json"
-_MAX_RECORD_BYTES = 16 * 1024
+_MAX_RECORD_BYTES = MAX_RECORD_BYTES
 _READ_ERRORS = (
     OSError,
     zipfile.BadZipFile,
@@ -39,15 +37,6 @@ _INVALID_METADATA = (
     "Invalid RegShape build metadata. Reinstall RegShape in this Python environment."
 )
 _UNAVAILABLE_METADATA = "RegShape package metadata is unavailable. Install RegShape in this Python environment."
-_FIELDS = {
-    "schema_version",
-    "kind",
-    "date",
-    "run_number",
-    "run_attempt",
-    "run_id",
-    "source_commit",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,32 +126,6 @@ def _read_record(distribution: metadata.Distribution) -> bytes | None:
     return raw
 
 
-def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject duplicate JSON keys rather than silently selecting the last value."""
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _invalid("The build record contains duplicate fields.")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> object:
-    """Reject non-JSON numeric constants accepted by Python's default decoder."""
-    raise _invalid("The build record contains a non-JSON numeric value.")
-
-
-def _diagnostic_text(value: object, field: str) -> str | None:
-    """Accept a null or nonempty printable diagnostic string, never output controls."""
-    if value is None:
-        return None
-    if not isinstance(value, str) or not value or not value.isprintable():
-        raise _invalid(
-            f"The {field} field must be null or a nonempty printable string."
-        )
-    return value
-
-
 def _parse_record(raw: bytes, version: str) -> VersionInfo:
     """Validate schema 1 and kind-specific fields before constructing an identity.
 
@@ -171,63 +134,17 @@ def _parse_record(raw: bytes, version: str) -> VersionInfo:
     unsupported schemas and inconsistent scalar values raise VersionInfoError.
     """
     try:
-        record = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_unique_fields,
-            parse_constant=_reject_constant,
-        )
-    except (UnicodeError, ValueError, RecursionError) as error:
-        raise _invalid("The build record is not valid UTF-8 JSON.") from error
-    if not isinstance(record, dict):
-        raise _invalid("The build record must be a JSON object.")
-    schema = record.get("schema_version")
-    if type(schema) is not int:
-        raise _invalid("The schema_version field must be an integer.")
-    if schema != 1:
-        raise _invalid("The build record schema version is unsupported.")
-    if record.keys() - _FIELDS:
-        raise _invalid("The build record contains unsupported fields.")
-    run_id = _diagnostic_text(record.get("run_id"), "run_id")
-    kind = record.get("kind")
-    if kind == "dev":
-        if any(
-            record.get(field) is not None
-            for field in (
-                "date",
-                "run_number",
-                "run_attempt",
-                "source_commit",
-            )
-        ):
-            raise _invalid("A development record must not contain release identity.")
-        return VersionInfo(version, "dev", "dev", run_id=run_id)
-    if kind != "release":
-        raise _invalid("The kind field must be release or dev.")
-    build_date = record.get("date")
-    if not isinstance(build_date, str) or not re.fullmatch(r"[0-9]{8}", build_date):
-        raise _invalid("A release date must use YYYYMMDD.")
-    try:
-        date(int(build_date[:4]), int(build_date[4:6]), int(build_date[6:]))
+        record = validate_record(raw)
     except ValueError as error:
-        raise _invalid("The release date is not a valid UTC calendar date.") from error
-    run_number = record.get("run_number")
-    run_attempt = record.get("run_attempt")
-    for field, value in (("run_number", run_number), ("run_attempt", run_attempt)):
-        if type(value) is not int or value <= 0:
-            raise _invalid(f"The release {field} field must be a positive integer.")
-    source_commit = record.get("source_commit")
-    if not isinstance(source_commit, str) or not re.fullmatch(
-        r"[0-9a-f]{40}", source_commit
-    ):
-        raise _invalid(
-            "A release source_commit must be 40 lowercase hexadecimal characters."
-        )
+        raise _invalid(str(error)) from error
+    if record["kind"] == "dev":
+        return VersionInfo(version, "dev", "dev", run_id=record["run_id"])
     return VersionInfo(
         version,
-        f"release.{build_date}.{run_number}.{run_attempt}",
+        f"release.{record['date']}.{record['run_number']}.{record['run_attempt']}",
         "release",
-        source_commit,
-        run_id,
+        record["source_commit"],
+        record["run_id"],
     )
 
 

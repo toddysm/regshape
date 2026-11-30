@@ -1,0 +1,2 @@
+include build_backend/regshape_build_backend.py
+include regshape-build.json regshape-sdist.json
