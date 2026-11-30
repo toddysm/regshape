@@ -549,7 +549,11 @@ def prepare_publication(
 
 
 def main() -> None:
-    """Run explicit build/recovery stages; invalid inputs and I/O errors exit nonzero."""
+    """Run explicit stages, printing validated command-file fields to stdout.
+
+    The workflow owns redirection to GitHub command files. This tool never opens
+    environment-supplied output paths. Diagnostics use stderr; errors exit nonzero.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     capture_parser = sub.add_parser("capture")
@@ -582,14 +586,16 @@ def main() -> None:
             identity = capture(_ROOT, args.tag, args.event_commit, os.environ)
             _write(args.output, identity)
             _, _, build = _identity(identity)
-            with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as stream:
-                stream.write("REGSHAPE_BUILD_KIND=release\n")
-                stream.writelines(
+            print(
+                "REGSHAPE_BUILD_KIND=release\n"
+                + "".join(
                     f"REGSHAPE_BUILD_{key.upper()}={value}\n"
                     for key, value in build.items()
                     if key
                     in ("date", "run_number", "run_attempt", "run_id", "source_commit")
-                )
+                ),
+                end="",
+            )
         elif args.command == "preflight":
             version, _, _ = _identity(_json(_read(args.capture)))
             require_unpublished(published_files(version))
@@ -616,12 +622,10 @@ def main() -> None:
                 args.artifact_id,
                 args.output,
             )
-            with Path(os.environ["GITHUB_OUTPUT"]).open(
-                "a", encoding="utf-8"
-            ) as stream:
-                stream.write(f"version={version}\nmissing_count={count}\n")
+            print(f"version={version}\nmissing_count={count}")
             print(
-                f"Verified publication plan: {count} original files missing (zero is a verified no-op)."
+                f"Verified publication plan: {count} original files missing (zero is a verified no-op).",
+                file=sys.stderr,
             )
     except (
         ValueError,

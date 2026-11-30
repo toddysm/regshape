@@ -666,6 +666,7 @@ def test_cli_recovery_reuses_original_identity(
     publication: PublicationInputs,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Publication-only retries ignore current CI identity and expose exact upload/no-op outputs."""
     for key, value in {
@@ -705,7 +706,10 @@ def test_cli_recovery_reuses_original_identity(
         release, "published_files", lambda version: dict(list(files.items())[:1])
     )
     release.main()
-    assert output.read_text() == "version=0.1.1\nmissing_count=1\n"
+    captured = capsys.readouterr()
+    assert captured.out == "version=0.1.1\nmissing_count=1\n"
+    assert "Verified publication plan" in captured.err
+    assert not output.exists()
     assert release.read_bundle(publication["bundle"])["build"]["run_attempt"] == 2
 
 
@@ -714,6 +718,7 @@ def test_cli_capture_and_manifest_share_persisted_inputs(
     repository: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Workflow commands persist one capture and propagate only its explicit build fields."""
     capture = tmp_path / "capture.json"
@@ -737,7 +742,8 @@ def test_cli_capture_and_manifest_share_persisted_inputs(
     )
     release.main()
     identity = json.loads(capture.read_text())
-    env = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+    env = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    assert not env_file.exists()
     assert env["REGSHAPE_BUILD_SOURCE_COMMIT"] == identity["build"]["source_commit"]
     assert env["REGSHAPE_BUILD_DATE"] == identity["build"]["date"]
     directory = tmp_path / "bundle"

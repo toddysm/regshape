@@ -58,7 +58,7 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           python .github/scripts/release.py capture --tag "$RELEASE_TAG" \
-            --event-commit "$GITHUB_SHA" --output "$RUNNER_TEMP/capture.json"
+            --event-commit "$GITHUB_SHA" --output "$RUNNER_TEMP/capture.json" >> "$GITHUB_ENV"
 
       - name: Forbid rebuilding any already-published version
         run: python .github/scripts/release.py preflight --capture "$RUNNER_TEMP/capture.json"
@@ -160,7 +160,7 @@ jobs:
             --bundle canonical --artifact "$RUNNER_TEMP/artifact.json" --run "$RUNNER_TEMP/run.json" \
             --evidence "$RUNNER_TEMP/homebrew-evidence.json" --environment "$RUNNER_TEMP/environment.json" \
             --approvals "$RUNNER_TEMP/approvals.json" \
-            --owner "$REPOSITORY_OWNER" --output upload
+            --owner "$REPOSITORY_OWNER" --output upload >> "$GITHUB_OUTPUT"
 
       # No skip-existing: external publisher races must fail as immutable conflicts.
       - uses: pypa/gh-action-pypi-publish@release/v1
