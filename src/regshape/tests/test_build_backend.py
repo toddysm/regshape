@@ -361,6 +361,29 @@ def isolated_environment(
         yield environment
 
 
+@pytest.mark.parametrize("relative", ["", ".tmp"])
+def test_staging_with_temporary_directory_inside_source(
+    source: Path,
+    backend: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    relative: str,
+) -> None:
+    """In-tree temporary directories cannot recursively copy the active staging tree."""
+    temporary_root = source / relative
+    temporary_root.mkdir(exist_ok=True)
+    monkeypatch.setattr(backend.tempfile, "tempdir", str(temporary_root))
+    with backend._staged_source() as temporary:
+        assert temporary.parent == temporary_root.resolve()
+        assert Path.cwd() == temporary / "source"
+        assert not (temporary / "source" / relative / temporary.name).exists()
+        assert (temporary / "source/pyproject.toml").read_bytes() == (
+            source / "pyproject.toml"
+        ).read_bytes()
+    assert Path.cwd() == source
+    assert not temporary.exists()
+    _assert_source_unchanged(source)
+
+
 def _builder(
     source: Path, environment: DefaultIsolatedEnv, inputs: dict[str, str] | None = None
 ) -> ProjectBuilder:
@@ -494,8 +517,16 @@ def test_isolated_direct_wheel(
     release: bool,
 ) -> None:
     """Direct isolated wheels install the chosen dev/release identity and uninstall cleanly."""
+    temporary_root = source / ".tmp"
+    temporary_root.mkdir()
+    inputs = _INPUTS if release else {"CI": "true"}
     builder = _builder(
-        source, isolated_environment, _INPUTS if release else {"CI": "true"}
+        source,
+        isolated_environment,
+        {
+            **inputs,
+            "TMPDIR": str(temporary_root),
+        },
     )
     wheel = Path(builder.build("wheel", str(tmp_path / "wheels")))
     record = json.loads(_wheel_record(wheel))
@@ -513,7 +544,16 @@ def test_isolated_prepared_wheel(
     tmp_path: Path,
 ) -> None:
     """Separate frontend processes preserve all prepared files under changed build inputs."""
-    builder = _builder(source, isolated_environment, _INPUTS)
+    temporary_root = source / ".tmp"
+    temporary_root.mkdir()
+    builder = _builder(
+        source,
+        isolated_environment,
+        {
+            **_INPUTS,
+            "TMPDIR": str(temporary_root),
+        },
+    )
     prepared_path = builder.prepare("wheel", str(tmp_path / "metadata"))
     assert prepared_path is not None
     metadata = Path(prepared_path)
@@ -586,10 +626,17 @@ def test_isolated_source_round_trips(
     tmp_path: Path,
 ) -> None:
     """Sdist-to-sdist-to-wheel retains exact originating bytes despite downstream CI."""
+    temporary_root = source / ".tmp"
+    temporary_root.mkdir()
     archive = Path(
-        _builder(source, isolated_environment, _INPUTS).build(
-            "sdist", str(tmp_path / "first")
-        )
+        _builder(
+            source,
+            isolated_environment,
+            {
+                **_INPUTS,
+                "TMPDIR": str(temporary_root),
+            },
+        ).build("sdist", str(tmp_path / "first"))
     )
     unpacked = _unpack(archive, tmp_path / "unpacked")
     raw = (unpacked / "regshape-build.json").read_bytes()

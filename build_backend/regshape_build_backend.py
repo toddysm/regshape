@@ -223,25 +223,38 @@ def _select(
 
 @contextmanager
 def _staged_source() -> Iterator[Path]:
-    """Delegate ordinary builds in a temporary copy, restoring cwd even on failure."""
+    """Stage ordinary builds, excluding the active stage even under an in-tree TMPDIR.
+
+    The caller's cwd is restored on failure; temporary sources/outputs are removed.
+    """
     original = Path.cwd()
     with tempfile.TemporaryDirectory(prefix="regshape-build-") as directory:
-        stage = Path(directory) / "source"
+        temporary = Path(directory).resolve()
+        stage = temporary / "source"
+        ignore_generated = shutil.ignore_patterns(
+            ".git",
+            ".venv",
+            "venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            "build",
+            "dist",
+            "*.egg-info",
+        )
+
+        def ignore(source_directory: str, names: list[str]) -> set[str]:
+            """Exclude generated files and this active stage, not unrelated source paths."""
+            excluded = set(ignore_generated(source_directory, names))
+            if Path(source_directory).resolve() == temporary.parent:
+                excluded.add(temporary.name)
+            return excluded
+
         shutil.copytree(
             _ROOT,
             stage,
-            ignore=shutil.ignore_patterns(
-                ".git",
-                ".venv",
-                "venv",
-                "__pycache__",
-                ".pytest_cache",
-                ".mypy_cache",
-                ".ruff_cache",
-                "build",
-                "dist",
-                "*.egg-info",
-            ),
+            ignore=ignore,
         )
         try:
             os.chdir(stage)
