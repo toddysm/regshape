@@ -9,6 +9,8 @@
   `9be40dfa9cc45c2708495bd42b9febf24b69d0d2`.
 - **Approval:** The owner agreed to date/run/attempt build identifiers and the
   library-owned reporting, packaging-owned identity and thin root option design.
+  On 2026-11-29, the owner also approved displaying the full release commit hash,
+  requiring it for release builds and showing `commit unavailable` otherwise.
   This document records those decisions and the detailed implementation contract.
 - **Authorization:** The owner authorized design publication and hosted CI/review
   on 2026-11-29, including a review checkpoint on the tracking issue.
@@ -27,14 +29,17 @@ continuous integration (CI), Coordinated Universal Time (UTC), source distributi
 
 Let users identify the installed RegShape package and its originating build with
 `regshape --version`. Show a readable build date and a traceable workflow run and
-attempt, while explicitly distinguishing unnumbered development installations.
+attempt, plus the full Git commit hash of the tagged release, while explicitly
+distinguishing unnumbered development installations.
 Python callers receive the same identity through a library API.
 
 ### 2. Problem and evidence
 
 The owner noticed that the command has no `--version` flag and requested version
 and build-number reporting in [#129](https://github.com/toddysm/regshape/issues/129).
-The owner subsequently approved a date-plus-run format.
+The owner subsequently approved a date-plus-run format and requested the Git
+commit that triggered the release in the default output. This commit-output
+extension is recorded as R10 below, without changing the original issue body.
 
 At the inspected baseline, the [root command](../../src/regshape/cli/main.py)
 has no version option. [Package configuration](../../pyproject.toml) declares
@@ -54,16 +59,19 @@ tracks that bounded documentation issue.
 - **S1 - Installed release.** Todd is testing a registry interaction and needs
   to report which RegShape installation produced a result. He runs
   `regshape --version` without a registry or login. Instead of an unsupported
-  option error, he receives the installed version and originating release
-  build identity. Installing that release through pip, pipx or Homebrew reports
-  the same identity.
+  option error, he receives the installed version, originating release build
+  identity and full tagged-release commit hash. Installing that release through
+  pip, pipx or Homebrew reports the same identity and commit.
 - **S2 - Source development.** Todd installs a Git revision or an editable local
   checkout while testing unreleased changes. He sees the installed package
-  version and `build dev`, rather than a fabricated release number. Later
-  editable source changes do not falsely claim an immutable release build.
+  version, `build dev` and `commit unavailable`, rather than a fabricated release
+  number or inherited release commit. Later editable source changes do not
+  falsely claim an immutable release build.
 - **S3 - Missing or broken metadata.** Todd runs the new reporting API against
-  an installation with no build record and sees `build unknown`. A corrupt
-  record instead produces an actionable error, not success-shaped output.
+  an installation with no build record and sees `build unknown` and
+  `commit unavailable`. A corrupt record, including a release record missing its
+  required commit hash, instead produces an actionable error, not success-shaped
+  output.
   This does not retrofit the flag into old RegShape releases.
 - **S4 - Python diagnostics.** Todd's Python tool obtains the same version/build
   information without importing Click or invoking a command. It can attach
@@ -73,7 +81,7 @@ tracks that bounded documentation issue.
 ### 4. Outcomes, priorities and scope
 
 The outcome is a truthful installed-build identifier suitable for test evidence,
-upgrade checks and issue reports.
+upgrade checks and issue reports, with an exact source commit for releases.
 
 | Requirement | Priority | Acceptance boundary |
 | --- | --- | --- |
@@ -86,13 +94,15 @@ upgrade checks and issue reports.
 | R7 | Must | No credential lookup, network, daemon access or subprocess is needed; normal help and subcommands remain compatible. |
 | R8 | Must | Focused CLI/SDK and real packaging/installation tests validate these contracts and rerun boundaries. |
 | R9 | Must | Final user/developer documentation and the capability inventory describe actual availability and coordinate with #62. |
+| R10 | Must | Release output includes the full 40-character tagged-release commit hash, verified and embedded during the build. Dev/unknown output shows `commit unavailable`; missing/invalid release hashes fail explicitly. |
 
-In scope: build metadata, the SDK reporting API, the root option, narrow build
-automation changes and related tests/documentation.
+In scope: build metadata including the full release commit, the SDK reporting
+API, the root option, narrow build automation changes and related
+tests/documentation.
 
 Out of scope: a package-version bump, release publication, calendar-based package
 versioning, a new development-artifact workflow, automatic upgrades, new JSON or
-short version flags, displaying commits in the default line, and unrelated
+short version flags, abbreviated commit output, runtime Git discovery and unrelated
 Homebrew tap changes. Existing CI editable installs remain development builds;
 running tests in CI does not itself create a numbered release artifact.
 
@@ -116,39 +126,43 @@ Package versions remain separate from this build identifier.
 ### 7. User experience
 
 The root flag needs no other arguments and exits before normal command execution.
-Root help describes it as showing the installed package version and build number,
-and states that unnumbered development builds show `dev`.
+Root help describes it as showing the installed package version, build number
+and release commit, and states that unnumbered development builds show `dev`
+with `commit unavailable`.
 No registry, credential store, Docker/Podman daemon or Git executable is required.
 
 Python callers use `get_version_info()` from the library described in PM-2.
 pip/pipx installation of a release wheel or sdist preserves its build record.
 Homebrew preserves the originating RegShape release identity, not a new bottle
-or formula rebuild number. Editable installs always identify as development.
+or formula rebuild number. Release output includes the full recorded commit
+without abbreviation; this is the tagged release's source commit, not a downstream
+rebuild's checkout. Editable installs always identify as development with an
+unavailable release commit.
 
 Graphical interfaces, infrastructure provisioning templates and hosted service
 endpoints are not applicable: this is a local package/CLI capability.
 
 ### 7A. Output samples
 
-These are specified future outputs with illustrative version/run values, not
+These are specified future outputs with illustrative version/run/commit values, not
 captured current behavior. Each successful line ends with a newline.
 
 Release, stdout, exit 0:
 
 ```text
-regshape 0.2.0 (build release.20261127.142.1)
+regshape 0.2.0 (build release.20261127.142.1, commit 9be40dfa9cc45c2708495bd42b9febf24b69d0d2)
 ```
 
 Unnumbered development installation, stdout, exit 0:
 
 ```text
-regshape 0.1.1 (build dev)
+regshape 0.1.1 (build dev, commit unavailable)
 ```
 
 Installed distribution with no recorded build metadata, stdout, exit 0:
 
 ```text
-regshape 0.1.1 (build unknown)
+regshape 0.1.1 (build unknown, commit unavailable)
 ```
 
 Invalid build metadata, stderr, empty stdout, exit 1:
@@ -165,9 +179,9 @@ Error: RegShape package metadata is unavailable. Install RegShape in this Python
 
 ### 8. Success criteria and metrics
 
-By implementation completion, all R1-R9 acceptance tests must pass. Baseline:
+By implementation completion, all R1-R10 acceptance tests must pass. Baseline:
 there is no root version flag or recorded build identity. Target: exact output
-and equal identity across the supported installation paths, with zero runtime
+and equal identity/commit across the supported installation paths, with zero runtime
 network, credential, daemon or Git calls in guarded tests.
 
 Release readiness requires distribution verification and final documentation.
@@ -196,7 +210,9 @@ Users copy the stdout line into reports. `dev` means no immutable numbered build
 was recorded; `unknown` means the installation lacks the record. Neither is a
 numeric build or proof of release origin. A metadata error directs the user to
 install/reinstall in the same Python environment. Developer diagnostics can
-include the optional recorded commit and run identifier via the SDK.
+include the full recorded release commit and optional run identifier via the SDK.
+`commit unavailable` is expected for dev/unknown installations; a release record
+without its required commit is invalid, not an unavailable-commit success case.
 
 ### 12. Security
 
@@ -233,10 +249,12 @@ RegShape will expose installed package/build identity through a library API and
 an eager top-level CLI option. The package version remains sourced from installed
 distribution metadata. A small setuptools-backed build hook records release
 identity using a UTC date, the release workflow's run number and the attempt that
-actually builds the artifacts. The record is frozen in the sdist and carried into
+actually builds the artifacts, together with the verified full tagged-release
+commit hash. The record is frozen in the sdist and carried into
 wheel and installed distribution metadata, so pip, pipx and Homebrew preserve the
-originating RegShape build. Fresh source builds and editable installations use an
-explicit development record rather than a fabricated number. An absent build
+originating RegShape build and commit. Fresh source builds and editable installations
+use an explicit development record and unavailable release commit rather than a
+fabricated number or inherited release hash. An absent build
 record is a documented unknown boundary; a malformed record is an error. Runtime
 reporting performs only local metadata reads, with no Git, CI environment,
 credential or network lookup. Packaging round trips and compatibility tests
@@ -245,8 +263,9 @@ protect both identity preservation and ordinary command behavior.
 ### B. Pre-requisites
 
 Requirements are Part I and [#129](https://github.com/toddysm/regshape/issues/129),
-with the owner's 2026-11-27 date/run/attempt and architecture approval recorded
-above. Python 3.10+, setuptools and Click remain the supported foundation.
+with the owner's 2026-11-27 date/run/attempt and architecture approval and
+2026-11-29 commit-output extension recorded above. Python 3.10+, setuptools and
+Click remain the supported foundation.
 Hosted CI/review is selected for the design pull request. Build authorization
 and native child work-item creation are still pending; this document does not
 grant them.
@@ -263,7 +282,7 @@ identity and the library reads it; the CLI is a thin presentation layer.
 #### D1. Components and data flow
 
 ```text
-Release workflow: capture UTC date + run + attempt + commit once
+Release workflow: verify tagged commit; capture date + run + attempt + full commit
     |
     v
 Setuptools-backed hook -> frozen sdist record
@@ -277,7 +296,7 @@ SDK get_version_info() <- installed distribution version
     |
     +-> Python diagnostic caller
     |
-    +-> root eager --version option -> stdout, exit
+    +-> root eager --version option -> version + build + full commit, exit
 ```
 
 The new library module is proposed as `src/regshape/libs/version.py`; it must not
@@ -331,33 +350,55 @@ do not mix checkout package data with a different installed distribution.
 | `run_number` | integer or null | Positive release workflow number; null for dev. |
 | `run_attempt` | integer or null | Positive artifact-building attempt; null for dev. |
 | `run_id` | string or null | Optional recorded GitHub run identifier for diagnostics. |
-| `source_commit` | string or null | Recorded full source commit identifier when available. |
+| `source_commit` | string or null | Required full tagged-release commit: exactly 40 lowercase hexadecimal characters for this repository; null for dev. |
 
-Require the release date/run/attempt together; reject inconsistent kinds, invalid
-types, invalid dates and control characters. The authoritative package version
-is not duplicated in the record. Optional diagnostic fields never substitute for
-the build number. Build inputs and metadata contain no credentials.
+Require the release date/run/attempt and full commit together; reject inconsistent
+kinds, invalid types, invalid dates, abbreviated/nonhex commit hashes and control
+characters. A missing/invalid release commit is a build or metadata error, never
+`commit unavailable`. The authoritative package version is not duplicated in the
+record. The optional run identifier never substitutes for the build number or
+commit. Schema version 1 is still an unimplemented design, so this addition does
+not require migration of a published schema. Build inputs contain no credentials.
+
+#### D3A. Tagged-release commit capture
+
+For the release event, `GITHUB_SHA` identifies the commit in the tagged release,
+not the latest commit on main. Check out that immutable event commit and verify
+that `git rev-parse HEAD` equals `GITHUB_SHA` and the release tag's resolved commit.
+Resolve annotated tags to their commit rather than recording a tag-object hash.
+If the checked-out source differs from the expected release commit, fail before
+building or publishing; do not stamp unrelated source with the event's hash.
+
+Capture the verified full hash once in `source_commit` with the date/run/attempt,
+and preserve it unchanged through sdist-to-wheel and Homebrew rebuilds.
+Git is used only by the release build's verification step; runtime reporting
+reads only installed metadata. Dev records set `source_commit` to null, and an
+absent record yields a null SDK commit. These states display `commit unavailable`
+without consulting a mutable checkout or pip's installation-origin metadata.
 
 #### D4. Build and installation lifecycle
 
 1. **Official release:** the workflow supplies explicitly opted-in release
-   inputs, captures the UTC date once, and records the source commit it builds.
+   inputs, verifies the tagged-release checkout as specified in D3A, captures
+   the UTC date once, and records the full verified source commit.
    Merely finding `CI` or `GITHUB_*` in the environment is not release opt-in.
    Incomplete or invalid opted-in release inputs fail the build.
 2. **Fresh sdist:** the hook writes a frozen record into the staged archive,
    without committing generated metadata or modifying source files.
 3. **Wheel from that sdist:** preserve the frozen record. A downstream CI
-   environment must not overwrite it with its own run number.
+   environment must not overwrite it with its own run number or checkout commit.
 4. **Direct wheel from source:** use explicitly supplied release inputs, or
-   generate a `dev` record when no release identity is supplied.
+   generate a `dev` record with a null release commit when no release identity
+   is supplied.
 5. **Editable installation:** always install a `dev` record, even when the
    source came from a numbered sdist. Sources are mutable; a captured release
-   stamp must not masquerade as the current checkout's identity.
+   stamp must not masquerade as the current checkout's identity; reset
+   `source_commit` to null rather than retaining the archived release hash.
 6. **Direct Git installation:** pip/pipx builds source without official release
-   inputs and reports `dev`. A Git tag matching a package version does not
-   manufacture a release-workflow number.
-7. **Homebrew:** its PyPI sdist rebuild preserves the frozen release identity.
-   No tap permission or formula change is assumed necessary.
+   inputs and reports `dev` with `commit unavailable`. A Git tag matching a
+   package version does not manufacture a release-workflow number.
+7. **Homebrew:** its PyPI sdist rebuild preserves the frozen release identity
+   and full commit. No tap permission or formula change is assumed necessary.
 8. **Absent record:** return `unknown`; do not infer a build from timestamps,
    installed filenames, the current process environment or Git.
 
@@ -379,10 +420,13 @@ ad hoc release-only command that pip's isolated builds would bypass.
 | R7; S1-S4 | Lazy local metadata reporting | Side-effect guards and CLI regressions |
 | R8 | PM-7 test plan and existing CI | Targeted test and build verification |
 | R9 | Required documentation and close-out | Verified guidance and truthful inventory |
+| R10; S1-S4 | D3-D3A required full commit, D4 preservation and PM-2 formatting | Tagged-checkout mismatch, invalid/missing commit, exact output and install-round-trip tests |
 
-Recorded commit/run diagnostics supplement R3-R6; no new runtime network or
-usage-tracking component is introduced. No captured acceptance criterion is
-silently deferred.
+The optional run identifier supplements R3-R6; R10 makes the release commit a
+required output field. No new runtime network or usage-tracking component is
+introduced. The original captured issue obligations remain unchanged; R10 is
+an owner-approved design extension whose linked scope item must be captured
+before Build, with separate authorization for issue creation.
 
 ### PM-2. API contract
 
@@ -394,11 +438,16 @@ Proposed library entry point: `regshape.libs.version.get_version_info() -> Versi
 | `version` | `str` | Authoritative installed distribution version |
 | `build_number` | `str` | Complete release identifier, `dev` or `unknown` |
 | `build_kind` | `Literal["release", "dev", "unknown"]` | Explicit origin category |
-| `source_commit` | `str` or `None` | Recorded commit, if available |
+| `source_commit` | `str` or `None` | Full validated commit for release; `None` for dev/unknown |
 | `run_id` | `str` or `None` | Recorded workflow run identifier, if available |
 
-The library validates and constructs the build-number value; the CLI renders
-`regshape {version} (build {build_number})` and maps library errors to exit 1.
+The library validates and constructs the build-number value. For release,
+the CLI renders
+`regshape {version} (build {build_number}, commit {source_commit})`, using the
+full validated hash without shortening. For dev/unknown, it explicitly renders
+`regshape {version} (build {build_number}, commit unavailable)`.
+There is no unavailable fallback for a release record missing its commit.
+The CLI maps library errors to exit 1.
 Expose a `VersionInfoError` using the
 [existing error hierarchy](../../src/regshape/libs/errors.py).
 An absent build record returns unknown, whereas a missing distribution or
@@ -411,9 +460,9 @@ configuration as a runtime fallback.
 
 ### PM-3. Metrics, usage and cost
 
-R1-R8 map to test results, distribution inspection and guarded subprocess
+R1-R8 and R10 map to test results, distribution inspection and guarded subprocess
 invocations, not a new telemetry backend. Build verification can log the public
-version/build line and retain it with existing workflow artifacts.
+version/build/commit line and retain it with existing workflow artifacts.
 Runtime output is the customer-visible diagnostic signal.
 
 No per-user usage tracking, persistent customer backend or additional telemetry
@@ -440,9 +489,11 @@ clients must not be consulted by version reporting.
 | Invalid JSON, schema, types, date or required release fields | Library/build error; no successful-looking fallback |
 | Unreadable existing record | Explicit metadata error, not unknown |
 | Invalid opted-in release inputs | Build fails before publication |
+| Missing, abbreviated or malformed required release commit | Build/library error; no `commit unavailable` success fallback |
+| Checkout differs from event commit or resolved release tag | Release build fails before artifact creation |
 | Rebuild under unrelated CI variables | Frozen sdist identity preserved |
 | New build attempt or midnight boundary | D2 semantics; no per-hook date regeneration |
-| Editable source changes | Still dev; no false immutable release identity |
+| Editable source changes | Still dev with unavailable commit; no false immutable release identity |
 | Root help or ordinary command | No new mandatory metadata lookup |
 
 Bound record input, reject conflicting/duplicate identity fields and invalid
@@ -461,7 +512,7 @@ not share a generated source stamp. Runtime reporting never mutates metadata.
 | Privacy | Only package/build identifiers; no customer data or new telemetry |
 | Dependencies | Existing setuptools/Click; real isolated build tests cover backend integration |
 | Infrastructure / authentication | No new services, permissions, credentials or network calls |
-| Deployment / packaging | Frozen sdist record and installed metadata preservation tests |
+| Deployment / packaging | Verify event/tag/checkout equality; preserve frozen build/commit metadata through installs |
 | Multi-tenancy / concurrency | No service tenancy; per-build staging avoids concurrent checkout writes |
 | Regression | SDK import isolation, root CLI and release/Homebrew paths covered in PM-7 |
 
@@ -538,8 +589,8 @@ Suggested units and dependencies:
 | Item | Scope / acceptance | Depends on | Planning estimate |
 | --- | --- | --- | --- |
 | Design | Review this contract and record the agreed breakdown | None | This document; hosted review authorized |
-| SDK and packaging | Typed reporting, schema/error validation, build hook and release inputs; unit and real build tests | Design | 2-3 engineering days |
-| CLI integration | Eager root flag, exact streams/exits, help and side-effect/compatibility tests | SDK and packaging | 0.5-1 engineering day |
+| SDK and packaging | Typed reporting, required full release commit and tagged-checkout verification, schema/error validation, build hook and release inputs; unit and real build tests | Design | 2-3 engineering days |
+| CLI integration | Eager root flag, exact version/build/full-commit output and unavailable boundaries, streams/exits, help and side-effect/compatibility tests | SDK and packaging | 0.5-1 engineering day |
 | Installation validation | pip/pipx, sdist/wheel, Git/editable and local Homebrew evidence; CI selectors | SDK and packaging; CLI integration | 1-2 engineering days |
 | Final documentation | SDK/CLI/developer guidance, installation boundaries, #62 coordination and reviewed inventory close-out | Installation validation | 0.5-1 engineering day |
 
@@ -554,15 +605,21 @@ operations that trigger hosted usage; required repository checks remain binding.
 - **SDK/CLI:** test the exact samples, streams/exits, root help, absence of a
   subcommand, distribution-version authority, dev/unknown/error cases, malformed
   metadata and invalid opted-in build inputs. Cover date validity, positive
-  run/attempt values, midnight capture and rerun semantics.
+  run/attempt values, midnight capture and rerun semantics. Assert the complete
+  40-character release hash, dev/unknown unavailable output, and failure for
+  missing, abbreviated or malformed release hashes.
+- **Release checkout:** use a temporary Git repository to test lightweight and
+  annotated release tags. Verify the event commit and checked-out HEAD agree,
+  including a release tag older than main; reject mismatches before stamping.
 - **Isolation:** fresh-process library imports must not import Click/CLI.
   Guard runtime network, credential resolution, daemon access and subprocess
   entry points so any attempted call fails the test. Changing runtime
   `GITHUB_*` or build inputs cannot change an installed identity.
 - **Packaging:** build a stamped sdist and wheel in isolated temporary paths;
   install the wheel and separately build/install from the sdist with no Git
-  checkout or stamp environment. Assert identical version/build values.
-  Repeat downstream rebuilding under a conflicting CI environment.
+  checkout or stamp environment. Assert identical version/build/full-commit
+  values. Repeat downstream rebuilding under a conflicting CI environment and
+  different checkout commit; neither may replace the originating release hash.
   Verify direct-wheel and metadata-preparation paths, installed file records,
   uninstall behavior, and that builds do not modify tracked source files.
 - **Installation:** exercise local source, editable source (including a stamped
@@ -576,7 +633,8 @@ operations that trigger hosted usage; required repository checks remain binding.
   job. Keep packaging checks independent of registry/daemon fixtures.
 - **Release gate:** extend distribution verification in the
   [release workflow](../../.github/workflows/publish.yml) to assert that wheel
-  and sdist carry the expected frozen identity before artifact publication.
+  and sdist carry the expected frozen identity and full verified release commit
+  before artifact publication.
   CI verifies proposed build behavior; it does not authorize an actual release.
 - **Documentation:** final examples must run against the candidate installation,
   and #62 closes only after its own verification criteria are satisfied.
@@ -592,7 +650,7 @@ dependencies demonstrated necessary by the selected validation path.
 Review the recorded detailed contract through the authorized design pull request
 and agree the native child-issue breakdown before authorizing its creation.
 The required final documentation item must cover SDK usage, root help/output,
-development/unknown boundaries, release
+the full release commit and development/unknown unavailable boundaries, release
 stamping and Homebrew verification. No partner/legal review or hosted service
 launch checklist is applicable.
 
@@ -603,5 +661,6 @@ launch checklist is applicable.
 - [Capability inventory](../../docs/project-state.md)
 - [Python SDK boundary](../../docs/library/README.md)
 - [GitHub workflow variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
+- [Release event commit and tag semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
 - [Installed distribution metadata specification](https://packaging.python.org/en/latest/specifications/recording-installed-packages/)
 - [Python version identification: PEP 440](https://peps.python.org/pep-0440/)
