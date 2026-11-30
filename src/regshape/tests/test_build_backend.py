@@ -305,6 +305,22 @@ def test_incomplete_prepared_metadata_fails(
         backend._select("0.1.1", str(prepared), False)
 
 
+@pytest.mark.parametrize("name", ["METADATA", "custom/large-sbom"])
+def test_large_prepared_metadata_is_preserved(
+    source: Path,
+    backend: ModuleType,
+    name: str,
+) -> None:
+    """Valid package descriptions and opaque prepared files have no 1 MiB size cap."""
+    prepared = _prepare_fixture(source, backend._DEV)
+    path = prepared / name
+    content = (path.read_bytes() + b"\n\n" if path.exists() else b"") + b"x" * (
+        1024 * 1024 + 1
+    )
+    path.write_bytes(content)
+    assert backend._prepared(str(prepared), "0.1.1")[name] == content
+
+
 @pytest.mark.parametrize("kind", ["sdist", "wheel", "editable"])
 def test_dependency_hooks_do_not_stamp(
     backend: ModuleType,
@@ -502,7 +518,11 @@ def test_isolated_prepared_wheel(
     assert prepared_path is not None
     metadata = Path(prepared_path)
     (metadata / "custom").mkdir()
-    (metadata / "custom/exact").write_bytes(b"opaque\x00bytes\r\n")
+    (metadata / "custom/exact").write_bytes(b"opaque\x00bytes\r\n" * 100000)
+    package_metadata = metadata / "METADATA"
+    package_metadata.write_bytes(
+        package_metadata.read_bytes() + b"\n\n" + b"x" * (1024 * 1024 + 1)
+    )
     before = {
         path.relative_to(metadata).as_posix(): path.read_bytes()
         for path in metadata.rglob("*")
@@ -608,12 +628,15 @@ def test_isolated_editable_overrides_release(
     assert metadata is not None
     prepared = Path(metadata) / "regshape-build.json"
     assert json.loads(prepared.read_bytes())["kind"] == "dev"
+    custom = Path(metadata) / "large-sbom"
+    custom.write_bytes(b"editable\x00metadata\r\n" * 100000)
     wheel = Path(
         builder.build("editable", str(tmp_path / "wheels"), metadata_directory=metadata)
     )
     assert _wheel_record(wheel) == prepared.read_bytes()
     _install_and_uninstall(wheel, tmp_path, json.loads(prepared.read_bytes()), source)
     with zipfile.ZipFile(wheel) as archive:
+        assert archive.read(Path(metadata).name + "/large-sbom") == custom.read_bytes()
         assert any(
             str(source / "src").encode() in archive.read(name)
             for name in archive.namelist()

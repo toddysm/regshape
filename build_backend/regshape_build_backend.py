@@ -62,13 +62,17 @@ def _json(raw: bytes) -> dict[str, object]:
     return pairs
 
 
-def _read(path: Path, limit: int = 16 * 1024) -> bytes:
-    """Read a small regular metadata file; missing/unreadable/oversized files fail."""
+def _read(path: Path, limit: int | None = 16 * 1024) -> bytes:
+    """Read regular metadata, bounded for identity records and unbounded when None.
+
+    Missing, unreadable, nonregular or explicitly oversized inputs fail.
+    Opaque/package metadata has no record-specific size restriction.
+    """
     if not path.is_file() or path.is_symlink():
         raise BuildMetadataError(f"Missing or nonregular build metadata: {path.name}.")
     with path.open("rb") as stream:
-        raw = stream.read(limit + 1)
-    if len(raw) > limit:
+        raw = stream.read() if limit is None else stream.read(limit + 1)
+    if limit is not None and len(raw) > limit:
         raise BuildMetadataError(f"Build metadata exceeds its size limit: {path.name}.")
     return raw
 
@@ -115,8 +119,8 @@ def _frozen_record(version: str) -> bytes | None:
         raise BuildMetadataError(
             "Unsupported source archive marker or build-record digest."
         )
-    _check_package(_read(_ROOT / "PKG-INFO", 1024 * 1024), version)
-    _read(_ROOT / "build_backend/regshape_build_backend.py", 1024 * 1024)
+    _check_package(_read(_ROOT / "PKG-INFO", None), version)
+    _read(_ROOT / "build_backend/regshape_build_backend.py", None)
     return raw
 
 
@@ -172,7 +176,9 @@ def _prepared(directory: str, version: str) -> dict[str, bytes]:
             )
         path = candidates[0]
     files = {
-        item.relative_to(path).as_posix(): _read(item, 1024 * 1024)
+        item.relative_to(path).as_posix(): (
+            _read(item) if item == path / _RECORD else _read(item, None)
+        )
         for item in path.rglob("*")
         if not item.is_dir()
     }
@@ -374,7 +380,7 @@ def _prepare(
         output = stage / "metadata"
         output.mkdir()
         name = hook(str(output), config_settings)
-        _check_package(_read(output / name / "METADATA", 1024 * 1024), version)
+        _check_package(_read(output / name / "METADATA", None), version)
         (output / name / _RECORD).write_bytes(raw)
         destination.mkdir(parents=True, exist_ok=True)
         shutil.copytree(output / name, destination / name)
