@@ -16,6 +16,8 @@
   on 2026-11-29, including a review checkpoint on the tracking issue.
   The owner also authorized review fixes, individual fix-commit replies, thread
   resolution and design-PR merge once hosted checks and reviews are green.
+  The [designated tracking state](https://github.com/toddysm/regshape/issues/129#issuecomment-7265194446)
+  records this expanded permission; earlier no-merge checkpoints are historical.
   Implementation, native child-issue creation and release publication still
   require separate authorization.
 
@@ -775,9 +777,11 @@ operations that trigger hosted usage; required repository checks remain binding.
   Exercise D3B's exact archive paths, valid bundle recognition, orphan/invalid
   marker/digest rejection, backend presence in the sdist, prepared-metadata
   preservation and editable override.
-- **Installation:** exercise local source, editable source (including a stamped
-  sdist installed editably), and a temporary local Git repository through pip
-  and pipx. Confirm dev reporting without fabricating a release stamp.
+- **Installation:** exercise local source, editable source, and a temporary local
+  Git repository through pip and pipx. For inherited-stamp editable coverage,
+  extract the stamped sdist into a temporary directory and run
+  `pip install -e <extracted-directory>`; do not pass the archive to `pip -e`.
+  Confirm dev reporting and a null release commit instead of the inherited stamp.
   Verify the Homebrew PyPI-sdist path on the local Mac using the candidate
   package and retain D5's digest-bound evidence; do not publish a release or
   modify a shared tap just to test. Local Homebrew success is mandatory for
