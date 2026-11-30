@@ -53,9 +53,9 @@ produce `dev` with a null release commit. Release identity requires
 `REGSHAPE_BUILD_KIND=dev` explicitly selects development identity. Unknown
 kinds and incomplete/invalid opted-in release inputs fail. Generic `CI` or
 `GITHUB_*` variables do not opt in. Hooks do not run Git or capture their own
-clocks; the release workflow must verify the tagged checkout and supply one
-capture for all artifacts. Release-workflow integration is separate work;
-this backend alone does not make the existing publication workflow release-ready.
+clocks; the release workflow verifies the tagged checkout and supplies one
+capture for all artifacts. Publication additionally requires the retained-bundle
+and local Homebrew approval gates described below.
 
 Every source distribution includes root `PKG-INFO`, `regshape-build.json`,
 `regshape-sdist.json` and the backend module. The marker uses format
@@ -98,18 +98,99 @@ in the tag **must** match the `version` field in `pyproject.toml`.
    - Create a new tag `vX.Y.Z` targeting `main`.
    - Add release notes describing the changes.
    - Click **Publish release**.
-5. The `publish.yml` workflow runs automatically, building and publishing the
-   package to PyPI.
+5. The [release workflow](.github/workflows/publish.yml) builds and retains a
+   candidate only. It does **not** publish automatically.
+6. Download the exact candidate using the run ID, building attempt and artifact
+   ID in the workflow summary. Test that candidate sdist on the local Mac with
+   an isolated temporary Homebrew recipe; do not modify the shared tap. Retain
+   the receipt below, including the exact tested recipe and tool versions.
+7. Dispatch the same workflow **from `main`** with the original `release_tag`,
+   `bundle_run_id`, `building_attempt`, `bundle_artifact_id` and matching
+   `homebrew_evidence` JSON. The `pypi` environment must require the repository
+   owner as its **sole required reviewer**. Review the selected bundle and
+   receipt before approving the deployment.
+
+This is a release-owner operation, not a side effect of merging or running tests.
+There is no package-version bump or publication implied by the automation changes.
 
 ### What the Workflow Does
 
 The `publish.yml` GitHub Actions workflow:
 
-1. **Build** — Checks out the code, validates the tag version matches
-   `pyproject.toml`, builds sdist and wheel distributions, and verifies them
-   with `twine check`.
-2. **Publish** — Downloads the build artifacts and publishes to PyPI using
-   trusted publishing (OIDC).
+1. **Build candidate** — Checks out immutable release-event `GITHUB_SHA`,
+   requires HEAD/event/resolved-tag equality (including annotated tags and
+   tags older than `main`), and preserves the tag/package-version check.
+   Captures the UTC date, run number, building attempt and full commit once.
+   Any PyPI file for this version blocks a new build. Builds/verifies the
+   wheel and sdist, then records exact filenames, SHA-256 digests and shared
+   identity in `publication.json`.
+2. **Retain** — Stores those three files in immutable artifact
+   `release-<run-id>-<building-attempt>` for 90 days. The artifact ID, not a
+   mutable "latest dist" name, selects publication/recovery. Download and
+   retain this bundle before expiry; missing or expired originals block recovery.
+3. **Publish/recover** — The manually dispatched, owner-approved job verifies
+   the original release run, artifact selection, archive records/digests, tag,
+   local receipt, approval policy and actual owner approval for the current
+   run/environment (a different administrator's bypass is insufficient).
+   Only attempt 1 of a fresh publication dispatch is allowed, because GitHub's
+   approval history covers a whole run and cannot authenticate a later rerun.
+   Missing/invalid `GITHUB_RUN_ATTEMPT` or any value other than `1` blocks upload;
+   this is separate from the candidate's original **building attempt**.
+   It rechecks PyPI immediately before
+   staging upload: no files uploads the bundle; matching partial state uploads
+   only missing original files; matching complete state is a verified no-op.
+   Unexpected filenames/digests stop as immutable-file conflicts. There is no
+   rebuild, overwrite or blanket `skip-existing`. After upload (or a no-op), a
+   fresh PyPI read must exactly match the retained manifest before downstream
+   success. This catches disjoint external uploads as well as digest conflicts.
+   Missing files, including a not-yet-propagated index, fail explicitly; retry
+   later with a fresh dispatch of the same bundle. This is a point-in-time
+   check, not a lock against future external changes. Upload uses OpenID
+   Connect (OIDC) trusted publishing.
+4. **Homebrew formula** — After successful publication (including verified
+   no-op recovery), the existing updater opens/updates its formula pull request.
+   It uses the original package version, not the recovery dispatch's Git ref.
+
+Official attempts serialize by release tag with cancellation disabled. This
+does not lock out external publishers: an upload race fails explicitly. Retry
+with a **new workflow dispatch**, selecting the same original bundle, so the
+remote files and fresh owner approval are rechecked. Do not use **Re-run jobs**
+or **Re-run failed jobs** for publication; an earlier attempt's approval must not
+authorize a later attempt. Candidate-building reruns retain their own building
+attempt semantics; this restriction applies to publication/recovery.
+Publication retries retain the original date/run/attempt/commit and may reuse
+the same matching local receipt. A new candidate bundle needs new evidence.
+An unrecoverable partially published version cannot be filled with rebuilt files.
+
+### Local Homebrew receipt
+
+The `homebrew_evidence` input is a JSON object with these fields. This is a
+consistency-checked local test receipt, **not** cryptographic attestation; the
+owner must inspect its evidence before approving the publication environment.
+Installation validation owns producing real evidence; unit tests use controlled
+fixtures and are not release approval.
+
+| Field | Required value |
+| --- | --- |
+| `format` | `regshape-homebrew-v1` |
+| `result`, `platform`, `backend_succeeded` | `passed`, `macos`, JSON `true` |
+| `run_id`, `building_attempt`, `artifact_id` | Original run ID string, building attempt integer, artifact ID string |
+| `sdist_sha256`, `manifest_sha256` | SHA-256 of exact candidate sdist and exact `publication.json` bytes |
+| `recipe`, `recipe_sha256` | Exact tested temporary local recipe text and SHA-256 of its UTF-8 bytes |
+| `homebrew_version`, `python_version` | Recorded single-line `Homebrew <version>` and `Python 3.x.y` |
+| `version_output` | Exact installed `regshape <version> (build release.YYYYMMDD.RUN.ATTEMPT, commit <full-commit>)` line, without trailing newline |
+
+The JSON input is limited to 128 KiB by verification (GitHub's workflow input
+limit may be lower). Missing, failed, malformed, mismatched or unapproved
+evidence blocks publication, even if archive identity verification passed.
+Keep credentials and unrelated machine details out of receipts. The successful
+publication attempt retains its approved receipt for 90 days.
+
+Run the enforcing gate's offline tests with:
+
+```bash
+python -m pytest -q src/regshape/tests/test_release.py
+```
 
 ### Verifying the Published Package
 
@@ -129,4 +210,6 @@ PyPI trusted publishing must be configured once by the repository owner:
 2. Fill in: Owner = `toddysm`, Repository = `regshape`, Workflow = `publish.yml`,
    Environment = `pypi`.
 3. On GitHub, create an environment named `pypi` under **Settings** →
-   **Environments**. Optionally add required reviewers for an approval gate.
+   **Environments**. Set the repository owner as its **sole required reviewer**.
+   This is mandatory: an unprotected environment or alternative reviewers fail
+   the publication gate. Automation does not change this setting for you.
