@@ -6,8 +6,8 @@
 package identity without a registry, login, daemon, Git executable or network
 access. This additive API targets unreleased 0.2 development builds; it is not
 present in the published 0.1.1 package. The build backend creates development or
-explicitly opted-in release records; the root CLI option is a separate delivery
-item. Runtime reporting never creates records.
+explicitly opted-in release records; the root command delegates identity lookup
+to this API. Runtime reporting never creates records.
 
 ## Python usage
 
@@ -107,6 +107,30 @@ A release record with a missing/short/malformed commit is an error, never a
 successful unavailable-commit result. Reinstall in the same Python environment
 you are querying. These diagnostics are installed metadata, not tamper-proof
 provenance; release-time checkout verification belongs to packaging/automation.
+
+## Root command output
+
+`regshape --version` is an eager root option requiring no subcommand. It prints
+one newline-terminated stdout line and exits 0, with empty stderr. Illustrative
+release output includes the full originating release commit:
+
+```text
+regshape 0.2.0 (build release.20261127.142.1, commit 9be40dfa9cc45c2708495bd42b9febf24b69d0d2)
+```
+
+An unnumbered development record and an absent build record respectively produce:
+
+```text
+regshape 0.1.1 (build dev, commit unavailable)
+regshape 0.1.1 (build unknown, commit unavailable)
+```
+
+Metadata failures exit 1 with empty stdout and one newline-terminated stderr
+line: `Error: ` followed by the corresponding install/reinstall message above.
+An invalid release never falls back to `commit unavailable`. The option does
+not run subcommands, read credentials, contact registries/daemons or invoke Git.
+Imports, help and ordinary commands do not require identity metadata.
+Use `regshape --help` to see the option alongside the existing root options.
 
 ## Related
 
