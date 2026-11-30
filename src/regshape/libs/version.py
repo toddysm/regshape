@@ -8,10 +8,12 @@ Packaging owns record creation; this module validates it without modifying it.
 from __future__ import annotations
 
 import json
+import lzma
 import os
 import re
 import stat
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import date
 from importlib import metadata
@@ -24,6 +26,15 @@ __all__ = ["VersionInfo", "get_version_info"]
 
 _BUILD_RECORD = "regshape-build.json"
 _MAX_RECORD_BYTES = 16 * 1024
+_READ_ERRORS = (
+    OSError,
+    zipfile.BadZipFile,
+    RuntimeError,
+    EOFError,
+    ValueError,
+    zlib.error,
+    lzma.LZMAError,
+)
 _INVALID_METADATA = (
     "Invalid RegShape build metadata. Reinstall RegShape in this Python environment."
 )
@@ -104,10 +115,10 @@ def _read_record(distribution: metadata.Distribution) -> bytes | None:
                     "The build record could not be inspected."
                 ) from inspection_error
             raise _invalid(
-                "The build record location exists but could not be read."
+                "The build record or its metadata location could not be read."
             ) from error
         return None
-    except (OSError, zipfile.BadZipFile) as error:
+    except _READ_ERRORS as error:
         raise _invalid("The build record could not be read.") from error
     if len(raw) > _MAX_RECORD_BYTES:
         raise _invalid("The build record exceeds the 16 KiB size limit.")
@@ -224,7 +235,7 @@ def get_version_info() -> VersionInfo:
     try:
         distribution = metadata.distribution("regshape")
         version = distribution.metadata.get("Version")
-    except (metadata.PackageNotFoundError, OSError, UnicodeError) as error:
+    except (metadata.PackageNotFoundError, *_READ_ERRORS) as error:
         raise VersionInfoError(
             _UNAVAILABLE_METADATA, "The installed package version could not be read."
         ) from error

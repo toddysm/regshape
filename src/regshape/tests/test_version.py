@@ -396,8 +396,20 @@ def test_selected_distribution_owns_both_values(tmp_path: Path) -> None:
     select.assert_called_once_with("regshape")
 
 
-def test_zip_distribution(tmp_path: Path) -> None:
-    """Read build identity from the selected local archive without extracting it."""
+@pytest.mark.parametrize(
+    "member_kind",
+    [
+        "plain",
+        "encrypted",
+        "unsupported",
+        "bad-deflate",
+        "bad-lzma",
+        "bad-crc",
+    ],
+)
+@pytest.mark.parametrize("filename", ["METADATA", "regshape-build.json"])
+def test_zip_distribution(tmp_path: Path, member_kind: str, filename: str) -> None:
+    """Read local ZIP identity or normalize encrypted/unsupported/corrupt member failures."""
     archive_path = tmp_path / "installed.zip"
     with zipfile.ZipFile(archive_path, "w") as archive:
         archive.writestr(
@@ -407,11 +419,31 @@ def test_zip_distribution(tmp_path: Path) -> None:
             "regshape-9.8.7.dist-info/regshape-build.json", json.dumps(_release())
         )
     with zipfile.ZipFile(archive_path) as archive:
+        member = archive.getinfo(f"regshape-9.8.7.dist-info/{filename}")
+        if member_kind == "encrypted":
+            member.flag_bits |= 1
+        elif member_kind == "unsupported":
+            member.compress_type = 999
+        elif member_kind == "bad-deflate":
+            member.compress_type = zipfile.ZIP_DEFLATED
+        elif member_kind == "bad-lzma":
+            member.compress_type = zipfile.ZIP_LZMA
+        elif member_kind == "bad-crc":
+            member.CRC ^= 1
         distribution = metadata.PathDistribution(
             zipfile.Path(archive, "regshape-9.8.7.dist-info/")
         )
         with patch.object(metadata, "distribution", return_value=distribution):
-            assert get_version_info().build_number == "release.20261127.142.2"
+            if member_kind == "plain":
+                assert get_version_info().build_number == "release.20261127.142.2"
+            else:
+                with pytest.raises(VersionInfoError) as caught:
+                    get_version_info()
+                if filename == "METADATA":
+                    assert "Install RegShape" in str(caught.value)
+                else:
+                    assert "Reinstall RegShape" in str(caught.value)
+                assert caught.value.__cause__ is not None
 
 
 @pytest.mark.parametrize(

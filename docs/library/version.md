@@ -71,13 +71,18 @@ The standard metadata text reader can suppress permission/directory failures and
 reads a whole file. The bounded reader therefore uses the selected
 `PathDistribution`'s metadata location directly, with compatibility exercised on
 Python 3.10-3.12. Filesystem records must be regular files; on Unix, nonblocking
-opens prevent waiting for a FIFO writer. Reads do not modify metadata.
+opens prevent waiting for a FIFO writer. Unreadable ZIP members, including
+encrypted members, unsupported compression and malformed compressed payloads,
+raise the same typed metadata error with their underlying cause. Reads do not
+modify metadata.
 
 ## VersionInfoError
 
 `VersionInfoError` extends `RegShapeError`. Its message is ready for callers to
 render; `detail` identifies the failure without echoing untrusted record values.
 Underlying read or parse errors are retained in the exception chain.
+Archive/decompression failures in the package's `METADATA` are also translated
+to `VersionInfoError`, before build-record lookup.
 
 Missing distribution/version:
 
