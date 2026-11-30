@@ -132,6 +132,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$BUNDLE_ARTIFACT_ID" > "$RUNNER_TEMP/artifact.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUNDLE_RUN_ID" > "$RUNNER_TEMP/run.json"
           gh api "repos/$GITHUB_REPOSITORY/environments/pypi" > "$RUNNER_TEMP/environment.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq '{reviews: .}' > "$RUNNER_TEMP/approvals.json"
 
       - uses: actions/download-artifact@v4
         with:
@@ -157,6 +159,7 @@ jobs:
             --run-id "$BUNDLE_RUN_ID" --attempt "$BUILDING_ATTEMPT" --artifact-id "$BUNDLE_ARTIFACT_ID" \
             --bundle canonical --artifact "$RUNNER_TEMP/artifact.json" --run "$RUNNER_TEMP/run.json" \
             --evidence "$RUNNER_TEMP/homebrew-evidence.json" --environment "$RUNNER_TEMP/environment.json" \
+            --approvals "$RUNNER_TEMP/approvals.json" \
             --owner "$REPOSITORY_OWNER" --output upload
 
       # No skip-existing: external publisher races must fail as immutable conflicts.

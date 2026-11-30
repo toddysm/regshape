@@ -435,12 +435,18 @@ def verify_homebrew(
         )
 
 
-def verify_approval_environment(environment: Mapping[str, object], owner: str) -> None:
+def verify_approval_environment(
+    environment: Mapping[str, object],
+    owner: str,
+    approvals: Mapping[str, object],
+) -> None:
     """Require the publication environment's sole required reviewer to be the owner.
 
     The job using this check must itself declare environment: pypi. An unprotected
     environment, extra reviewers who could bypass the owner, or unavailable policy
     cannot substitute a receipt's self-declared approval for GitHub's approval gate.
+    Current-run approval history also prevents a different administrator's gate
+    bypass from being mistaken for the owner's review of these immutable inputs.
     """
     rules = environment.get("protection_rules")
     if environment.get("name") != "pypi" or not isinstance(rules, list):
@@ -468,6 +474,28 @@ def verify_approval_environment(environment: Mapping[str, object], owner: str) -
         raise ReleaseError(
             "The pypi environment must require repository-owner approval."
         )
+    reviews = approvals.get("reviews")
+    environment_id = environment.get("id")
+    if type(environment_id) is not int or not isinstance(reviews, list):
+        raise ReleaseError("Cannot verify current-run publication approval history.")
+    for review in reviews:
+        if not isinstance(review, dict):
+            continue
+        user, environments = review.get("user"), review.get("environments")
+        if (
+            review.get("state") == "approved"
+            and isinstance(user, dict)
+            and user.get("login") == owner
+            and isinstance(environments, list)
+            and any(
+                isinstance(item, dict)
+                and item.get("id") == environment_id
+                and item.get("name") == "pypi"
+                for item in environments
+            )
+        ):
+            return
+    raise ReleaseError("No repository-owner approval for this run's pypi evidence.")
 
 
 def prepare_publication(
@@ -477,6 +505,7 @@ def prepare_publication(
     run: Mapping[str, object],
     evidence: Mapping[str, object],
     environment: Mapping[str, object],
+    approvals: Mapping[str, object],
     owner: str,
     tag: str,
     run_id: str,
@@ -505,7 +534,7 @@ def prepare_publication(
         raise ReleaseError(
             "Selected tag/run/attempt does not match the retained bundle identity."
         )
-    verify_approval_environment(environment, owner)
+    verify_approval_environment(environment, owner, approvals)
     verify_homebrew(evidence, manifest, digest(bundle / _MANIFEST), artifact_id)
     files = manifest.get("files")
     if not isinstance(files, dict):
@@ -544,6 +573,7 @@ def main() -> None:
     prepare.add_argument("--run", type=Path, required=True)
     prepare.add_argument("--evidence", type=Path, required=True)
     prepare.add_argument("--environment", type=Path, required=True)
+    prepare.add_argument("--approvals", type=Path, required=True)
     prepare.add_argument("--owner", required=True)
     prepare.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -578,6 +608,7 @@ def main() -> None:
                 _json(_read(args.run)),
                 _json(_read(args.evidence)),
                 _json(_read(args.environment)),
+                _json(_read(args.approvals)),
                 args.owner,
                 args.tag,
                 args.run_id,

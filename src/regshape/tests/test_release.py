@@ -44,6 +44,7 @@ class PublicationInputs(TypedDict):
     run: dict[str, object]
     evidence: dict[str, object]
     environment: dict[str, object]
+    approvals: dict[str, object]
     owner: str
     tag: str
     run_id: str
@@ -188,11 +189,21 @@ def publication(
             "version_output": f"regshape 0.1.1 (build release.20261130.142.2, commit {build['source_commit']})",
         },
         "environment": {
+            "id": 42,
             "name": "pypi",
             "protection_rules": [
                 {
                     "type": "required_reviewers",
                     "reviewers": [{"type": "User", "reviewer": {"login": "owner"}}],
+                }
+            ],
+        },
+        "approvals": {
+            "reviews": [
+                {
+                    "state": "approved",
+                    "user": {"login": "owner"},
+                    "environments": [{"id": 42, "name": "pypi"}],
                 }
             ],
         },
@@ -494,6 +505,44 @@ def test_environment_must_require_owner(
         release.prepare_publication(**publication)
 
 
+@pytest.mark.parametrize(
+    "reviews",
+    [
+        [],
+        [
+            {
+                "state": "approved",
+                "user": {"login": "other-admin"},
+                "environments": [{"id": 42, "name": "pypi"}],
+            }
+        ],
+        [
+            {
+                "state": "rejected",
+                "user": {"login": "owner"},
+                "environments": [{"id": 42, "name": "pypi"}],
+            }
+        ],
+        [
+            {
+                "state": "approved",
+                "user": {"login": "owner"},
+                "environments": [{"id": 99, "name": "pypi"}],
+            }
+        ],
+    ],
+)
+def test_actual_owner_approval_is_required(
+    release: ModuleType,
+    publication: PublicationInputs,
+    reviews: object,
+) -> None:
+    """Configured protection alone is insufficient if an administrator bypassed it."""
+    publication["approvals"]["reviews"] = reviews
+    with pytest.raises(release.ReleaseError, match="owner approval"):
+        release.prepare_publication(**publication)
+
+
 @pytest.mark.parametrize("code", [404, 403, 500])
 def test_pypi_only_404_is_unpublished(
     release: ModuleType, monkeypatch: pytest.MonkeyPatch, code: int
@@ -644,7 +693,7 @@ def test_cli_recovery_reuses_original_identity(
         "--output",
         str(publication["output"]),
     ]
-    for name in ("artifact", "run", "evidence", "environment"):
+    for name in ("artifact", "run", "evidence", "environment", "approvals"):
         path = tmp_path / f"{name}.json"
         release._write(path, publication[name])
         args.extend([f"--{name}", str(path)])

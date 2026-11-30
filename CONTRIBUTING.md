@@ -130,7 +130,9 @@ The `publish.yml` GitHub Actions workflow:
    retain this bundle before expiry; missing or expired originals block recovery.
 3. **Publish/recover** — The manually dispatched, owner-approved job verifies
    the original release run, artifact selection, archive records/digests, tag,
-   local receipt and approval policy. It rechecks PyPI immediately before
+   local receipt, approval policy and actual owner approval for the current
+   run/environment (a different administrator's bypass is insufficient).
+   It rechecks PyPI immediately before
    staging upload: no files uploads the bundle; matching partial state uploads
    only missing original files; matching complete state is a verified no-op.
    Unexpected filenames/digests stop as immutable-file conflicts. There is no
