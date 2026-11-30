@@ -14,7 +14,9 @@
   This document records those decisions and the detailed implementation contract.
 - **Authorization:** The owner authorized design publication and hosted CI/review
   on 2026-11-29, including a review checkpoint on the tracking issue.
-  Implementation, native child-issue creation, merges and release publication
+  The owner also authorized review fixes, individual fix-commit replies, thread
+  resolution and design-PR merge once hosted checks and reviews are green.
+  Implementation, native child-issue creation and release publication still
   require separate authorization.
 
 This combined product requirements document (PRD) and engineering design document
@@ -45,7 +47,11 @@ At the inspected baseline, the [root command](../../src/regshape/cli/main.py)
 has no version option. [Package configuration](../../pyproject.toml) declares
 version `0.1.1`; the [release workflow](../../.github/workflows/publish.yml)
 validates that version against the release tag, but does not record build
-identity. Source changes can therefore share a package version. The
+identity. The package version alone does not expose release-build context.
+Unnumbered source changes can also share a package version; this design
+deliberately does not give those mutable/source installations distinct immutable
+build identities. Two such installs with the same package version can produce
+the same `build dev, commit unavailable` output. The
 [Homebrew guide](../../docs/guides/homebrew-install.md) already recommends the
 unsupported command; [#62](https://github.com/toddysm/regshape/issues/62)
 tracks that bounded documentation issue.
@@ -77,11 +83,20 @@ tracks that bounded documentation issue.
   information without importing Click or invoking a command. It can attach
   recorded commit/run identifiers to a diagnostic report without querying Git
   or GitHub at runtime.
+- **S5 - Manual post-upgrade verification.** Todd separately upgrades RegShape
+  with his package manager, then runs `regshape --version` to compare the installed
+  version/build/commit with the release he intended to install. A stale result
+  tells him to check which executable/environment he is using. The flag does not
+  contact an index, find the latest release, compare version ordering or perform
+  the upgrade; the expected release identity is supplied by the caller.
 
 ### 4. Outcomes, priorities and scope
 
-The outcome is a truthful installed-build identifier suitable for test evidence,
-upgrade checks and issue reports, with an exact source commit for releases.
+The outcome is truthful release-build identification for test evidence, manual
+post-install/upgrade verification and issue reports, with an exact source commit
+for releases. For unnumbered source installs, it only identifies the package
+version and explicitly states that release build/commit identity is unavailable;
+it cannot tell two same-version source revisions apart.
 
 | Requirement | Priority | Acceptance boundary |
 | --- | --- | --- |
@@ -105,6 +120,8 @@ versioning, a new development-artifact workflow, automatic upgrades, new JSON or
 short version flags, abbreviated commit output, runtime Git discovery and unrelated
 Homebrew tap changes. Existing CI editable installs remain development builds;
 running tests in CI does not itself create a numbered release artifact.
+Discovering available updates, deciding whether a version is newer and uniquely
+identifying unnumbered source revisions are also out of scope.
 
 ### 5. Existing solution and reuse
 
@@ -138,6 +155,9 @@ or formula rebuild number. Release output includes the full recorded commit
 without abbreviation; this is the tagged release's source commit, not a downstream
 rebuild's checkout. Editable installs always identify as development with an
 unavailable release commit.
+After a separately performed install/upgrade, callers can compare this output
+with a known expected release identity. This is offline inspection of the
+installation, not an update-discovery command.
 
 Graphical interfaces, infrastructure provisioning templates and hosted service
 endpoints are not applicable: this is a local package/CLI capability.
@@ -213,6 +233,10 @@ install/reinstall in the same Python environment. Developer diagnostics can
 include the full recorded release commit and optional run identifier via the SDK.
 `commit unavailable` is expected for dev/unknown installations; a release record
 without its required commit is invalid, not an unavailable-commit success case.
+If a manual post-upgrade comparison shows the old release, check the selected
+executable and Python environment before repeating the package-manager upgrade.
+Source-build reports need separately supplied checkout/revision details: `dev`
+is intentionally not a unique source-build identifier.
 
 ### 12. Security
 
@@ -332,6 +356,41 @@ This is the originating source-build identity, not a byte-for-byte artifact
 identifier. Its wheel and sdist share the identifier even though their bytes
 differ. Existing PyPI version immutability remains binding: a new attempt number
 does not permit overwriting a published package version.
+For official releases, the identity adds traceability to the originating workflow
+attempt and commit, not a second scheme for publishing multiple builds under one
+package version.
+
+#### D2A. Publication retries and partial uploads
+
+The canonical release bundle is the verified wheel, sdist and a generated
+publication manifest containing their exact filenames, SHA-256 digests and shared
+build/commit identity. Retain it as an immutable workflow artifact identified by
+run ID, building attempt and artifact ID; do not use a mutable `dist` artifact
+name to select whichever attempt happened to run last.
+
+Before a new artifact-building attempt, the release workflow checks whether any
+files already exist for that package version on PyPI. If any do, fail that rebuild
+and direct recovery to the original retained bundle. Rebuilding is permitted only
+before any files have been published for that version.
+
+The publish job rechecks the existing version's files against the selected
+bundle immediately before uploading:
+
+- No files published: upload this verified bundle.
+- Some files published and all filenames/digests match the original bundle:
+  upload only its missing files, without rebuilding or changing the identity.
+- All expected files already present and matching: report a verified publication
+  no-op.
+- Any unexpected file or digest, or no recoverable original bundle: stop with an
+  explicit conflict/recovery error. Do not fill the gaps from a new attempt,
+  overwrite existing files or use blanket `skip-existing` behavior.
+
+Serialize the official release workflow by release tag with cancellation disabled.
+This prevents competing official attempts; it does not lock PyPI against external
+publishers. Concurrent external uploads still fail on immutable filename/digest
+conflicts rather than being silently skipped. A failed upload is rechecked through
+the same rules before retrying. These are build/publication-only network checks;
+the version flag remains offline.
 
 #### D3. Metadata schema and authority
 
@@ -376,6 +435,70 @@ reads only installed metadata. Dev records set `source_commit` to null, and an
 absent record yields a null SDK commit. These states display `commit unavailable`
 without consulting a mutable checkout or pip's installation-origin metadata.
 
+#### D3B. Concrete setuptools-backed hook
+
+Use one in-tree Python build backend, proposed as
+`build_backend/regshape_build_backend.py`, which delegates standard package
+construction to `setuptools.build_meta`. Configure the existing
+[package configuration](../../pyproject.toml) with:
+
+```toml
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "regshape_build_backend"
+backend-path = ["build_backend"]
+```
+
+This is the standard Python Enhancement Proposal (PEP) 517 in-tree-backend
+mechanism, not a CLI command or a release-only stamping script. A proposed
+`MANIFEST.in` explicitly includes the backend module in every sdist. Dependency
+discovery hooks delegate to setuptools without creating build identity.
+
+| Hook | Identity handling |
+| --- | --- |
+| `build_sdist` | Delegate archive creation, then add the frozen build record and archive marker to a staged archive; preserve a valid existing bundle's record on sdist rebuild. |
+| `prepare_metadata_for_build_wheel` | Delegate metadata creation and add the selected record inside the returned `.dist-info` directory. |
+| `build_wheel` | Preserve supplied prepared metadata exactly, including the record; otherwise select the frozen/source record. Add it to the resulting wheel and update `RECORD` hashes/sizes. |
+| `prepare_metadata_for_build_editable`, `build_editable` | Delegate via PEP 660, but always select a dev record with a null release commit; retain that prepared editable record through final wheel creation. |
+
+The returned archive and wheel names remain setuptools' standard names. Only
+private staging/output paths are rewritten, using standard-library archive/JSON
+helpers; generated stamps are never written into tracked source files. Include
+the record and marker in the archive's source-file inventory so later sdist
+rebuilds retain them. If prepared wheel metadata and the selected source/build
+inputs conflict, fail rather than regenerating different metadata.
+
+The frozen source bundle has these exact paths under the sdist's single root:
+
+```text
+regshape-<version>/
+  PKG-INFO
+  regshape-build.json
+  regshape-sdist.json
+  build_backend/regshape_build_backend.py
+```
+
+`regshape-sdist.json` carries `format: "regshape-sdist-v1"` and
+`build_record_sha256`, computed over the exact archived `regshape-build.json`
+bytes. Recognition requires both records, this supported marker/digest and valid
+root `PKG-INFO` for RegShape matching the version used by setuptools. A lone
+record/marker, inconsistent package metadata or invalid digest is a build error,
+not evidence of a frozen release and not a dev-success fallback.
+
+A source tree with neither generated record is a fresh source build: use explicit
+release inputs or dev. A complete valid bundle is explicitly treated as an sdist
+input, even if someone copied that bundle into another directory. This is archive
+format validation, not magical detection of how a directory was obtained or a
+cryptographic attestation of unchanged sources. It prevents a stray JSON file
+from silently overriding checkout/build inputs. Never use Git availability as
+the discriminator. Editable hooks still discard inherited release identity.
+
+Prepared metadata takes precedence for a wheel build that receives
+`metadata_directory`; otherwise a validated frozen bundle precedes fresh-source
+inputs. Consequently a downstream CI environment cannot replace the frozen
+release identity. Each fresh release invocation receives its date/run/attempt
+once from the workflow, not from separate per-hook clocks.
+
 #### D4. Build and installation lifecycle
 
 1. **Official release:** the workflow supplies explicitly opted-in release
@@ -402,20 +525,40 @@ without consulting a mutable checkout or pip's installation-origin metadata.
 8. **Absent record:** return `unknown`; do not infer a build from timestamps,
    installed filenames, the current process environment or Git.
 
-Use a small setuptools-backed hook and reuse standard build/install mechanisms.
-Cover metadata preparation and final wheel generation consistently, including
-editable hooks and the build backend's presence in the sdist. Do not rely on an
-ad hoc release-only command that pip's isolated builds would bypass.
+Use the D3B backend and its explicitly defined metadata/archive paths for these
+lifecycles. Do not rely on an ad hoc release-only command that pip's isolated
+builds would bypass.
+
+#### D5. Required local Homebrew release gate
+
+Before publishing any new release bundle, the final candidate sdist must pass
+the existing Homebrew installation recipe on the local Mac. Use an isolated
+temporary local recipe/tap and that exact candidate archive, without modifying a
+shared tap or publishing the package merely to test it. Verify the installed
+version/build/full-commit line and successful execution of the build backend.
+
+Retain the local pass/fail evidence with the candidate sdist SHA-256, canonical
+bundle identity, formula-recipe digest and Homebrew/Python versions. The publish
+job requires owner-approved passing evidence for the same sdist and recipe.
+Use the publication environment's approval gate to verify this evidence; missing,
+failed or mismatched evidence blocks publication. A rebuilt bundle needs new
+matching evidence, while a publication-only retry of the original bundle can
+reuse its matching approval. Wheel/sdist identity checks alone are insufficient.
+
+No formula change is assumed necessary, but the local gate must prove that
+assumption. If the current recipe bypasses the backend or otherwise fails the
+candidate, stop release readiness and obtain a separately authorized formula
+integration work item; do not waive the gate or make an unreviewed shared-tap edit.
 
 ### PM-1. Requirements traceability
 
 | Requirements / scenarios | Design element | Verification |
 | --- | --- | --- |
-| R1; S1 | Eager root option; exact line in 7A | Flag/help and stream/exit tests |
+| R1; S1, S5 | Eager root option; exact line in 7A; manual comparison after separate install/upgrade | Flag/help, stream/exit and known-target post-upgrade tests |
 | R2; S1-S4 | One installed distribution supplies version and record | Installed-version authority test |
 | R3; S1 | D2 capture/date/run/attempt contract | Rerun and midnight-boundary tests |
-| R4; S1 | D3-D4 frozen metadata lifecycle | Real sdist/wheel/install round trips |
-| R5; S2-S3 | Explicit dev/unknown/error policy | Source/editable/missing/corrupt cases |
+| R4; S1 | D2A-D5 canonical publication bundle, frozen backend metadata and Homebrew gate | Real archive/install round trips, partial-upload recovery and local Homebrew evidence |
+| R5; S2-S3 | Explicit dev/unknown/error policy and source-identity limitation | Same-version source installs share dev output; editable/missing/corrupt cases |
 | R6; S4 | PM-2 library API | Fresh-process import isolation |
 | R7; S1-S4 | Lazy local metadata reporting | Side-effect guards and CLI regressions |
 | R8 | PM-7 test plan and existing CI | Targeted test and build verification |
@@ -555,8 +698,10 @@ failed packaging check, not an excuse to emit an invented build number.
 ### K. Deployment and buildout
 
 Ship the build hook and library before or with CLI integration, then gate release
-publication on verified distributions. The existing release workflow remains the
-publication mechanism. No existing distribution is backfilled or overwritten.
+publication on verified distributions and D5's owner-approved local Homebrew
+evidence for the exact candidate sdist. The existing release workflow remains the
+publication mechanism, with D2A's immutable-bundle recovery and conflict checks.
+No existing distribution is backfilled, mixed with a new attempt or overwritten.
 Update the Homebrew guide with availability boundaries so old releases are not
 promised a flag they lack. New regions or hosted services are not involved.
 
@@ -589,9 +734,9 @@ Suggested units and dependencies:
 | Item | Scope / acceptance | Depends on | Planning estimate |
 | --- | --- | --- | --- |
 | Design | Review this contract and record the agreed breakdown | None | This document; hosted review authorized |
-| SDK and packaging | Typed reporting, required full release commit and tagged-checkout verification, schema/error validation, build hook and release inputs; unit and real build tests | Design | 2-3 engineering days |
+| SDK and packaging | Typed reporting, required verified release commit, D3B backend/bundle recognition and D2A publication recovery; unit and real build tests | Design | 3-4 engineering days |
 | CLI integration | Eager root flag, exact version/build/full-commit output and unavailable boundaries, streams/exits, help and side-effect/compatibility tests | SDK and packaging | 0.5-1 engineering day |
-| Installation validation | pip/pipx, sdist/wheel, Git/editable and local Homebrew evidence; CI selectors | SDK and packaging; CLI integration | 1-2 engineering days |
+| Installation validation | pip/pipx, sdist/wheel, Git/editable, manual upgrade comparison and required D5 local Homebrew release evidence; CI selectors | SDK and packaging; CLI integration | 1-2 engineering days |
 | Final documentation | SDK/CLI/developer guidance, installation boundaries, #62 coordination and reviewed inventory close-out | Installation validation | 0.5-1 engineering day |
 
 Estimates include implementation, testing and integration/reversion effort, not
@@ -608,6 +753,11 @@ operations that trigger hosted usage; required repository checks remain binding.
   run/attempt values, midnight capture and rerun semantics. Assert the complete
   40-character release hash, dev/unknown unavailable output, and failure for
   missing, abbreviated or malformed release hashes.
+  Verify that two different unnumbered same-version source installs intentionally
+  share dev/unavailable output, without claiming unique revision identification.
+  For S5, separately install two known candidate versions in an isolated
+  environment and verify that a new invocation reports the intended installed
+  target; guard against any runtime update-discovery network call.
 - **Release checkout:** use a temporary Git repository to test lightweight and
   annotated release tags. Verify the event commit and checked-out HEAD agree,
   including a release tag older than main; reject mismatches before stamping.
@@ -622,11 +772,16 @@ operations that trigger hosted usage; required repository checks remain binding.
   different checkout commit; neither may replace the originating release hash.
   Verify direct-wheel and metadata-preparation paths, installed file records,
   uninstall behavior, and that builds do not modify tracked source files.
+  Exercise D3B's exact archive paths, valid bundle recognition, orphan/invalid
+  marker/digest rejection, backend presence in the sdist, prepared-metadata
+  preservation and editable override.
 - **Installation:** exercise local source, editable source (including a stamped
   sdist installed editably), and a temporary local Git repository through pip
   and pipx. Confirm dev reporting without fabricating a release stamp.
   Verify the Homebrew PyPI-sdist path on the local Mac using the candidate
-  package; do not publish a release or modify a shared tap just to test.
+  package and retain D5's digest-bound evidence; do not publish a release or
+  modify a shared tap just to test. Local Homebrew success is mandatory for
+  publication, not an optional post-release check.
 - **Compatibility:** run focused root/subcommand checks on Python 3.10-3.12
   and minimum supported Click 8.1.0. Add relevant selectors to
   [existing CI](../../.github/workflows/tests.yml), including its minimum-Click
@@ -634,7 +789,10 @@ operations that trigger hosted usage; required repository checks remain binding.
 - **Release gate:** extend distribution verification in the
   [release workflow](../../.github/workflows/publish.yml) to assert that wheel
   and sdist carry the expected frozen identity and full verified release commit
-  before artifact publication.
+  and require D5's local Homebrew evidence before publication. Test D2A's
+  zero/some/all files present, matching/mismatched digests, missing original bundle,
+  attempted rebuild after partial publication and verified missing-file recovery.
+  No path may combine a new attempt with already published files.
   CI verifies proposed build behavior; it does not authorize an actual release.
 - **Documentation:** final examples must run against the candidate installation,
   and #62 closes only after its own verification criteria are satisfied.
@@ -664,3 +822,5 @@ launch checklist is applicable.
 - [Release event commit and tag semantics](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)
 - [Installed distribution metadata specification](https://packaging.python.org/en/latest/specifications/recording-installed-packages/)
 - [Python version identification: PEP 440](https://peps.python.org/pep-0440/)
+- [In-tree build backends and prepared metadata: PEP 517](https://peps.python.org/pep-0517/)
+- [Editable build hooks: PEP 660](https://peps.python.org/pep-0660/)
