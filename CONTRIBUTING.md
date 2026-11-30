@@ -132,19 +132,32 @@ The `publish.yml` GitHub Actions workflow:
    the original release run, artifact selection, archive records/digests, tag,
    local receipt, approval policy and actual owner approval for the current
    run/environment (a different administrator's bypass is insufficient).
+   Only attempt 1 of a fresh publication dispatch is allowed, because GitHub's
+   approval history covers a whole run and cannot authenticate a later rerun.
+   Missing/invalid `GITHUB_RUN_ATTEMPT` or any value other than `1` blocks upload;
+   this is separate from the candidate's original **building attempt**.
    It rechecks PyPI immediately before
    staging upload: no files uploads the bundle; matching partial state uploads
    only missing original files; matching complete state is a verified no-op.
    Unexpected filenames/digests stop as immutable-file conflicts. There is no
-   rebuild, overwrite or blanket `skip-existing`. Upload uses OpenID Connect
-   (OIDC) trusted publishing.
+   rebuild, overwrite or blanket `skip-existing`. After upload (or a no-op), a
+   fresh PyPI read must exactly match the retained manifest before downstream
+   success. This catches disjoint external uploads as well as digest conflicts.
+   Missing files, including a not-yet-propagated index, fail explicitly; retry
+   later with a fresh dispatch of the same bundle. This is a point-in-time
+   check, not a lock against future external changes. Upload uses OpenID
+   Connect (OIDC) trusted publishing.
 4. **Homebrew formula** — After successful publication (including verified
    no-op recovery), the existing updater opens/updates its formula pull request.
    It uses the original package version, not the recovery dispatch's Git ref.
 
 Official attempts serialize by release tag with cancellation disabled. This
 does not lock out external publishers: an upload race fails explicitly. Retry
-through the same original-bundle dispatch so the remote files are rechecked.
+with a **new workflow dispatch**, selecting the same original bundle, so the
+remote files and fresh owner approval are rechecked. Do not use **Re-run jobs**
+or **Re-run failed jobs** for publication; an earlier attempt's approval must not
+authorize a later attempt. Candidate-building reruns retain their own building
+attempt semantics; this restriction applies to publication/recovery.
 Publication retries retain the original date/run/attempt/commit and may reuse
 the same matching local receipt. A new candidate bundle needs new evidence.
 An unrecoverable partially published version cannot be filled with rebuilt files.

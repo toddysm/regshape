@@ -361,6 +361,22 @@ def missing_files(
     return sorted(expected.keys() - published.keys())
 
 
+def verify_publication(bundle: Path) -> None:
+    """Require the complete remote filename/digest mapping after upload or no-op.
+
+    Revalidate the retained manifest, then take a fresh PyPI snapshot. Disjoint
+    external additions, changed digests and missing files fail before downstream
+    success. This is a point-in-time check, not a lock against later publishers;
+    an incomplete/propagating index requires a new publication dispatch.
+    """
+    manifest = read_bundle(bundle)
+    if missing_files(manifest["files"], published_files(manifest["version"])):
+        raise ReleaseError(
+            "Publication is incomplete: PyPI is missing original bundle files; "
+            "retry with a fresh dispatch selecting the same original bundle."
+        )
+
+
 def verify_artifact(
     artifact: Mapping[str, object],
     run: Mapping[str, object],
@@ -454,8 +470,9 @@ def verify_approval_environment(
     The job using this check must itself declare environment: pypi. An unprotected
     environment, extra reviewers who could bypass the owner, or unavailable policy
     cannot substitute a receipt's self-declared approval for GitHub's approval gate.
-    Current-run approval history also prevents a different administrator's gate
-    bypass from being mistaken for the owner's review of these immutable inputs.
+    Approval history is run-scoped, not attempt-scoped. The caller must enforce
+    first-attempt publication before using it, so an earlier attempt's approval
+    cannot authorize an administrator-bypassed rerun.
     """
     rules = environment.get("protection_rules")
     if environment.get("name") != "pypi" or not isinstance(rules, list):
@@ -521,13 +538,21 @@ def prepare_publication(
     attempt: str,
     artifact_id: str,
     output: Path,
+    publication_attempt: str | None,
 ) -> tuple[str, int]:
     """Recheck approval/retained identity, then PyPI immediately before staging upload.
 
     Only missing original files are copied to a new directory. A complete matching
     publication returns zero; all failures stop without rebuilding or uploading.
-    External upload races are deliberately left as hard immutable-file failures.
+    Only attempt 1 of a fresh publication dispatch is allowed: approval history
+    cannot distinguish reruns. This is separate from the retained bundle's
+    building attempt. Verify the complete remote mapping again after upload.
     """
+    if publication_attempt != "1":
+        raise ReleaseError(
+            "Publication requires GITHUB_RUN_ATTEMPT=1; "
+            "retry with a fresh dispatch and fresh owner approval, never re-run jobs."
+        )
     verify_artifact(artifact, run, run_id, attempt, artifact_id)
     manifest = read_bundle(bundle)
     version, manifest_tag, build = _identity(manifest)
@@ -574,6 +599,8 @@ def main() -> None:
     manifest_parser = sub.add_parser("manifest")
     manifest_parser.add_argument("--capture", type=Path, required=True)
     manifest_parser.add_argument("--bundle", type=Path, required=True)
+    verify = sub.add_parser("verify-published")
+    verify.add_argument("--bundle", type=Path, required=True)
     selection = sub.add_parser("selection")
     prepare = sub.add_parser("prepare")
     for command in (selection, prepare):
@@ -615,6 +642,11 @@ def main() -> None:
         elif args.command == "selection":
             for value in (args.run_id, args.attempt, args.artifact_id):
                 positive(value)
+        elif args.command == "verify-published":
+            verify_publication(args.bundle)
+            print(
+                "Verified complete PyPI filename/digest mapping matches the original bundle."
+            )
         else:
             version, count = prepare_publication(
                 _ROOT,
@@ -630,6 +662,7 @@ def main() -> None:
                 args.attempt,
                 args.artifact_id,
                 args.output,
+                os.environ.get("GITHUB_RUN_ATTEMPT"),
             )
             print(f"version={version}\nmissing_count={count}")
             print(

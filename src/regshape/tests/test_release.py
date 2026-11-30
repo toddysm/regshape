@@ -51,6 +51,7 @@ class PublicationInputs(TypedDict):
     attempt: str
     artifact_id: str
     output: Path
+    publication_attempt: str | None
 
 
 @pytest.fixture(scope="module")
@@ -212,6 +213,7 @@ def publication(
         "run_id": "987654321",
         "attempt": "2",
         "artifact_id": "555",
+        "publication_attempt": "1",
         "output": tmp_path / "upload",
     }
 
@@ -388,6 +390,77 @@ def test_external_publisher_conflicts(
     with pytest.raises(release.ReleaseError, match="Immutable-file conflict"):
         release.prepare_publication(**publication)
     assert not publication["output"].exists()
+
+
+@pytest.mark.parametrize("publication_attempt", [None, "", "0", "01", "2", "9"])
+def test_publication_reruns_cannot_reuse_owner_approval(
+    release: ModuleType,
+    publication: PublicationInputs,
+    monkeypatch: pytest.MonkeyPatch,
+    publication_attempt: str | None,
+) -> None:
+    """A valid run-wide owner approval cannot authorize a bypassed later attempt."""
+    publication["publication_attempt"] = publication_attempt
+    monkeypatch.setattr(
+        release,
+        "published_files",
+        lambda version: pytest.fail("PyPI read before rerun rejection"),
+    )
+    with pytest.raises(
+        release.ReleaseError, match="fresh dispatch and fresh owner approval"
+    ):
+        release.prepare_publication(**publication)
+    assert not publication["output"].exists()
+
+
+@pytest.mark.parametrize(
+    "mutation", ["complete", "disjoint-upload", "digest", "missing"]
+)
+def test_post_upload_remote_manifest(
+    release: ModuleType,
+    publication: PublicationInputs,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: str,
+) -> None:
+    """A disjoint upload after preparation cannot pass downstream publication success."""
+    expected = release.read_bundle(publication["bundle"])["files"]
+    remote: dict[str, str] = {}
+    monkeypatch.setattr(release, "published_files", lambda version: dict(remote))
+    assert release.prepare_publication(**publication) == ("0.1.1", 2)
+    remote.update(expected)
+    if mutation == "disjoint-upload":
+        remote["foreign.whl"] = "0" * 64
+    elif mutation == "digest":
+        remote[next(iter(expected))] = "0" * 64
+    elif mutation == "missing":
+        remote.pop(next(iter(expected)))
+    if mutation == "complete":
+        release.verify_publication(publication["bundle"])
+    else:
+        with pytest.raises(
+            release.ReleaseError, match="Immutable-file conflict|incomplete"
+        ):
+            release.verify_publication(publication["bundle"])
+
+
+def test_verify_published_cli_checks_noop_recovery(
+    release: ModuleType,
+    candidate: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The workflow's post-upload command also checks complete no-op recovery state."""
+    files = release.read_bundle(candidate)["files"]
+    monkeypatch.setattr(release, "published_files", lambda version: files)
+    monkeypatch.setattr(
+        sys, "argv", ["release.py", "verify-published", "--bundle", str(candidate)]
+    )
+    release.main()
+    assert "Verified complete PyPI" in capsys.readouterr().out
+    monkeypatch.setattr(release, "published_files", lambda version: {})
+    with pytest.raises(SystemExit) as error:
+        release.main()
+    assert error.value.code == 1
 
 
 @pytest.mark.parametrize("count", [1, 2])
@@ -681,20 +754,25 @@ def test_distribution_metadata_rejection(
         release.verify_distributions(candidate, manifest)
 
 
+@pytest.mark.parametrize("publication_attempt", ["1", "2", None])
 def test_cli_recovery_reuses_original_identity(
     release: ModuleType,
     publication: PublicationInputs,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    publication_attempt: str | None,
 ) -> None:
-    """Publication-only retries ignore current CI identity and expose exact upload/no-op outputs."""
+    """Fresh dispatches retain bundle identity; CLI rejects reruns or missing attempts."""
     for key, value in {
         "GITHUB_RUN_NUMBER": "999",
-        "GITHUB_RUN_ATTEMPT": "9",
         "REGSHAPE_BUILD_DATE": "20301231",
     }.items():
         monkeypatch.setenv(key, value)
+    if publication_attempt is None:
+        monkeypatch.delenv("GITHUB_RUN_ATTEMPT", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", publication_attempt)
     monkeypatch.setattr(release, "_ROOT", publication["root"])
     args = [
         "release.py",
@@ -725,6 +803,13 @@ def test_cli_recovery_reuses_original_identity(
     monkeypatch.setattr(
         release, "published_files", lambda version: dict(list(files.items())[:1])
     )
+    if publication_attempt != "1":
+        with pytest.raises(SystemExit) as error:
+            release.main()
+        assert error.value.code == 1
+        assert "fresh dispatch and fresh owner approval" in capsys.readouterr().err
+        assert not publication["output"].exists()
+        return
     release.main()
     captured = capsys.readouterr()
     assert captured.out == "version=0.1.1\nmissing_count=1\n"

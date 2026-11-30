@@ -168,6 +168,9 @@ jobs:
         with:
           packages-dir: upload/
 
+      - name: Verify the complete remote manifest before downstream success
+        run: python .github/scripts/release.py verify-published --bundle canonical
+
       - name: Retain the approved local evidence for this publication attempt
         uses: actions/upload-artifact@v4
         with:
