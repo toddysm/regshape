@@ -192,7 +192,7 @@ def test_resilient_parsing_does_not_lookup_identity() -> None:
 
 
 def test_help_and_ordinary_commands_do_not_require_metadata() -> None:
-    """A fresh import, help and successful ordinary command work without identity."""
+    """Verify lazy lookup and help contracts, surfacing child stderr on failure."""
     script = """
 from importlib import metadata
 from inspect import signature
@@ -207,6 +207,7 @@ with patch.object(metadata, "distribution", side_effect=AssertionError("metadata
     assert "--version" in help_text
     assert "installed package version, build number and release commit" in help_text
     assert "dev" in help_text and "commit unavailable" in help_text
+    assert "development or unknown builds show commit unavailable" in help_text
     from regshape.libs.ping import PingResult
     with patch("regshape.cli.ping.RegistryClient"), patch(
         "regshape.cli.ping.ping_registry",
@@ -216,14 +217,15 @@ with patch.object(metadata, "distribution", side_effect=AssertionError("metadata
     assert result.exit_code == 0, result.exception
     assert "is reachable" in result.stdout
 """
-    subprocess.run(
+    completed = subprocess.run(
         [sys.executable, "-c", script],
         env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[2])},
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
         timeout=15,
     )
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_version_has_no_operational_side_effects(tmp_path: Path) -> None:

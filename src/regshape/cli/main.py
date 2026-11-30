@@ -60,7 +60,8 @@ def _show_version(
     callback=_show_version,
     help=(
         "Show the installed package version, build number and release commit, then exit. "
-        "Unnumbered development builds show dev with commit unavailable."
+        "Unnumbered development builds show dev; development or unknown builds show "
+        "commit unavailable."
     ),
 )
 @click.option("--insecure", is_flag=True, default=False, help="Allow HTTP (no TLS).")
