@@ -356,6 +356,108 @@ def test_dependency_hooks_do_not_stamp(
     assert not (source / "regshape-sdist.json").exists()
 
 
+@pytest.mark.parametrize("prepared_metadata", [False, True])
+def test_wheel_stamping_preserves_zip_metadata(
+    source: Path,
+    backend: ModuleType,
+    tmp_path: Path,
+    prepared_metadata: bool,
+) -> None:
+    """Carried timestamps/modes survive stamping; generated entries use stable defaults."""
+    wheel = tmp_path / "regshape-0.1.1-py3-none-any.whl"
+    root = "regshape-0.1.1.dist-info"
+    entries = {
+        "regshape/tool.py": b"#!/usr/bin/env python3\n",
+        f"{root}/METADATA": b"Metadata-Version: 2.1\nName: regshape\nVersion: 0.1.1\n",
+        f"{root}/WHEEL": b"Wheel-Version: 1.0\nTag: py3-none-any\n",
+        f"{root}/RECORD": b"",
+    }
+    original = {}
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.comment = b"retained archive comment"
+        for name, data in entries.items():
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (
+                0o100755 if name.endswith("tool.py") else 0o100644
+            ) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.comment = b"retained member comment"
+            info.extra = b"\x34\x12\x02\x00ab"
+            archive.writestr(info, data)
+            original[name] = (
+                info.date_time,
+                info.create_system,
+                info.external_attr,
+                info.compress_type,
+                info.comment,
+                info.extra,
+            )
+    prepared = None
+    if prepared_metadata:
+        directory = _prepare_fixture(source, backend._DEV)
+        prepared = {
+            path.relative_to(directory).as_posix(): path.read_bytes()
+            for path in directory.rglob("*")
+            if path.is_file()
+        }
+    backend._stamp_wheel(wheel, backend._DEV, prepared, "0.1.1")
+    assert _wheel_record(wheel) == backend._DEV
+    with zipfile.ZipFile(wheel) as archive:
+        assert archive.comment == b"retained archive comment"
+        for name in entries:
+            if name.endswith("/RECORD"):
+                continue
+            info = archive.getinfo(name)
+            assert (
+                info.date_time,
+                info.create_system,
+                info.external_attr,
+                info.compress_type,
+                info.comment,
+                info.extra,
+            ) == original[name]
+        generated = [f"{root}/regshape-build.json", f"{root}/RECORD"]
+        if prepared_metadata:
+            generated.append(f"{root}/custom/opaque")
+        for name in generated:
+            info = archive.getinfo(name)
+            assert info.date_time == (1980, 1, 1, 0, 0, 0)
+            assert info.create_system == 3
+            assert info.external_attr >> 16 == 0o100644
+            assert info.compress_type == zipfile.ZIP_DEFLATED
+
+
+@pytest.mark.parametrize(
+    "missing", ["PKG-INFO", "build_backend/regshape_build_backend.py"]
+)
+def test_missing_sdist_members_raise_build_error(
+    backend: ModuleType,
+    tmp_path: Path,
+    missing: str,
+) -> None:
+    """Missing required archive members give typed diagnostics without publishing changes."""
+    archive = tmp_path / "regshape-0.1.1.tar.gz"
+    entries = {
+        "PKG-INFO": b"Metadata-Version: 2.1\nName: regshape\nVersion: 0.1.1\n",
+        "build_backend/regshape_build_backend.py": b"# synthetic backend\n",
+        "src/regshape.egg-info/SOURCES.txt": b"PKG-INFO\n",
+    }
+    with tarfile.open(archive, "w:gz") as output:
+        for name, data in entries.items():
+            if name != missing:
+                info = tarfile.TarInfo(f"regshape-0.1.1/{name}")
+                info.size = len(data)
+                output.addfile(info, io.BytesIO(data))
+    before = archive.read_bytes()
+    with pytest.raises(
+        backend.BuildMetadataError, match="Source archive lacks"
+    ) as error:
+        backend._stamp_sdist(archive, backend._DEV, "0.1.1")
+    assert isinstance(error.value.__cause__, KeyError)
+    assert archive.read_bytes() == before
+
+
 @pytest.fixture(
     scope="module",
     params=["setuptools==68.0.0", "setuptools>=68"],
@@ -585,10 +687,15 @@ def test_isolated_direct_wheel(
         {
             **inputs,
             "TMPDIR": str(temporary_root),
+            "SOURCE_DATE_EPOCH": "315532800",
         },
     )
     wheel = Path(builder.build("wheel", str(tmp_path / "wheels")))
     record = json.loads(_wheel_record(wheel))
+    with zipfile.ZipFile(wheel) as archive:
+        assert all(
+            info.date_time == (1980, 1, 1, 0, 0, 0) for info in archive.infolist()
+        )
     if release:
         assert record == _RELEASE
     else:

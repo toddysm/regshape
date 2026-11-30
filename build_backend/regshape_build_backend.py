@@ -32,9 +32,9 @@ _ROOT = Path(__file__).resolve().parent.parent
 _RECORD = "regshape-build.json"
 _MARKER = "regshape-sdist.json"
 _STAGE_PREFIX = ".regshape-build-"
-_VALIDATE = runpy.run_path(str(_ROOT / "src/regshape/_build_metadata.py"))[
-    "validate_record"
-]
+_SCHEMA = runpy.run_path(str(_ROOT / "src/regshape/_build_metadata.py"))
+_VALIDATE = _SCHEMA["validate_record"]
+_MAX_RECORD_BYTES: int = _SCHEMA["MAX_RECORD_BYTES"]
 _DEV = b'{"schema_version":1,"kind":"dev","date":null,"run_number":null,"run_attempt":null,"run_id":null,"source_commit":null}\n'
 
 
@@ -53,17 +53,17 @@ def _validate_record(raw: bytes) -> bytes:
 
 def _json(raw: bytes) -> dict[str, object]:
     """Read an unambiguous JSON object for the archive marker, rejecting duplicates."""
-    pairs = json.loads(raw)
-    if not isinstance(pairs, dict):
+    marker = json.loads(raw)
+    if not isinstance(marker, dict):
         raise BuildMetadataError("The source marker must be a JSON object.")
-    # Comparing a reparse with pairs would hide duplicate keys with equal values.
+    # Comparing a reparse with marker would hide duplicate keys with equal values.
     decoded = json.loads(raw, object_pairs_hook=list)
     if len({key for key, _ in decoded}) != len(decoded):
         raise BuildMetadataError("The source marker contains duplicate fields.")
-    return pairs
+    return marker
 
 
-def _read(path: Path, limit: int | None = 16 * 1024) -> bytes:
+def _read(path: Path, limit: int | None = _MAX_RECORD_BYTES) -> bytes:
     """Read regular metadata, bounded for identity records and unbounded when None.
 
     Missing, unreadable, nonregular or explicitly oversized inputs fail.
@@ -274,7 +274,11 @@ def _stamp_wheel(
     prepared: dict[str, bytes] | None,
     version: str,
 ) -> None:
-    """Install selected metadata in a private wheel, regenerating every RECORD row."""
+    """Stamp a private wheel, preserving carried ZIP attributes and rebuilding RECORD.
+
+    New entries and regenerated RECORD use WHEEL's timestamp/compression and
+    regular-file mode 0644, retaining setuptools' SOURCE_DATE_EPOCH handling.
+    """
     target = wheel.with_suffix(".stamped")
     with (
         zipfile.ZipFile(wheel) as source,
@@ -292,6 +296,7 @@ def _stamp_wheel(
             )
         root = roots.pop()
         _check_package(source.read(f"{root}/METADATA"), version)
+        wheel_info = source.getinfo(f"{root}/WHEEL")
         files = {
             name: source.read(name)
             for name in names
@@ -304,9 +309,21 @@ def _stamp_wheel(
         files[f"{root}/{_RECORD}"] = raw
         record_name = f"{root}/RECORD"
         files.pop(record_name, None)
+
+        def entry_info(name: str) -> zipfile.ZipInfo:
+            """Retain carried entry attributes; give generated metadata stable defaults."""
+            if name in names and name not in (f"{root}/{_RECORD}", record_name):
+                return source.getinfo(name)
+            info = zipfile.ZipInfo(name, date_time=wheel_info.date_time)
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            info.compress_type = wheel_info.compress_type
+            return info
+
+        output.comment = source.comment
         rows = []
         for name, data in files.items():
-            output.writestr(name, data)
+            output.writestr(entry_info(name), data)
             digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(
                 b"="
             )
@@ -314,12 +331,15 @@ def _stamp_wheel(
         rows.append((record_name, "", ""))
         record = io.StringIO(newline="")
         csv.writer(record, lineterminator="\n").writerows(rows)
-        output.writestr(record_name, record.getvalue())
+        output.writestr(entry_info(record_name), record.getvalue())
     target.replace(wheel)
 
 
 def _stamp_sdist(archive: Path, raw: bytes, version: str) -> None:
-    """Rewrite a private sdist with exact frozen paths and source-file inventory."""
+    """Rewrite a private sdist with frozen paths and source-file inventory.
+
+    Missing required archive members raise BuildMetadataError, not raw KeyError.
+    """
     target = archive.with_suffix(".stamped")
     with (
         tarfile.open(archive, "r:gz") as source,
@@ -330,11 +350,19 @@ def _stamp_sdist(archive: Path, raw: bytes, version: str) -> None:
         if len(roots) != 1:
             raise BuildMetadataError("Expected one source archive root.")
         root = roots.pop()
-        pkg_info = source.extractfile(f"{root}/PKG-INFO")
+        try:
+            pkg_info = source.extractfile(f"{root}/PKG-INFO")
+        except KeyError as error:
+            raise BuildMetadataError("Source archive lacks root PKG-INFO.") from error
         if pkg_info is None:
             raise BuildMetadataError("Source archive lacks root PKG-INFO.")
         _check_package(pkg_info.read(), version)
-        source.getmember(f"{root}/build_backend/regshape_build_backend.py")
+        try:
+            source.getmember(f"{root}/build_backend/regshape_build_backend.py")
+        except KeyError as error:
+            raise BuildMetadataError(
+                "Source archive lacks the build backend."
+            ) from error
         inventories = [
             item.name for item in members if item.name.endswith(".egg-info/SOURCES.txt")
         ]

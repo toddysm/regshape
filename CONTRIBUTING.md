@@ -75,6 +75,12 @@ that prepared development record. A supplied release editable record fails.
 Installed reporting uses the [library API](docs/library/version.md), never the
 current build environment.
 
+Wheel stamping retains carried ZIP timestamps, compression and file permissions,
+including executable bits. Newly added metadata and regenerated `RECORD` use
+the wheel's `WHEEL` timestamp and regular-file mode `0644`, preserving setuptools'
+`SOURCE_DATE_EPOCH` timestamp behavior. This is not a guarantee of byte-identical
+builds across toolchain versions.
+
 ## Releasing
 
 ### Version Tagging Convention

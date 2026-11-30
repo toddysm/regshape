@@ -1,2 +1,3 @@
 include build_backend/regshape_build_backend.py
+# Frozen sdist inputs only; fresh checkouts intentionally warn before backend staging adds them.
 include regshape-build.json regshape-sdist.json
