@@ -443,7 +443,63 @@ def test_zip_distribution(tmp_path: Path, member_kind: str, filename: str) -> No
                     assert "Install RegShape" in str(caught.value)
                 else:
                     assert "Reinstall RegShape" in str(caught.value)
-                assert caught.value.__cause__ is not None
+                if filename == "regshape-build.json" and member_kind in (
+                    "unsupported",
+                    "bad-lzma",
+                ):
+                    assert "compression" in caught.value.detail
+                else:
+                    assert caught.value.__cause__ is not None
+
+
+@pytest.mark.parametrize(
+    "compression",
+    [
+        zipfile.ZIP_STORED,
+        zipfile.ZIP_DEFLATED,
+        zipfile.ZIP_BZIP2,
+        zipfile.ZIP_LZMA,
+    ],
+)
+@pytest.mark.parametrize("forged_size", [False, True])
+def test_archive_limits_before_decompression(
+    tmp_path: Path,
+    compression: int,
+    forged_size: bool,
+) -> None:
+    """Reject oversized headers and unsafe codecs before opening build-record payloads.
+
+    Forged small headers remain bounded for stored/DEFLATE reads and cannot
+    enable BZIP2/LZMA's internally unbounded decompression.
+    """
+    archive_path = tmp_path / "oversized.zip"
+    filename = "regshape-9.8.7.dist-info/regshape-build.json"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(
+            "regshape-9.8.7.dist-info/METADATA",
+            "Name: regshape\nVersion: 9.8.7\n",
+        )
+        archive.writestr(
+            filename,
+            json.dumps(_release()).encode() + b" " * 16385,
+            compress_type=compression,
+        )
+    with zipfile.ZipFile(archive_path) as archive:
+        if forged_size:
+            archive.getinfo(filename).file_size = 100
+        distribution = metadata.PathDistribution(
+            zipfile.Path(archive, "regshape-9.8.7.dist-info/"),
+        )
+        with (
+            patch.object(metadata, "distribution", return_value=distribution),
+            patch.object(archive, "open", wraps=archive.open) as opener,
+            pytest.raises(VersionInfoError) as caught,
+        ):
+            get_version_info()
+        if not forged_size:
+            assert "16 KiB" in caught.value.detail
+        if not forged_size or compression in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            assert all(call.args[0] != filename for call in opener.call_args_list)
 
 
 @pytest.mark.parametrize(

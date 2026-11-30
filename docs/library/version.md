@@ -73,8 +73,14 @@ reads a whole file. The bounded reader therefore uses the selected
 Python 3.10-3.12. Filesystem records must be regular files; on Unix, nonblocking
 opens prevent waiting for a FIFO writer. Unreadable ZIP members, including
 encrypted members, unsupported compression and malformed compressed payloads,
-raise the same typed metadata error with their underlying cause. Reads do not
-modify metadata.
+raise the same typed metadata error. Underlying read-failure causes are
+preserved. Reads do not modify metadata.
+ZIP build records must use stored or DEFLATE compression. Declared oversized
+members are rejected before opening their payload. BZIP2/LZMA build records are
+rejected even with small declared sizes because those codecs can allocate
+unbounded decompressed output inside a nominally bounded read. Stored/DEFLATE
+records retain the bounded read and final size/CRC checks; header sizes are not
+trusted as the only bound.
 
 ## VersionInfoError
 

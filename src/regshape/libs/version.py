@@ -79,6 +79,8 @@ def _read_record(distribution: metadata.Distribution) -> bytes | None:
     unsupported-provider records raise :class:`VersionInfoError`. Filesystem
     reads use nonblocking opens where available to reject special files without
     waiting on a FIFO. Zip-backed distribution records use bounded archive reads.
+    Only stored/DEFLATE build members are accepted; BZIP2/LZMA cannot enforce
+    the output bound internally, even when their headers claim small sizes.
     """
     if not isinstance(distribution, metadata.PathDistribution):
         raise _invalid(
@@ -94,6 +96,16 @@ def _read_record(distribution: metadata.Distribution) -> bytes | None:
             descriptor = os.open(location, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
             stream = os.fdopen(descriptor, "rb")
         elif isinstance(location, zipfile.Path):
+            try:
+                member = location.root.getinfo(location.at)
+            except KeyError:
+                return None
+            if member.file_size > _MAX_RECORD_BYTES:
+                raise _invalid("The build record exceeds the 16 KiB size limit.")
+            if member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise _invalid(
+                    "ZIP build record compression must be stored or DEFLATE."
+                )
             stream = location.open("rb")
         else:
             raise _invalid("The installed metadata location is unsupported.")
