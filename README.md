@@ -55,6 +55,17 @@ pip install -e .
 
 ## Quick Start
 
+Development builds targeting 0.2 can report the installed package identity offline:
+
+```bash
+regshape --version
+```
+
+The output includes the package version, build number and full release commit.
+Development/unknown builds show `commit unavailable`; see
+[installed identity](docs/library/version.md#root-command-output) for the exact
+output and install/reinstall errors. This is not a release announcement.
+
 Ping a registry to verify connectivity:
 
 ```bash
