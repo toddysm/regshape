@@ -122,6 +122,7 @@ jobs:
       - name: Test command, progress and parser compatibility
         run: >-
           python -m pytest -q
+          src/regshape/tests/test_version.py
           src/regshape/tests/test_telemetry_cli.py
           src/regshape/tests/test_download_validation.py
           src/regshape/tests/test_artifact_options.py
@@ -161,6 +162,7 @@ jobs:
       - name: Test native safety boundaries and unsupported-platform guards
         run: >-
           python -m pytest -q
+          src/regshape/tests/test_version.py
           src/regshape/tests/test_download_validation.py
           src/regshape/tests/test_blob_batch.py
           src/regshape/tests/test_blob_ranges.py

@@ -33,6 +33,21 @@ class AuthError(RegShapeError):
     pass
 
 
+class VersionInfoError(RegShapeError):
+    """Installed identity could not be read or validated.
+
+    The message contains caller-ready install/reinstall guidance. ``detail``
+    describes the failure without echoing untrusted metadata; the exception
+    chain retains an underlying read or parse error when applicable.
+    """
+
+    def __init__(self, message: str, detail: str) -> None:
+        """Retain guidance and diagnostic detail without legacy absent-cause text."""
+        self.message = message
+        self.detail = detail
+        Exception.__init__(self, message)
+
+
 class CredentialStoreError(AuthError):
     """Credential persistence failed after successful login verification.
 

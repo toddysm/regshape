@@ -1,3 +1,5 @@
 #!/usr/bin/env python3
 
-__all__ = ["constants", "errors", "models", "progress", "components"]
+"""Expose library module names without importing command-line adapters."""
+
+__all__ = ["constants", "errors", "models", "progress", "components", "version"]
