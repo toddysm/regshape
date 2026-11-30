@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import multiprocessing
 import os
 import shutil
 import subprocess
@@ -20,6 +21,8 @@ import tarfile
 import venv
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from types import ModuleType
 
@@ -95,9 +98,8 @@ def source(tmp_path: Path) -> Path:
     return root
 
 
-@pytest.fixture
-def backend(source: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    """Import the copied backend directly and clear identity-related environment."""
+def _load_backend(source: Path) -> ModuleType:
+    """Load the copied backend without relying on process import search order."""
     spec = importlib.util.spec_from_file_location(
         "regshape_build_backend",
         source / "build_backend/regshape_build_backend.py",
@@ -105,6 +107,13 @@ def backend(source: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def backend(source: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Import the copied backend directly and clear identity-related environment."""
+    module = _load_backend(source)
     monkeypatch.chdir(source)
     for key in os.environ:
         if key.startswith(("REGSHAPE_BUILD_", "GITHUB_")) or key == "CI":
@@ -381,6 +390,56 @@ def test_staging_with_temporary_directory_inside_source(
         ).read_bytes()
     assert Path.cwd() == source
     assert not temporary.exists()
+    _assert_source_unchanged(source)
+
+
+def _overlapping_stage(source: Path, temporary_root: Path, barrier: Barrier) -> None:
+    """Hold two independent processes' stages live during both source snapshots."""
+    module = _load_backend(source)
+    original = module.tempfile.TemporaryDirectory
+
+    @contextmanager
+    def synchronized_directory(prefix: str) -> Iterator[str]:
+        """Create both temporary directories before either process can copy source."""
+        with original(prefix=prefix, dir=str(temporary_root)) as directory:
+            barrier.wait(timeout=30)
+            yield directory
+            barrier.wait(timeout=30)
+
+    module.tempfile.TemporaryDirectory = synchronized_directory
+    os.chdir(source)
+    with module._staged_source() as temporary:
+        assert (temporary / "source/pyproject.toml").read_bytes() == (
+            source / "pyproject.toml"
+        ).read_bytes()
+        copied_parent = temporary / "source" / temporary_root.relative_to(source)
+        assert not list(copied_parent.glob(".regshape-build-*"))
+
+
+@pytest.mark.parametrize("relative", ["", ".tmp"])
+def test_concurrent_staging_inside_checkout(source: Path, relative: str) -> None:
+    """Overlapping process builds cannot recursively snapshot one another's stages."""
+    temporary_root = source / relative
+    temporary_root.mkdir(exist_ok=True)
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    processes = [
+        context.Process(
+            target=_overlapping_stage, args=(source, temporary_root, barrier)
+        )
+        for _ in range(2)
+    ]
+    try:
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=60)
+            assert process.exitcode == 0
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=10)
     _assert_source_unchanged(source)
 
 

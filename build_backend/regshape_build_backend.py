@@ -31,6 +31,7 @@ from setuptools.config.pyprojecttoml import read_configuration
 _ROOT = Path(__file__).resolve().parent.parent
 _RECORD = "regshape-build.json"
 _MARKER = "regshape-sdist.json"
+_STAGE_PREFIX = ".regshape-build-"
 _VALIDATE = runpy.run_path(str(_ROOT / "src/regshape/_build_metadata.py"))[
     "validate_record"
 ]
@@ -223,12 +224,14 @@ def _select(
 
 @contextmanager
 def _staged_source() -> Iterator[Path]:
-    """Stage ordinary builds, excluding the active stage even under an in-tree TMPDIR.
+    """Stage ordinary builds without copying live stages under an in-tree TMPDIR.
 
+    The .regshape-build-* namespace is reserved in the chosen temporary parent,
+    so overlapping builds exclude each other's stages before copying starts.
     The caller's cwd is restored on failure; temporary sources/outputs are removed.
     """
     original = Path.cwd()
-    with tempfile.TemporaryDirectory(prefix="regshape-build-") as directory:
+    with tempfile.TemporaryDirectory(prefix=_STAGE_PREFIX) as directory:
         temporary = Path(directory).resolve()
         stage = temporary / "source"
         ignore_generated = shutil.ignore_patterns(
@@ -245,10 +248,12 @@ def _staged_source() -> Iterator[Path]:
         )
 
         def ignore(source_directory: str, names: list[str]) -> set[str]:
-            """Exclude generated files and this active stage, not unrelated source paths."""
+            """Exclude generated files and all reserved sibling stages in the temp parent."""
             excluded = set(ignore_generated(source_directory, names))
             if Path(source_directory).resolve() == temporary.parent:
-                excluded.add(temporary.name)
+                excluded.update(
+                    name for name in names if name.startswith(_STAGE_PREFIX)
+                )
             return excluded
 
         shutil.copytree(
