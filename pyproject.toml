@@ -37,6 +37,7 @@ dev = [
     "wheel",
     "jsonschema>=4.23,<5",
     "pytest>=9.0.3",
+    "pipx>=1.8",
     "zstandard>=0.22.0",
 ]
 

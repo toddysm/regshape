@@ -158,6 +158,10 @@ jobs:
           src/regshape/tests/test_layout_push.py
           src/regshape/tests/test_image_progress.py
           src/regshape/tests/test_docker_cli.py
+      - name: Verify installed identity with minimum Click
+        run: >-
+          python -m pytest -q src/regshape/tests/test_build_backend.py
+          -k installation
 
   artifact-filesystem:
     name: artifact-filesystem (${{ matrix.os }})

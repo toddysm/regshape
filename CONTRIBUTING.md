@@ -38,6 +38,25 @@ python -m pytest -q src/regshape/tests/test_build_backend.py src/regshape/tests/
 
 Isolated checks install the declared build dependencies from the configured
 package index. They do not publish packages or contact registries.
+The installation selectors additionally install runtime dependencies and pipx
+in temporary environments. Run just those cases with:
+
+```bash
+python -m pytest -q src/regshape/tests/test_build_backend.py -k installation
+```
+
+They verify a canonical wheel/source-distribution pair, a downstream rebuild
+with conflicting build/date/checkout inputs, editable installation from an
+**extracted directory**, pip/pipx source and locally tagged Git installations,
+and an explicit pip upgrade between two temporary candidate versions. No
+repository package version is changed. Each installed command and library
+lookup runs in a new process outside the checkout with network/process
+operations guarded; the package manager runs separately before that lookup.
+The installed Click version is constrained to the test interpreter's version,
+including the minimum-Click CI lane on Python 3.10-3.12. Same-version unnumbered
+source installations intentionally share `dev`/`commit unavailable` output;
+this is not revision identification or runtime update discovery.
+
 Local builds, including generic continuous integration (CI) and Git installs,
 produce `dev` with a null release commit. Release identity requires
 `REGSHAPE_BUILD_KIND=release` and all of:
@@ -185,6 +204,43 @@ limit may be lower). Missing, failed, malformed, mismatched or unapproved
 evidence blocks publication, even if archive identity verification passed.
 Keep credentials and unrelated machine details out of receipts. The successful
 publication attempt retains its approved receipt for 90 days.
+
+For the real local gate, use the following procedure on the local Mac:
+
+1. Download the **original retained bundle**, revalidate it with the
+   [release verifier](.github/scripts/release.py), and keep its wheel, sdist and
+   manifest unchanged. Record the delivery commit and the actual originating
+   run/attempt/artifact identifiers. A synthetic development candidate can test
+   the installation path, but must be labeled validation-only; invented workflow
+   identifiers or a locally passing receipt never grant publication approval.
+2. Read the existing [tap recipe](https://github.com/toddysm/homebrew-regshape/blob/main/Formula/regshape.rb)
+   at an immutable tap commit and retain its original text/digest. Create a
+   uniquely named temporary local tap/formula with `brew tap-new`. Change only
+   the temporary formula's class/name and candidate source URL/checksum; preserve
+   its Python dependency, dependency resources and installation method. Use a
+   `file://` URL pointing to the exact candidate sdist. Do not edit the shared
+   tap or an installed production formula.
+3. Use `brew install --build-from-source --skip-link <temporary-tap/formula>` and
+   retain the command's exit status and build logs. Do not disable Homebrew's
+   sandbox or substitute a pip-only installation for this gate. Inspect the
+   log for successful invocation of the in-tree backend, then run `brew test`
+   for that formula. Run the installed formula's private executable directly
+   so another `regshape` on the search path cannot produce a false pass.
+4. Compare the exact installed version/build/full-commit output and
+   `get_version_info()` fields with the selected bundle, in fresh offline
+   processes. Record the installed formula's Python version and `brew --version`,
+   and hash the exact tested recipe, candidate sdist and manifest **after** the
+   test as well. A changed candidate or recipe requires a new run/receipt.
+5. Retain the receipt above alongside the original recipe, sanitized command
+   results and logs. Verify it against the release verifier's `verify_homebrew`
+   function using the selected bundle/artifact ID. Publication still needs the
+   separate repository-owner environment approval enforced by
+   `prepare_publication`; a receipt cannot approve itself. Keep failed results
+   explicitly failed. If the existing recipe bypasses/fails the backend, stop
+   release readiness and obtain separate formula-integration authorization.
+6. After retaining evidence, uninstall only the uniquely named validation
+   formula and untap only its temporary tap. Do not upgrade, relink, uninstall
+   or otherwise disturb an existing production installation.
 
 Run the enforcing gate's offline tests with:
 

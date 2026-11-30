@@ -22,6 +22,7 @@ import venv
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from importlib.metadata import version as installed_version
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from types import ModuleType
@@ -871,4 +872,328 @@ def test_standard_build_frontend(source: Path, tmp_path: Path) -> None:
     raw = (unpacked / "regshape-build.json").read_bytes()
     assert json.loads(raw) == _RELEASE
     assert _wheel_record(next(destination.glob("*.whl"))) == raw
+    _assert_source_unchanged(source)
+
+
+def _install_application(
+    target: str,
+    directory: Path,
+    frontend: str = "pip",
+    *,
+    editable: bool = False,
+    inputs: dict[str, str] | None = None,
+) -> tuple[Path, Path]:
+    """Install with dependencies into private pip/pipx environments, never the caller's.
+
+    Reusing a pip directory explicitly upgrades its installation. Pin Click to
+    the test interpreter's version so the minimum-Click CI lane reaches the
+    installed application too. Build dependencies retain normal isolation.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    constraint = directory / "constraints.txt"
+    constraint.write_text(f"click=={installed_version('click')}\n", encoding="utf-8")
+    environment = {
+        "PIP_CONSTRAINT": str(constraint),
+        **(inputs or {}),
+    }
+    if frontend == "pip":
+        root = directory / "venv"
+        python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if not python.exists():
+            venv.EnvBuilder(with_pip=True).create(root)
+        command = [str(python), "-m", "pip", "install", "--upgrade", "--no-cache-dir"]
+    else:
+        assert frontend == "pipx"
+        environment.update(
+            PIPX_HOME=str(directory / "pipx"),
+            PIPX_BIN_DIR=str(directory / "bin"),
+            PIPX_MAN_DIR=str(directory / "man"),
+            PIPX_SHARED_LIBS=str(directory / "shared"),
+            PIPX_DEFAULT_PYTHON=sys.executable,
+            PIPX_DEFAULT_BACKEND="pip",
+            PIPX_LOG_DIR=str(directory / "logs"),
+            PIPX_TRASH_DIR=str(directory / "trash"),
+            PIPX_VENV_CACHEDIR=str(directory / "cache"),
+            PIPX_STANDALONE_PYTHON_CACHEDIR=str(directory / "python-cache"),
+        )
+        command = [
+            sys.executable,
+            "-m",
+            "pipx",
+            "install",
+            "--python",
+            sys.executable,
+            "--pip-args=--no-cache-dir",
+        ]
+        root = directory / "pipx/venvs/regshape"
+        python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    _run(
+        command + (["--editable"] if editable else []) + [target],
+        directory,
+        environment,
+    )
+    executable = root / ("Scripts/regshape.exe" if os.name == "nt" else "bin/regshape")
+    return python, executable
+
+
+def _assert_offline_identity(
+    python: Path,
+    executable: Path,
+    directory: Path,
+    record: Mapping[str, object],
+    version: str = "0.1.1",
+) -> None:
+    """Assert SDK and real console output in fresh, guarded, non-checkout processes.
+
+    A startup audit hook rejects network/process activity; an empty executable
+    search path also prevents Git/package-manager discovery. Invalid release
+    inputs at runtime must not override installed identity or trigger a build.
+    """
+    guard = directory / "offline-guard"
+    guard.mkdir(exist_ok=True)
+    (guard / "sitecustomize.py").write_text(
+        "import sys\n"
+        "def reject(event, args):\n"
+        '    """Reject network/process actions attempted by the installed application."""\n'
+        '    if event.startswith(("socket.", "subprocess.", "os.exec", "os.spawn", "os.posix_spawn")) or event == "os.system":\n'
+        '        raise RuntimeError("Runtime network/process activity: " + event)\n'
+        "sys.addaudithook(reject)\n"
+        "sys._regshape_offline_guard = True\n",
+        encoding="utf-8",
+    )
+    environment = {
+        "PYTHONPATH": str(guard),
+        "PATH": "",
+        "REGSHAPE_BUILD_KIND": "invalid",
+        "GITHUB_SHA": "e" * 40,
+        "GITHUB_RUN_NUMBER": "999",
+    }
+    build = (
+        f"release.{record['date']}.{record['run_number']}.{record['run_attempt']}"
+        if record["kind"] == "release"
+        else "dev"
+    )
+    expected = {
+        "version": version,
+        "build_number": build,
+        "build_kind": record["kind"],
+        "source_commit": record["source_commit"],
+        "run_id": record.get("run_id"),
+    }
+    result = _run(
+        [
+            str(python),
+            "-c",
+            "import sys; assert sys._regshape_offline_guard; "
+            "import json; from dataclasses import asdict; "
+            "from importlib.metadata import version; "
+            "from regshape.libs.version import get_version_info; "
+            f"assert version('click') == {installed_version('click')!r}; "
+            "print(json.dumps(asdict(get_version_info())))",
+        ],
+        directory,
+        environment,
+    )
+    assert json.loads(result) == expected
+    commit = record["source_commit"] or "unavailable"
+    command = subprocess.run(
+        [str(executable), "--version"],
+        cwd=directory,
+        env=_environment(**environment),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert (command.returncode, command.stdout, command.stderr) == (
+        0,
+        f"regshape {version} (build {build}, commit {commit})\n",
+        "",
+    )
+
+
+def test_installation_verified_bundle_and_downstream_rebuild(
+    source: Path,
+    isolated_environment: DefaultIsolatedEnv,
+    tmp_path: Path,
+) -> None:
+    """Real wheel, sdist and conflicting downstream pip installs preserve one capture.
+
+    Each install has its own environment and runs outside Git/release inputs.
+    The release verifier checks the actual pair before either archive is used.
+    Extracted stamped sources, unlike the archive itself, support pip -e and
+    must reset release identity. Corrupt installed metadata fails explicitly.
+    """
+    bundle = tmp_path / "canonical"
+    _run([sys.executable, "-m", "build", "--outdir", str(bundle)], source, _INPUTS)
+    spec = importlib.util.spec_from_file_location(
+        "installation_release", _ROOT / ".github/scripts/release.py"
+    )
+    assert spec is not None and spec.loader is not None
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    manifest = release.verify_distributions(
+        bundle,
+        {"version": "0.1.1", "tag": "v0.1.1", "build": _RELEASE},
+    )
+    release._write(bundle / "publication.json", manifest)
+    assert release.read_bundle(bundle) == manifest
+    wheel = next(bundle.glob("*.whl"))
+    sdist = next(bundle.glob("*.tar.gz"))
+    for name, archive in (("wheel", wheel), ("sdist", sdist)):
+        directory = tmp_path / name
+        python, executable = _install_application(str(archive), directory)
+        _assert_offline_identity(python, executable, directory, _RELEASE)
+    unpacked = _unpack(sdist, tmp_path / "downstream")
+    _run(["git", "init", "-q"], unpacked)
+    _run(["git", "add", "."], unpacked)
+    _run(
+        [
+            "git",
+            "-c",
+            "user.name=Installation Test",
+            "-c",
+            "user.email=installation@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "Downstream checkout",
+        ],
+        unpacked,
+    )
+    assert (
+        _run(["git", "rev-parse", "HEAD"], unpacked).strip()
+        != _RELEASE["source_commit"]
+    )
+    rebuilt = Path(
+        _builder(
+            unpacked,
+            isolated_environment,
+            {
+                **_INPUTS,
+                "REGSHAPE_BUILD_DATE": "20301231",
+                "REGSHAPE_BUILD_RUN_NUMBER": "999",
+                "REGSHAPE_BUILD_SOURCE_COMMIT": "f" * 40,
+                "SOURCE_DATE_EPOCH": "315532800",
+            },
+        ).build("sdist", str(tmp_path / "rebuilt"))
+    )
+    directory = tmp_path / "rebuilt-install"
+    python, executable = _install_application(str(rebuilt), directory)
+    _assert_offline_identity(python, executable, directory, _RELEASE)
+    extracted = _unpack(sdist, tmp_path / "editable-source")
+    directory = tmp_path / "editable-install"
+    python, executable = _install_application(str(extracted), directory, editable=True)
+    _assert_offline_identity(
+        python,
+        executable,
+        directory,
+        {"kind": "dev", "source_commit": None},
+    )
+    record_path = Path(
+        _run(
+            [
+                str(python),
+                "-c",
+                "from importlib.metadata import distribution; "
+                "print(distribution('regshape')._path / 'regshape-build.json')",
+            ],
+            directory,
+        ).strip()
+    )
+    record_path.write_text('{"schema_version":1,"kind":"release"}', encoding="utf-8")
+    result = subprocess.run(
+        [str(executable), "--version"],
+        cwd=directory,
+        env=_environment(),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        "Error: Invalid RegShape build metadata. "
+        "Reinstall RegShape in this Python environment.\n"
+    )
+    _assert_source_unchanged(source)
+
+
+@pytest.mark.parametrize("frontend", ["pip", "pipx"])
+def test_installation_unnumbered_source_and_tagged_git(
+    source: Path,
+    tmp_path: Path,
+    frontend: str,
+) -> None:
+    """pip/pipx source and matching-tag Git installs remain dev with no release commit.
+
+    Local source and a tagged Git snapshot share the package version; identical
+    dev output intentionally does not identify a source revision.
+    """
+    dev = {"kind": "dev", "source_commit": None}
+    for name, target in (("local", str(source)), ("editable", str(source))):
+        directory = tmp_path / f"{frontend}-{name}"
+        python, executable = _install_application(
+            target,
+            directory,
+            frontend,
+            editable=name == "editable",
+        )
+        _assert_offline_identity(python, executable, directory, dev)
+    _run(
+        [
+            "git",
+            "-c",
+            "user.name=Installation Test",
+            "-c",
+            "user.email=installation@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "Synthetic source",
+        ],
+        source,
+    )
+    _run(["git", "-c", "tag.gpgsign=false", "tag", "v0.1.1"], source)
+    directory = tmp_path / f"{frontend}-git"
+    python, executable = _install_application(
+        f"git+{source.as_uri()}@v0.1.1",
+        directory,
+        frontend,
+        inputs={"CI": "true", "GITHUB_RUN_NUMBER": "999", "GITHUB_SHA": "f" * 40},
+    )
+    _assert_offline_identity(python, executable, directory, dev)
+    _assert_source_unchanged(source)
+
+
+def test_installation_offline_comparison_after_explicit_upgrade(
+    source: Path,
+    isolated_environment: DefaultIsolatedEnv,
+    tmp_path: Path,
+) -> None:
+    """Only explicit pip installation upgrades; a new offline invocation reports target."""
+    project = source / "pyproject.toml"
+    original = project.read_text(encoding="utf-8")
+    project.write_text(
+        original.replace('version = "0.1.1"', 'version = "0.1.0"'), encoding="utf-8"
+    )
+    old = Path(
+        _builder(source, isolated_environment, _INPUTS).build(
+            "wheel",
+            str(tmp_path / "old"),
+        )
+    )
+    project.write_text(original, encoding="utf-8")
+    new = Path(
+        _builder(source, isolated_environment, _INPUTS).build(
+            "wheel",
+            str(tmp_path / "new"),
+        )
+    )
+    directory = tmp_path / "upgraded"
+    python, executable = _install_application(str(old), directory)
+    _assert_offline_identity(python, executable, directory, _RELEASE, "0.1.0")
+    python, executable = _install_application(str(new), directory)
+    _assert_offline_identity(python, executable, directory, _RELEASE, "0.1.1")
     _assert_source_unchanged(source)
