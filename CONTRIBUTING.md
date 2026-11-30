@@ -27,9 +27,9 @@ The in-tree [build backend](build_backend/regshape_build_backend.py) delegates
 Python Enhancement Proposal (PEP) 517/660 hooks to setuptools. Ordinary source
 and wheel builds use private source/output staging; no generated stamp is
 written into tracked source files. Editable wheels target the real checkout.
-The backend reserves `.regshape-build-*` entries in the selected temporary
-directory and excludes those stages from source copies, including when concurrent
-builds share a temporary directory inside the checkout.
+The backend reserves `.regshape-build-*` entries throughout the source tree
+and excludes those stages from source copies, including when concurrent builds
+use different temporary directories inside the checkout.
 Run focused unit and real isolated build/install/uninstall checks with:
 
 ```bash

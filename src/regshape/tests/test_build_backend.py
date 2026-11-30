@@ -514,22 +514,26 @@ def _overlapping_stage(source: Path, temporary_root: Path, barrier: Barrier) -> 
         assert (temporary / "source/pyproject.toml").read_bytes() == (
             source / "pyproject.toml"
         ).read_bytes()
-        copied_parent = temporary / "source" / temporary_root.relative_to(source)
-        assert not list(copied_parent.glob(".regshape-build-*"))
+        assert not list((temporary / "source").rglob(".regshape-build-*"))
 
 
-@pytest.mark.parametrize("relative", ["", ".tmp"])
-def test_concurrent_staging_inside_checkout(source: Path, relative: str) -> None:
-    """Overlapping process builds cannot recursively snapshot one another's stages."""
-    temporary_root = source / relative
-    temporary_root.mkdir(exist_ok=True)
+@pytest.mark.parametrize(
+    "relatives", [("", ""), (".tmp", ".tmp"), ("", ".tmp"), (".tmp-one", ".tmp-two")]
+)
+def test_concurrent_staging_inside_checkout(
+    source: Path, relatives: tuple[str, str]
+) -> None:
+    """Concurrent builds exclude all live stages even with different temporary parents."""
+    temporary_roots = [source / relative for relative in relatives]
+    for temporary_root in temporary_roots:
+        temporary_root.mkdir(exist_ok=True)
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(2)
     processes = [
         context.Process(
             target=_overlapping_stage, args=(source, temporary_root, barrier)
         )
-        for _ in range(2)
+        for temporary_root in temporary_roots
     ]
     try:
         for process in processes:

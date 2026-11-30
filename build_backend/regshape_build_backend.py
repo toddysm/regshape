@@ -226,8 +226,8 @@ def _select(
 def _staged_source() -> Iterator[Path]:
     """Stage ordinary builds without copying live stages under an in-tree TMPDIR.
 
-    The .regshape-build-* namespace is reserved in the chosen temporary parent,
-    so overlapping builds exclude each other's stages before copying starts.
+    The .regshape-build-* namespace is reserved throughout the source tree,
+    so overlapping builds exclude stages even with different temporary parents.
     The caller's cwd is restored on failure; temporary sources/outputs are removed.
     """
     original = Path.cwd()
@@ -245,21 +245,12 @@ def _staged_source() -> Iterator[Path]:
             "build",
             "dist",
             "*.egg-info",
+            f"{_STAGE_PREFIX}*",
         )
-
-        def ignore(source_directory: str, names: list[str]) -> set[str]:
-            """Exclude generated files and all reserved sibling stages in the temp parent."""
-            excluded = set(ignore_generated(source_directory, names))
-            if Path(source_directory).resolve() == temporary.parent:
-                excluded.update(
-                    name for name in names if name.startswith(_STAGE_PREFIX)
-                )
-            return excluded
-
         shutil.copytree(
             _ROOT,
             stage,
-            ignore=ignore,
+            ignore=ignore_generated,
         )
         try:
             os.chdir(stage)
