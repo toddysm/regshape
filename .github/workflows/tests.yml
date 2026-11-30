@@ -57,7 +57,10 @@ jobs:
       - name: Install package and test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Run tests
-        run: python -m pytest -q
+        run: python -m pytest -q --ignore=src/regshape/tests/test_build_backend.py
+      - name: Verify isolated source, wheel, prepared and editable build lifecycles
+        if: always()
+        run: python -m pytest -q src/regshape/tests/test_build_backend.py
       - name: Verify approved offline layout inspection limits
         if: always() && matrix.python-version == '3.12'
         run: >-

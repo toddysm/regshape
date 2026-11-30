@@ -1,6 +1,7 @@
 [build-system]
 requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.build_meta"
+build-backend = "regshape_build_backend"
+backend-path = ["build_backend"]
 
 [project]
 name = "regshape"
@@ -31,6 +32,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "build>=1.2",
+    "setuptools>=68",
+    "wheel",
     "jsonschema>=4.23,<5",
     "pytest>=9.0.3",
     "zstandard>=0.22.0",

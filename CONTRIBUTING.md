@@ -21,6 +21,66 @@ The [test workflow](.github/workflows/tests.yml) runs the suite on Python 3.10,
 3.11, and 3.12 for pull requests and pushes to `main`. Tests include mocked
 registry interactions; they do not require a live registry or Docker daemon.
 
+### Build identity
+
+The in-tree [build backend](build_backend/regshape_build_backend.py) delegates
+Python Enhancement Proposal (PEP) 517/660 hooks to setuptools. Ordinary source
+and wheel builds use private source/output staging; no generated stamp is
+written into tracked source files. Editable wheels target the real checkout.
+The backend reserves `.regshape-build-*` entries throughout the source tree
+and excludes those stages from source copies, including when concurrent builds
+use different temporary directories inside the checkout.
+Run focused unit and real isolated build/install/uninstall checks with:
+
+```bash
+python -m pytest -q src/regshape/tests/test_build_backend.py src/regshape/tests/test_version.py
+```
+
+Isolated checks install the declared build dependencies from the configured
+package index. They do not publish packages or contact registries.
+Local builds, including generic continuous integration (CI) and Git installs,
+produce `dev` with a null release commit. Release identity requires
+`REGSHAPE_BUILD_KIND=release` and all of:
+
+| Environment variable | Required value |
+| --- | --- |
+| `REGSHAPE_BUILD_DATE` | Valid UTC calendar date, `YYYYMMDD`, captured once |
+| `REGSHAPE_BUILD_RUN_NUMBER` | Positive decimal workflow run number |
+| `REGSHAPE_BUILD_RUN_ATTEMPT` | Positive decimal artifact-building attempt |
+| `REGSHAPE_BUILD_SOURCE_COMMIT` | Full verified 40-character lowercase hexadecimal commit |
+| `REGSHAPE_BUILD_RUN_ID` | Optional nonempty printable diagnostic identifier |
+
+`REGSHAPE_BUILD_KIND=dev` explicitly selects development identity. Unknown
+kinds and incomplete/invalid opted-in release inputs fail. Generic `CI` or
+`GITHUB_*` variables do not opt in. Hooks do not run Git or capture their own
+clocks; the release workflow must verify the tagged checkout and supply one
+capture for all artifacts. Release-workflow integration is separate work;
+this backend alone does not make the existing publication workflow release-ready.
+
+Every source distribution includes root `PKG-INFO`, `regshape-build.json`,
+`regshape-sdist.json` and the backend module. The marker uses format
+`regshape-sdist-v1` and SHA-256 of the exact build-record bytes. Both generated
+files must be present, valid and consistent with RegShape's package version;
+partial bundles or bad markers/digests fail explicitly. A complete copied bundle
+is also frozen input, even inside a Git checkout: this validates archive format,
+not source provenance or tamper resistance.
+
+Wheels retain all supplied prepared metadata bytes (including custom files),
+otherwise the validated frozen source record takes precedence over current
+environment inputs. Prepared/frozen source conflicts fail. Final wheel
+`RECORD` hashes/sizes are regenerated, including the build-record entry, so pip
+tracks and removes it on uninstall. Editable preparation always replaces
+inherited release identity with `dev`/null; the final editable wheel preserves
+that prepared development record. A supplied release editable record fails.
+Installed reporting uses the [library API](docs/library/version.md), never the
+current build environment.
+
+Wheel stamping retains carried ZIP timestamps, compression and file permissions,
+including executable bits. Newly added metadata and regenerated `RECORD` use
+the wheel's `WHEEL` timestamp and regular-file mode `0644`, preserving setuptools'
+`SOURCE_DATE_EPOCH` timestamp behavior. This is not a guarantee of byte-identical
+builds across toolchain versions.
+
 ## Releasing
 
 ### Version Tagging Convention

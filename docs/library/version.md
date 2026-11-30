@@ -5,8 +5,9 @@
 `regshape.libs.version.get_version_info() -> VersionInfo` reads the installed
 package identity without a registry, login, daemon, Git executable or network
 access. This additive API targets unreleased 0.2 development builds; it is not
-present in the published 0.1.1 package. Packaging stamps and the root CLI option
-are separate delivery items. This library change does not create release records.
+present in the published 0.1.1 package. The build backend creates development or
+explicitly opted-in release records; the root CLI option is a separate delivery
+item. Runtime reporting never creates records.
 
 ## Python usage
 
@@ -109,6 +110,7 @@ provenance; release-time checkout verification belongs to packaging/automation.
 
 ## Related
 
+- [Build inputs and frozen packaging](../../CONTRIBUTING.md#build-identity)
 - [Approved design](../../specs/cli/version-reporting.md)
 - [SDK overview](README.md)
 - [Library source](../../src/regshape/libs/version.py)
