@@ -24,6 +24,10 @@ to build your own tools. The CLI tool is built on top of the libraries and uses
 
 - [Install and get started](../README.md#installation)
 - [Python SDK overview](library/README.md)
+- [Installed version/build identity and exact CLI output](library/version.md) (unreleased 0.2 development API)
+- [Inspect an installation and verify a known-target upgrade](guides/version-reporting.md)
+- [Homebrew installation and verification boundaries](guides/homebrew-install.md)
+- [Developer build records and release recovery](../CONTRIBUTING.md#build-identity)
 - [Download, verify, and republish a complete artifact](guides/artifact-pull.md)
 - [Download a config or zero-based layer](guides/artifact-components.md)
 - [Config/layer command reference](../specs/cli/components.md)

@@ -26,7 +26,9 @@ then pass the caller-owned client to registry operations. See the
 - **Installed identity:** `get_version_info` in `regshape.libs.version` returns
   an immutable installed version/build/full-release-commit identity, using only
   local metadata. See the [identity API reference](version.md) for dev/unknown
-  boundaries, explicit errors and the separate packaging/CLI delivery scope.
+  boundaries, explicit errors and exact CLI output. Follow the
+  [installation and known-target upgrade guide](../guides/version-reporting.md)
+  for frozen release identities, direct source/Git and editable behavior.
 - **Telemetry:** `TelemetryConfig` and `telemetry_session` in
   `regshape.libs.decorators` configure scoped diagnostics and cleanup; see
   [managed telemetry scopes](telemetry.md#managed-telemetry-scopes).

@@ -101,7 +101,28 @@ tracks and removes it on uninstall. Editable preparation always replaces
 inherited release identity with `dev`/null; the final editable wheel preserves
 that prepared development record. A supplied release editable record fails.
 Installed reporting uses the [library API](docs/library/version.md), never the
-current build environment.
+current build environment. The authoritative runtime paths are the selected
+distribution's `METADATA` (`Version`) and sibling `regshape-build.json` inside
+its `.dist-info` directory; neither archive-root records nor a source checkout
+are runtime lookup paths. `unknown` is a runtime result for an absent record,
+not a build kind to stamp.
+
+The complete record/marker paths and hook precedence are specified in the
+[build design](specs/cli/version-reporting.md#d3b-concrete-setuptools-backed-hook).
+Prepared `.dist-info` metadata belongs to the build invocation that produced it:
+pass its directory unchanged through the standard frontend/backend flow. Do
+not regenerate its record from later environment variables or hand-edit
+generated files. Release builds should use the existing workflow capture, not
+manually invented run numbers or an unverified checkout hash. A complete copied
+sdist bundle preserves identity even inside a checkout; it does not prove that
+the source bytes are unmodified.
+
+For editable archive input, extract the archive before passing its directory
+to `pip install -e`; see the
+[installation guide](docs/guides/version-reporting.md#2-choose-the-appropriate-installation-behavior).
+Editable hooks override inherited release identity with `dev`/null because the
+source is mutable. Direct source/Git builds without release opt-in likewise
+report development identity, even with a version-matching Git tag.
 
 Wheel stamping retains carried ZIP timestamps, compression and file permissions,
 including executable bits. Newly added metadata and regenerated `RECORD` use
@@ -129,9 +150,12 @@ in the tag **must** match the `version` field in `pyproject.toml`.
 5. The [release workflow](.github/workflows/publish.yml) builds and retains a
    candidate only. It does **not** publish automatically.
 6. Download the exact candidate using the run ID, building attempt and artifact
-   ID in the workflow summary. Test that candidate sdist on the local Mac with
-   an isolated temporary Homebrew recipe; do not modify the shared tap. Retain
-   the receipt below, including the exact tested recipe and tool versions.
+   ID in the workflow summary. Test that candidate sdist on an authorized Mac
+   or hosted macOS runner with an isolated temporary Homebrew recipe; do not
+   modify the shared tap. Retain the receipt below, including the exact tested
+   recipe and tool versions. See the
+   [approved venue decision](https://github.com/toddysm/regshape/issues/242)
+   for the contributor-machine endpoint restriction and hosted validation venue.
 7. Dispatch the same workflow **from `main`** with the original `release_tag`,
    `bundle_run_id`, `building_attempt`, `bundle_artifact_id` and matching
    `homebrew_evidence` JSON. The `pypi` environment must require the repository
@@ -190,6 +214,37 @@ Publication retries retain the original date/run/attempt/commit and may reuse
 the same matching local receipt. A new candidate bundle needs new evidence.
 An unrecoverable partially published version cannot be filled with rebuilt files.
 
+### Inspect and recover the original bundle
+
+The `canonical` directory must contain **only three files**: the wheel, the
+sdist and the exact `publication.json`, with their original names and bytes.
+Extra entries, including a Finder `.DS_Store` file or saved test logs, cause
+verification to fail. Keep receipts and other evidence outside this directory.
+From the repository root, offline verification can use the same helper that
+publication uses:
+
+```python
+from pathlib import Path
+import runpy
+
+release = runpy.run_path(".github/scripts/release.py")
+manifest = release["read_bundle"](Path("canonical"))
+print(manifest["version"], manifest["build"]["source_commit"])
+```
+
+This requires the project's build dependencies. It rechecks archive identities,
+filenames and SHA-256 digests without rebuilding or contacting PyPI. It does not
+approve a release or replace the artifact/run/owner checks in publication.
+
+If publication stops partway through, preserve the original artifact selection
+and receipt. Inspect the failure, then start a **fresh dispatch on `main`** with
+the same original identifiers and a fresh owner environment approval. The
+workflow computes whether upload is missing, partial or already complete.
+Do not rebuild, select another attempt, alter the manifest, delete remote files,
+use `--skip-existing`, or use GitHub's rerun button to repair a partial upload.
+Missing/expired originals or mismatching remote filenames/digests are explicit
+recovery blockers, not permission to synthesize replacement artifacts.
+
 ### Native Homebrew receipt
 
 The `homebrew_evidence` input is a JSON object with these fields. This is a
@@ -236,6 +291,23 @@ single job on `ubuntu-latest` instead. This is a Linux-only Homebrew check, not
 proof of macOS compatibility. Its receipt records `platform: linux` and is
 **not accepted** by the unchanged macOS publication verifier. An installation
 failure on an available Mac is not grounds to select the fallback.
+
+Passing native evidence is mandatory and **digest-bound**, whether produced
+on an authorized local Mac or hosted macOS runner. A different sdist, manifest,
+recipe, originating run/attempt/artifact or expected output invalidates the old
+receipt. The owner must review the matching evidence before approving the
+publication environment; neither a green installation job nor a consistent
+receipt grants approval by itself.
+
+The [completed installation validation](https://github.com/toddysm/regshape/issues/233#issuecomment-7299797252)
+used hosted macOS under [#242](https://github.com/toddysm/regshape/issues/242).
+Its bundle and synthetic artifact identifier `1` are validation-only, not a
+retained release-event selection acceptable for publication. The
+[user guide](docs/guides/version-reporting.md#verified-candidate-example) records
+the candidate's actual installed output. That evidence does not complete the
+independently tracked shared-tap documentation/verification in
+[#62](https://github.com/toddysm/regshape/issues/62), and does not waive the
+macOS receipt requirement for any real release.
 
 The shared driver is `python -m regshape.tests.validate_homebrew --output <new-directory>`;
 it requires the development dependencies and GitHub run identifiers. Its
