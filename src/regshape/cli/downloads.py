@@ -1,4 +1,4 @@
-"""Validate shared download controls and defer safe warnings until command cleanup.
+"""Validate download controls/log separation and defer safe warnings until cleanup.
 
 The collector never prints from a status callback. Commands place this scope
 outside telemetry, progress and result output; it owns neither workers nor sinks.
@@ -9,8 +9,10 @@ import logging
 import os
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from types import TracebackType
 from typing import IO, Any, Literal, final
+from unicodedata import normalize
 
 import click
 from click.core import ParameterSource
@@ -26,6 +28,48 @@ from regshape.libs.decorators import get_telemetry_config
 if sys.platform == "win32":
     import ctypes
     import msvcrt
+
+_DARWIN_PC_CASE_SENSITIVE = 11  # sys/unistd.h; not exposed in Python's pathconf_names.
+
+
+def separate_log_output(output: str) -> None:
+    """Reject equivalent log/output paths before telemetry can create or append to either.
+
+    Resolve parent/symlink spellings and detect existing hard links. On Darwin,
+    query the actual volume's case policy before comparing absent leaf names.
+    Linux has no portable read-only case-policy query, so ambiguous same-parent
+    names fail closed, including canonical Unicode spelling differences.
+    Missing parents are left to SDK output preflight, before telemetry opens.
+    This is a usage check, not a reservation against concurrent namespace changes.
+    """
+    ctx = click.get_current_context()
+    log_path = ctx.obj.get("log_file") if ctx.obj else None
+    if not log_path:
+        return
+    target, log = Path(output).resolve(), Path(log_path).resolve()
+    target_exists, log_exists = target.exists(), log.exists()
+    aliases = target == log or (target_exists and log_exists and target.samefile(log))
+    target_name, log_name = normalize("NFD", target.name), normalize("NFD", log.name)
+    if (
+        not aliases and not (target_exists or log_exists)
+        and target_name.casefold() == log_name.casefold()
+        and target.parent.exists() and log.parent.exists()
+        and target.parent.samefile(log.parent)
+    ):
+        if sys.platform == "darwin":
+            sensitive = os.pathconf(target.parent, _DARWIN_PC_CASE_SENSITIVE)
+            if sensitive not in (0, 1):
+                raise OSError("Cannot establish filesystem case sensitivity")
+            aliases = sensitive == 0 or target_name == log_name
+        elif sys.platform.startswith("linux"):
+            raise click.BadParameter(
+                "Cannot prove log/output separation for case- or Unicode-equivalent filenames on Linux; "
+                "choose names differing beyond case.", param_hint="--log-file",
+            )
+    if aliases:
+        raise click.BadParameter(
+            "Telemetry log and download output must name different paths.", param_hint="--log-file",
+        )
 
 
 def download_options(function: Callable[..., Any]) -> Callable[..., Any]:

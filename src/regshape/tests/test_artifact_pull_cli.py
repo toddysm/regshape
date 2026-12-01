@@ -592,6 +592,32 @@ def test_repeated_pull_preserves_existing_output_and_reports_recovery(
 
 
 @_NATIVE
+@pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
+@pytest.mark.parametrize("log_name", ["out", "./out"])
+def test_absent_log_output_alias_is_rejected_without_creating_either(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    output_format: str, log_name: str,
+) -> None:
+    """Telemetry cannot occupy an absent directory/archive destination and then report it unchanged."""
+    monkeypatch.chdir(tmp_path)
+    with (
+        patch("regshape.cli.artifact.RegistryClient", wraps=RegistryClient) as client,
+        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("requests.request") as send,
+    ):
+        result = runner.invoke(regshape, [
+            "--log-file", log_name, "artifact", "pull",
+            "-a", _SOURCE, "-o", "out", "--format", output_format, "--time-scenarios",
+        ])
+    assert result.exit_code == 2, result.exception
+    assert result.stdout == "" and "--log-file" in result.stderr
+    assert "must name different paths" in result.stderr
+    client.assert_not_called()
+    send.assert_not_called()
+    assert not list(tmp_path.iterdir())
+
+
+@_NATIVE
 @pytest.mark.parametrize("existing_log", [False, True])
 def test_existing_destination_rejected_before_telemetry_opens_log(
     runner: CliRunner, tmp_path: Path, existing_log: bool,

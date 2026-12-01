@@ -19,8 +19,7 @@ import pytest
 import requests
 from click.testing import CliRunner
 
-from regshape.cli.components import _separate_log_output
-from regshape.cli.downloads import DownloadWarnings
+from regshape.cli.downloads import DownloadWarnings, separate_log_output
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
 from regshape.libs.artifacts.storage import SafeDirectory
@@ -688,13 +687,13 @@ def test_absent_case_alias_uses_volume_policy_or_fails_closed(tmp_path, sensitiv
     """Case-sensitive volumes allow distinct leaves; an unknown case policy is not assumed safe."""
     with (
         click.Context(regshape, obj={"log_file": str(tmp_path / "OUT")}),
-        patch("regshape.cli.components.os.pathconf", return_value=sensitive),
+        patch("regshape.cli.downloads.os.pathconf", return_value=sensitive),
     ):
         if sensitive == 1:
-            _separate_log_output(str(tmp_path / "out"))
+            separate_log_output(str(tmp_path / "out"))
         else:
             with pytest.raises(OSError, match="case sensitivity"):
-                _separate_log_output(str(tmp_path / "out"))
+                separate_log_output(str(tmp_path / "out"))
     assert not list(tmp_path.iterdir())
 
 
@@ -704,10 +703,10 @@ def test_linux_case_equivalent_names_fail_closed_before_opening(tmp_path, names)
     """Unprovable Linux case/normalization separation is a usage error without filesystem writes."""
     with (
         click.Context(regshape, obj={"log_file": str(tmp_path / names[1])}),
-        patch("regshape.cli.components.sys.platform", "linux"),
+        patch("regshape.cli.downloads.sys.platform", "linux"),
         pytest.raises(click.BadParameter, match="prove"),
     ):
-        _separate_log_output(str(tmp_path / names[0]))
+        separate_log_output(str(tmp_path / names[0]))
     assert not list(tmp_path.iterdir())
 
 
@@ -739,7 +738,7 @@ def test_distinct_case_log_and_output_on_sensitive_volume(runner, tmp_path, comp
 def test_log_output_comparison_errors_are_explicit_before_telemetry(runner, tmp_path, component, error):
     """Uninspectable aliases fail closed with a runtime diagnostic and no files or credentials."""
     with (
-        patch("regshape.cli.components.Path.resolve", side_effect=error),
+        patch("regshape.cli.downloads.Path.resolve", side_effect=error),
         patch("regshape.cli.components.RegistryClient") as client,
     ):
         result = runner.invoke(regshape, [

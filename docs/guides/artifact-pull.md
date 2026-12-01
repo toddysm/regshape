@@ -383,6 +383,11 @@ emitted). Nothing is automatically deleted, merged, overwritten, or resumed.
 The unchanged-content statement describes this preflight rejection, not every
 failure after transfer or publication.
 
+If you use `--log-file`, select a path distinct from `--output`. An initially
+absent shared path (including equivalent spellings) is a usage error, rejected
+before telemetry creates either entry. Existing destinations are still rejected
+by preflight first.
+
 Readers must wait for successful completion and validate the output. Directory
 installation is no-replace, but there is **no atomic whole-directory visibility
 guarantee**. Recursive validation/push reject `.regshape-incomplete`. After

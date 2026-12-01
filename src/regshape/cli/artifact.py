@@ -13,7 +13,12 @@ from typing import Any
 import click
 import requests
 
-from regshape.cli.downloads import DownloadWarnings, download_options, download_policy
+from regshape.cli.downloads import (
+    DownloadWarnings,
+    download_options,
+    download_policy,
+    separate_log_output,
+)
 from regshape.cli.formatting import emit_error, emit_json, emit_text
 from regshape.cli.options import artifact_option
 from regshape.cli.progress import ProgressDisplay
@@ -117,6 +122,10 @@ def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., N
             raise click.BadParameter(str(error)) from error
         except (ArtifactError, OSError) as error:
             raise click.ClickException(str(error)) from error
+        try:
+            separate_log_output(kwargs["output"])
+        except (OSError, RuntimeError) as error:
+            emit_error("--log-file", f"Cannot inspect log/output separation: {error}")
         with DownloadWarnings(artifact=True) as warnings:
             result = func(
                 *args, **kwargs, download_warnings=warnings, parsed_source=source,
