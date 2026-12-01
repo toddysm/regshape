@@ -99,7 +99,11 @@ def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., N
     """
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> None:
-        """Validate before opening logs; emit results and deferred warnings after cleanup."""
+        """Validate before opening logs; emit results and deferred warnings after cleanup.
+
+        :raises click.BadParameter: For invalid source syntax or download policy.
+        :raises click.ClickException: For rejected destinations or filesystem preflight failures.
+        """
         policy = download_policy(
             click.get_current_context(), concurrency=kwargs["concurrency"],
             ranges_per_blob=kwargs["ranges_per_blob"], range_size=kwargs["range_size"],
@@ -227,7 +231,6 @@ def pull(
     :param download_retries: Pooled retry override, including zero to disable.
     :param scratch_dir: Existing trusted range-scratch root; default uses private staging.
     :returns: Complete publication for the outer post-telemetry result writer.
-    :raises click.BadParameter: For invalid source syntax or positive-integer policy.
     """
     registry, repo, reference = parsed_source
     try:

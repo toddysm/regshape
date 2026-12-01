@@ -104,8 +104,10 @@ parent. It makes no registry calls and does not reserve the destination.
 Both entry points reject a destination found to exist before acquisition with
 `ArtifactError`, including its quoted absolute path with control characters
 escaped, confirmation that existing
-content was not modified, and guidance to choose a new output path
-(`--output` for command callers). Overwrite and resume are unsupported.
+content was not modified, and guidance to choose a new output path.
+The shared diagnostic says `Choose a new --output path.` for both library and
+command callers; library callers select a new `output_path` argument instead.
+Overwrite and resume are unsupported.
 No registry download or destination mutation occurs for this rejection.
 Absent optional cause text is omitted from inherited `RegShapeError`
 diagnostics; supplied cause strings retain the `message : cause` format.
