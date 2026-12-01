@@ -254,8 +254,10 @@ use the following procedure on an authorized Mac or hosted macOS runner:
 3. Use `brew install --build-from-source --skip-link <temporary-tap/formula>` and
    retain the command's exit status and build logs. Do not disable Homebrew's
    sandbox or substitute a pip-only installation for this gate. Inspect the
-   log for successful invocation of the in-tree backend, then run `brew test`
-   for that formula. Run the installed formula's private executable directly
+   log for successful invocation of the in-tree backend, then run
+   `brew test --force <temporary-tap/formula>`: Homebrew's supported `--force`
+   option runs the formula test while it remains intentionally unlinked; it
+   does not bypass the test or sandbox. Run the installed formula's private executable directly
    so another `regshape` on the search path cannot produce a false pass.
 4. Compare the exact installed version/build/full-commit output and
    `get_version_info()` fields with the selected bundle, in fresh offline

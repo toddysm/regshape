@@ -206,11 +206,23 @@ def validate(output: Path) -> dict[str, object]:
             environment,
         )
         installed = True
-        _command(["brew", "test", formula], output, "brew-test", environment)
+        log = (output / "brew-install.log").read_text(encoding="utf-8")
+        assert "Building wheel for regshape (pyproject.toml)" in log
+        assert "Successfully built regshape" in log
+        receipt["backend_succeeded"] = True
         prefix = Path(
             _command(["brew", "--prefix", formula], output, "prefix", environment)
         )
         python = prefix / "libexec/bin/python"
+        receipt.update(
+            homebrew_version=_command(
+                ["brew", "--version"], output, "brew-version", environment
+            ).splitlines()[0],
+            python_version=_command(
+                [str(python), "--version"], output, "python-version", environment
+            ),
+        )
+        _command(["brew", "test", "--force", formula], output, "brew-test", environment)
         click_version = _command(
             [
                 str(python),
@@ -233,18 +245,8 @@ def validate(output: Path) -> dict[str, object]:
         )
         assert release.read_bundle(bundle) == manifest
         assert formula_path.read_text(encoding="utf-8") == recipe
-        log = (output / "brew-install.log").read_text(encoding="utf-8")
-        assert "Building wheel for regshape (pyproject.toml)" in log
-        assert "Successfully built regshape" in log
         receipt.update(
-            backend_succeeded=True,
             version_output=line,
-            homebrew_version=_command(
-                ["brew", "--version"], output, "brew-version", environment
-            ).splitlines()[0],
-            python_version=_command(
-                [str(python), "--version"], output, "python-version", environment
-            ),
             release_gate_compatible=sys.platform == "darwin",
         )
         if sys.platform == "darwin":
