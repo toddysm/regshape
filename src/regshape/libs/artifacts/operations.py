@@ -125,10 +125,10 @@ def _pull_inputs(
 
 
 def _require_new_destination(parent: SafeDirectory, output: Path) -> None:
-    """Reject an occupied destination without modifying it or creating staging storage."""
+    """Reject occupied output without mutation, escaping its path for safe diagnostics."""
     if parent.exists(output.name):
         raise ArtifactError(
-            f"Artifact destination already exists: {output}\n"
+            f"Artifact destination already exists: {str(output)!r}\n"
             "Existing content was not modified. Choose a new --output path.\n"
             "Artifact pulls do not support overwrite or resume."
         )

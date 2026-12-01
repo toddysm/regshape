@@ -369,13 +369,15 @@ Repeating a successful pull with the same output path exits 1. For example,
 when `/safe/package-layout` already exists, the diagnostic is:
 
 ```text
-Error: Artifact destination already exists: /safe/package-layout
+Error: Artifact destination already exists: '/safe/package-layout'
 Existing content was not modified. Choose a new --output path.
 Artifact pulls do not support overwrite or resume.
 ```
 
 Keep the existing copy and retry with a different, absent destination under a
-safe parent, for example `--output ./package-layout-copy`. This applies to
+safe parent, for example `--output ./package-layout-copy`. The diagnostic quotes
+the absolute path and escapes control characters so filenames cannot inject
+terminal controls or extra diagnostic lines. This applies to
 directory and archive output, including with `--json` (no success record is
 emitted). Nothing is automatically deleted, merged, overwritten, or resumed.
 The unchanged-content statement describes this preflight rejection, not every

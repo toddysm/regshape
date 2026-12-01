@@ -536,7 +536,7 @@ def test_destination_preflight_before_credentials(
         assert output.read_bytes() == b"keep"
     if destination in ("existing-file", "existing-directory", "symlink"):
         assert result.stderr == (
-            f"Error: Artifact destination already exists: {output}\n"
+            f"Error: Artifact destination already exists: {str(output)!r}\n"
             "Existing content was not modified. Choose a new --output path.\n"
             "Artifact pulls do not support overwrite or resume.\n"
         )
@@ -576,7 +576,7 @@ def test_repeated_pull_preserves_existing_output_and_reports_recovery(
     assert repeated.exit_code == 1, repeated.exception
     assert repeated.stdout == ""
     assert repeated.stderr == (
-        f"Error: Artifact destination already exists: {output}\n"
+        f"Error: Artifact destination already exists: {str(output)!r}\n"
         "Existing content was not modified. Choose a new --output path.\n"
         "Artifact pulls do not support overwrite or resume.\n"
     )
@@ -588,6 +588,34 @@ def test_repeated_pull_preserves_existing_output_and_reports_recovery(
     assert {path.relative_to(tmp_path): path.read_bytes() for path in retained} == contents
     assert output.stat().st_ino == original.st_ino
     assert output.stat().st_mtime_ns == original.st_mtime_ns
+    assert set(tmp_path.iterdir()) == {output}
+
+
+@_NATIVE
+@pytest.mark.parametrize("name", ["out\nInjected", "out\rInjected", "out\x1b[31m", "out\u009b31m", "out\u202e"])
+def test_existing_destination_diagnostic_escapes_control_characters(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str,
+) -> None:
+    """Relative output paths retain their absolute identity without forging lines or terminal controls."""
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / name
+    output.write_bytes(b"keep")
+    with (
+        patch("regshape.cli.artifact.RegistryClient") as client,
+        patch("requests.request") as send,
+    ):
+        result = runner.invoke(regshape, ["artifact", "pull", "-a", _SOURCE, "-o", name])
+    assert result.exit_code == 1, result.exception
+    assert result.stdout == ""
+    assert result.stderr == (
+        f"Error: Artifact destination already exists: {str(output)!r}\n"
+        "Existing content was not modified. Choose a new --output path.\n"
+        "Artifact pulls do not support overwrite or resume.\n"
+    )
+    assert len(result.stderr.splitlines()) == 3
+    client.assert_not_called()
+    send.assert_not_called()
+    assert output.read_bytes() == b"keep"
     assert set(tmp_path.iterdir()) == {output}
 
 
@@ -997,7 +1025,7 @@ def test_preflight_validates_without_reserving_and_race_is_rejected(
                 output_format=output_format, download_options=options,
             )
     assert str(caught.value) == (
-        f"Artifact destination already exists: {output}\n"
+        f"Artifact destination already exists: {str(output)!r}\n"
         "Existing content was not modified. Choose a new --output path.\n"
         "Artifact pulls do not support overwrite or resume."
     )

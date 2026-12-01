@@ -68,8 +68,9 @@ credential lookup, but does not reserve the destination; publication repeats
 ownership/collision checks.
 
 If the destination already exists, preflight exits 1 before credential lookup
-or downloads. The error names its absolute path, states that existing content
-was not modified, and directs the caller to choose a new `--output` path.
+or downloads. The error quotes its absolute path with control characters
+escaped, states that existing content was not modified, and directs the caller
+to choose a new `--output` path.
 Overwrite and resume are unsupported; nothing is automatically removed.
 See the [existing-output diagnostic and recovery example](../../docs/guides/artifact-pull.md#failure-recovery-and-migration).
 
