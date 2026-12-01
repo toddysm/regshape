@@ -22,6 +22,7 @@ import venv
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from importlib.metadata import version as installed_version
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from types import ModuleType
@@ -871,4 +872,593 @@ def test_standard_build_frontend(source: Path, tmp_path: Path) -> None:
     raw = (unpacked / "regshape-build.json").read_bytes()
     assert json.loads(raw) == _RELEASE
     assert _wheel_record(next(destination.glob("*.whl"))) == raw
+    _assert_source_unchanged(source)
+
+
+def test_homebrew_candidate_recipe_preserves_resources(tmp_path: Path) -> None:
+    """Redirect only the candidate source, keeping resource/install bytes intact."""
+    from regshape.tests.validate_homebrew import _candidate_recipe
+
+    original = (
+        "class Regshape < Formula\n"
+        '  url "https://example.invalid/regshape.tar.gz"\n'
+        f'  sha256 "{"a" * 64}"\n'
+        '  depends_on "python@3.12"\n'
+        '  resource "certifi" do\n'
+        '    url "https://example.invalid/certifi.tar.gz"\n'
+        f'    sha256 "{"b" * 64}"\n'
+        "  end\n"
+        "  def install\n"
+        "    virtualenv_install_with_resources\n"
+        "  end\n"
+        "end\n"
+    )
+    sdist = tmp_path / "candidate.tar.gz"
+    recipe = _candidate_recipe(original, sdist, "c" * 64)
+    assert recipe == (
+        original.replace("class Regshape <", "class RegshapeValidation <")
+        .replace("https://example.invalid/regshape.tar.gz", sdist.as_uri())
+        .replace("a" * 64, "c" * 64)
+    )
+    with pytest.raises(ValueError, match="exactly one"):
+        _candidate_recipe(
+            original.replace("class Regshape <", "class Changed <"), sdist, "c" * 64
+        )
+    with pytest.raises(ValueError, match="exactly one"):
+        _candidate_recipe(original.replace('  url "', '  # url "', 1), sdist, "c" * 64)
+
+
+@pytest.mark.parametrize(
+    "failure", [subprocess.CalledProcessError(1, ["git"]), TimeoutError("deadline")]
+)
+@pytest.mark.skipif(
+    sys.platform not in ("darwin", "linux"),
+    reason="Native Homebrew execution requires macOS or Linux.",
+)
+def test_homebrew_failure_retains_failed_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: subprocess.CalledProcessError | TimeoutError,
+) -> None:
+    """Retain explicitly failed native evidence for command errors and timeouts."""
+    from regshape.tests import validate_homebrew
+
+    def fail_command(*args: object) -> str:
+        """Simulate a failed native prerequisite without running Homebrew/network."""
+        raise failure
+
+    for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_NUMBER"):
+        monkeypatch.setenv(key, "233")
+    monkeypatch.setattr(validate_homebrew, "_command", fail_command)
+    directory = tmp_path / "homebrew"
+    with pytest.raises(type(failure)):
+        validate_homebrew.validate(directory)
+    receipt = json.loads((directory / "receipt.json").read_text())
+    assert receipt["result"] == "failed"
+    assert receipt["backend_succeeded"] is False
+    assert receipt["validation_only"] is True
+    assert receipt["cleanup_succeeded"] is True
+
+
+@pytest.mark.skipif(
+    sys.platform not in ("darwin", "linux"),
+    reason="Native Homebrew deadlines require Unix signals.",
+)
+def test_homebrew_deadline_retains_failed_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupt a stalled validation before cleanup and failed-receipt retention."""
+    import time
+
+    from regshape.tests import validate_homebrew
+
+    original_alarm = validate_homebrew.signal.alarm
+
+    def short_alarm(seconds: int) -> int:
+        """Accelerate only the driver's overall deadline, leaving disarm intact."""
+        assert seconds in (0, 20 * 60)
+        return original_alarm(1 if seconds else 0)
+
+    def stalled_command(*args: object) -> str:
+        """Represent native work that would outlast the driver's overall budget."""
+        time.sleep(5)
+        raise AssertionError("The overall validation deadline did not interrupt work.")
+
+    for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_NUMBER"):
+        monkeypatch.setenv(key, "233")
+    monkeypatch.setattr(validate_homebrew.signal, "alarm", short_alarm)
+    monkeypatch.setattr(validate_homebrew, "_command", stalled_command)
+    directory = tmp_path / "homebrew"
+    with pytest.raises(TimeoutError, match="20-minute budget"):
+        validate_homebrew.validate(directory)
+    receipt = json.loads((directory / "receipt.json").read_text())
+    assert receipt["result"] == "failed"
+    assert receipt["cleanup_succeeded"] is True
+
+
+@pytest.mark.skipif(
+    sys.platform not in ("darwin", "linux"),
+    reason="Native Homebrew process groups require macOS or Linux.",
+)
+def test_homebrew_timeout_terminates_descendants(tmp_path: Path) -> None:
+    """Stop a real command and its build-like child before returning a timeout."""
+    import signal
+
+    from regshape.tests.validate_homebrew import _command
+
+    worker = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        _command(
+            [sys.executable, "-c", worker],
+            tmp_path,
+            "descendants",
+            _environment(),
+            timeout=3,
+        )
+    child_pid = int((tmp_path / "descendants.log").read_text().strip())
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(child_pid)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    try:
+        assert state.returncode in (0, 1), state.stderr
+        assert not state.stdout.strip() or state.stdout.strip().startswith("Z"), (
+            state.stdout
+        )
+    finally:
+        if state.returncode == 0 and not state.stdout.strip().startswith("Z"):
+            os.kill(child_pid, signal.SIGKILL)
+
+
+def test_homebrew_identity_failure_retains_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persist both runtime processes before rejecting SDK or console failures."""
+    results = iter(
+        [
+            subprocess.CompletedProcess(
+                ["python"], 1, "", f"Runtime network/process activity: {event}"
+            )
+            for event in (
+                "socket.getaddrinfo",
+                "socket.connect",
+                "socket.sendto",
+                "subprocess.Popen",
+            )
+        ]
+        + [
+            subprocess.CompletedProcess(["python"], 0, '{"version":"wrong"}', ""),
+            subprocess.CompletedProcess(
+                ["regshape"], 2, "unexpected", "console failure"
+            ),
+        ]
+    )
+
+    def failed_runtime(
+        *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Return successful guard controls followed by two diagnosable bad results."""
+        return next(results)
+
+    monkeypatch.setattr(subprocess, "run", failed_runtime)
+    with pytest.raises(AssertionError):
+        _assert_offline_identity(Path("python"), Path("regshape"), tmp_path, _RELEASE)
+    sdk = json.loads((tmp_path / "installed-sdk.json").read_text())
+    console = json.loads((tmp_path / "installed-console.json").read_text())
+    assert sdk == {"returncode": 0, "stdout": '{"version":"wrong"}', "stderr": ""}
+    assert console == {
+        "returncode": 2,
+        "stdout": "unexpected",
+        "stderr": "console failure",
+    }
+
+
+def _install_application(
+    target: str,
+    directory: Path,
+    frontend: str = "pip",
+    *,
+    editable: bool = False,
+    inputs: dict[str, str] | None = None,
+) -> tuple[Path, Path]:
+    """Install with dependencies into private pip/pipx environments, never the caller's.
+
+    Reusing a pip directory explicitly upgrades its installation. Pin Click to
+    the test interpreter's version so the minimum-Click CI lane reaches the
+    installed application too. Build dependencies retain normal isolation.
+    Return pipx's exposed application, not its private virtualenv executable.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    constraint = directory / "constraints.txt"
+    constraint.write_text(f"click=={installed_version('click')}\n", encoding="utf-8")
+    environment = {
+        "PIP_CONSTRAINT": str(constraint),
+        **(inputs or {}),
+    }
+    if frontend == "pip":
+        root = directory / "venv"
+        python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if not python.exists():
+            venv.EnvBuilder(with_pip=True).create(root)
+        command = [str(python), "-m", "pip", "install", "--upgrade", "--no-cache-dir"]
+    else:
+        assert frontend == "pipx"
+        environment.update(
+            PIPX_HOME=str(directory / "pipx"),
+            PIPX_BIN_DIR=str(directory / "bin"),
+            PIPX_MAN_DIR=str(directory / "man"),
+            PIPX_SHARED_LIBS=str(directory / "shared"),
+            PIPX_DEFAULT_PYTHON=sys.executable,
+            PIPX_DEFAULT_BACKEND="pip",
+            PIPX_LOG_DIR=str(directory / "logs"),
+            PIPX_TRASH_DIR=str(directory / "trash"),
+            PIPX_VENV_CACHEDIR=str(directory / "cache"),
+            PIPX_STANDALONE_PYTHON_CACHEDIR=str(directory / "python-cache"),
+        )
+        command = [
+            sys.executable,
+            "-m",
+            "pipx",
+            "install",
+            "--python",
+            sys.executable,
+            "--pip-args=--no-cache-dir",
+        ]
+        root = directory / "pipx/venvs/regshape"
+        python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    _run(
+        command + (["--editable"] if editable else []) + [target],
+        directory,
+        environment,
+    )
+    executable = (
+        directory / "bin" / ("regshape.exe" if os.name == "nt" else "regshape")
+        if frontend == "pipx"
+        else root / ("Scripts/regshape.exe" if os.name == "nt" else "bin/regshape")
+    )
+    return python, executable
+
+
+def _assert_offline_identity(
+    python: Path,
+    executable: Path,
+    directory: Path,
+    record: Mapping[str, object],
+    version: str = "0.1.1",
+    *,
+    click_version: str | None = None,
+) -> str:
+    """Assert SDK and real console output in fresh, guarded, non-checkout processes.
+
+    A startup audit hook terminates on network/process I/O, even under ordinary
+    exception handling; negative controls verify that enforcement. Socket
+    allocation and urllib3's local IPv6 capability bind do not exchange data.
+    An empty executable search path also prevents Git/package-manager discovery.
+    Invalid release inputs must not override installed identity or trigger a build.
+    Return the verified console line. Homebrew callers supply their recipe's
+    installed Click version; other installations must match the test interpreter.
+    Persist both runtime processes' status/stdout/stderr before assertions so a
+    standalone driver's failure artifact retains the actual mismatching output.
+    """
+    guard = directory / "offline-guard"
+    guard.mkdir(exist_ok=True)
+    (guard / "sitecustomize.py").write_text(
+        "import sys\n"
+        "def reject(event, args):\n"
+        '    """Reject network/process actions attempted by the installed application."""\n'
+        '    if event == "socket.__new__" or (event == "socket.bind" and args[1] == ("::1", 0)):\n'
+        "        return\n"
+        '    if event.startswith(("socket.", "subprocess.", "os.exec", "os.spawn", "os.posix_spawn")) or event == "os.system":\n'
+        '        raise SystemExit("Runtime network/process activity: " + event)\n'
+        "sys.addaudithook(reject)\n"
+        "sys._regshape_offline_guard = True\n",
+        encoding="utf-8",
+    )
+    environment = {
+        "PYTHONPATH": str(guard),
+        "PATH": "",
+        "REGSHAPE_BUILD_KIND": "invalid",
+        "GITHUB_SHA": "e" * 40,
+        "GITHUB_RUN_NUMBER": "999",
+    }
+    for operation, event in (
+        ("socket.getaddrinfo('offline.invalid', 443)", "socket.getaddrinfo"),
+        ("socket.socket().connect(('127.0.0.1', 9))", "socket.connect"),
+        (
+            "socket.socket(type=socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', 9))",
+            "socket.sendto",
+        ),
+        ("subprocess.run([sys.executable, '-c', 'pass'])", "subprocess.Popen"),
+    ):
+        probe = subprocess.run(
+            [
+                str(python),
+                "-c",
+                "import socket, subprocess, sys\n"
+                "try:\n"
+                f"    {operation}\n"
+                "except Exception:\n"
+                "    pass\n",
+            ],
+            cwd=directory,
+            env=_environment(**environment),
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        assert probe.returncode != 0 and probe.stdout == ""
+        assert f"Runtime network/process activity: {event}" in probe.stderr
+    build = (
+        f"release.{record['date']}.{record['run_number']}.{record['run_attempt']}"
+        if record["kind"] == "release"
+        else "dev"
+    )
+    expected = {
+        "version": version,
+        "build_number": build,
+        "build_kind": record["kind"],
+        "source_commit": record["source_commit"],
+        "run_id": record.get("run_id"),
+    }
+    result = subprocess.run(
+        [
+            str(python),
+            "-c",
+            "import sys; assert sys._regshape_offline_guard; "
+            "import json; from dataclasses import asdict; "
+            "from importlib.metadata import version; "
+            "from regshape.libs.version import get_version_info; "
+            f"assert version('click') == {click_version or installed_version('click')!r}; "
+            "print(json.dumps(asdict(get_version_info())))",
+        ],
+        cwd=directory,
+        env=_environment(**environment),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    commit = record["source_commit"] or "unavailable"
+    command = subprocess.run(
+        [str(executable), "--version"],
+        cwd=directory,
+        env=_environment(**environment),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    for name, process in (("installed-sdk", result), ("installed-console", command)):
+        (directory / f"{name}.json").write_text(
+            json.dumps(
+                {
+                    "returncode": process.returncode,
+                    "stdout": process.stdout,
+                    "stderr": process.stderr,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == "", result.stderr
+    assert json.loads(result.stdout) == expected, result.stdout
+    assert (command.returncode, command.stdout, command.stderr) == (
+        0,
+        f"regshape {version} (build {build}, commit {commit})\n",
+        "",
+    )
+    return command.stdout.removesuffix("\n")
+
+
+def test_installation_verified_bundle_and_downstream_rebuild(
+    source: Path,
+    isolated_environment: DefaultIsolatedEnv,
+    tmp_path: Path,
+) -> None:
+    """Real wheel, sdist and conflicting downstream pip installs preserve one capture.
+
+    Each install has its own environment and runs outside Git/release inputs.
+    The release verifier checks the actual pair before either archive is used.
+    Extracted stamped sources, unlike the archive itself, support pip -e and
+    must reset release identity. Corrupt installed metadata fails explicitly.
+    """
+    bundle = tmp_path / "canonical"
+    _run([sys.executable, "-m", "build", "--outdir", str(bundle)], source, _INPUTS)
+    spec = importlib.util.spec_from_file_location(
+        "installation_release", _ROOT / ".github/scripts/release.py"
+    )
+    assert spec is not None and spec.loader is not None
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    manifest = release.verify_distributions(
+        bundle,
+        {"version": "0.1.1", "tag": "v0.1.1", "build": _RELEASE},
+    )
+    release._write(bundle / "publication.json", manifest)
+    assert release.read_bundle(bundle) == manifest
+    wheel = next(bundle.glob("*.whl"))
+    sdist = next(bundle.glob("*.tar.gz"))
+    for name, archive in (("wheel", wheel), ("sdist", sdist)):
+        directory = tmp_path / name
+        python, executable = _install_application(str(archive), directory)
+        _assert_offline_identity(python, executable, directory, _RELEASE)
+    unpacked = _unpack(sdist, tmp_path / "downstream")
+    _run(["git", "init", "-q"], unpacked)
+    _run(["git", "add", "."], unpacked)
+    _run(
+        [
+            "git",
+            "-c",
+            "user.name=Installation Test",
+            "-c",
+            "user.email=installation@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "Downstream checkout",
+        ],
+        unpacked,
+    )
+    assert (
+        _run(["git", "rev-parse", "HEAD"], unpacked).strip()
+        != _RELEASE["source_commit"]
+    )
+    rebuilt = Path(
+        _builder(
+            unpacked,
+            isolated_environment,
+            {
+                **_INPUTS,
+                "REGSHAPE_BUILD_DATE": "20301231",
+                "REGSHAPE_BUILD_RUN_NUMBER": "999",
+                "REGSHAPE_BUILD_SOURCE_COMMIT": "f" * 40,
+                "SOURCE_DATE_EPOCH": "315532800",
+            },
+        ).build("sdist", str(tmp_path / "rebuilt"))
+    )
+    directory = tmp_path / "rebuilt-install"
+    python, executable = _install_application(str(rebuilt), directory)
+    _assert_offline_identity(python, executable, directory, _RELEASE)
+    extracted = _unpack(sdist, tmp_path / "editable-source")
+    directory = tmp_path / "editable-install"
+    python, executable = _install_application(str(extracted), directory, editable=True)
+    _assert_offline_identity(
+        python,
+        executable,
+        directory,
+        {"kind": "dev", "source_commit": None},
+    )
+    record_path = Path(
+        _run(
+            [
+                str(python),
+                "-c",
+                "from importlib.metadata import distribution; "
+                "print(distribution('regshape')._path / 'regshape-build.json')",
+            ],
+            directory,
+        ).strip()
+    )
+    record_path.write_text('{"schema_version":1,"kind":"release"}', encoding="utf-8")
+    result = subprocess.run(
+        [str(executable), "--version"],
+        cwd=directory,
+        env=_environment(),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        "Error: Invalid RegShape build metadata. "
+        "Reinstall RegShape in this Python environment.\n"
+    )
+    _assert_source_unchanged(source)
+
+
+@pytest.mark.parametrize("frontend", ["pip", "pipx"])
+def test_installation_unnumbered_source_and_tagged_git(
+    source: Path,
+    tmp_path: Path,
+    frontend: str,
+) -> None:
+    """pip/pipx source and matching-tag Git installs remain dev with no release commit.
+
+    Local source and a tagged Git snapshot share the package version; identical
+    dev output intentionally does not identify a source revision.
+    """
+    dev = {"kind": "dev", "source_commit": None}
+    for name, target in (("local", str(source)), ("editable", str(source))):
+        directory = tmp_path / f"{frontend}-{name}"
+        python, executable = _install_application(
+            target,
+            directory,
+            frontend,
+            editable=name == "editable",
+        )
+        _assert_offline_identity(python, executable, directory, dev)
+    _run(
+        [
+            "git",
+            "-c",
+            "user.name=Installation Test",
+            "-c",
+            "user.email=installation@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "Synthetic source",
+        ],
+        source,
+    )
+    _run(["git", "-c", "tag.gpgsign=false", "tag", "v0.1.1"], source)
+    directory = tmp_path / f"{frontend}-git"
+    python, executable = _install_application(
+        f"git+{source.as_uri()}@v0.1.1",
+        directory,
+        frontend,
+        inputs={"CI": "true", "GITHUB_RUN_NUMBER": "999", "GITHUB_SHA": "f" * 40},
+    )
+    _assert_offline_identity(python, executable, directory, dev)
+    _assert_source_unchanged(source)
+
+
+def test_installation_offline_comparison_after_explicit_upgrade(
+    source: Path,
+    isolated_environment: DefaultIsolatedEnv,
+    tmp_path: Path,
+) -> None:
+    """Explicit pip upgrades replace version, build and commit in a new offline process."""
+    project = source / "pyproject.toml"
+    original = project.read_text(encoding="utf-8")
+    assert original.count('version = "0.1.1"') == 1, (
+        "Update the upgrade test's version fixture"
+    )
+    project.write_text(
+        original.replace('version = "0.1.1"', 'version = "0.1.0"'), encoding="utf-8"
+    )
+    old = Path(
+        _builder(source, isolated_environment, _INPUTS).build(
+            "wheel",
+            str(tmp_path / "old"),
+        )
+    )
+    project.write_text(original, encoding="utf-8")
+    target_record = {
+        **_RELEASE,
+        "date": "20261201",
+        "run_number": 143,
+        "run_attempt": 1,
+        "run_id": "987654322",
+        "source_commit": "fedcba9876543210fedcba9876543210fedcba98",
+    }
+    target_inputs = {
+        **_INPUTS,
+        **{
+            f"REGSHAPE_BUILD_{key.upper()}": str(value)
+            for key, value in target_record.items()
+            if key not in ("schema_version", "kind")
+        },
+    }
+    new = Path(
+        _builder(source, isolated_environment, target_inputs).build(
+            "wheel",
+            str(tmp_path / "new"),
+        )
+    )
+    directory = tmp_path / "upgraded"
+    python, executable = _install_application(str(old), directory)
+    _assert_offline_identity(python, executable, directory, _RELEASE, "0.1.0")
+    python, executable = _install_application(str(new), directory)
+    _assert_offline_identity(python, executable, directory, target_record, "0.1.1")
     _assert_source_unchanged(source)

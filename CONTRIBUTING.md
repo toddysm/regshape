@@ -38,6 +38,34 @@ python -m pytest -q src/regshape/tests/test_build_backend.py src/regshape/tests/
 
 Isolated checks install the declared build dependencies from the configured
 package index. They do not publish packages or contact registries.
+The installation selectors additionally install runtime dependencies and pipx
+in temporary environments. Run just those cases with:
+
+```bash
+python -m pytest -q src/regshape/tests/test_build_backend.py -k installation
+```
+
+They verify a canonical wheel/source-distribution pair, a downstream rebuild
+with conflicting build/date/checkout inputs, editable installation from an
+**extracted directory**, pip/pipx source and locally tagged Git installations,
+and an explicit pip upgrade between two temporary candidate versions. No
+repository package version is changed. Each installed command and library
+lookup runs in a new process outside the checkout with network/process
+operations guarded; negative controls verify that ordinary exception handling
+cannot hide name resolution, connection, datagram-send or subprocess attempts.
+Socket allocation and urllib3's IPv6 loopback capability bind are permitted
+because they exchange no data; subsequent network/process I/O terminates the
+child. The package manager runs separately before that lookup.
+The installed Click version is constrained to the test interpreter's version,
+including the minimum-Click CI lane on Python 3.10-3.12. Same-version unnumbered
+source installations intentionally share `dev`/`commit unavailable` output;
+this is not revision identification or runtime update discovery.
+The normal Python matrix covers minimum and current setuptools; the
+minimum-Click lane runs installation checks with current setuptools only,
+even if its preceding command-compatibility step fails. pipx checks use its
+exposed application entry, and the upgrade candidates have distinct version,
+build and commit values so stale installed identity cannot pass.
+
 Local builds, including generic continuous integration (CI) and Git installs,
 produce `dev` with a null release commit. Release identity requires
 `REGSHAPE_BUILD_KIND=release` and all of:
@@ -162,10 +190,10 @@ Publication retries retain the original date/run/attempt/commit and may reuse
 the same matching local receipt. A new candidate bundle needs new evidence.
 An unrecoverable partially published version cannot be filled with rebuilt files.
 
-### Local Homebrew receipt
+### Native Homebrew receipt
 
 The `homebrew_evidence` input is a JSON object with these fields. This is a
-consistency-checked local test receipt, **not** cryptographic attestation; the
+consistency-checked native test receipt, **not** cryptographic attestation; the
 owner must inspect its evidence before approving the publication environment.
 Installation validation owns producing real evidence; unit tests use controlled
 fixtures and are not release approval.
@@ -185,6 +213,76 @@ limit may be lower). Missing, failed, malformed, mismatched or unapproved
 evidence blocks publication, even if archive identity verification passed.
 Keep credentials and unrelated machine details out of receipts. The successful
 publication attempt retains its approved receipt for 90 days.
+
+The owner-approved [venue change](https://github.com/toddysm/regshape/issues/242)
+replaces the local-machine-only requirement for installation validation with
+one GitHub-hosted macOS runner. The `homebrew-installation` job in the existing
+test workflow builds a validation-only canonical bundle from the exact delivery
+commit, tests the pinned native recipe and retains the bundle, recipe, command
+logs and digest-bound receipt for 90 days. It does not publish or approve a
+release. Do not retry policy-blocked package hosts on a contributor's machine.
+The driver stops validation after 20 minutes, with separate bounded cleanup
+time and an upload step inside a longer job deadline. SDK and console exit
+status, stdout and stderr are saved before checking identity, including on
+mismatches, so failure artifacts retain actionable runtime diagnostics.
+Each native command has its own process group; either deadline terminates its
+build/pip descendants before cleanup and receipt writing proceed.
+The existing Windows lane also exercises portable recipe/diagnostic helpers;
+native-execution and Unix-signal deadline cases are skipped there because the
+driver supports only macOS and Linux.
+
+If GitHub cannot provide the macOS runner, the owner authorizes running that
+single job on `ubuntu-latest` instead. This is a Linux-only Homebrew check, not
+proof of macOS compatibility. Its receipt records `platform: linux` and is
+**not accepted** by the unchanged macOS publication verifier. An installation
+failure on an available Mac is not grounds to select the fallback.
+
+The shared driver is `python -m regshape.tests.validate_homebrew --output <new-directory>`;
+it requires the development dependencies and GitHub run identifiers. Its
+synthetic artifact identifier is explicitly validation-only. The installed
+SDK/console assertions and caught-operation offline negative controls are the
+same ones used by the pip/pipx installation tests; Homebrew's pinned Click
+version is recorded separately rather than constrained to the test interpreter.
+
+For a real release candidate (rather than the test workflow's synthetic bundle),
+use the following procedure on an authorized Mac or hosted macOS runner:
+
+1. Download the **original retained bundle**, revalidate it with the
+   [release verifier](.github/scripts/release.py), and keep its wheel, sdist and
+   manifest unchanged. Record the delivery commit and the actual originating
+   run/attempt/artifact identifiers. A synthetic development candidate can test
+   the installation path, but must be labeled validation-only; invented workflow
+   identifiers or a locally passing receipt never grant publication approval.
+2. Read the existing [tap recipe](https://github.com/toddysm/homebrew-regshape/blob/main/Formula/regshape.rb)
+   at an immutable tap commit and retain its original text/digest. Create a
+   uniquely named temporary local tap/formula with `brew tap-new`. Change only
+   the temporary formula's class/name and candidate source URL/checksum; preserve
+   its Python dependency, dependency resources and installation method. Use a
+   `file://` URL pointing to the exact candidate sdist. Do not edit the shared
+   tap or an installed production formula.
+3. Use `brew install --build-from-source --skip-link <temporary-tap/formula>` and
+   retain the command's exit status and build logs. Do not disable Homebrew's
+   sandbox or substitute a pip-only installation for this gate. Inspect the
+   log for successful invocation of the in-tree backend, then run
+   `brew test --force <temporary-tap/formula>`: Homebrew's supported `--force`
+   option runs the formula test while it remains intentionally unlinked; it
+   does not bypass the test or sandbox. Run the installed formula's private executable directly
+   so another `regshape` on the search path cannot produce a false pass.
+4. Compare the exact installed version/build/full-commit output and
+   `get_version_info()` fields with the selected bundle, in fresh offline
+   processes. Record the installed formula's Python version and `brew --version`,
+   and hash the exact tested recipe, candidate sdist and manifest **after** the
+   test as well. A changed candidate or recipe requires a new run/receipt.
+5. Retain the receipt above alongside the original recipe, sanitized command
+   results and logs. Verify it against the release verifier's `verify_homebrew`
+   function using the selected bundle/artifact ID. Publication still needs the
+   separate repository-owner environment approval enforced by
+   `prepare_publication`; a receipt cannot approve itself. Keep failed results
+   explicitly failed. If the existing recipe bypasses/fails the backend, stop
+   release readiness and obtain separate formula-integration authorization.
+6. After retaining evidence, uninstall only the uniquely named validation
+   formula and untap only its temporary tap. Do not upgrade, relink, uninstall
+   or otherwise disturb an existing production installation.
 
 Run the enforcing gate's offline tests with:
 
