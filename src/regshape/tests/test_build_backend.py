@@ -950,9 +950,10 @@ def _assert_offline_identity(
 ) -> None:
     """Assert SDK and real console output in fresh, guarded, non-checkout processes.
 
-    A startup audit hook rejects network/process activity; an empty executable
-    search path also prevents Git/package-manager discovery. Invalid release
-    inputs at runtime must not override installed identity or trigger a build.
+    A startup audit hook terminates on network/process activity, even under
+    ordinary exception handling; a negative control verifies that enforcement.
+    An empty executable search path also prevents Git/package-manager discovery.
+    Invalid release inputs must not override installed identity or trigger a build.
     """
     guard = directory / "offline-guard"
     guard.mkdir(exist_ok=True)
@@ -961,7 +962,7 @@ def _assert_offline_identity(
         "def reject(event, args):\n"
         '    """Reject network/process actions attempted by the installed application."""\n'
         '    if event.startswith(("socket.", "subprocess.", "os.exec", "os.spawn", "os.posix_spawn")) or event == "os.system":\n'
-        '        raise RuntimeError("Runtime network/process activity: " + event)\n'
+        '        raise SystemExit("Runtime network/process activity: " + event)\n'
         "sys.addaudithook(reject)\n"
         "sys._regshape_offline_guard = True\n",
         encoding="utf-8",
@@ -973,6 +974,24 @@ def _assert_offline_identity(
         "GITHUB_SHA": "e" * 40,
         "GITHUB_RUN_NUMBER": "999",
     }
+    probe = subprocess.run(
+        [
+            str(python),
+            "-c",
+            "try:\n"
+            "    import socket\n"
+            "    socket.getaddrinfo('offline.invalid', 443)\n"
+            "except Exception:\n"
+            "    pass\n",
+        ],
+        cwd=directory,
+        env=_environment(**environment),
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert probe.returncode != 0 and probe.stdout == ""
+    assert "Runtime network/process activity: socket.getaddrinfo" in probe.stderr
     build = (
         f"release.{record['date']}.{record['run_number']}.{record['run_attempt']}"
         if record["kind"] == "release"
