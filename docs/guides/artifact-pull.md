@@ -314,9 +314,10 @@ Finalizing local artifact ... done
 ```
 
 Index 2 is the explicit subject; Index 3 is nested. Shared references reuse
-five edges, not five more transfers. The directory variant has only Publishing,
-not Packaging. These local phases are separate from network throughput; stored
-objects alone do not mean the artifact is published.
+five edges, not five more transfers. The directory variant has only
+`Finalizing local artifact`, not `Packaging OCI archive`. These local phases
+are separate from network throughput; stored objects alone do not mean the
+local artifact is finalized.
 
 The [renderer fixtures](../../src/regshape/tests/test_artifact_pull_cli.py)
 exercise unknown totals, local sources, cancellation, and failure.

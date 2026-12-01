@@ -711,6 +711,7 @@ def test_failure_after_publication_retains_complete_output(
     result, _ = _invoke(runner, console, registry, output, options)
     assert result.exit_code == 1 and result.exception is primary
     assert console.out.text == ""
+    assert "Publishing artifact" not in console.err.text
     with snapshot_layout(output) as snapshot:
         assert snapshot.graph.roots[0].digest == address(root)
         assert {obj.digest for obj in snapshot.graph.objects} == objects.keys()
