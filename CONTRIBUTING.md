@@ -225,6 +225,9 @@ The driver stops validation after 20 minutes, with separate bounded cleanup
 time and an upload step inside a longer job deadline. SDK and console exit
 status, stdout and stderr are saved before checking identity, including on
 mismatches, so failure artifacts retain actionable runtime diagnostics.
+The existing Windows lane also exercises portable recipe/diagnostic helpers;
+native-execution and Unix-signal deadline cases are skipped there because the
+driver supports only macOS and Linux.
 
 If GitHub cannot provide the macOS runner, the owner authorizes running that
 single job on `ubuntu-latest` instead. This is a Linux-only Homebrew check, not

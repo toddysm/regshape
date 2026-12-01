@@ -228,6 +228,11 @@ jobs:
           src/regshape/tests/test_artifact_pull_cli.py
           src/regshape/tests/test_layout_inspection.py
           src/regshape/tests/test_layout_inspect_cli.py
+      - name: Test portable Homebrew helpers and native-platform skips
+        if: always() && runner.os == 'Windows'
+        run: >-
+          python -m pytest -q src/regshape/tests/test_build_backend.py
+          -k homebrew
       - name: Test native interleaved progress and deferred warnings
         run: >-
           python -m pytest -q

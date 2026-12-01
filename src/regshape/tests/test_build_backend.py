@@ -911,6 +911,10 @@ def test_homebrew_candidate_recipe_preserves_resources(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "failure", [subprocess.CalledProcessError(1, ["git"]), TimeoutError("deadline")]
 )
+@pytest.mark.skipif(
+    sys.platform not in ("darwin", "linux"),
+    reason="Native Homebrew execution requires macOS or Linux.",
+)
 def test_homebrew_failure_retains_failed_receipt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -936,6 +940,10 @@ def test_homebrew_failure_retains_failed_receipt(
     assert receipt["cleanup_succeeded"] is True
 
 
+@pytest.mark.skipif(
+    sys.platform not in ("darwin", "linux"),
+    reason="Native Homebrew deadlines require Unix signals.",
+)
 def test_homebrew_deadline_retains_failed_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
