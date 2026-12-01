@@ -950,8 +950,9 @@ def _assert_offline_identity(
 ) -> None:
     """Assert SDK and real console output in fresh, guarded, non-checkout processes.
 
-    A startup audit hook terminates on network/process activity, even under
-    ordinary exception handling; a negative control verifies that enforcement.
+    A startup audit hook terminates on network/process I/O, even under ordinary
+    exception handling; negative controls verify that enforcement. Socket
+    allocation and urllib3's local IPv6 capability bind do not exchange data.
     An empty executable search path also prevents Git/package-manager discovery.
     Invalid release inputs must not override installed identity or trigger a build.
     """
@@ -961,6 +962,8 @@ def _assert_offline_identity(
         "import sys\n"
         "def reject(event, args):\n"
         '    """Reject network/process actions attempted by the installed application."""\n'
+        '    if event == "socket.__new__" or (event == "socket.bind" and args[1] == ("::1", 0)):\n'
+        "        return\n"
         '    if event.startswith(("socket.", "subprocess.", "os.exec", "os.spawn", "os.posix_spawn")) or event == "os.system":\n'
         '        raise SystemExit("Runtime network/process activity: " + event)\n'
         "sys.addaudithook(reject)\n"
@@ -974,24 +977,33 @@ def _assert_offline_identity(
         "GITHUB_SHA": "e" * 40,
         "GITHUB_RUN_NUMBER": "999",
     }
-    probe = subprocess.run(
-        [
-            str(python),
-            "-c",
-            "try:\n"
-            "    import socket\n"
-            "    socket.getaddrinfo('offline.invalid', 443)\n"
-            "except Exception:\n"
-            "    pass\n",
-        ],
-        cwd=directory,
-        env=_environment(**environment),
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    assert probe.returncode != 0 and probe.stdout == ""
-    assert "Runtime network/process activity: socket.getaddrinfo" in probe.stderr
+    for operation, event in (
+        ("socket.getaddrinfo('offline.invalid', 443)", "socket.getaddrinfo"),
+        ("socket.socket().connect(('127.0.0.1', 9))", "socket.connect"),
+        (
+            "socket.socket(type=socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', 9))",
+            "socket.sendto",
+        ),
+        ("subprocess.run([sys.executable, '-c', 'pass'])", "subprocess.Popen"),
+    ):
+        probe = subprocess.run(
+            [
+                str(python),
+                "-c",
+                "import socket, subprocess, sys\n"
+                "try:\n"
+                f"    {operation}\n"
+                "except Exception:\n"
+                "    pass\n",
+            ],
+            cwd=directory,
+            env=_environment(**environment),
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        assert probe.returncode != 0 and probe.stdout == ""
+        assert f"Runtime network/process activity: {event}" in probe.stderr
     build = (
         f"release.{record['date']}.{record['run_number']}.{record['run_attempt']}"
         if record["kind"] == "release"

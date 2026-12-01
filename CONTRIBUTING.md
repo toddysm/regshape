@@ -51,9 +51,11 @@ with conflicting build/date/checkout inputs, editable installation from an
 and an explicit pip upgrade between two temporary candidate versions. No
 repository package version is changed. Each installed command and library
 lookup runs in a new process outside the checkout with network/process
-operations guarded; a negative control verifies that ordinary exception handling
-cannot hide a forbidden network attempt. The package manager runs separately
-before that lookup.
+operations guarded; negative controls verify that ordinary exception handling
+cannot hide name resolution, connection, datagram-send or subprocess attempts.
+Socket allocation and urllib3's IPv6 loopback capability bind are permitted
+because they exchange no data; subsequent network/process I/O terminates the
+child. The package manager runs separately before that lookup.
 The installed Click version is constrained to the test interpreter's version,
 including the minimum-Click CI lane on Python 3.10-3.12. Same-version unnumbered
 source installations intentionally share `dev`/`commit unavailable` output;
