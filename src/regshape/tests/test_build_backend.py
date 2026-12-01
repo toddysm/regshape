@@ -976,6 +976,48 @@ def test_homebrew_deadline_retains_failed_receipt(
     assert receipt["cleanup_succeeded"] is True
 
 
+@pytest.mark.skipif(
+    sys.platform not in ("darwin", "linux"),
+    reason="Native Homebrew process groups require macOS or Linux.",
+)
+def test_homebrew_timeout_terminates_descendants(tmp_path: Path) -> None:
+    """Stop a real command and its build-like child before returning a timeout."""
+    import signal
+
+    from regshape.tests.validate_homebrew import _command
+
+    worker = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        _command(
+            [sys.executable, "-c", worker],
+            tmp_path,
+            "descendants",
+            _environment(),
+            timeout=3,
+        )
+    child_pid = int((tmp_path / "descendants.log").read_text().strip())
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(child_pid)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    try:
+        assert state.returncode in (0, 1), state.stderr
+        assert not state.stdout.strip() or state.stdout.strip().startswith("Z"), (
+            state.stdout
+        )
+    finally:
+        if state.returncode == 0 and not state.stdout.strip().startswith("Z"):
+            os.kill(child_pid, signal.SIGKILL)
+
+
 def test_homebrew_identity_failure_retains_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

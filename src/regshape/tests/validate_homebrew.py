@@ -76,19 +76,33 @@ def _command(
     *,
     timeout: int = 600,
 ) -> str:
-    """Run a bounded command, retaining diagnostics even on failure or timeout."""
+    """Run a bounded command; kill its owned process group before timeout cleanup.
+
+    A fresh session isolates the command and its pip/build descendants from the
+    driver. Both command and overall deadlines terminate that entire group.
+    """
     log = output / f"{name}.log"
     with log.open("x", encoding="utf-8") as stream:
-        subprocess.run(
+        with subprocess.Popen(
             arguments,
             cwd=_ROOT,
             env=environment,
             text=True,
             stdout=stream,
             stderr=subprocess.STDOUT,
-            timeout=timeout,
-            check=True,
-        )
+            start_new_session=True,
+        ) as process:
+            try:
+                status = process.wait(timeout=timeout)
+            except (subprocess.TimeoutExpired, TimeoutError):
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    print(f"{name}: command group exited before timeout termination.")
+                process.wait(timeout=30)
+                raise
+            if status:
+                raise subprocess.CalledProcessError(status, arguments)
     print(f"{name}: passed", flush=True)
     return log.read_text(encoding="utf-8").strip()
 
