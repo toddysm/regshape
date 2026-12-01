@@ -16,6 +16,32 @@ permissions:
   contents: read
 
 jobs:
+  homebrew-installation:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install build and validation dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Validate exact candidate with native Homebrew
+        run: >-
+          python -m regshape.tests.validate_homebrew
+          --output "${{ runner.temp }}/homebrew-validation"
+      - name: Retain candidate, native logs and digest-bound result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: homebrew-validation-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/homebrew-validation/
+          if-no-files-found: error
+          retention-days: 90
+
   download-benchmarks:
     if: github.event_name == 'workflow_dispatch' && inputs.download_benchmarks
     runs-on: ubuntu-latest

@@ -533,8 +533,17 @@ builds would bypass.
 
 #### D5. Required local Homebrew release gate
 
+**Approved venue amendment:** [#242](https://github.com/toddysm/regshape/issues/242)
+replaces the installation-validation work item's local-machine-only wording
+with one GitHub-hosted macOS runner, because the contributor's machine blocks
+the package host by policy. If GitHub cannot provide that runner, Linux-only
+Homebrew validation is authorized for the installation work item, explicitly
+not as macOS evidence. Other criteria and owner publication approval remain
+unchanged; a Linux receipt cannot satisfy the macOS publication verifier.
+This amendment supersedes local-only installation-validation references below.
+
 Before publishing any new release bundle, the final candidate sdist must pass
-the existing Homebrew installation recipe on the local Mac. Use an isolated
+the existing Homebrew installation recipe on an authorized local or hosted Mac. Use an isolated
 temporary local recipe/tap and that exact candidate archive, without modifying a
 shared tap or publishing the package merely to test it. Verify the installed
 version/build/full-commit line and successful execution of the build backend.

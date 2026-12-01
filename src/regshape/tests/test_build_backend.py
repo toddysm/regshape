@@ -875,6 +875,62 @@ def test_standard_build_frontend(source: Path, tmp_path: Path) -> None:
     _assert_source_unchanged(source)
 
 
+def test_homebrew_candidate_recipe_preserves_resources(tmp_path: Path) -> None:
+    """Redirect only the candidate source, keeping resource/install bytes intact."""
+    from regshape.tests.validate_homebrew import _candidate_recipe
+
+    original = (
+        "class Regshape < Formula\n"
+        '  url "https://example.invalid/regshape.tar.gz"\n'
+        f'  sha256 "{"a" * 64}"\n'
+        '  depends_on "python@3.12"\n'
+        '  resource "certifi" do\n'
+        '    url "https://example.invalid/certifi.tar.gz"\n'
+        f'    sha256 "{"b" * 64}"\n'
+        "  end\n"
+        "  def install\n"
+        "    virtualenv_install_with_resources\n"
+        "  end\n"
+        "end\n"
+    )
+    sdist = tmp_path / "candidate.tar.gz"
+    recipe = _candidate_recipe(original, sdist, "c" * 64)
+    assert recipe == (
+        original.replace("class Regshape <", "class RegshapeValidation <")
+        .replace("https://example.invalid/regshape.tar.gz", sdist.as_uri())
+        .replace("a" * 64, "c" * 64)
+    )
+    with pytest.raises(ValueError, match="exactly one"):
+        _candidate_recipe(
+            original.replace("class Regshape <", "class Changed <"), sdist, "c" * 64
+        )
+    with pytest.raises(ValueError, match="exactly one"):
+        _candidate_recipe(original.replace('  url "', '  # url "', 1), sdist, "c" * 64)
+
+
+def test_homebrew_failure_retains_failed_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Propagate a command failure while retaining explicitly failed native evidence."""
+    from regshape.tests import validate_homebrew
+
+    def fail_command(*args: object) -> str:
+        """Simulate a failed native prerequisite without running Homebrew/network."""
+        raise subprocess.CalledProcessError(1, ["git", "rev-parse", "HEAD"])
+
+    for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_NUMBER"):
+        monkeypatch.setenv(key, "233")
+    monkeypatch.setattr(validate_homebrew, "_command", fail_command)
+    directory = tmp_path / "homebrew"
+    with pytest.raises(subprocess.CalledProcessError):
+        validate_homebrew.validate(directory)
+    receipt = json.loads((directory / "receipt.json").read_text())
+    assert receipt["result"] == "failed"
+    assert receipt["backend_succeeded"] is False
+    assert receipt["validation_only"] is True
+    assert receipt["cleanup_succeeded"] is True
+
+
 def _install_application(
     target: str,
     directory: Path,
@@ -947,7 +1003,9 @@ def _assert_offline_identity(
     directory: Path,
     record: Mapping[str, object],
     version: str = "0.1.1",
-) -> None:
+    *,
+    click_version: str | None = None,
+) -> str:
     """Assert SDK and real console output in fresh, guarded, non-checkout processes.
 
     A startup audit hook terminates on network/process I/O, even under ordinary
@@ -955,6 +1013,8 @@ def _assert_offline_identity(
     allocation and urllib3's local IPv6 capability bind do not exchange data.
     An empty executable search path also prevents Git/package-manager discovery.
     Invalid release inputs must not override installed identity or trigger a build.
+    Return the verified console line. Homebrew callers supply their recipe's
+    installed Click version; other installations must match the test interpreter.
     """
     guard = directory / "offline-guard"
     guard.mkdir(exist_ok=True)
@@ -1024,7 +1084,7 @@ def _assert_offline_identity(
             "import json; from dataclasses import asdict; "
             "from importlib.metadata import version; "
             "from regshape.libs.version import get_version_info; "
-            f"assert version('click') == {installed_version('click')!r}; "
+            f"assert version('click') == {click_version or installed_version('click')!r}; "
             "print(json.dumps(asdict(get_version_info())))",
         ],
         directory,
@@ -1045,6 +1105,7 @@ def _assert_offline_identity(
         f"regshape {version} (build {build}, commit {commit})\n",
         "",
     )
+    return command.stdout.removesuffix("\n")
 
 
 def test_installation_verified_bundle_and_downstream_rebuild(

@@ -190,10 +190,10 @@ Publication retries retain the original date/run/attempt/commit and may reuse
 the same matching local receipt. A new candidate bundle needs new evidence.
 An unrecoverable partially published version cannot be filled with rebuilt files.
 
-### Local Homebrew receipt
+### Native Homebrew receipt
 
 The `homebrew_evidence` input is a JSON object with these fields. This is a
-consistency-checked local test receipt, **not** cryptographic attestation; the
+consistency-checked native test receipt, **not** cryptographic attestation; the
 owner must inspect its evidence before approving the publication environment.
 Installation validation owns producing real evidence; unit tests use controlled
 fixtures and are not release approval.
@@ -214,7 +214,29 @@ evidence blocks publication, even if archive identity verification passed.
 Keep credentials and unrelated machine details out of receipts. The successful
 publication attempt retains its approved receipt for 90 days.
 
-For the real local gate, use the following procedure on the local Mac:
+The owner-approved [venue change](https://github.com/toddysm/regshape/issues/242)
+replaces the local-machine-only requirement for installation validation with
+one GitHub-hosted macOS runner. The `homebrew-installation` job in the existing
+test workflow builds a validation-only canonical bundle from the exact delivery
+commit, tests the pinned native recipe and retains the bundle, recipe, command
+logs and digest-bound receipt for 90 days. It does not publish or approve a
+release. Do not retry policy-blocked package hosts on a contributor's machine.
+
+If GitHub cannot provide the macOS runner, the owner authorizes running that
+single job on `ubuntu-latest` instead. This is a Linux-only Homebrew check, not
+proof of macOS compatibility. Its receipt records `platform: linux` and is
+**not accepted** by the unchanged macOS publication verifier. An installation
+failure on an available Mac is not grounds to select the fallback.
+
+The shared driver is `python -m regshape.tests.validate_homebrew --output <new-directory>`;
+it requires the development dependencies and GitHub run identifiers. Its
+synthetic artifact identifier is explicitly validation-only. The installed
+SDK/console assertions and caught-operation offline negative controls are the
+same ones used by the pip/pipx installation tests; Homebrew's pinned Click
+version is recorded separately rather than constrained to the test interpreter.
+
+For a real release candidate (rather than the test workflow's synthetic bundle),
+use the following procedure on an authorized Mac or hosted macOS runner:
 
 1. Download the **original retained bundle**, revalidate it with the
    [release verifier](.github/scripts/release.py), and keep its wheel, sdist and
