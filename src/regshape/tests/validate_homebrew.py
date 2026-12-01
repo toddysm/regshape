@@ -13,12 +13,14 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from types import ModuleType
+from types import FrameType, ModuleType
+from typing import NoReturn
 
 from setuptools.config.pyprojecttoml import read_configuration
 
@@ -67,7 +69,12 @@ def _candidate_recipe(original: str, sdist: Path, digest: str) -> str:
 
 
 def _command(
-    arguments: list[str], output: Path, name: str, environment: dict[str, str]
+    arguments: list[str],
+    output: Path,
+    name: str,
+    environment: dict[str, str],
+    *,
+    timeout: int = 600,
 ) -> str:
     """Run a bounded command, retaining diagnostics even on failure or timeout."""
     log = output / f"{name}.log"
@@ -79,11 +86,16 @@ def _command(
             text=True,
             stdout=stream,
             stderr=subprocess.STDOUT,
-            timeout=1800,
+            timeout=timeout,
             check=True,
         )
     print(f"{name}: passed", flush=True)
     return log.read_text(encoding="utf-8").strip()
+
+
+def _timeout(signum: int, frame: FrameType | None) -> NoReturn:
+    """Interrupt validation before runner cancellation can prevent evidence cleanup."""
+    raise TimeoutError("Native Homebrew validation exceeded its 20-minute budget.")
 
 
 def validate(output: Path) -> dict[str, object]:
@@ -93,6 +105,8 @@ def validate(output: Path) -> dict[str, object]:
     test build, but its synthetic artifact identifier is not release authority.
     Temporary formula cleanup is checked; any command/assertion failure fails
     the job and leaves a failed receipt alongside its diagnostic logs.
+    A 20-minute overall deadline leaves separate bounded time for cleanup and
+    artifact upload; the runner's longer deadline is not the cleanup mechanism.
     """
     if sys.platform not in ("darwin", "linux"):
         raise ValueError("Native Homebrew validation requires macOS or Linux.")
@@ -122,6 +136,8 @@ def validate(output: Path) -> dict[str, object]:
         "publication_approval": "Not requested or granted; validation-only candidate.",
     }
     tapped = installed = validated = cleaned = False
+    previous_handler = signal.signal(signal.SIGALRM, _timeout)
+    signal.alarm(20 * 60)
     try:
         head = _command(["git", "rev-parse", "HEAD"], output, "head", environment)
         _command(["git", "diff", "--exit-code", "HEAD"], output, "clean", environment)
@@ -258,16 +274,27 @@ def validate(output: Path) -> dict[str, object]:
             )
         validated = True
     finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous_handler)
         try:
-            if installed:
-                _command(
-                    ["brew", "uninstall", "--formula", formula],
-                    output,
-                    "uninstall",
-                    environment,
-                )
-            if tapped:
-                _command(["brew", "untap", tap], output, "untap", environment)
+            try:
+                if installed:
+                    _command(
+                        ["brew", "uninstall", "--formula", formula],
+                        output,
+                        "uninstall",
+                        environment,
+                        timeout=120,
+                    )
+            finally:
+                if tapped:
+                    _command(
+                        ["brew", "untap", tap],
+                        output,
+                        "untap",
+                        environment,
+                        timeout=120,
+                    )
             cleaned = True
         finally:
             receipt["result"] = "passed" if validated and cleaned else "failed"

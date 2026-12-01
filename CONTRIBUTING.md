@@ -221,6 +221,10 @@ test workflow builds a validation-only canonical bundle from the exact delivery
 commit, tests the pinned native recipe and retains the bundle, recipe, command
 logs and digest-bound receipt for 90 days. It does not publish or approve a
 release. Do not retry policy-blocked package hosts on a contributor's machine.
+The driver stops validation after 20 minutes, with separate bounded cleanup
+time and an upload step inside a longer job deadline. SDK and console exit
+status, stdout and stderr are saved before checking identity, including on
+mismatches, so failure artifacts retain actionable runtime diagnostics.
 
 If GitHub cannot provide the macOS runner, the owner authorizes running that
 single job on `ubuntu-latest` instead. This is a Linux-only Homebrew check, not

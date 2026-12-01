@@ -908,27 +908,107 @@ def test_homebrew_candidate_recipe_preserves_resources(tmp_path: Path) -> None:
         _candidate_recipe(original.replace('  url "', '  # url "', 1), sdist, "c" * 64)
 
 
+@pytest.mark.parametrize(
+    "failure", [subprocess.CalledProcessError(1, ["git"]), TimeoutError("deadline")]
+)
 def test_homebrew_failure_retains_failed_receipt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: subprocess.CalledProcessError | TimeoutError,
 ) -> None:
-    """Propagate a command failure while retaining explicitly failed native evidence."""
+    """Retain explicitly failed native evidence for command errors and timeouts."""
     from regshape.tests import validate_homebrew
 
     def fail_command(*args: object) -> str:
         """Simulate a failed native prerequisite without running Homebrew/network."""
-        raise subprocess.CalledProcessError(1, ["git", "rev-parse", "HEAD"])
+        raise failure
 
     for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_NUMBER"):
         monkeypatch.setenv(key, "233")
     monkeypatch.setattr(validate_homebrew, "_command", fail_command)
     directory = tmp_path / "homebrew"
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(type(failure)):
         validate_homebrew.validate(directory)
     receipt = json.loads((directory / "receipt.json").read_text())
     assert receipt["result"] == "failed"
     assert receipt["backend_succeeded"] is False
     assert receipt["validation_only"] is True
     assert receipt["cleanup_succeeded"] is True
+
+
+def test_homebrew_deadline_retains_failed_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupt a stalled validation before cleanup and failed-receipt retention."""
+    import time
+
+    from regshape.tests import validate_homebrew
+
+    original_alarm = validate_homebrew.signal.alarm
+
+    def short_alarm(seconds: int) -> int:
+        """Accelerate only the driver's overall deadline, leaving disarm intact."""
+        assert seconds in (0, 20 * 60)
+        return original_alarm(1 if seconds else 0)
+
+    def stalled_command(*args: object) -> str:
+        """Represent native work that would outlast the driver's overall budget."""
+        time.sleep(5)
+        raise AssertionError("The overall validation deadline did not interrupt work.")
+
+    for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_NUMBER"):
+        monkeypatch.setenv(key, "233")
+    monkeypatch.setattr(validate_homebrew.signal, "alarm", short_alarm)
+    monkeypatch.setattr(validate_homebrew, "_command", stalled_command)
+    directory = tmp_path / "homebrew"
+    with pytest.raises(TimeoutError, match="20-minute budget"):
+        validate_homebrew.validate(directory)
+    receipt = json.loads((directory / "receipt.json").read_text())
+    assert receipt["result"] == "failed"
+    assert receipt["cleanup_succeeded"] is True
+
+
+def test_homebrew_identity_failure_retains_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persist both runtime processes before rejecting SDK or console failures."""
+    results = iter(
+        [
+            subprocess.CompletedProcess(
+                ["python"], 1, "", f"Runtime network/process activity: {event}"
+            )
+            for event in (
+                "socket.getaddrinfo",
+                "socket.connect",
+                "socket.sendto",
+                "subprocess.Popen",
+            )
+        ]
+        + [
+            subprocess.CompletedProcess(["python"], 0, '{"version":"wrong"}', ""),
+            subprocess.CompletedProcess(
+                ["regshape"], 2, "unexpected", "console failure"
+            ),
+        ]
+    )
+
+    def failed_runtime(
+        *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Return successful guard controls followed by two diagnosable bad results."""
+        return next(results)
+
+    monkeypatch.setattr(subprocess, "run", failed_runtime)
+    with pytest.raises(AssertionError):
+        _assert_offline_identity(Path("python"), Path("regshape"), tmp_path, _RELEASE)
+    sdk = json.loads((tmp_path / "installed-sdk.json").read_text())
+    console = json.loads((tmp_path / "installed-console.json").read_text())
+    assert sdk == {"returncode": 0, "stdout": '{"version":"wrong"}', "stderr": ""}
+    assert console == {
+        "returncode": 2,
+        "stdout": "unexpected",
+        "stderr": "console failure",
+    }
 
 
 def _install_application(
@@ -1015,6 +1095,8 @@ def _assert_offline_identity(
     Invalid release inputs must not override installed identity or trigger a build.
     Return the verified console line. Homebrew callers supply their recipe's
     installed Click version; other installations must match the test interpreter.
+    Persist both runtime processes' status/stdout/stderr before assertions so a
+    standalone driver's failure artifact retains the actual mismatching output.
     """
     guard = directory / "offline-guard"
     guard.mkdir(exist_ok=True)
@@ -1076,7 +1158,7 @@ def _assert_offline_identity(
         "source_commit": record["source_commit"],
         "run_id": record.get("run_id"),
     }
-    result = _run(
+    result = subprocess.run(
         [
             str(python),
             "-c",
@@ -1087,10 +1169,12 @@ def _assert_offline_identity(
             f"assert version('click') == {click_version or installed_version('click')!r}; "
             "print(json.dumps(asdict(get_version_info())))",
         ],
-        directory,
-        environment,
+        cwd=directory,
+        env=_environment(**environment),
+        text=True,
+        capture_output=True,
+        timeout=30,
     )
-    assert json.loads(result) == expected
     commit = record["source_commit"] or "unavailable"
     command = subprocess.run(
         [str(executable), "--version"],
@@ -1100,6 +1184,21 @@ def _assert_offline_identity(
         capture_output=True,
         timeout=30,
     )
+    for name, process in (("installed-sdk", result), ("installed-console", command)):
+        (directory / f"{name}.json").write_text(
+            json.dumps(
+                {
+                    "returncode": process.returncode,
+                    "stdout": process.stdout,
+                    "stderr": process.stderr,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == "", result.stderr
+    assert json.loads(result.stdout) == expected, result.stdout
     assert (command.returncode, command.stdout, command.stderr) == (
         0,
         f"regshape {version} (build {build}, commit {commit})\n",
