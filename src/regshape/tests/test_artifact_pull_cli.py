@@ -592,6 +592,44 @@ def test_repeated_pull_preserves_existing_output_and_reports_recovery(
 
 
 @_NATIVE
+@pytest.mark.parametrize("existing_log", [False, True])
+def test_existing_destination_rejected_before_telemetry_opens_log(
+    runner: CliRunner, tmp_path: Path, existing_log: bool,
+) -> None:
+    """Preflight cannot create or append a telemetry log inside an existing destination."""
+    output = tmp_path / "out"
+    output.mkdir()
+    retained = output / "keep"
+    retained.write_bytes(b"caller owned")
+    log_path = output / "pull.log"
+    if existing_log:
+        log_path.write_bytes(b"earlier diagnostics\n")
+    contents = {path.name: path.read_bytes() for path in output.iterdir()}
+    original = output.stat()
+    with (
+        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("requests.request") as send,
+    ):
+        result = runner.invoke(regshape, [
+            "--log-file", str(log_path), "artifact", "pull",
+            "-a", _SOURCE, "-o", str(output), "--time-methods", "--time-scenarios",
+        ])
+    assert result.exit_code == 1, result.exception
+    assert result.stdout == ""
+    assert result.stderr == (
+        f"Error: Artifact destination already exists: {str(output)!r}\n"
+        "Existing content was not modified. Choose a new --output path.\n"
+        "Artifact pulls do not support overwrite or resume.\n"
+    )
+    credentials.assert_not_called()
+    send.assert_not_called()
+    assert {path.name: path.read_bytes() for path in output.iterdir()} == contents
+    assert output.stat().st_ino == original.st_ino
+    assert output.stat().st_mtime_ns == original.st_mtime_ns
+    assert set(tmp_path.iterdir()) == {output}
+
+
+@_NATIVE
 @pytest.mark.parametrize("name", ["out\nInjected", "out\rInjected", "out\x1b[31m", "out\u009b31m", "out\u202e"])
 def test_existing_destination_diagnostic_escapes_control_characters(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str,

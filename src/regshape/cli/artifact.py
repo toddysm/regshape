@@ -1,8 +1,8 @@
 """Complete artifact pulls with shared per-object progress and post-publication results.
 
-Preflight precedes credential lookup. Object receipt/storage, local packaging
-and publication have distinct lifetimes; stdout is emitted only after the
-display and telemetry (including owned log files) finish successfully.
+Preflight precedes telemetry log creation and credential lookup. Object
+receipt/storage, local packaging and publication have distinct lifetimes;
+stdout is emitted only after the display and telemetry finish successfully.
 """
 
 from collections.abc import Callable
@@ -85,7 +85,7 @@ def _result_data(result: ArtifactPullResult) -> dict[str, Any]:
 
 
 def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., None]:
-    """Delay stdout until the wrapped telemetry/display scopes close without error.
+    """Preflight before telemetry; delay stdout until telemetry/display scopes close.
 
     :param func: Command callback wrapped by ``telemetry_options`` returning a
         completed pull; Click must supply its ``json_output`` keyword.
@@ -94,9 +94,34 @@ def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., N
     """
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> None:
-        """Emit the result, then one deferred warning after diagnostics and log close."""
+        """Validate before opening logs; emit results and deferred warnings after cleanup."""
+        policy = download_policy(
+            click.get_current_context(), concurrency=kwargs["concurrency"],
+            ranges_per_blob=kwargs["ranges_per_blob"], range_size=kwargs["range_size"],
+            sequential=kwargs["sequential"], legacy_transport=kwargs["legacy_transport"],
+            download_retries=kwargs["download_retries"], scratch_dir=kwargs["scratch_dir"],
+        )
+        source = _source(kwargs["image_ref"])
+        limits = ArtifactLimits(
+            max_manifest_bytes=kwargs["max_manifest_bytes"], max_objects=kwargs["max_objects"],
+            max_depth=kwargs["max_depth"], max_total_bytes=kwargs["max_total_bytes"],
+            max_archive_bytes=kwargs["max_archive_bytes"],
+            max_archive_input_bytes=kwargs["max_archive_input_bytes"],
+        )
+        selected_format = ArtifactFormat(kwargs["output_format"])
+        try:
+            preflight_artifact_pull(
+                *source, kwargs["output"], output_format=selected_format, limits=limits,
+            )
+        except ValueError as error:
+            raise click.BadParameter(str(error)) from error
+        except (ArtifactError, OSError) as error:
+            raise click.ClickException(str(error)) from error
         with DownloadWarnings(artifact=True) as warnings:
-            result = func(*args, **kwargs, download_warnings=warnings)
+            result = func(
+                *args, **kwargs, download_warnings=warnings, parsed_source=source,
+                policy=policy, limits=limits, selected_format=selected_format,
+            )
             try:
                 if kwargs["json_output"]:
                     emit_json(_result_data(result))
@@ -167,6 +192,8 @@ def pull(
     max_archive_bytes: int, max_archive_input_bytes: int,
     json_output: bool, no_progress: bool,
     download_warnings: DownloadWarnings,
+    parsed_source: tuple[str, str, str], policy: DownloadOptions,
+    limits: ArtifactLimits, selected_format: ArtifactFormat,
     concurrency: int, ranges_per_blob: int, range_size: int, sequential: bool,
     legacy_transport: bool, download_retries: int | None, scratch_dir: str | None,
 ) -> ArtifactPullResult:
@@ -179,6 +206,10 @@ def pull(
 
     \f
     :param download_warnings: Invocation collector owned outside telemetry/result output.
+    :param parsed_source: Registry/repository/reference validated before telemetry setup.
+    :param policy: Shared download controls validated before telemetry setup.
+    :param limits: Pull budgets validated by library preflight before opening logs.
+    :param selected_format: Explicit format validated before opening logs.
     :param concurrency: Shared object/range request ceiling, default four.
     :param ranges_per_blob: Per-blob committed-prefix window, default one full stream.
     :param range_size: Maximum bytes per range spool, not a streaming buffer size.
@@ -189,27 +220,7 @@ def pull(
     :returns: Complete publication for the outer post-telemetry result writer.
     :raises click.BadParameter: For invalid source syntax or positive-integer policy.
     """
-    policy = download_policy(
-        ctx, concurrency=concurrency, ranges_per_blob=ranges_per_blob,
-        range_size=range_size, sequential=sequential, legacy_transport=legacy_transport,
-        download_retries=download_retries, scratch_dir=scratch_dir,
-    )
-    registry, repo, reference = _source(image_ref)
-    limits = ArtifactLimits(
-        max_manifest_bytes=max_manifest_bytes, max_objects=max_objects,
-        max_depth=max_depth, max_total_bytes=max_total_bytes,
-        max_archive_bytes=max_archive_bytes, max_archive_input_bytes=max_archive_input_bytes,
-    )
-    selected_format = ArtifactFormat(output_format)
-    try:
-        preflight_artifact_pull(
-            registry, repo, reference, output, output_format=selected_format, limits=limits,
-        )
-    except ValueError as error:
-        raise click.BadParameter(str(error)) from error
-    except (ArtifactError, OSError) as error:
-        raise click.ClickException(str(error)) from error
-
+    registry, repo, reference = parsed_source
     try:
         with ProgressDisplay(disabled=no_progress, structured=json_output, total_blobs=None) as progress:
             download_warnings.display = progress

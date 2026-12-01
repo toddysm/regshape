@@ -354,7 +354,7 @@ can always succeed.
 | Situation | What to do |
 | --- | --- |
 | Unsupported native operation, unsafe parent/ACL, Windows | Use a supported Linux/macOS environment meeting the trust contract; do not disable safety checks. |
-| Existing output | Choose a new `--output` path. Preflight leaves the existing destination unchanged and performs no credential lookup or downloads. Overwrite and resume are unsupported. |
+| Existing output | Choose a new `--output` path. Preflight leaves the existing destination unchanged, opens no telemetry log, and performs no credential lookup or downloads. Overwrite and resume are unsupported. |
 | Missing/corrupt object, invalid source/tag, exhausted budget | Fix the source or deliberately adjust the named budget; retry to a new destination. A partial graph is not success. |
 | HTTP 429 / retry exhaustion | Wait for quota, reduce `--concurrency`/`--ranges-per-blob` or use pooled `--sequential`, and deliberately choose `--download-retries N`. Do not bypass integrity checks. |
 | Missing range metadata or ETag-change warning | Check the selected strategy/final outcome, not just transferred bytes; a safe full fallback can succeed only after digest/size verification. See [fallback recovery](parallel-downloads.md#4-handle-capability-fallback-and-retries). |
