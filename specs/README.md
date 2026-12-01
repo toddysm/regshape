@@ -8,4 +8,7 @@ and release-availability boundaries.
 
 - [Package version and build reporting](cli/version-reporting.md) -
   agreed date/run/attempt build identity and SDK/packaging/CLI design for
-  [#129](https://github.com/toddysm/regshape/issues/129); not yet implemented.
+  [#129](https://github.com/toddysm/regshape/issues/129); implemented on main.
+  See the [library and root command reference](../docs/library/version.md) and
+  [installation and upgrade guide](../docs/guides/version-reporting.md).
+  Implementation does not imply release publication.

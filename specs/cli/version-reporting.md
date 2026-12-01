@@ -1,6 +1,7 @@
 # Package version and build reporting: functional requirements and engineering design
 
-- **Status:** Agreed design direction; implementation not started.
+- **Status:** Implemented on main (2026-12-01); merging does not publish a release.
+  See the [capability inventory](../../docs/project-state.md) for delivery evidence.
 - **Feature:** [#129](https://github.com/toddysm/regshape/issues/129).
 - **Target:** [0.2 milestone](https://github.com/toddysm/regshape/milestone/1);
   not a release or package-version bump commitment.
@@ -18,11 +19,15 @@
   resolution and design-PR merge once hosted checks and reviews are green.
   The [designated tracking state](https://github.com/toddysm/regshape/issues/129#issuecomment-7265194446)
   records this expanded permission; earlier no-merge checkpoints are historical.
-  Implementation, native child-issue creation and release publication still
-  require separate authorization.
+  Subsequent implementation, native child-issue creation and inventory close-out
+  were separately authorized through that state record. Release publication
+  remains a separate owner action.
 
 This combined product requirements document (PRD) and engineering design document
-(EDD) describes future behavior, not an available command. Command-line interface
+(EDD) records the implemented contract. See the
+[library and root command reference](../../docs/library/version.md) and
+[installation and upgrade guide](../../docs/guides/version-reporting.md)
+for current usage and availability boundaries. Command-line interface
 (CLI), application programming interface (API), software development kit (SDK),
 continuous integration (CI), Coordinated Universal Time (UTC), source distribution
 (sdist) and Python Package Index (PyPI) are abbreviated below.
@@ -54,8 +59,8 @@ Unnumbered source changes can also share a package version; this design
 deliberately does not give those mutable/source installations distinct immutable
 build identities. Two such installs with the same package version can produce
 the same `build dev, commit unavailable` output. The
-[Homebrew guide](../../docs/guides/homebrew-install.md) already recommends the
-unsupported command; [#62](https://github.com/toddysm/regshape/issues/62)
+[Homebrew guide](../../docs/guides/homebrew-install.md) already recommended the
+then-unsupported command; [#62](https://github.com/toddysm/regshape/issues/62)
 tracks that bounded documentation issue.
 
 > NOTE: Evidence is the owner request and repository inspection. Additional
