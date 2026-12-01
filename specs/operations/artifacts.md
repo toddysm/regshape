@@ -101,6 +101,15 @@ It also creates/removes a private native-publication probe under the checked
 parent. It makes no registry calls and does not reserve the destination.
 `pull_artifact` repeats checks and holds its own handles to reject later races.
 
+Both entry points reject a destination found to exist before acquisition with
+`ArtifactError`, including its absolute path, confirmation that existing
+content was not modified, and guidance to choose a new output path
+(`--output` for command callers). Overwrite and resume are unsupported.
+No registry download or destination mutation occurs for this rejection.
+Absent optional cause text is omitted from inherited `RegShapeError`
+diagnostics; supplied cause strings retain the `message : cause` format.
+This does not change Python exception chaining.
+
 `ArtifactFormat.OCI` writes a directory. `ArtifactFormat.OCI_TAR_GZIP` writes
 a single gzip member containing a POSIX (Portable Operating System Interface)
 tar archive of exactly the same verified closure at its root. Use the enum,

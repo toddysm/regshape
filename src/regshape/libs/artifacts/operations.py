@@ -124,6 +124,16 @@ def _pull_inputs(
     return output, output_format, policy
 
 
+def _require_new_destination(parent: SafeDirectory, output: Path) -> None:
+    """Reject an occupied destination without modifying it or creating staging storage."""
+    if parent.exists(output.name):
+        raise ArtifactError(
+            f"Artifact destination already exists: {output}\n"
+            "Existing content was not modified. Choose a new --output path.\n"
+            "Artifact pulls do not support overwrite or resume."
+        )
+
+
 def preflight_artifact_pull(
     registry: str, repo: str, reference: str, output_path: str | Path, *,
     output_format: ArtifactFormat = ArtifactFormat.OCI,
@@ -137,14 +147,16 @@ def preflight_artifact_pull(
     occur. This is not a reservation: :func:`pull_artifact` repeats all checks and
     retains its own handles throughout publication to reject subsequent races.
 
+    An existing destination is left unchanged; its diagnostic includes the
+    absolute path and guidance to select a new output, not overwrite or resume.
+
     :raises ValueError: For invalid source, policy or destination syntax.
     :raises ArtifactError: For an existing destination or unsafe/unsupported storage.
     :raises OSError: For filesystem acquisition/probe/cleanup failures.
     """
     output, _, _ = _pull_inputs(registry, repo, reference, output_path, output_format, limits)
     with SafeDirectory.open(output.parent) as parent:
-        if parent.exists(output.name):
-            raise ArtifactError("Artifact destination already exists")
+        _require_new_destination(parent, output)
         with SafeDirectory.private_namespace(parent):
             pass
 
@@ -281,7 +293,9 @@ def pull_artifact(
     :param limits: Independent policy caps; defaults apply when omitted.
     :param progress_callback: Optional synchronous observer; errors propagate unchanged.
     :returns: Frozen completed-publication record with the original root identity.
-    :raises ArtifactError: On unsupported storage, invalid graph or exhausted budgets.
+    :raises ArtifactError: On existing output, unsupported storage, invalid graph
+        or exhausted budgets. An existing destination found before acquisition
+        is unchanged and rejected with its absolute path and new-output guidance.
     :raises ValueError: On invalid inputs, before network or filesystem writes.
 
     Auth/manifest/blob/transport errors retain their taxonomy. Filesystem errors
@@ -358,8 +372,7 @@ def _pull_artifact(
     )
     try:
         with SafeDirectory.open(output.parent) as parent:
-            if parent.exists(output.name):
-                raise ArtifactError("Artifact destination already exists")
+            _require_new_destination(parent, output)
             with SafeDirectory.private_namespace(parent) as namespace, namespace.temporary() as staging:
                 store = ContentStore(staging, writable=True)
                 root_file = "root-" + uuid4().hex

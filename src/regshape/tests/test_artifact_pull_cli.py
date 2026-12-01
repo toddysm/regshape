@@ -39,7 +39,7 @@ from regshape.libs.artifacts import (
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.artifacts.native import NativeFilesystem
 from regshape.libs.artifacts.storage import SafeDirectory, SafeFile
-from regshape.libs.blobs import DownloadStats, DownloadStatus
+from regshape.libs.blobs import DownloadOptions, DownloadStats, DownloadStatus
 from regshape.libs.errors import ArtifactError
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.transport.download import _DownloadAdapter
@@ -534,7 +534,61 @@ def test_destination_preflight_before_credentials(
     send.assert_not_called()
     if destination == "existing-file":
         assert output.read_bytes() == b"keep"
+    if destination in ("existing-file", "existing-directory", "symlink"):
+        assert result.stderr == (
+            f"Error: Artifact destination already exists: {output}\n"
+            "Existing content was not modified. Choose a new --output path.\n"
+            "Artifact pulls do not support overwrite or resume.\n"
+        )
+    if destination == "existing-directory":
+        assert output.is_dir() and not list(output.iterdir())
+    if destination == "symlink":
+        assert output.is_symlink() and output.readlink() == tmp_path / "absent"
+        assert not output.exists()
     assert not list(tmp_path.glob(".regshape-*"))
+
+
+@_NATIVE
+@pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
+@pytest.mark.parametrize("structured", [False, True])
+def test_repeated_pull_preserves_existing_output_and_reports_recovery(
+    runner: CliRunner, tmp_path: Path, output_format: str, structured: bool,
+) -> None:
+    """A repeated successful pull fails before credentials or HTTP and leaves all output intact."""
+    root, objects = _graph("simple", "sha256")
+    registry = ObjectRegistry(root, objects)
+    output = tmp_path / "out"
+    options = ["--format", output_format, *(["--json"] if structured else [])]
+    result, _ = _invoke(runner, ArtifactConsole(shared=False), registry, output, options)
+    assert result.exit_code == 0, result.exception
+    files = sorted(path for path in output.rglob("*") if path.is_file()) if output.is_dir() else [output]
+    contents = {path.relative_to(tmp_path): path.read_bytes() for path in files}
+    original = output.stat()
+    with (
+        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("requests.request") as send,
+        patch("requests.Session.request") as pooled_send,
+        patch("regshape.cli.artifact.RegistryClient") as client,
+    ):
+        repeated = runner.invoke(regshape, [
+            "artifact", "pull", "-a", _SOURCE, "-o", str(output), *options,
+        ])
+    assert repeated.exit_code == 1, repeated.exception
+    assert repeated.stdout == ""
+    assert repeated.stderr == (
+        f"Error: Artifact destination already exists: {output}\n"
+        "Existing content was not modified. Choose a new --output path.\n"
+        "Artifact pulls do not support overwrite or resume.\n"
+    )
+    credentials.assert_not_called()
+    client.assert_not_called()
+    send.assert_not_called()
+    pooled_send.assert_not_called()
+    retained = sorted(path for path in output.rglob("*") if path.is_file()) if output.is_dir() else [output]
+    assert {path.relative_to(tmp_path): path.read_bytes() for path in retained} == contents
+    assert output.stat().st_ino == original.st_ino
+    assert output.stat().st_mtime_ns == original.st_mtime_ns
+    assert set(tmp_path.iterdir()) == {output}
 
 
 @pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
@@ -921,21 +975,36 @@ def test_phase_callback_announces_actual_local_work_and_preserves_errors(
 
 
 @_NATIVE
-def test_preflight_validates_without_reserving_and_race_is_rejected(tmp_path: Path) -> None:
-    """Preflight leaves no destination/reservation; a subsequent library check rejects a newly occupied name."""
+@pytest.mark.parametrize("output_format", list(ArtifactFormat))
+@pytest.mark.parametrize("options", [DownloadOptions(), DownloadOptions.legacy()])
+def test_preflight_validates_without_reserving_and_race_is_rejected(
+    tmp_path: Path, output_format: ArtifactFormat, options: DownloadOptions,
+) -> None:
+    """Both transports reject a newly occupied name with guidance and no downloads or changes."""
     output = tmp_path / "out"
-    preflight_artifact_pull("registry.example", "source", "moving", output)
+    preflight_artifact_pull("registry.example", "source", "moving", output, output_format=output_format)
     assert not list(tmp_path.iterdir())
     output.write_bytes(b"racing owner")
     with (
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
         patch("requests.request") as send,
+        patch("requests.Session.request") as pooled_send,
     ):
         client = RegistryClient(TransportConfig(registry="registry.example"))
-        with pytest.raises(ArtifactError, match="already exists"):
-            pull_artifact(client, "source", "moving", output)
+        with pytest.raises(ArtifactError, match="already exists") as caught:
+            pull_artifact(
+                client, "source", "moving", output,
+                output_format=output_format, download_options=options,
+            )
+    assert str(caught.value) == (
+        f"Artifact destination already exists: {output}\n"
+        "Existing content was not modified. Choose a new --output path.\n"
+        "Artifact pulls do not support overwrite or resume."
+    )
     send.assert_not_called()
+    pooled_send.assert_not_called()
     assert output.read_bytes() == b"racing owner"
+    assert set(tmp_path.iterdir()) == {output}
 
 
 @pytest.mark.parametrize("value", [0, -1, True, 1.5, None])
