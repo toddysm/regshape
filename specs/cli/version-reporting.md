@@ -1,6 +1,7 @@
 # Package version and build reporting: functional requirements and engineering design
 
-- **Status:** Agreed design direction; implementation not started.
+- **Status:** Implemented on main (2026-12-01); merging does not publish a release.
+  See the [capability inventory](../../docs/project-state.md) for delivery evidence.
 - **Feature:** [#129](https://github.com/toddysm/regshape/issues/129).
 - **Target:** [0.2 milestone](https://github.com/toddysm/regshape/milestone/1);
   not a release or package-version bump commitment.
@@ -18,11 +19,15 @@
   resolution and design-PR merge once hosted checks and reviews are green.
   The [designated tracking state](https://github.com/toddysm/regshape/issues/129#issuecomment-7265194446)
   records this expanded permission; earlier no-merge checkpoints are historical.
-  Implementation, native child-issue creation and release publication still
-  require separate authorization.
+  Subsequent implementation, native child-issue creation and inventory close-out
+  were separately authorized through that state record. Release publication
+  remains a separate owner action.
 
 This combined product requirements document (PRD) and engineering design document
-(EDD) describes future behavior, not an available command. Command-line interface
+(EDD) records the implemented contract. See the
+[library and root command reference](../../docs/library/version.md) and
+[installation and upgrade guide](../../docs/guides/version-reporting.md)
+for current usage and availability boundaries. Command-line interface
 (CLI), application programming interface (API), software development kit (SDK),
 continuous integration (CI), Coordinated Universal Time (UTC), source distribution
 (sdist) and Python Package Index (PyPI) are abbreviated below.
@@ -54,8 +59,8 @@ Unnumbered source changes can also share a package version; this design
 deliberately does not give those mutable/source installations distinct immutable
 build identities. Two such installs with the same package version can produce
 the same `build dev, commit unavailable` output. The
-[Homebrew guide](../../docs/guides/homebrew-install.md) already recommends the
-unsupported command; [#62](https://github.com/toddysm/regshape/issues/62)
+[Homebrew guide](../../docs/guides/homebrew-install.md) already recommended the
+then-unsupported command; [#62](https://github.com/toddysm/regshape/issues/62)
 tracks that bounded documentation issue.
 
 > NOTE: Evidence is the owner request and repository inspection. Additional
@@ -166,8 +171,10 @@ endpoints are not applicable: this is a local package/CLI capability.
 
 ### 7A. Output samples
 
-These are specified future outputs with illustrative version/run/commit values, not
-captured current behavior. Each successful line ends with a newline.
+These illustrate the implemented output contract with example version/run/commit
+values, not a published release or a captured candidate identity. See the
+[verified candidate example](../../docs/guides/version-reporting.md#verified-candidate-example)
+for actual installation evidence. Each successful line ends with a newline.
 
 Release, stdout, exit 0:
 
@@ -201,8 +208,8 @@ Error: RegShape package metadata is unavailable. Install RegShape in this Python
 
 ### 8. Success criteria and metrics
 
-By implementation completion, all R1-R10 acceptance tests must pass. Baseline:
-there is no root version flag or recorded build identity. Target: exact output
+Acceptance requires all R1-R10 tests to pass. At the inspected baseline,
+there was no root version flag or recorded build identity. Target: exact output
 and equal identity/commit across the supported installation paths, with zero runtime
 network, credential, daemon or Git calls in guarded tests.
 
@@ -258,6 +265,9 @@ failure policy and installation tests below mitigate them.
 
 ### 14. Rollout and milestones
 
+The delivery sequence below is complete; see the
+[capability inventory](../../docs/project-state.md) for merged evidence.
+
 1. Record and review this design; agree the concrete implementation breakdown.
 2. Implement SDK/build metadata and the root option with passing focused tests.
 3. Verify real distribution/install paths and minimum supported dependencies.
@@ -292,16 +302,17 @@ Requirements are Part I and [#129](https://github.com/toddysm/regshape/issues/12
 with the owner's 2026-11-27 date/run/attempt and architecture approval and
 2026-11-29 commit-output extension recorded above. Python 3.10+, setuptools and
 Click remain the supported foundation.
-Hosted CI/review is selected for the design pull request. Build authorization
-and native child work-item creation are still pending; this document does not
-grant them.
+Hosted CI/review was separately selected for the design and implementation.
+The owner authorized the native child breakdown and subsequent delivery,
+recorded in the designated tracking state above; this document itself grants
+no execution or publication authority.
 
 ### C. Introduction
 
-The root command lacks the option, and distributions currently carry only the
-package version. Adding a flag alone would not solve build identification.
-The root cause is missing durable build metadata, so packaging creates the
-identity and the library reads it; the CLI is a thin presentation layer.
+At the inspected baseline, the root command lacked the option and distributions
+carried only the package version. Adding a flag alone would not solve build
+identification. The implementation therefore makes packaging create durable
+identity and the library read it; the CLI is a thin presentation layer.
 
 ### D. Design
 
@@ -325,7 +336,7 @@ SDK get_version_info() <- installed distribution version
     +-> root eager --version option -> version + build + full commit, exit
 ```
 
-The new library module is proposed as `src/regshape/libs/version.py`; it must not
+The [library module](../../src/regshape/libs/version.py) must not
 import Click or `regshape.cli`. The build hook remains build tooling, not a CLI
 function. [Package configuration](../../pyproject.toml) connects the hook to
 setuptools. [The root group](../../src/regshape/cli/main.py) registers the option.
@@ -418,8 +429,9 @@ kinds, invalid types, invalid dates, abbreviated/nonhex commit hashes and contro
 characters. A missing/invalid release commit is a build or metadata error, never
 `commit unavailable`. The authoritative package version is not duplicated in the
 record. The optional run identifier never substitutes for the build number or
-commit. Schema version 1 is still an unimplemented design, so this addition does
-not require migration of a published schema. Build inputs contain no credentials.
+commit. At the design baseline, schema version 1 was unimplemented; the commit
+field was included before implementation without migration of a published schema.
+Build inputs contain no credentials.
 
 #### D3A. Tagged-release commit capture
 
@@ -439,8 +451,8 @@ without consulting a mutable checkout or pip's installation-origin metadata.
 
 #### D3B. Concrete setuptools-backed hook
 
-Use one in-tree Python build backend, proposed as
-`build_backend/regshape_build_backend.py`, which delegates standard package
+The [in-tree Python build backend](../../build_backend/regshape_build_backend.py)
+delegates standard package
 construction to `setuptools.build_meta`. Configure the existing
 [package configuration](../../pyproject.toml) with:
 
@@ -452,8 +464,8 @@ backend-path = ["build_backend"]
 ```
 
 This is the standard Python Enhancement Proposal (PEP) 517 in-tree-backend
-mechanism, not a CLI command or a release-only stamping script. A proposed
-`MANIFEST.in` explicitly includes the backend module in every sdist. Dependency
+mechanism, not a CLI command or a release-only stamping script.
+[MANIFEST.in](../../MANIFEST.in) explicitly includes the backend module in every sdist. Dependency
 discovery hooks delegate to setuptools without creating build identity.
 
 | Hook | Identity handling |
@@ -531,7 +543,7 @@ Use the D3B backend and its explicitly defined metadata/archive paths for these
 lifecycles. Do not rely on an ad hoc release-only command that pip's isolated
 builds would bypass.
 
-#### D5. Required local Homebrew release gate
+#### D5. Required native macOS Homebrew release gate
 
 **Approved venue amendment:** [#242](https://github.com/toddysm/regshape/issues/242)
 replaces the installation-validation work item's local-machine-only wording
@@ -543,12 +555,12 @@ unchanged; a Linux receipt cannot satisfy the macOS publication verifier.
 This amendment supersedes local-only installation-validation references below.
 
 Before publishing any new release bundle, the final candidate sdist must pass
-the existing Homebrew installation recipe on an authorized local or hosted Mac. Use an isolated
-temporary local recipe/tap and that exact candidate archive, without modifying a
+the existing Homebrew installation recipe on an authorized local or hosted Mac.
+Use an isolated temporary recipe/tap and that exact candidate archive, without modifying a
 shared tap or publishing the package merely to test it. Verify the installed
 version/build/full-commit line and successful execution of the build backend.
 
-Retain the local pass/fail evidence with the candidate sdist SHA-256, canonical
+Retain the native macOS pass/fail evidence with the candidate sdist SHA-256, canonical
 bundle identity, formula-recipe digest and Homebrew/Python versions. The publish
 job requires owner-approved passing evidence for the same sdist and recipe.
 Use the publication environment's approval gate to verify this evidence; missing,
@@ -556,7 +568,7 @@ failed or mismatched evidence blocks publication. A rebuilt bundle needs new
 matching evidence, while a publication-only retry of the original bundle can
 reuse its matching approval. Wheel/sdist identity checks alone are insufficient.
 
-No formula change is assumed necessary, but the local gate must prove that
+No formula change is assumed necessary, but the native macOS gate must prove that
 assumption. If the current recipe bypasses the backend or otherwise fails the
 candidate, stop release readiness and obtain a separately authorized formula
 integration work item; do not waive the gate or make an unreviewed shared-tap edit.
@@ -568,7 +580,7 @@ integration work item; do not waive the gate or make an unreviewed shared-tap ed
 | R1; S1, S5 | Eager root option; exact line in 7A; manual comparison after separate install/upgrade | Flag/help, stream/exit and known-target post-upgrade tests |
 | R2; S1-S4 | One installed distribution supplies version and record | Installed-version authority test |
 | R3; S1 | D2 capture/date/run/attempt contract | Rerun and midnight-boundary tests |
-| R4; S1 | D2A-D5 canonical publication bundle, frozen backend metadata and Homebrew gate | Real archive/install round trips, partial-upload recovery and local Homebrew evidence |
+| R4; S1 | D2A-D5 canonical publication bundle, frozen backend metadata and Homebrew gate | Real archive/install round trips, partial-upload recovery and native macOS Homebrew evidence |
 | R5; S2-S3 | Explicit dev/unknown/error policy and source-identity limitation | Same-version source installs share dev output; editable/missing/corrupt cases |
 | R6; S4 | PM-2 library API | Fresh-process import isolation |
 | R7; S1-S4 | Lazy local metadata reporting | Side-effect guards and CLI regressions |
@@ -578,13 +590,14 @@ integration work item; do not waive the gate or make an unreviewed shared-tap ed
 
 The optional run identifier supplements R3-R6; R10 makes the release commit a
 required output field. No new runtime network or usage-tracking component is
-introduced. The original captured issue obligations remain unchanged; R10 is
-an owner-approved design extension whose linked scope item must be captured
-before Build, with separate authorization for issue creation.
+introduced. The original captured issue obligations remain unchanged; the
+owner-approved R10 extension was included in the separately authorized
+[native child breakdown](https://github.com/toddysm/regshape/issues/129#issuecomment-7266510305)
+before implementation.
 
 ### PM-2. API contract
 
-Proposed library entry point: `regshape.libs.version.get_version_info() -> VersionInfo`.
+Library entry point: `regshape.libs.version.get_version_info() -> VersionInfo`.
 `VersionInfo` is an immutable typed value:
 
 | Attribute | Type | Meaning |
@@ -709,7 +722,7 @@ failed packaging check, not an excuse to emit an invented build number.
 ### K. Deployment and buildout
 
 Ship the build hook and library before or with CLI integration, then gate release
-publication on verified distributions and D5's owner-approved local Homebrew
+publication on verified distributions and D5's owner-approved native macOS Homebrew
 evidence for the exact candidate sdist. The existing release workflow remains the
 publication mechanism, with D2A's immutable-bundle recovery and conflict checks.
 No existing distribution is backfilled, mixed with a new attempt or overwritten.
@@ -739,22 +752,24 @@ Retained sdists continue to carry their original identity through rebuilds.
 
 ### PM-6. Implementation breakdown and estimates
 
-Create the concrete native child issues only with separate authorization.
-Suggested units and dependencies:
+The concrete native children were created under separate owner authorization
+and delivered through the merged changes linked from the capability inventory.
+The original planning units, dependencies and estimates are retained below;
+they are not an outstanding work checklist:
 
 | Item | Scope / acceptance | Depends on | Planning estimate |
 | --- | --- | --- | --- |
 | Design | Review this contract and record the agreed breakdown | None | This document; hosted review authorized |
 | SDK and packaging | Typed reporting, required verified release commit, D3B backend/bundle recognition and D2A publication recovery; unit and real build tests | Design | 3-4 engineering days |
 | CLI integration | Eager root flag, exact version/build/full-commit output and unavailable boundaries, streams/exits, help and side-effect/compatibility tests | SDK and packaging | 0.5-1 engineering day |
-| Installation validation | pip/pipx, sdist/wheel, Git/editable, manual upgrade comparison and required D5 local Homebrew release evidence; CI selectors | SDK and packaging; CLI integration | 1-2 engineering days |
+| Installation validation | pip/pipx, sdist/wheel, Git/editable, manual upgrade comparison and required D5 native macOS Homebrew release evidence; CI selectors | SDK and packaging; CLI integration | 1-2 engineering days |
 | Final documentation | SDK/CLI/developer guidance, installation boundaries, #62 coordination and reviewed inventory close-out | Installation validation | 0.5-1 engineering day |
 
-Estimates include implementation, testing and integration/reversion effort, not
-release publication. They are planning ranges, not owner deadlines or approved
-issue obligations. Packaging-hook compatibility and Homebrew installation are
-the main uncertainty. Select local or hosted validation before build work or
-operations that trigger hosted usage; required repository checks remain binding.
+These historical estimates include implementation, testing and integration/reversion
+effort, not release publication. They are planning ranges, not owner deadlines
+or approved issue obligations. Packaging-hook compatibility and Homebrew
+installation were the main uncertainty. Hosted validation was separately
+selected for delivery; required repository checks remain binding.
 
 ### PM-7. Test plan and CI integration
 
@@ -791,10 +806,15 @@ operations that trigger hosted usage; required repository checks remain binding.
   extract the stamped sdist into a temporary directory and run
   `pip install -e <extracted-directory>`; do not pass the archive to `pip -e`.
   Confirm dev reporting and a null release commit instead of the inherited stamp.
-  Verify the Homebrew PyPI-sdist path on the local Mac using the candidate
-  package and retain D5's digest-bound evidence; do not publish a release or
-  modify a shared tap just to test. Local Homebrew success is mandatory for
-  publication, not an optional post-release check.
+  Verify the Homebrew PyPI-sdist path on native macOS in the owner-approved
+  venue using the candidate package and retain D5's digest-bound evidence.
+  Decision [#242](https://github.com/toddysm/regshape/issues/242) approved hosted
+  macOS for the installation item because the local package host is policy-blocked;
+  that job passed. Do not retry or bypass the local restriction. Its authorized
+  Linux-only fallback was not needed and could not satisfy the macOS publication
+  verifier. Do not publish a release or modify a shared tap just to test.
+  Every actual publication still needs D5's matching native macOS receipt and
+  separate owner approval; the validation-only candidate is not that approval.
 - **Compatibility:** run focused root/subcommand checks on Python 3.10-3.12
   and minimum supported Click 8.1.0. Add relevant selectors to
   [existing CI](../../.github/workflows/tests.yml), including its minimum-Click
@@ -802,15 +822,15 @@ operations that trigger hosted usage; required repository checks remain binding.
 - **Release gate:** extend distribution verification in the
   [release workflow](../../.github/workflows/publish.yml) to assert that wheel
   and sdist carry the expected frozen identity and full verified release commit
-  and require D5's local Homebrew evidence before publication. Test D2A's
+  and require D5's native macOS Homebrew evidence before publication. Test D2A's
   zero/some/all files present, matching/mismatched digests, missing original bundle,
   attempted rebuild after partial publication and verified missing-file recovery.
   No path may combine a new attempt with already published files.
-  CI verifies proposed build behavior; it does not authorize an actual release.
+  CI verifies build behavior; it does not authorize an actual release.
 - **Documentation:** final examples must run against the candidate installation,
   and #62 closes only after its own verification criteria are satisfied.
-  Capability status stays Planned/In progress until required delivery, including
-  documentation, is complete.
+  Required delivery, including final documentation, is complete; the reviewed
+  capability inventory records Implemented, not release publication.
 
 No new service, performance benchmark suite or remote registry test environment
 is needed for this metadata feature. Use existing tools; add only build/test
@@ -818,12 +838,15 @@ dependencies demonstrated necessary by the selected validation path.
 
 ### O. Next actions
 
-Review the recorded detailed contract through the authorized design pull request
-and agree the native child-issue breakdown before authorizing its creation.
-The required final documentation item must cover SDK usage, root help/output,
-the full release commit and development/unknown unavailable boundaries, release
-stamping and Homebrew verification. No partner/legal review or hosted service
-launch checklist is applicable.
+Design review, the authorized native child breakdown and required implementation,
+installation validation and final documentation are complete. The inventory
+close-out and evidence-linked original-obligation reconciliation govern completion
+of #129; #62 retains its own independent criteria.
+
+A future publication remains a separate owner action requiring the exact candidate
+bundle, matching native macOS Homebrew evidence and approval described in D2A/D5.
+No release is authorized by implementation or inventory promotion. No partner/legal
+review or hosted service launch checklist is applicable.
 
 ### P. References
 
