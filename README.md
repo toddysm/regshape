@@ -65,6 +65,9 @@ The output includes the package version, build number and full release commit.
 Development/unknown builds show `commit unavailable`; see
 [installed identity](docs/library/version.md#root-command-output) for the exact
 output and install/reinstall errors. This is not a release announcement.
+For installation boundaries, editable archives and offline comparison after
+a separately performed known-target upgrade, follow the
+[version-reporting guide](docs/guides/version-reporting.md).
 
 Ping a registry to verify connectivity:
 
@@ -138,6 +141,8 @@ a release announcement. For just one config or layer, use the
 
 ### Guides
 
+- [Installed Version, Build Identity and Known-target Upgrade Verification](docs/guides/version-reporting.md)
+- [Homebrew Installation and Verification Boundaries](docs/guides/homebrew-install.md)
 - [Complete Artifact Download and Round-trip](docs/guides/artifact-pull.md)
 - [Config and Zero-based Layer Downloads](docs/guides/artifact-components.md)
 - [Parallel Downloads, Ranges and Throttling Recovery](docs/guides/parallel-downloads.md)
@@ -158,6 +163,7 @@ a release announcement. For just one config or layer, use the
 
 | Command | Spec |
 |---------|------|
+| Root `--version` | [Installed identity and exact output](docs/library/version.md#root-command-output) |
 | Artifact Pull | [specs/cli/artifact.md](specs/cli/artifact.md) |
 | Auth | [specs/cli/auth.md](specs/cli/auth.md) |
 | Blob | [specs/cli/blob.md](specs/cli/blob.md) |
