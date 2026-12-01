@@ -56,6 +56,11 @@ The installed Click version is constrained to the test interpreter's version,
 including the minimum-Click CI lane on Python 3.10-3.12. Same-version unnumbered
 source installations intentionally share `dev`/`commit unavailable` output;
 this is not revision identification or runtime update discovery.
+The normal Python matrix covers minimum and current setuptools; the
+minimum-Click lane runs installation checks with current setuptools only,
+even if its preceding command-compatibility step fails. pipx checks use its
+exposed application entry, and the upgrade candidates have distinct version,
+build and commit values so stale installed identity cannot pass.
 
 Local builds, including generic continuous integration (CI) and Git installs,
 produce `dev` with a null release commit. Release identity requires

@@ -888,6 +888,7 @@ def _install_application(
     Reusing a pip directory explicitly upgrades its installation. Pin Click to
     the test interpreter's version so the minimum-Click CI lane reaches the
     installed application too. Build dependencies retain normal isolation.
+    Return pipx's exposed application, not its private virtualenv executable.
     """
     directory.mkdir(parents=True, exist_ok=True)
     constraint = directory / "constraints.txt"
@@ -932,7 +933,11 @@ def _install_application(
         directory,
         environment,
     )
-    executable = root / ("Scripts/regshape.exe" if os.name == "nt" else "bin/regshape")
+    executable = (
+        directory / "bin" / ("regshape.exe" if os.name == "nt" else "regshape")
+        if frontend == "pipx"
+        else root / ("Scripts/regshape.exe" if os.name == "nt" else "bin/regshape")
+    )
     return python, executable
 
 
@@ -1172,9 +1177,12 @@ def test_installation_offline_comparison_after_explicit_upgrade(
     isolated_environment: DefaultIsolatedEnv,
     tmp_path: Path,
 ) -> None:
-    """Only explicit pip installation upgrades; a new offline invocation reports target."""
+    """Explicit pip upgrades replace version, build and commit in a new offline process."""
     project = source / "pyproject.toml"
     original = project.read_text(encoding="utf-8")
+    assert original.count('version = "0.1.1"') == 1, (
+        "Update the upgrade test's version fixture"
+    )
     project.write_text(
         original.replace('version = "0.1.1"', 'version = "0.1.0"'), encoding="utf-8"
     )
@@ -1185,8 +1193,24 @@ def test_installation_offline_comparison_after_explicit_upgrade(
         )
     )
     project.write_text(original, encoding="utf-8")
+    target_record = {
+        **_RELEASE,
+        "date": "20261201",
+        "run_number": 143,
+        "run_attempt": 1,
+        "run_id": "987654322",
+        "source_commit": "fedcba9876543210fedcba9876543210fedcba98",
+    }
+    target_inputs = {
+        **_INPUTS,
+        **{
+            f"REGSHAPE_BUILD_{key.upper()}": str(value)
+            for key, value in target_record.items()
+            if key not in ("schema_version", "kind")
+        },
+    }
     new = Path(
-        _builder(source, isolated_environment, _INPUTS).build(
+        _builder(source, isolated_environment, target_inputs).build(
             "wheel",
             str(tmp_path / "new"),
         )
@@ -1195,5 +1219,5 @@ def test_installation_offline_comparison_after_explicit_upgrade(
     python, executable = _install_application(str(old), directory)
     _assert_offline_identity(python, executable, directory, _RELEASE, "0.1.0")
     python, executable = _install_application(str(new), directory)
-    _assert_offline_identity(python, executable, directory, _RELEASE, "0.1.1")
+    _assert_offline_identity(python, executable, directory, target_record, "0.1.1")
     _assert_source_unchanged(source)
