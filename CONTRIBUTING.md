@@ -153,8 +153,9 @@ in the tag **must** match the `version` field in `pyproject.toml`.
    ID in the workflow summary. Test that candidate sdist on an authorized Mac
    or hosted macOS runner with an isolated temporary Homebrew recipe; do not
    modify the shared tap. Retain the receipt below, including the exact tested
-   recipe and tool versions. Respect endpoint restrictions on contributor
-   machines; the approved hosted validation venue is described below.
+   recipe and tool versions. See the
+   [approved venue decision](https://github.com/toddysm/regshape/issues/242)
+   for the contributor-machine endpoint restriction and hosted validation venue.
 7. Dispatch the same workflow **from `main`** with the original `release_tag`,
    `bundle_run_id`, `building_attempt`, `bundle_artifact_id` and matching
    `homebrew_evidence` JSON. The `pypi` environment must require the repository
@@ -215,9 +216,12 @@ An unrecoverable partially published version cannot be filled with rebuilt files
 
 ### Inspect and recover the original bundle
 
-Keep the wheel, sdist and exact `publication.json` together in an otherwise
-unchanged `canonical` directory. From the repository root, offline verification
-can use the same helper that publication uses:
+The `canonical` directory must contain **only three files**: the wheel, the
+sdist and the exact `publication.json`, with their original names and bytes.
+Extra entries, including a Finder `.DS_Store` file or saved test logs, cause
+verification to fail. Keep receipts and other evidence outside this directory.
+From the repository root, offline verification can use the same helper that
+publication uses:
 
 ```python
 from pathlib import Path

@@ -5,9 +5,13 @@
 Use the command-line interface (CLI) or Python library to identify an installed
 RegShape package without Git, credentials, network access or a registry/container
 daemon. This capability targets unreleased 0.2 development builds; the published
-0.1.1 package does not contain it. A validation candidate can still have package
-version `0.1.1`; its build identity distinguishes it from that published package.
-Merging the implementation or this guide does not publish a release.
+0.1.1 package does not contain it. The source package version is still `0.1.1`,
+so fresh local-source, Git and editable installs from this development revision
+report `regshape 0.1.1 (build dev, commit unavailable)`, despite containing the
+new capability. The validation candidate below also uses package version
+`0.1.1`, with a recorded build identity. Package version alone does not
+distinguish these installations from the published 0.1.1 package. Merging the
+implementation or this guide does not publish a release.
 
 ## Before you start
 
@@ -58,6 +62,12 @@ artifact `15448408999`, reports:
 ```text
 regshape 0.1.1 (build release.20261201.356.1, commit ad90f44a47544c8079b536cf65ba984428433e77)
 ```
+
+In this synthetic validation-only identifier, `RUN=356` is the **Tests**
+workflow's run number, not a `publish.yml` release-workflow run number. The
+installation job deliberately exercises the release-record format; it is not
+an official release build. Official release identifiers use the
+[release workflow's run number](../library/version.md#release-build-number-meaning).
 
 For that candidate, the Python example prints:
 
