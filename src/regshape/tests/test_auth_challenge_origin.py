@@ -161,9 +161,29 @@ def test_hub_dispatch_uses_actual_api_hostname(
 
 
 @pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("registry", ["doc\u212aer.io", "DOC\u212aER.IO", "b\u00fccher.example"])
+def test_non_ascii_registry_rejected_before_credentials_or_request_preparation(
+    tmp_path: Path, wire: WireAdapter, middleware: bool, registry: str,
+) -> None:
+    """Ordinary and both blob backends reject Unicode before credential lookup or IDNA preparation."""
+    with (
+        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)) as resolve,
+        patch.object(requests.Session, "prepare_request", side_effect=AssertionError("IDNA preparation")) as prepare,
+    ):
+        with pytest.raises(ValueError, match="ASCII"):
+            client(middleware, registry).get(BLOB)
+        with pytest.raises(ValueError, match="ASCII"):
+            download(middleware, tmp_path / "blob", registry=registry)
+        resolve.assert_not_called()
+        prepare.assert_not_called()
+    assert wire.sent == []
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("middleware", [False, True])
 @pytest.mark.parametrize("registry", [
     "docker.io:443", "index.docker.io:5000", "registry-1.docker.io:443",
-    "docker.io.", "docker.io.example", "auth.docker.io", "registry.example",
+    "docker.io.", "docker.io.example", "auth.docker.io", "registry.example", "xn--bcher-kva.example",
 ])
 def test_non_alias_authorities_keep_actual_dispatch_target(
     tmp_path: Path, wire: WireAdapter, middleware: bool, registry: str,

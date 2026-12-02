@@ -231,19 +231,18 @@ def test_worker_snapshot_retains_supplied_registry_and_mapped_origin(
 
 @pytest.mark.parametrize("middleware", [False, True])
 @pytest.mark.parametrize("authority", ["doc\u212aer.io", "DOC\u212aER.IO"])
-def test_non_ascii_hub_lookalikes_fail_pooled_origin_validation(
+def test_non_ascii_hub_lookalikes_fail_before_credentials_or_pool_creation(
     authority: str, middleware: bool,
 ) -> None:
-    """Reject non-ASCII lookalikes before pool allocation rather than trust the Hub API."""
+    """Reject Unicode during configuration validation before credentials or pool allocation."""
     with (
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)) as resolve,
         patch("regshape.libs.transport.download._DownloadAdapter") as adapter,
     ):
-        client = RegistryClient(TransportConfig(authority, enable_middleware=middleware))
-        with pytest.raises(ValueError, match="ASCII URI authority required"):
+        with pytest.raises(ValueError, match="ASCII authority"):
+            client = RegistryClient(TransportConfig(authority, enable_middleware=middleware))
             DownloadTransport(client, DownloadOptions())
-        assert client.config.registry == authority
-        resolve.assert_called_once_with(authority, None, None)
+        resolve.assert_not_called()
         adapter.assert_not_called()
 
 

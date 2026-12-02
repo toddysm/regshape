@@ -14,7 +14,8 @@
               is available for free. Bare Docker Hub hosts dispatch to their API
               hostname without rewriting configuration. Only responses from
               that actual registry origin may initiate credential negotiation,
-              including auth probes.
+              including auth probes. Non-ASCII registry authorities are rejected
+              before credential lookup or Requests hostname preparation.
 
               TransportConfig is a plain dataclass that carries the
               per-registry connection settings.
@@ -77,7 +78,8 @@ class TransportConfig:
     """Per-registry connection settings for RegistryClient.
 
     :param registry: Registry hostname, optionally with port
-        (e.g. "acr.io", "localhost:5000"). Must not include a scheme.
+        (e.g. "acr.io", "localhost:5000"). Must use ASCII and not include a
+        scheme; use punycode for internationalized domain names.
         Bare Docker Hub hostnames route to registry-1.docker.io; this field
         retains the caller's exact spelling.
     :param insecure: When True, use http:// instead of https://.
@@ -123,12 +125,23 @@ class TransportConfig:
     middlewares: List[Middleware] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        """Reject empty, scheme-bearing or non-ASCII registry authorities.
+
+        :raises ValueError: Before client credential lookup or request
+            preparation; Unicode authorities could otherwise alias ASCII hosts
+            through Requests' IDNA conversion.
+        """
         if not self.registry:
             raise ValueError("TransportConfig.registry must not be empty")
         if "://" in self.registry:
             raise ValueError(
                 "TransportConfig.registry must be a hostname, not a URL "
                 f"(got {self.registry!r}). Remove the scheme prefix."
+            )
+        if not self.registry.isascii():
+            raise ValueError(
+                "TransportConfig.registry must be an ASCII authority; "
+                "use punycode for internationalized domain names"
             )
 
 
