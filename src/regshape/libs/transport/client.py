@@ -11,8 +11,10 @@
               construction, handles the WWW-Authenticate challenge /
               401 -> authenticate -> retry cycle, and delegates every actual
               HTTP call to http_request so that --debug-calls telemetry
-              is available for free. Only responses from the configured registry
-              origin may initiate credential negotiation, including auth probes.
+              is available for free. Bare Docker Hub hosts dispatch to its API
+              hostname without rewriting configuration. Only responses from
+              that actual registry origin may initiate credential negotiation,
+              including auth probes.
 
               TransportConfig is a plain dataclass that carries the
               per-registry connection settings.
@@ -27,6 +29,7 @@ from typing import TYPE_CHECKING, Any, List, Optional
 import requests
 
 from regshape.libs._http import ClosingResponse
+from regshape.libs._registry import _registry_host
 from regshape.libs.auth import registryauth
 from regshape.libs.auth.credentials import resolve_credentials
 from regshape.libs.decorators.call_details import http_request
@@ -75,6 +78,8 @@ class TransportConfig:
 
     :param registry: Registry hostname, optionally with port
         (e.g. "acr.io", "localhost:5000"). Must not include a scheme.
+        Bare Docker Hub hostnames route to registry-1.docker.io; this field
+        retains the caller's exact spelling.
     :param insecure: When True, use http:// instead of https://.
         Defaults to False.
     :param username: Explicit username for authentication. When None,
@@ -266,13 +271,17 @@ class RegistryClient:
 
     @property
     def base_url(self) -> str:
-        """Fully-qualified base URL for this registry.
+        """Fully-qualified dispatch and trusted-authentication URL for this registry.
 
-        :returns: "https://registry" or "http://registry" depending on
-            TransportConfig.insecure.
+        Bare Docker Hub hostnames map to registry-1.docker.io without changing
+        caller-owned configuration. Ports and other authority variants remain
+        unchanged; aliases do not broaden actual-response origin trust.
+
+        :returns: The mapped authority with HTTPS, or HTTP when
+            TransportConfig.insecure is enabled.
         """
         scheme = "http" if self.config.insecure else "https"
-        return f"{scheme}://{self.config.registry}"
+        return f"{scheme}://{_registry_host(self.config.registry)}"
 
     # ------------------------------------------------------------------
     # Middleware setup

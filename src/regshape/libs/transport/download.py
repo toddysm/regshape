@@ -3,6 +3,8 @@
 Clients and sessions are worker-local; only the bounded adapter, slot accounting
 and scoped auth provider are shared. Callers must close all responses and join
 workers before closing this context. No process-global pool or token cache exists.
+Bare Docker Hub routing shares the ordinary client's pure host mapping; the
+supplied configuration is retained and only the actual API origin is trusted.
 """
 
 import copy
@@ -19,6 +21,7 @@ import requests
 from urllib3 import ProxyManager
 
 from regshape.libs._http import ClosingResponse, report_secondary_failure
+from regshape.libs._registry import _registry_host
 from regshape.libs.auth.download import DownloadToken, negotiate_download_token
 from regshape.libs.auth.registryauth import _parse_auth_header
 from regshape.libs.errors import AuthError
@@ -59,15 +62,22 @@ class _AuthState:
 
 
 class _DownloadAuth:
-    """Single-flight provider bound to one immutable origin/credential snapshot."""
+    """Single-flight provider bound to one mapped API origin/credential snapshot.
+
+    Hub hostnames affect dispatch only, never the accepted response origins.
+    """
 
     def __init__(
         self, config: TransportConfig, username: str | None, password: str | None,
         retry_status_codes: tuple[int, ...],
     ) -> None:
-        """Snapshot credentials and retryable probe statuses without store/network effects."""
+        """Snapshot the mapped origin, credentials and retry statuses without I/O.
+
+        Preserve config.registry; worker dispatch and origin checks share the
+        same pure bare-host mapping as RegistryClient.base_url.
+        """
         scheme = "http" if config.insecure else "https"
-        self.base_url = f"{scheme}://{config.registry}"
+        self.base_url = f"{scheme}://{_registry_host(config.registry)}"
         self.origin = _url_origin(self.base_url)
         self.username = username
         self.password = password

@@ -2,6 +2,7 @@
 
 Fixtures use only ephemeral loopback sockets and synthetic credentials. Concurrent
 jobs are driven by tests, not by the later production scheduler.
+Network-free snapshot cases also cover Hub mapping and unchanged worker-fork safety.
 """
 
 import base64
@@ -180,6 +181,52 @@ def _receive(worker: RegistryClient, repo: str = "repo") -> bytes:
     with worker.get(f"/v2/{repo}/blobs/{address(b'download bytes')}", stream=True) as response:
         assert response.status_code == 200
         return response.content
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("insecure", [False, True])
+@pytest.mark.parametrize(("authority", "expected"), [
+    ("docker.io", "registry-1.docker.io"),
+    ("index.docker.io", "registry-1.docker.io"),
+    ("registry-1.docker.io", "registry-1.docker.io"),
+    ("Docker.IO", "registry-1.docker.io"),
+    ("INDEX.Docker.IO", "registry-1.docker.io"),
+    ("REGISTRY-1.DOCKER.IO", "registry-1.docker.io"),
+    ("docker.io:443", "docker.io:443"),
+    ("docker.io.", "docker.io."),
+    ("docker.io.example", "docker.io.example"),
+    ("registry.example", "registry.example"),
+])
+def test_worker_snapshot_retains_supplied_registry_and_mapped_origin(
+    authority: str, expected: str, middleware: bool, insecure: bool,
+) -> None:
+    """Forks reuse one credential/config snapshot even after caller configuration changes."""
+    config = TransportConfig(authority, insecure=insecure, enable_middleware=middleware)
+    with patch(
+        "regshape.libs.transport.client.resolve_credentials",
+        return_value=("synthetic-user", "synthetic-password"),
+    ) as resolve:
+        borrowed = RegistryClient(config)
+        context = DownloadTransport(borrowed, DownloadOptions())
+        assert context.config is not config and context.config.registry == authority
+        assert borrowed.base_url == context.auth.base_url
+        config.username = "changed-user"
+        config.timeout = 90
+        with context as root:
+            peer = context.fork()
+            scheme = "http" if insecure else "https"
+            assert context.auth.base_url == f"{scheme}://{expected}"
+            for worker in (root, peer):
+                assert worker.config.registry == authority
+                assert worker.config is not config and worker.config is not context.config
+                assert worker.base_url == context.auth.base_url
+                assert worker._username == context.username == "synthetic-user"
+                assert worker._password == context.password == "synthetic-password"
+                assert worker.config.timeout == context.auth.timeout == 30
+                assert worker.supports_download_fork()
+        resolve.assert_called_once_with(authority, None, None)
+    assert borrowed.config is config and config.registry == authority
+    assert borrowed.last_response is None and context.closed
 
 
 @pytest.mark.parametrize("middleware", [True, False])

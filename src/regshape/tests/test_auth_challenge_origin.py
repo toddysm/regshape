@@ -3,6 +3,7 @@
 An in-memory adapter receives PreparedRequests, including synthetic Basic auth
 at token endpoints. No credential lookup, socket, proxy or netrc access is used.
 The tests distinguish the challenge issuer from a registry-approved token realm.
+Hub cases verify actual prepared API dispatch and reject redirected alias issuers.
 """
 
 import base64
@@ -119,20 +120,87 @@ def wire(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Wir
     return adapter
 
 
-def client(middleware: bool) -> RegistryClient:
-    """Use explicit synthetic credentials, bypassing credential-store discovery."""
+def client(middleware: bool, registry: str = "registry.example") -> RegistryClient:
+    """Use the supplied registry with explicit synthetic credentials, bypassing storage."""
     return RegistryClient(TransportConfig(
-        registry="registry.example", username=CREDENTIALS[0], password=CREDENTIALS[1],
+        registry=registry, username=CREDENTIALS[0], password=CREDENTIALS[1],
         enable_middleware=middleware,
     ))
 
 
-def download(middleware: bool, path: Path, bounded: bool = True):
-    """Exercise the actual blob receive/authentication path, not a mocked authenticate function."""
+def download(
+    middleware: bool, path: Path, bounded: bool = True, registry: str = "registry.example",
+):
+    """Receive from the supplied registry on the selected backend with optional size bounds."""
     return get_blob(
-        client(middleware), "repo", DIGEST, str(path),
+        client(middleware, registry), "repo", DIGEST, str(path),
         **({"max_bytes": len(PAYLOAD), "total_size": len(PAYLOAD)} if bounded else {}),
     )
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("registry", [
+    "docker.io", "index.docker.io", "registry-1.docker.io",
+    "Docker.IO", "INDEX.Docker.IO", "REGISTRY-1.DOCKER.IO",
+])
+def test_hub_dispatch_uses_actual_api_hostname(
+    tmp_path: Path, wire: WireAdapter, middleware: bool, registry: str,
+) -> None:
+    """Ordinary and both real blob backends dispatch directly to the Hub API without redirects."""
+    api = "https://registry-1.docker.io"
+    wire.reply(api + BLOB, 200, PAYLOAD)
+    original = client(middleware, registry)
+    with original.get(BLOB) as response:
+        assert response.content == PAYLOAD
+    assert download(middleware, tmp_path / "blob", registry=registry).digest == DIGEST
+    assert (tmp_path / "blob").read_bytes() == PAYLOAD
+    assert original.config.registry == registry
+    assert all(urlsplit(request.url).hostname == "registry-1.docker.io" for request in wire.sent)
+    assert all(urlsplit(request.url).path == BLOB for request in wire.sent)
+    assert len(wire.sent) == 2
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("registry", [
+    "docker.io:443", "index.docker.io:5000", "registry-1.docker.io:443",
+    "docker.io.", "docker.io.example", "auth.docker.io", "registry.example",
+])
+def test_non_alias_authorities_keep_actual_dispatch_target(
+    tmp_path: Path, wire: WireAdapter, middleware: bool, registry: str,
+) -> None:
+    """Explicit ports and non-alias hosts keep their actual authority on ordinary/blob requests."""
+    base = f"https://{registry}"
+    wire.reply(base + BLOB, 200, PAYLOAD)
+    with client(middleware, registry).get(BLOB) as response:
+        assert response.content == PAYLOAD
+    assert download(middleware, tmp_path / "blob", registry=registry).digest == DIGEST
+    assert [urlsplit(request.url).netloc for request in wire.sent] == [registry, registry]
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("issuer", ["docker.io", "index.docker.io", "cdn.example"])
+@pytest.mark.parametrize("probe", [False, True])
+@pytest.mark.parametrize("auth", [challenge(ATTACKER), 'Basic realm="foreign"', None])
+def test_hub_redirected_alias_cannot_initiate_authentication(
+    tmp_path: Path, wire: WireAdapter, middleware: bool, issuer: str,
+    probe: bool, auth: str | None,
+) -> None:
+    """Credential-equivalent hosts are foreign 401 issuers, including fallback probes."""
+    api = "https://registry-1.docker.io"
+    foreign = f"https://{issuer}/challenge"
+    start = api + ("/v2/" if probe else BLOB)
+    if probe:
+        wire.reply(api + BLOB, 401)
+    wire.reply(start, 307, headers={"Location": foreign})
+    wire.reply(foreign, 401, headers={"WWW-Authenticate": auth} if auth else {})
+    wire.reply(ATTACKER + "/token", 200, b'{"token":"synthetic-token"}')
+    with pytest.raises(AuthError, match="response origin"):
+        download(middleware, tmp_path / "blob", registry="docker.io")
+    expected = [api + BLOB, start, foreign] if probe else [start, foreign]
+    assert [request.url for request in wire.sent] == expected
+    assert all("Authorization" not in request.headers for request in wire.sent)
+    assert wire.responses[-1].close_calls == 1
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
@@ -557,11 +625,15 @@ def test_redirected_probe_401_cannot_select_a_foreign_realm(
 @pytest.mark.parametrize("middleware", [False, True])
 @pytest.mark.parametrize("probe", [False, True])
 @pytest.mark.parametrize("retry_unauthorized", [False, True])
+@pytest.mark.parametrize("registry", ["registry.example", "Docker.IO"])
 def test_registry_issued_external_realm_and_signed_cdn_success(
     tmp_path: Path, wire: WireAdapter, middleware: bool, probe: bool, retry_unauthorized: bool,
+    registry: str,
 ) -> None:
     """A trusted issuer may delegate tokens externally; signed-CDN success remains credential-free."""
-    def registry(request: requests.PreparedRequest) -> WireResponse:
+    base = "https://registry-1.docker.io" if registry == "Docker.IO" else BASE
+
+    def registry_response(request: requests.PreparedRequest) -> WireResponse:
         """Challenge unauthenticated registry access and redirect the negotiated retry."""
         if "Authorization" not in request.headers:
             return WireResponse(
@@ -570,9 +642,9 @@ def test_registry_issued_external_realm_and_signed_cdn_success(
             )
         return WireResponse(request, 307, headers={"Location": CDN + "/payload"})
 
-    wire.routes[BASE + BLOB] = registry
-    wire.reply(BASE + "/v2/", 302, headers={"Location": BASE + "/challenge"})
-    wire.reply(BASE + "/challenge", 401, headers={"WWW-Authenticate": challenge(TOKEN_ORIGIN)})
+    wire.routes[base + BLOB] = registry_response
+    wire.reply(base + "/v2/", 302, headers={"Location": base + "/challenge"})
+    wire.reply(base + "/challenge", 401, headers={"WWW-Authenticate": challenge(TOKEN_ORIGIN)})
     wire.reply(TOKEN_ORIGIN + "/token", 200, b'{"token":"synthetic-token"}')
     wire.reply(
         CDN + "/payload", 401 if retry_unauthorized else 200,
@@ -582,10 +654,10 @@ def test_registry_issued_external_realm_and_signed_cdn_success(
     wire.reply(ATTACKER + "/token", 200, b'{"token":"attacker-token"}')
     if retry_unauthorized:
         with pytest.raises(AuthError, match="response origin"):
-            download(middleware, tmp_path / "blob")
+            download(middleware, tmp_path / "blob", registry=registry)
         assert not list(tmp_path.iterdir())
     else:
-        result = download(middleware, tmp_path / "blob")
+        result = download(middleware, tmp_path / "blob", registry=registry)
         assert result.digest == DIGEST
         assert (tmp_path / "blob").read_bytes() == PAYLOAD
     token_requests = [request for request in wire.sent if request.url.startswith(TOKEN_ORIGIN)]
