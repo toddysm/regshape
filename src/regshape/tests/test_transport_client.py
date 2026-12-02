@@ -42,12 +42,14 @@ TOKEN = "mytoken"
     ("docker.io@other.example", "docker.io@other.example"),
     ("docker.io.example", "docker.io.example"),
     ("auth.docker.io", "auth.docker.io"),
+    ("doc\u212aer.io", "doc\u212aer.io"),
+    ("DOC\u212aER.IO", "DOC\u212aER.IO"),
     ("Registry.EXAMPLE", "Registry.EXAMPLE"),
 ])
 def test_routing_preserves_authority_boundaries_and_safe_fork(
     authority: str, expected: str, insecure: bool, middleware: bool,
 ) -> None:
-    """Only bare Hub aliases map; config spelling, resolver input and safe-fork support survive."""
+    """Only ASCII bare Hub aliases map; non-ASCII lookalikes and caller configuration survive."""
     config = TransportConfig(authority, insecure=insecure, enable_middleware=middleware)
     with patch(
         "regshape.libs.transport.client.resolve_credentials", return_value=(None, None),

@@ -229,6 +229,24 @@ def test_worker_snapshot_retains_supplied_registry_and_mapped_origin(
     assert borrowed.last_response is None and context.closed
 
 
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("authority", ["doc\u212aer.io", "DOC\u212aER.IO"])
+def test_non_ascii_hub_lookalikes_fail_pooled_origin_validation(
+    authority: str, middleware: bool,
+) -> None:
+    """Reject non-ASCII lookalikes before pool allocation rather than trust the Hub API."""
+    with (
+        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)) as resolve,
+        patch("regshape.libs.transport.download._DownloadAdapter") as adapter,
+    ):
+        client = RegistryClient(TransportConfig(authority, enable_middleware=middleware))
+        with pytest.raises(ValueError, match="ASCII URI authority required"):
+            DownloadTransport(client, DownloadOptions())
+        assert client.config.registry == authority
+        resolve.assert_called_once_with(authority, None, None)
+        adapter.assert_not_called()
+
+
 @pytest.mark.parametrize("middleware", [True, False])
 def test_single_flight_and_connection_reuse(server, middleware: bool) -> None:
     """Root, manifest and concurrent blob clients share one same-scope negotiation."""

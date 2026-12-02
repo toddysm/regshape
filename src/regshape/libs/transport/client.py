@@ -11,7 +11,7 @@
               construction, handles the WWW-Authenticate challenge /
               401 -> authenticate -> retry cycle, and delegates every actual
               HTTP call to http_request so that --debug-calls telemetry
-              is available for free. Bare Docker Hub hosts dispatch to its API
+              is available for free. Bare Docker Hub hosts dispatch to their API
               hostname without rewriting configuration. Only responses from
               that actual registry origin may initiate credential negotiation,
               including auth probes.
