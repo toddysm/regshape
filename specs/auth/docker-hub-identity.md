@@ -265,7 +265,7 @@ quota, download speed, or successful authorization of every repository.
 
 | Gate | Available baseline | Required target | Measurement point |
 | --- | --- | --- | --- |
-| Implementation review | Reported website redirect and historical-key miss in #147; no production rate measured | Every R1-R6 fixture and relevant hosted regression check passes on the implementation head | Before its authorized merge |
+| Implementation review | Reported website redirect and historical-key miss in #147; no production rate measured | Every R1-R7 fixture, including required #253 safeguards, and relevant hosted regression check passes on the implementation head | Before its authorized merge |
 | Documentation and close-out | No delivered Hub alias guidance | Required user docs complete; all required children complete; inventory becomes Implemented | Before #147 can close |
 | Release verification | No installed release carrying this change yet | Confirm the released build contains the merged implementation and request a sanitized reproduction of the reported workflow on that build | When an owner-selected release is available |
 
