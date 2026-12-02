@@ -16,12 +16,15 @@ Click or `regshape.cli`.
 
 Import `RegistryClient` and `TransportConfig` from `regshape.libs.transport`.
 Construct a client with `RegistryClient(TransportConfig(registry="registry.example.com"))`,
-using your registry hostname (optionally with a port, without a URL scheme),
+using your ASCII registry hostname (optionally with a port, without a URL scheme),
 then pass the caller-owned client to registry operations. See the
 [client setup example](manifests.md#protocol-defaults) and
 [scoped authentication and ownership](downloads.md#scoped-authentication-and-ownership).
+Non-ASCII registry authorities raise `ValueError` during configuration validation,
+before credential lookup or request preparation in either transport. Use the
+ASCII punycode spelling for an internationalized domain name.
 
-Bare `docker.io`, `index.docker.io` and `registry-1.docker.io` (case-insensitive)
+Bare `docker.io`, `index.docker.io` and `registry-1.docker.io` (ASCII case-insensitive)
 dispatch directly to `registry-1.docker.io` in ordinary and pooled transports.
 `client.config.registry` retains the supplied spelling; `client.base_url` exposes
 the dispatch URL. Explicit ports, trailing dots, whitespace, paths, userinfo and

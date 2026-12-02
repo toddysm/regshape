@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 import requests
 
+from regshape.libs._registry import _registry_host
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.client import RegistryClient, TransportConfig
 from regshape.libs.transport.middleware import _normalize_www_authenticate
@@ -42,12 +43,13 @@ TOKEN = "mytoken"
     ("docker.io@other.example", "docker.io@other.example"),
     ("docker.io.example", "docker.io.example"),
     ("auth.docker.io", "auth.docker.io"),
+    ("xn--bcher-kva.example", "xn--bcher-kva.example"),
     ("Registry.EXAMPLE", "Registry.EXAMPLE"),
 ])
 def test_routing_preserves_authority_boundaries_and_safe_fork(
     authority: str, expected: str, insecure: bool, middleware: bool,
 ) -> None:
-    """Only bare Hub aliases map; config spelling, resolver input and safe-fork support survive."""
+    """Only ASCII bare Hub aliases map; config spelling, resolver input and safe-fork support survive."""
     config = TransportConfig(authority, insecure=insecure, enable_middleware=middleware)
     with patch(
         "regshape.libs.transport.client.resolve_credentials", return_value=(None, None),
@@ -58,6 +60,12 @@ def test_routing_preserves_authority_boundaries_and_safe_fork(
     assert client.config is config and config.registry == authority
     resolve.assert_called_once_with(authority, None, None)
     assert client.supports_download_fork()
+
+
+@pytest.mark.parametrize("authority", ["doc\u212aer.io", "DOC\u212aER.IO"])
+def test_identity_mapping_does_not_fold_unicode_lookalikes(authority: str) -> None:
+    """The pure identity helper leaves Unicode untouched; transport validation owns rejection."""
+    assert _registry_host(authority) == authority
 
 
 # ---------------------------------------------------------------------------
