@@ -3,13 +3,15 @@
 <!-- doc-type: reference -->
 
 - Status: owner-approved conversational design, locked on 2026-12-02 UTC;
-  document awaiting manual pull-request review. Not implemented or released.
+  owner authorized review fixes and design merge when CI/reviews are clear.
+  Not implemented or released.
 - Tracking: [#254](https://github.com/toddysm/regshape/issues/254).
 - Design delivery: [#256](https://github.com/toddysm/regshape/issues/256).
 - Author: Toddy Mladenov, with Copilot.
 - Planning format: full; product requirements and engineering design are combined.
-- Authorization: design, tracking, hosted continuous integration (CI) and automated
-  review fixes only. Do not merge or start implementation before owner approval.
+- Authorization: design, tracking, hosted continuous integration (CI), all review
+  fixes and conditional design-PR merge. Implementation and release require
+  separate owner approval.
 
 ## Part I - Product requirements
 
@@ -21,9 +23,18 @@ step it belongs to, each redirect and how long responses take. Python callers
 can obtain the same structured report without the command-line interface (CLI).
 This extends existing telemetry instead of creating another diagnostics system.
 
-The owner approved the revised proposal on 2026-12-02 UTC: no "transfer report"
-terminology, no report-specific command options, automatic text by default,
-suppression through existing telemetry verbosity, and library-owned behavior.
+The primary audience is the repository owner acting as a registry client
+developer/operator: they need to explain a slow or failed artifact operation and
+decide whether to correct credentials, investigate a registry/storage endpoint,
+or safely retry. Python integrators and script users are secondary audiences.
+The immediate driver is [#254](https://github.com/toddysm/regshape/issues/254)
+and the verified coverage gaps below, not a new customer incident or market trend.
+Progress and current opt-in diagnostics do not provide the complete request
+history needed for that decision.
+
+The approved experience uses no "transfer report" terminology or report-specific
+options: text is automatic, existing telemetry verbosity suppresses it, and the
+library owns the behavior.
 
 ### 2. Problem and evidence
 
@@ -48,12 +59,24 @@ Source examined against main `9723432e454b65b46028cba63df149b14043f9a8`:
   blob role, not every parent/ordinal occurrence required by this report.
 - [Docker push](../src/regshape/cli/docker.py) lacks common telemetry controls.
 
-> NOTE: No three-customer study, support-volume estimate or adoption baseline
-> was supplied. Do not invent these to satisfy a cloud-service product template.
-> This owner-driven local-library feature is justified by the captured request
-> and verified code gaps.
+Evidence disposition: the captured request establishes the owner's diagnostic
+need; source inspection establishes missing observations, not how frequently
+users encounter them. No frequency, severity distribution, time-to-diagnosis
+baseline, support-volume estimate or independent customer signal was supplied.
+Impact is therefore qualitative: incomplete history prevents attributing delays
+and distinguishing retry-safe failures from uncertain publication. No broader
+customer-demand or quantified time-saving claim is made. This evidence limitation
+does not change the owner-approved scope; Part I.8 defines how to assess usefulness
+without pretending that a baseline already exists.
 
 ### 3. Customer scenarios
+
+In these scenarios the owner is accountable for the client workflow's correctness
+and for explaining the observed registry behavior, not for controlling a registry
+or redirected storage service. They have client-side credentials and diagnostics,
+may run concurrent requests, and cannot assume access to server logs. They must
+preserve downloaded output, credential boundaries and push publication safety.
+The report supplies observations, not proof that a particular server is at fault.
 
 **S1 - Diagnose a pull.** The repository owner pulls a multi-platform artifact
 to a new layout. Today they must reconstruct calls from mixed diagnostics and
@@ -63,22 +86,54 @@ root/child indexes and manifests, configuration and ordered content, and shows
 all redirect responses separately from final content completion.
 
 **S2 - Diagnose authentication and a push.** A registry rejects an asset request
-with 401. The owner sees that asset request, every token GET/POST, repeated token
-access, and the subsequent asset retry. During a layout or Docker push, existence
-checks and upload POST/PATCH/PUT calls remain visible. Already-present content is
-not shown as uploaded; local daemon export is not remote registry traffic.
+with 401, or a push appears to stall before content upload. Today the owner can
+enable debug calls/metrics and reconstruct the visible asset requests, but ordinary
+token GET/POST bypasses that wrapper; aggregate timing cannot identify the missing
+exchange or every redirect/retry. They cannot attribute the pause from those
+diagnostics alone. Afterwards they see the asset 401, every token GET/POST,
+repeated token access and any actual asset retry, with individual timings.
+During a layout or Docker push, existence checks and upload POST/PATCH/PUT calls
+remain visible. Already-present content is not shown as uploaded; local daemon
+export is not remote registry traffic.
 
-**S3 - Use the library or automation.** A Python caller enables a collector through
-the library telemetry configuration, runs a supported operation and exports its
-structured report. A CLI caller selects JSON telemetry or suppresses diagnostics
-with verbosity zero. Payload stdout and existing result schemas remain unchanged.
+**S3 - Use the library or automation.** A Python integrator investigating a failed
+or slow operation needs structured evidence without parsing terminal text or
+changing their result contract. They opt into the library collector and export
+the report. A CLI script author comparing repeated runs needs machine-readable
+diagnostics and selects JSON telemetry; a caller whose workflow needs no
+diagnostics selects verbosity zero. Payload stdout and existing result schemas
+remain unchanged; report JSON is not command-result JSON.
 
 **S4 - Diagnose interruption.** A ranged request fails or the owner cancels.
-Workers drain and progress/error notifications finish before the available report.
-Completed requests and interrupted bodies remain visible. A missing response is
-not status zero, and an incomplete collection is not a successful download.
-For an uncertain final push PUT, the owner verifies the destination before retrying;
-reporting issues no extra probe or rollback.
+Today they correlate the error with opt-in debug messages whose streamed timing
+stopped at headers; progress/result state does not reconstruct the later read
+duration or every physical hop. Afterwards workers drain and progress/error
+notifications finish before the available report. Completed requests and
+interrupted bodies remain visible. A missing response is not status zero.
+If a final push PUT has no response, today's operation error cannot prove whether
+the registry published it. The report makes that uncertainty and last attempted
+endpoint explicit, but does not resolve it: the owner verifies the destination
+before retrying. Reporting issues no extra probe or rollback.
+
+**S5 - Upgrade an existing script.** A script user upgrades from today's opt-in
+telemetry and now receives text diagnostics on stderr after supported operations,
+including in noninteractive runs. Their stdout payload/result parser still works,
+but a script that treats any stderr as failure may need adjustment. Release/user
+documentation calls out this intentional default change. They add
+`--telemetry-verbosity 0` to retain quiet diagnostics or select JSON telemetry
+for a diagnostic parser. Neither `--no-progress` nor result `--json` suppresses
+the report; enabling no diagnostics also acquires no collector.
+
+**S6 - Exhaust report storage.** A long operation hits the private spool budget
+or disk-full condition after some requests have been retained. Previously no
+request-report spool existed; this is a new diagnostic failure, not evidence that
+the operation failed. The owner sees the actual operation result, a sanitized
+collection error and an incomplete report with known rows, unknown terminal
+values and a missing-request count. A sole reporting failure returns nonzero even
+if output was published or a push acknowledged; it explicitly says there was no
+rollback. The owner frees space or suppresses diagnostics, verifies any uncertain
+push before retrying, and does not blindly repeat a successful mutation. With a
+primary operation failure, that original error/exit takes precedence.
 
 ### 4. Outcomes, requirements and scope
 
@@ -368,6 +423,79 @@ The no-network view applies to a supported local-only/dry-run operation, not an
 assertion that its assets were uploaded. Blocked/failed/abandoned chains identify
 their last observed endpoint as last observed, never as a successful final endpoint.
 
+#### Successful operation with incomplete collection
+
+```text
+Downloaded manifest to ./manifest.json.
+Error: Request report collection failed (spool_limit).
+The output was published and was not rolled back. Exit status: 1.
+
+Pull request report - COLLECTION INCOMPLETE
+
+Authentication
+  No authentication endpoints accessed.
+
+Root manifest (latest) - sha256:a91e...
+  #1  GET https://registry.example/v2/team/app/manifests/latest
+      Status: 200
+      Time to headers: 12 ms    Time to full response: Unknown
+      Body state: Unknown
+      Elapsed: Unknown
+
+Summary
+  Outcome:                  Succeeded
+  Remote activity elapsed:  0.024 s
+  Whole-operation elapsed:  0.030 s
+  Requests attempted:       1
+  Unique endpoints:         Unknown
+  Report collection:        Incomplete (spool_limit)
+  Missing request records:  0
+```
+
+Here the dispatch/header row persisted but its terminal update did not. Unknown
+does not mean the operation failed or no body arrived. Invocation clocks/counters
+survive detail-storage failure; exact endpoint/byte totals that cannot be recovered
+are null in JSON. Lost updates do not increment missing request records; later
+unretained dispatches would. PM-2 defines normalization without another spool write.
+The result and collection error precede the report; the report remains last.
+
+#### Push failure with uncertain final publication
+
+```text
+Error: Final manifest PUT failed (ReadTimeout).
+Publication is uncertain. Verify registry.example/team/app:latest before retrying.
+No rollback was performed.
+
+Push request report - FAILED
+
+Root manifest (latest) - sha256:a91e...
+  #7  PUT https://registry.example/v2/team/app/manifests/latest
+      Status: Not received
+      Time to headers: Unknown
+      Full response: Incomplete after 0.500 s
+      Failure: ReadTimeout
+      Last observed endpoint: https://registry.example/v2/team/app/manifests/latest
+      Publication: Uncertain
+
+Summary
+  Outcome:                  Failed
+  Remote activity elapsed:  1.359 s
+  Requests attempted:       7
+  Unique endpoints:         5
+  Assets uploaded:          1
+  Assets already present:   1
+  Report collection:        Complete
+```
+
+This abbreviated view retains requests #1-#6 from the push-success sample in the
+real report: their full-response durations total 0.859 s. The last PUT lasts
+0.500 s; this sequential synthetic run has no intervening gaps. The acknowledged
+layer is uploaded and configuration already present; the unacknowledged manifest
+is not counted as uploaded, regardless of whether the registry actually published
+it. Collection is complete even though the operation failed. JSON uses
+`publication_uncertain: true` on the operation/request failure; no successful final
+endpoint is invented.
+
 ### 8. Success metrics and guardrails
 
 Delivery gates, not production adoption promises:
@@ -380,10 +508,23 @@ Delivery gates, not production adoption promises:
 | Credential isolation | Header-only shared redaction | Zero planted secret values retained/rendered at integrated validation | Spool/text/JSON/log redaction assertions |
 | Bounded accounting | No request-report store | 256 MiB spool ceiling, bounded caches, explicit overflow before integrated validation closes | Resource boundary/failure tests |
 
-> NOTE: Adoption/churn, support cost and percentile overhead baselines are
-> unmeasured and no new business target is approved. Maintainers collect bounded
-> report-on/off CPU, memory, elapsed and spool evidence in validation. Any proposed
-> performance release threshold needs separate owner approval.
+After release, the repository owner assesses each available reproducible
+push/pull diagnostic case using the same dispatch/count/outcome guardrails.
+Record locally or in a voluntarily submitted, sanitized issue whether the report
+identified the relevant auth/registry/storage step, whether unknowns/uncertain
+publication were understood, and whether extra diagnostics were still needed.
+Compare diagnosis steps/time with a report-disabled run when reproducible, and
+record the denominator of assessed cases, not an inferred active-user count.
+Unexplained requests, secret leakage or changed payload/publication behavior are
+regressions; repeated inability to make the diagnostic decision is evidence to
+revisit the experience. This measures usefulness in observed cases, not adoption
+or a promised reduction in support cost.
+
+No time-saving, adoption/churn or percentile-overhead baseline exists. The first
+assessed cases establish a baseline; any aggregate improvement target requires
+owner approval of both that baseline and the evaluation workload. There is no
+scheduled remote collection or new analytics backend. The release decision must
+include the enabled-report performance acceptance described in Part I.10.
 
 ### 9. Pricing
 
@@ -412,6 +553,20 @@ concurrency, plus boundary/overflow cases. These are test envelopes, not a promi
 that any graph fits within 256 MiB. Existing request/range/graph limits still apply.
 Disabled reporting must acquire no spool or body observers. No approved latency
 percentile/service availability objective exists for this local diagnostic feature.
+
+Enabled reporting has **no accepted numeric overhead budget yet**. Neither the
+256 MiB disk ceiling nor the 2 MiB SQLite cache establishes acceptable latency,
+CPU or total memory overhead. Default-on activation/release readiness is blocked
+until the owner accepts measured paired report-on/off results and records a
+workload-specific maximum elapsed/CPU and peak-memory delta in validation evidence
+for [#262](https://github.com/toddysm/regshape/issues/262). Record payload size,
+request count/concurrency, machine/dependency versions, timing boundaries (library
+operation versus CLI rendering), repeated runs and variance, plus 1k/100k metadata
+workloads. The owner selects the budget from that evidence before accepting
+default-on delivery; this design merge is not acceptance of unbounded overhead.
+Do not invent a percentage or extrapolate controlled fixtures into a production
+latency guarantee. If the implementation exceeds the accepted budget, optimize
+within scope or obtain a reviewed design change; do not silently disable reporting.
 
 ### 11. Customer observability and troubleshooting
 
@@ -445,18 +600,40 @@ exporter or compliance certification is claimed. Details are in PM-4, G and H.
 | Automatic stderr surprises scripts | Medium / high | Explicit default change, verbosity zero and stdout isolation; CLI/docs implementers |
 | Premature report hides later warnings | Medium / medium | Outermost CLI handoff tests; CLI implementer |
 
+Assumptions to validate during build: supported Python distributions provide
+SQLite; a private writable local spool can be created; all supported ordinary
+and pooled HTTP/body paths can be observed without taking over borrowed clients;
+worker context and operation cleanup provide trustworthy finalization boundaries.
+J/L/PM-5 define visible failures when these assumptions do not hold, rather than
+fallback claims of complete coverage.
+
+Open decisions: owner acceptance of enabled-report overhead (Part I.10), security
+review disposition for the implemented spool/observers (G), and any release
+target (Part I.14). Customer frequency/adoption evidence remains unavailable
+(Part I.2/8/PM-3). Model/transport work validates feasibility before CLI activation;
+unmet performance/security gates block default-on delivery/release, not this
+documentation merge. Build scope and testing mode still need separate authorization.
+
 ### 14. Rollout and milestones
 
-Design locked on 2026-12-02 UTC; design PR remains open for owner manual review.
+Design locked on 2026-12-02 UTC; the owner authorized review fixes and design merge
+after green current-head CI and settled reviews.
 Implementation begins only after reviewed design merge and explicit build scope/
 testing-mode authorization. Model/transport, pull/push, CLI, integrated validation
 and final documentation land in dependency order below. The Planned row remains
 truthful until build is authorized; release/milestone/priority are unassigned.
+The plan is intentionally undated: no target version, date or quarter has been
+committed. Indicative effort is not a schedule. The owner sets a target only when
+authorizing build and accepting the remaining performance/security decisions;
+design merge alone establishes no delivery deadline.
 
 No hosted preview rings, geographic buildout or announcement date applies.
 Release readiness requires R1-R12, current-head CI and settled reviews, final
 documentation, and a merged capability close-out. Actual release publication is
 a separate owner decision through existing package release automation.
+Enabled-report overhead acceptance and implemented-component security disposition
+must be recorded before default-on delivery is accepted; neither is waived by
+green tests or a design-PR merge.
 
 ## Part II - Engineering design
 
@@ -726,7 +903,7 @@ resolution consistently, not precision inferred from text.
 | Scope | `id: str`, `parent_id: str or null`, `name: str`, `started_offset_s: number`, `finished_offset_s: number or null` |
 | Group | `id: str`, `category: "authentication", "discovery" or "asset"`, `name: str`, `kind: "unknown", "index", "manifest", "config", "layer", "content", "blob" or null`, `digest: str or null`, `digest_source: "requested", "descriptor", "response_header", "verified" or null`, `verified: bool`, `references: Reference[]` |
 | Reference | `parent_group_id: str or null`, `ordinal: int or null`, `role: "root", "manifest", "subject", "config", "layer", "content" or "blob"`, `platform: str or null` |
-| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number or null` |
+| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `related_call_attempt: int>=1 or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number or null` |
 | Range | `start: int`, `end: int or null` inclusive; null end means open range |
 | Request | `sequence: int>=1`, `call_id: str`, `attempt: int>=1`, `hop: int>=0`, `method: str`, `endpoint: str`, `status: int[100,599] or null`, `failure: Failure or null`, `started_offset_s: number`, `headers_s: number or null`, `full_response_s: number or null`, `elapsed_s: number or null`, `body_state: "complete", "incomplete", "not_received" or "unknown"`, `sent_body_bytes: int or null`, `received_body_bytes: int or null`, `redirect_to_sequence: int or null`, `redirect_target: str or null` |
 | Failure | `code: str` from sanitized domain/exception type or fixed report code, `stage: "dispatch", "headers", "body", "operation", "collection", "export" or "cleanup"`, `publication_uncertain: bool`; no exception message |
@@ -739,7 +916,16 @@ ID plus attempt; `(call_id, attempt, hop)` uniquely identifies the physical hop.
 Group `references` is a JSON array populated from the paged reference iterator,
 not an unbounded in-memory list on the Python group record. All scope/group/
 call references resolve within the report. Retry/auth cause links are optional
-because a call can be independent. Final endpoint exists only for a terminal
+because a call can be independent. `related_call_id` alone names the logical call;
+the required companion `related_call_attempt` identifies the specific causal
+attempt. Both are null for an independent call or unavailable cause, otherwise
+both are non-null and resolve to a retained `(id, attempt)` Call record. For
+example, a token exchange caused by attempt 2 of `asset-call-1` records
+`related_call_id: "asset-call-1", related_call_attempt: 2`; it does not accidentally
+link to attempt 1 just because retries reuse IDs. Never infer the cause from
+endpoint equality or timestamp proximity. Test repeated 401/token exchanges
+across multiple attempts and null causes after incomplete collection.
+Final endpoint exists only for a terminal
 nonredirect response actually reached; last endpoint identifies an incomplete
 chain. Reported status is not changed by a later body/read/verification failure.
 
@@ -772,7 +958,8 @@ Complete standalone example, one unverified buffered manifest receive:
   ],
   "calls": [
     {"id": "call-1", "scope_id": "scope-1", "group_id": "asset-1",
-     "attempt": 1, "reason": "initial", "related_call_id": null, "range": null,
+     "attempt": 1, "reason": "initial", "related_call_id": null,
+     "related_call_attempt": null, "range": null,
      "original_endpoint": "https://registry.example/v2/team/app/manifests/latest",
      "final_endpoint": "https://registry.example/v2/team/app/manifests/latest",
      "last_endpoint": "https://registry.example/v2/team/app/manifests/latest",
@@ -838,10 +1025,16 @@ existing test outcomes, not claims inferred from log presence.
 
 There is no backend and no remote usage/identity exporter. A caller may retain
 the existing local log for longitudinal operation frequency analysis under their
-own retention/privacy policy. No per-customer adoption/churn collection is
-authorized. Cost-to-serve is local CPU/disk/elapsed overhead, measured by paired
-report-on/off fixtures; hosting/exporter cost is zero because none is introduced.
-The missing adoption/performance targets remain explicit notes, not invented gates.
+own retention/privacy policy. The approved scope excludes per-customer identity,
+adoption/churn and remote analytics collection; this is a non-goal, not a claim
+that an adoption measurement requirement has been met or an undocumented approved
+deferral. Local operation counts and caller-retained reports provide usage evidence
+for that caller only. Part I.8 adds manual, observed-case usefulness assessment;
+neither source establishes population adoption/retention. Adding that capability
+would require a separately approved linked scope and privacy design.
+Cost-to-serve is local CPU/disk/elapsed overhead, measured by paired report-on/off
+fixtures; hosting/exporter cost is zero because none is introduced.
+Overhead acceptance remains the explicit pre-activation decision in Part I.10.
 
 ### PM-4. Authentication, authorization and networking
 
@@ -912,6 +1105,32 @@ New readers/adapters must remain compatible with current/minimum Requests/urllib
 and Click tests. Unrelated operations keep their existing opt-in telemetry behavior.
 
 ### G. Security risk management
+
+Security disposition: this document provides the scoped threat model below;
+neither an independent security review nor implemented-component sign-off has
+occurred. No code exists to approve yet, and no compliance attestation is claimed.
+The model/transport/CLI implementers apply the controls in their existing work
+items; integrated validation [#262](https://github.com/toddysm/regshape/issues/262)
+must record reviewer identity, reviewed commit/scope, findings/disposition and
+test evidence for the actual spool and observers. The repository owner accepts
+that disposition before default-on delivery/release. Unresolved credential,
+storage or transport-safety findings are release blockers. Design-PR approval is
+not a substitute for this implemented-component review.
+
+Trust boundaries: untrusted registry/auth/redirect responses enter an observed
+request/reader; sanitized invocation metadata crosses into private SQLite;
+escaped output crosses into borrowed stderr/log/export sinks. Local callers
+control their spool parent and retained logs. Protect credentials, sensitive
+repository metadata, payload integrity and publication/error semantics; this
+is not protection from a privileged local attacker.
+
+| Threat | Control | Required validation |
+| --- | --- | --- |
+| Credentials or signed URLs retained by observer/spool | Sanitize before retention; omit headers, bodies and raw exception text; ephemeral equality key only | Secret canaries in spool/journal/text/JSON/log, including auth/redirect failures |
+| Terminal/SQL injection from remote labels/paths | Parameter binding, escaped controls/bidi, opaque-path redaction | Malicious metadata through retained records and every renderer |
+| Another local user reads or replaces spool files | Private owned directory/files; validate trusted parent; no borrowed-file deletion | Permissions, link/path substitution and cleanup ownership on supported platforms |
+| Exhaustion/lock contention corrupts diagnostics or masks operation failure | Bounded transactions/budget, explicit incomplete state, primary-error precedence | Overflow/disk-full/lock/write/cleanup fault injection |
+| Observer changes streams, replay, credentials or request destinations | Preserve response/adapter ownership and existing origin/redirect/retry policies | Buffered/streamed/worker/upload compatibility and credential-origin tests |
 
 Extend [shared sanitization](../src/regshape/libs/decorators/sanitization.py).
 Never retain headers/payloads or raw exception strings; failure codes are trusted
@@ -1033,7 +1252,7 @@ Before starting build, approve item scope, owned branches and testing mode again
 
 | Test level | Required assertions |
 | --- | --- |
-| Model/unit | Exact fields/nulls/units/provenance, scope isolation, shared references, bounded iteration, no-network states, serialization equivalence |
+| Model/unit | Exact fields/nulls/units/provenance, causal call ID/attempt pairs, scope isolation, shared references, bounded iteration, no-network states, serialization equivalence |
 | Synthetic HTTP integration | Dispatch log equals physical rows for all methods, repeated token endpoints, GET/POST fallback, asset 401s, retries/ranges and multi-hop redirects |
 | Deterministic timing | Headers vs full/incomplete body, upload response, per-hop/chain gaps, pooled queue exclusion, parallel overlap and final operation boundaries |
 | Failure/cancellation | Pre-header errors, malformed/rejected redirects, read errors, immutable primary exceptions, worker drainage, spool/sink/cleanup failures |
@@ -1054,8 +1273,9 @@ need link/JSON checks and self-review, not new runtime tests or dependency insta
 
 ### O. Next actions and launch gate
 
-Keep design #256 and its PR in review until owner manual approval; settle hosted
-CI/automated feedback without merging. Then separately authorize implementation
+The owner authorized all review fixes and conditional design-PR merge on
+2026-12-02 UTC. Settle every thread and current-head hosted CI/automated review
+before merging #265 and completing design #256. Then separately authorize implementation
 and its mutation/testing scope. Required implementation, validation and final
 documentation remain pending. Before closing #254, merge a reviewed inventory
 close-out moving the capability to Implemented only after every required child
