@@ -911,8 +911,9 @@ Extend the existing tests of each affected CLI path for constructor/factory
 Combine focused selectors with the same runner; do not treat operation-only
 error tests as proof of construction-time coverage.
 
-Add focused `dockercredstore.get` process tests in the appropriate existing auth
-test module, with synthetic exit codes and protocol bytes. No real helper,
+Add focused `dockercredstore.get` process tests in the existing
+[auth protocol tests](../../src/regshape/tests/test_auth.py), with synthetic exit
+codes and protocol bytes. No real helper,
 user Docker configuration, netrc, socket, proxy, or Docker Hub account is needed
 for alias-routing tests. Do not replace host normalization with a localhost
 proxy: assert the actual `registry-1.docker.io` prepared request hostname.
@@ -921,6 +922,7 @@ Proposed smallest combined implementation check:
 
 ```sh
 python -m pytest -q \
+  src/regshape/tests/test_auth.py \
   src/regshape/tests/test_transport_client.py \
   src/regshape/tests/test_auth_cli.py \
   src/regshape/tests/test_auth_operations.py \
