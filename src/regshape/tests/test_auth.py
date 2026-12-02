@@ -28,7 +28,7 @@ import requests
 from unittest.mock import MagicMock, patch
 
 from regshape.libs.auth import dockerconfig, dockercredstore, registryauth
-from regshape.libs.errors import AuthError
+from regshape.libs.errors import AuthError, CredentialNotFoundError
 
 
 # ---------------------------------------------------------------------------
@@ -457,6 +457,7 @@ class TestCredstoreList:
 
 
 class TestCredstoreGet:
+    """Exercise exact helper retrieval using synthetic process statuses and bytes."""
 
     def test_returns_credentials_for_registry(self):
         creds = {'ServerURL': 'https://registry.example.com',
@@ -488,6 +489,87 @@ class TestCredstoreGet:
     def test_raises_auth_error_when_registry_is_none(self):
         with pytest.raises(AuthError):
             dockercredstore.get(registry=None)
+
+
+    @pytest.mark.parametrize("status", [1, 7])
+    @pytest.mark.parametrize("output", [
+        b"credentials not found in native keychain",
+        b" \ncredentials not found in native keychain\r\n\t",
+    ])
+    def test_standardized_nonzero_miss_is_typed(self, status, output):
+        """Only the trimmed standardized nonzero response permits alias fallback."""
+        with (
+            patch('regshape.libs.auth.dockercredstore.Popen', return_value=_popen_mock(output, status)),
+            pytest.raises(CredentialNotFoundError) as caught,
+        ):
+            dockercredstore.get(registry='docker.io')
+        assert isinstance(caught.value, AuthError)
+
+    @pytest.mark.parametrize("status,output", [
+        (1, b"prefix: credentials not found in native keychain"),
+        (1, b"Credentials not found in native keychain"),
+        (1, b'"credentials not found in native keychain"'),
+        (1, b'{"Username":"helper-sensitive-fixture","Secret":"credentials not found in native keychain"}'),
+        (2, b'helper-sensitive-fixture'),
+        (2, b'{"Username":"alice","Secret":"helper-sensitive-fixture"}'),
+        (0, b"credentials not found in native keychain"),
+        (0, b'{"Secret":"helper-sensitive-fixture"'),
+        (0, b'\xffhelper-sensitive-fixture'),
+        (0, b'[]'), (0, b'null'), (0, b'42'),
+        (0, b'[' * 1100 + b'0' + b']' * 1100),
+        (0, b'9' * 5000),
+    ])
+    def test_faults_are_sanitized_not_misses(self, status, output, caplog):
+        """Status precedes JSON and errors/logs never reproduce helper payloads."""
+        with (
+            patch('regshape.libs.auth.dockercredstore.Popen', return_value=_popen_mock(output, status)),
+            pytest.raises(AuthError) as caught,
+        ):
+            dockercredstore.get(registry='docker.io')
+        assert type(caught.value) is AuthError
+        assert 'helper-sensitive-fixture' not in str(caught.value) + caplog.text
+        assert caught.value.__suppress_context__ or caught.value.__context__ is None
+        if status != 0:
+            assert 'nonzero status' in str(caught.value)
+        assert caplog.records
+
+    @pytest.mark.parametrize("field", ['Username', 'Secret'])
+    @pytest.mark.parametrize("value", [None, 1, False, [], {"value": "helper-sensitive-fixture"}])
+    def test_invalid_field_types_are_rejected(self, field, value, caplog):
+        """Present credential fields must be strings, including null and false values."""
+        credentials = {'Username': 'alice', 'Secret': 'helper-sensitive-fixture'}
+        credentials[field] = value
+        with (
+            patch('regshape.libs.auth.dockercredstore.Popen', return_value=_popen_mock(json.dumps(credentials).encode())),
+            pytest.raises(AuthError, match='invalid credential field types'),
+        ):
+            dockercredstore.get(registry='docker.io')
+        assert 'helper-sensitive-fixture' not in caplog.text
+
+    @pytest.mark.parametrize("error", [
+        FileNotFoundError('helper-sensitive-fixture'),
+        PermissionError('helper-sensitive-fixture'),
+    ])
+    def test_execution_errors_do_not_echo_os_details(self, error, caplog):
+        """Unavailable helpers fail explicitly without exposing OS exception contents."""
+        with (
+            patch('regshape.libs.auth.dockercredstore.Popen', side_effect=error),
+            pytest.raises(AuthError) as caught,
+        ):
+            dockercredstore.get(registry='docker.io')
+        assert 'helper-sensitive-fixture' not in str(caught.value) + caplog.text
+        assert caught.value.__suppress_context__
+
+    @pytest.mark.parametrize("credentials", [
+        {}, {'Username': 'alice'}, {'Username': '', 'Secret': ''},
+        {'Username': 'alice', 'Secret': 'prefix credentials not found in native keychain suffix'},
+        {'Username': 'alice', 'Secret': 'credentials not found in native keychain'},
+    ])
+    def test_successful_objects_are_not_classified_by_secret_text(self, credentials):
+        """Empty compatibility objects and miss-like successful secrets remain JSON results."""
+        with patch('regshape.libs.auth.dockercredstore.Popen',
+                   return_value=_popen_mock(json.dumps(credentials).encode())):
+            assert dockercredstore.get(registry='docker.io') == credentials
 
 
 class TestCredstoreErase:

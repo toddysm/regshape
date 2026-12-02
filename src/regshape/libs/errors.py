@@ -38,6 +38,13 @@ class AuthError(RegShapeError):
     pass
 
 
+class CredentialNotFoundError(AuthError):
+    """A helper returned Docker's standardized nonzero missing-credential response.
+
+    Read-only alias resolution may continue; other helper faults remain AuthError.
+    """
+
+
 class VersionInfoError(RegShapeError):
     """Installed identity could not be read or validated.
 
