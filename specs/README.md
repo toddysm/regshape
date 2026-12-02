@@ -17,6 +17,13 @@ and release-availability boundaries.
 
 ## CLI feature designs
 
+- [Push/pull request reporting](request-reporting.md) -
+  owner-approved locked design for [#254](https://github.com/toddysm/regshape/issues/254):
+  automatic text, existing telemetry suppression/format/log controls, every
+  authentication/asset attempt and redirect, precise timings and library-owned
+  collection. Design delivery [#256](https://github.com/toddysm/regshape/issues/256)
+  awaits manual review; implementation and release remain unauthorized.
+
 - [Package version and build reporting](cli/version-reporting.md) -
   agreed date/run/attempt build identity and SDK/packaging/CLI design for
   [#129](https://github.com/toddysm/regshape/issues/129); implemented on main.
