@@ -9,8 +9,11 @@ and release-availability boundaries.
 - [Docker Hub hostname normalization and credential aliases](auth/docker-hub-identity.md) -
   owner-approved design for [#147](https://github.com/toddysm/regshape/issues/147),
   published for agent review under [#248](https://github.com/toddysm/regshape/issues/248).
-  Covers library-owned API routing, read-only credential aliases and strict
-  authentication-origin boundaries. Implementation and merge are not yet authorized.
+  Covers library-owned API routing, read-only credential aliases, strict
+  authentication-origin boundaries and the approved
+  [login-safeguard supplement #253](https://github.com/toddysm/regshape/issues/253).
+  Implementation is not authorized; design merge requires settled reviews and
+  green current-head hosted CI.
 
 ## CLI feature designs
 

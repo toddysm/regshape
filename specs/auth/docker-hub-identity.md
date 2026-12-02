@@ -3,7 +3,8 @@
 <!-- doc-type: reference -->
 
 - Status: Owner-approved design baseline; published for agent review.
-  Implementation and merge are not authorized.
+  Implementation is not authorized; merge is authorized only after settled
+  reviews and green current-head hosted CI.
 - Tracking: [#147](https://github.com/toddysm/regshape/issues/147).
 - Design work item: [#248](https://github.com/toddysm/regshape/issues/248).
 - Planning format: Full product requirements and engineering design.
@@ -13,8 +14,10 @@
 - Owner approved this design and breakdown on 2026-12-02 (UTC), then authorized
   publication for agent review with hosted continuous integration (CI).
 - Owner subsequently authorized review fixes, per-thread replies/resolution and
-  merge after green current-head CI. Material behavior changes still require
-  approval of their specific scope; implementation is not authorized.
+  merge after green current-head CI, and approved the linked
+  [login-safeguard supplement #253](https://github.com/toddysm/regshape/issues/253)
+  on 2026-12-02 (UTC). Further material behavior changes require renewed approval;
+  implementation is not authorized.
 - This specification uses the repository's existing `specs/` layout rather than
   introducing a separate requirements directory.
 
@@ -96,12 +99,16 @@ existing error behavior; these exclusions are in scope under R4.
 | --- | --- |
 | R1 - Correct routing | Bare `docker.io`, `index.docker.io`, and `registry-1.docker.io` target `registry-1.docker.io` in ordinary and pooled registry operations. |
 | R2 - Docker credential compatibility | Each accepted Hub hostname can resolve username/password or personal access token credentials under the three host keys and `https://index.docker.io/v1/`, in `auths`, `credHelpers`, and `credsStore`. |
-| R3 - Predictable precedence | Complete explicit credentials bypass storage; per-registry helper overrides global store; helper lookup precedes `auths`; the requested key wins within a source. |
+| R3 - Predictable precedence | Complete explicit credentials bypass credential lookup, not login storage; per-registry helper overrides global store; helper lookup precedes `auths`; the requested key wins within a source. |
 | R4 - Boundaries preserved | No suffix matching, DNS-based equivalence, redirected-origin aliasing, or unrelated-registry credential lookup. Explicit-port authorities are not treated as Hub aliases. |
 | R5 - Failures remain visible | Genuine helper misses permit fallback; execution/protocol failures do not become silent anonymous Hub access. |
-| R6 - Compatibility and documentation | Existing signatures, reference parsing, output shapes, credential writes/removals, and non-Hub resolution behavior remain unchanged, except directly coupled sanitized helper-protocol error handling. Document the alias rules and limits. |
+| R6 - Compatibility and documentation | Existing calls, reference parsing, output shapes, exact storage/removal keys, and non-Hub resolution remain compatible. The R7-approved additive resolver keyword and high-level login guard supplement the original signature constraint. Document these exceptions and the alias rules. |
+| R7 - Approved review supplement | Exact-only login lookup prevents alias-derived copying; high-level Hub login rejects mismatched reader/writer helpers before verification/storage; affected CLI constructor-time credential failures use existing formatted errors. Implement through linked #253, not rewritten #250 obligations. |
 
 R1-R5 are required correctness behavior; R6 is a required delivery guardrail.
+R7 is the owner-approved supplement to R6/D6, captured immutably in
+[#253](https://github.com/toddysm/regshape/issues/253). Existing issue bodies retain
+their original baseline; this document explicitly records the approved delta.
 
 Non-goals: implicit `docker.io` defaults, implicit `library/` insertion, registry
 mirrors, Docker website/Hub REST API operations, Docker login/device-code flows,
@@ -129,9 +136,12 @@ selection stays explicit. The supplied registry spelling remains available for
 diagnostics; actual network requests use the API hostname. No new CLI flags,
 success messages, or JSON fields are required.
 
-Login verifies against the mapped API endpoint, but credential storage and
-logout retain their existing exact-key behavior. Logging in with `docker.io`
-stores under `docker.io`; logging out with that same spelling removes that entry.
+Login first resolves only the supplied exact credential key, prompting for missing
+values rather than copying an alias. The library checks read/write helper
+consistency, verifies against the mapped API endpoint, and intentionally stores
+the user-supplied login credentials under that exact key. Logging in with
+`docker.io` stores under `docker.io` when preflight and verification succeed;
+logging out with that same spelling removes that entry.
 This proposal does not promise that `auth logout -r docker.io` removes credentials
 written by Docker under its historical URL.
 
@@ -206,10 +216,25 @@ Proposed CLI error view when a configured Hub helper cannot be executed:
 Error [docker.io]: Docker Hub credential helper 'desktop' failed; repair it or select a working Docker configuration.
 ```
 
+Proposed login preflight error with the synthetic conflicting helper
+configuration from D7:
+
+```text
+Error [docker.io]: Login would write to helper 'desktop' but reads select 'osxkeychain'; select matching working Docker credential configuration.
+```
+
+This error also exits with code 1, before registry verification or storage.
+There is no `Login succeeded.` output and no automatic configuration rewrite.
+
 That error exits with code 1. It does not include helper stdout, passwords, or
 tokens. To maintain this CLI contract, credential resolution in `auth login`
 must be covered by its existing authentication-error renderer; currently that
 lookup occurs before the command's exception handler.
+Non-auth command failures can also occur during `RegistryClient` construction,
+before their operation-level `try` blocks. Under R7, every affected command must
+cover that construction/factory step with its existing `AuthError` renderer,
+including manifest/progress cleanup and context-preserving error wrappers.
+Do not catch arbitrary exceptions or add credential logic to the CLI.
 Explicit credentials bypass lookup for a non-persisting SDK operation, but do
 not repair login storage: login can still fail when its exact-key storage helper
 is missing. Use a working `--docker-config` for login or repair the helper.
@@ -227,6 +252,9 @@ At implementation completion, automated fixtures must demonstrate:
 - Zero credential-store lookups in download forks.
 - Zero credential negotiations initiated by an off-origin 401.
 - Non-Hub routing and resolution regression cases remain passing.
+- D7 alias-only login never copies credentials; helper-selection mismatches
+  cause zero verification requests/writes; affected construction-time CLI faults
+  retain formatted errors, exit code 1, no success output and cleanup.
 
 The issue report is the baseline; these are proposed deterministic delivery
 gates, not results already achieved. Do not promise a particular Docker Hub
@@ -452,8 +480,8 @@ Validated challenge ------ negotiates --> existing token service
 
 `_registry` is the proposed pure module; the remaining components already exist.
 The view shows the D1-D5 connections, not a new store or global token cache.
-Login/storage consistency and constructor-error coverage are unresolved review
-discoveries requiring scoped approval; this view does not imply they are fixed.
+The approved D7 supplement covers login/storage consistency and constructor-error
+rendering; it is planned work, not a claim that the runtime has been fixed.
 
 #### D1. Shared identity rules
 
@@ -549,6 +577,8 @@ An exact `auths` entry does not outrank a helper: source precedence comes first.
 Preserve the existing non-Hub resolver path and its logged fallback policy.
 Keep `_get_cred_helper` used by credential writes/removals exact-key-only.
 Do not accidentally enable aliased mutation by changing that shared helper.
+Login's approved exact-only mode is specified in D7; it does not change this
+default read-mode ordering or introduce a second selected helper.
 
 #### D5. Distinguish helper misses from faults
 
@@ -578,9 +608,80 @@ the CLI still implements no identity or credential-selection logic.
 
 Resolution remains read-only. No persistent key migration, duplicate credential
 write, schema change, global cache, or alias-wide deletion occurs.
-Ordinary public signatures and tuple return shapes stay unchanged.
+Existing positional calls and tuple return shapes remain compatible; D7 permits
+one additive keyword-only parameter on `resolve_credentials`. Other public
+signatures remain unchanged. Explicit login still writes its requested exact
+key after the approved preflight; lookup never triggers persistence.
 Network endpoints remain Open Container Initiative (OCI) Distribution `/v2/`.
 No API-version field, cache-key migration, or new package dependency is needed.
+
+#### D7. Approved login safeguards and CLI constructor-error supplement
+
+This material review correction is captured in
+[#253](https://github.com/toddysm/regshape/issues/253), following #250. It is the
+only approved exception to the original no-signature-change constraint.
+
+Add a keyword-only `use_aliases: bool = True` to the library resolver:
+
+```python
+resolve_credentials(
+    registry: str,
+    username: str | None = None,
+    password: str | None = None,
+    docker_config_path: str | None = None,
+    *,
+    use_aliases: bool = True,
+) -> tuple[str | None, str | None]
+```
+
+`True` preserves D3-D5. `False` uses only the supplied exact key for helper
+selection, helper `get`, and `auths` lookup; Hub faults still follow D5 rather
+than being hidden as anonymous results. Complete explicit pairs still return
+before lookup. Non-Hub behavior and existing positional/default calls stay
+compatible. Hostname normalization is independent of this flag.
+
+The CLI passes `use_aliases=False` for its pre-login resolution. If only the
+historical URL contains credentials, exact-only resolution cannot select them;
+login prompts as before. Explicit user input is an intentional login/write,
+not automatic copying from the credential resolver. The high-level library
+`login` still accepts explicit credentials and owns verification and persistence.
+
+Before verification/storage for bare Hub aliases, library `login` compares:
+
+- The helper suffix selected by default alias-enabled read resolution (D4).
+- The exact-key storage helper suffix from `_get_cred_helper` (or `None` for
+  direct `auths` storage).
+
+Different suffixes reject login with sanitized `AuthError` before any registry
+HTTP or credential write. This includes a global `credsStore` writer shadowed
+by an aliased `credHelpers` reader and an `auths` writer with an aliased helper
+reader. Matching suffixes, including two `None` values, permit the existing
+verify-then-store flow. The exact key is the first default read candidate, so
+there is no helper-selection disagreement in a stable matching configuration.
+The guard compares configured helpers; it does not query a second helper,
+change source precedence, rewrite configuration, or silently copy credentials.
+
+Example conflict: `credsStore: desktop` plus
+`credHelpers["registry-1.docker.io"]: osxkeychain`, with login requested for
+`docker.io`, is rejected before verification/storage. Recovery is to choose a
+working configuration with matching read/write helper selection, for example
+an explicit `credHelpers["docker.io"]` override to the intended working helper.
+Users edit configuration deliberately; RegShape does not modify it on their
+behalf. Complete explicit credentials bypass resolver lookup, not this login
+storage-consistency guard.
+
+This guard assumes configuration remains stable during login. General
+cross-process Docker configuration locking is not introduced. Direct
+`store_credentials`/`erase_credentials` remain exact-key primitives; the
+high-level login guard does not promise to validate low-level caller writes.
+
+Constructor-time `AuthError` must pass through each affected CLI command's
+existing formatted boundary, including direct construction and wrappers/factories.
+The initial direct-call audit covers blob, manifest, tag, catalog, referrer,
+ping, artifact, components and layout command modules; also verify Docker
+command/library delegation paths during implementation. Preserve context,
+exit code 1, progress/telemetry cleanup and no success output. This is error
+presentation only: the CLI owns no credential-selection rule.
 
 ### PM-1. Traceability
 
@@ -591,6 +692,7 @@ No API-version field, cache-key migration, or new package dependency is needed.
 | R4; lookalikes, explicit ports, redirected 401 | D1-D2 | Negative routing/credential tests and existing origin-boundary regressions |
 | R5; helper missing versus broken | D5 | Synthetic process statuses, protocol payloads, sanitized exception/CLI output |
 | R6; existing SDK/CLI callers | D2, D4-D6 | Config preservation, no worker lookup, unchanged write/remove and non-Hub tests; final docs |
+| R7; login copying, inaccessible storage, constructor faults | D7 and linked #253 | Exact-only/alias-only login fixtures; matching/mismatched helper preflight before HTTP/write; affected CLI constructor-error output and cleanup |
 
 The helper-miss distinction is supporting work for R5. Alias-wide writes,
 deletions, and identity-token exchange are explicitly excluded, not silently
@@ -598,9 +700,10 @@ introduced by the implementation.
 
 ### PM-2. API and compatibility contract
 
-Changed behavior is described by D1-D6. Existing `TransportConfig`,
-`RegistryClient`, `resolve_credentials`, `login`, `store_credentials`, and
-`erase_credentials` signatures remain unchanged. The proposed missing-credential
+Changed behavior is described by D1-D7. Existing `TransportConfig`,
+`RegistryClient`, `login`, `store_credentials`, and `erase_credentials` signatures
+remain unchanged. `resolve_credentials` adds only the D7 keyword-only parameter,
+with its default preserving existing read callers. The proposed missing-credential
 exception subclasses `AuthError`; callers catching that base remain compatible.
 No new commands or output fields. Lookup is idempotent and non-mutating.
 
@@ -650,6 +753,9 @@ No firewall, private-endpoint, or infrastructure resource is provisioned.
 | Concurrent download workers | Shared resolved snapshot; no repeated helper access |
 | Identity-token configuration | Refresh semantics remain #148; do not claim support from a successful key lookup |
 | Exact-key logout leaves another Hub alias | Logout reports the requested key only; a later read can still select the remaining alias; DEBUG source/key evidence or an empty `DOCKER_CONFIG` makes selection/recovery explicit |
+| Login has only aliased stored credentials | Exact-only pre-login lookup cannot copy them; prompt for explicit login values; default non-auth reads still reuse the alias |
+| Login writer and default reader choose different helpers | Library login rejects with sanitized `AuthError` before verification/storage; choose matching working configuration; no silent write or helper fallback |
+| Hub resolution fails in client construction | Existing affected CLI error boundary handles `AuthError` from construction/factories as well as the operation; preserve code 1, context and cleanup |
 
 ### E. Risk identification and assessment
 
@@ -669,7 +775,8 @@ Bare Hub aliases now dispatch to the API instead of the website. Hub helper
 faults surface instead of disappearing into anonymous fallback. Direct
 `dockercredstore.get` callers receive sanitized `AuthError` on a nonzero result
 even if its stdout happens to look like credential JSON.
-These changes must be documented; there is no signature or persistence change.
+These changes must be documented. D7 adds a backward-compatible resolver keyword
+and intentional high-level login preflight; persistence keys/format are unchanged.
 Failing public reads with a broken/missing configured helper is intentional,
 including the existing working `registry-1.docker.io` input. To regain anonymous
 non-auth reads without deleting credentials, use `DOCKER_CONFIG` pointing to a
@@ -728,6 +835,11 @@ credential resolution. Resolver tests must preserve explicit/partial-explicit
 behavior, non-Hub source precedence, and existing write/erase keys.
 Helper tests must distinguish exit status, genuine misses, and invalid output.
 CLI tests must preserve login success text and render new lookup failures.
+The linked D7 supplement adds exact-only login, alias-only/no-copy cases,
+matching and conflicting read/write helpers (including complete explicit
+inputs), and constructor-time failures in all affected registry commands.
+Those tests must assert no forbidden HTTP/storage, formatted stderr, code 1,
+no false success and preserved progress/telemetry cleanup.
 
 ### N. Rollback
 
@@ -747,15 +859,20 @@ Native work items:
 [transport #249](https://github.com/toddysm/regshape/issues/249) ->
 [credentials #250](https://github.com/toddysm/regshape/issues/250).
 [Final user documentation #251](https://github.com/toddysm/regshape/issues/251)
-depends on both implementation items. Each item's captured acceptance criteria
+depends on both original implementation items and the approved
+[login-safeguard supplement #253](https://github.com/toddysm/regshape/issues/253).
+#253 follows #250. Each item's captured acceptance criteria
 are immutable; current ownership, approval and validation live in state comments.
+The four original work items and their frozen bodies are retained; #253 captures
+the approved scope delta separately and its native prerequisites govern delivery.
 
 | Item | Deliverable and acceptance criteria | Dependency | Rough engineering effort |
 | --- | --- | --- | --- |
 | Design (`type:prd`) | Approved requirements, host/key tables, error contract, scope and native breakdown; design pull request (PR) stays open until approval | Owner authorization to publish | 0.5-1 day, including review |
 | Transport (`type:task`) | Shared identity rules; ordinary and pooled dispatch agree; original config preserved; negative authority and origin tests; source documentation for changed/internal declarations | Approved design | 0.5-1 day implementation; 0.5 day tests |
 | Credentials (`type:task`) | Fixed candidate/source order; one selected helper; typed misses and sanitized faults; exact write/remove keys unchanged; CLI error boundary and source documentation | Transport shared identity rules | 1-1.5 days implementation; 0.5-1 day tests |
-| User documentation (`type:docs`) | SDK and CLI auth docs cover aliases, precedence, error recovery, and exact-key logout limitations; design/index links and inventory evidence current | Both implementation items | 0.5 day writing and link/signature checks |
+| Login/constructor supplement (`type:task`, #253) | D7 additive exact-only resolver mode, no-copy login, read/write helper preflight and existing CLI construction-error boundaries | Credentials #250 | 0.5-1 day implementation; 0.5-1 day tests and command-path audit |
+| User documentation (`type:docs`) | SDK and CLI auth docs cover aliases, precedence, D7 recovery, and exact-key logout limitations; design/index links and inventory evidence current | Original implementation items and #253 | 0.5 day writing and link/signature checks |
 
 Allow approximately 0.5 day additional review/rollout/rollback preparation.
 Estimates are preliminary; helper compatibility and review are the main unknowns.
@@ -779,6 +896,15 @@ Use existing pytest tests and fixtures, extending:
   mapped auth origin, worker snapshot reuse, and no worker credential lookup.
 - [Authentication operation tests](../../src/regshape/tests/test_auth_operations.py):
   login verification precedes storage and failure prevents persistence.
+  D7 preflight mismatches must reject before either action, including complete
+  explicit credentials; matching/no-helper cases preserve ordering.
+
+For #253, extend existing auth tests with exact-only and default/positional
+compatibility cases and alias-only login prompting without duplicate writes.
+Extend the existing tests of each affected CLI path for constructor/factory
+`AuthError`, formatted error context/code, no success output and cleanup.
+Combine focused selectors with the same runner; do not treat operation-only
+error tests as proof of construction-time coverage.
 
 Add focused `dockercredstore.get` process tests in the appropriate existing auth
 test module, with synthetic exit codes and protocol bytes. No real helper,
@@ -816,6 +942,9 @@ The owner approved the read-only alias scope, precedence, explicit-port
 exclusions, visible-helper-failure policy, and breakdown. Alias-wide login/logout
 identity is excluded. Agent feedback that materially changes this baseline
 requires renewed owner approval.
+The owner approved the specific D7/R7 supplement, captured in #253, after the
+three review discoveries. It changes neither the other issue bodies nor the
+default alias-read helper ordering. Further scope changes remain gated.
 
 The owner authorized the following publication scope:
 
@@ -835,9 +964,14 @@ hierarchy and prerequisite links are authoritative; no Project board was changed
 The approved baseline and breakdown are locked for review. Publication does not
 authorize merging this PR; the design work item remains open until review and
 explicit owner merge authorization are satisfied.
+The subsequent owner authorization permits fixing/replying/resolving reviews
+and merging #252 after green current-head hosted CI and settled reviews; it does
+not authorize Build. #253 and its additional #251 dependency are approved plan
+content, not completed runtime work.
 
-That authorization does not authorize implementation, merge, release, branch
-deletion, broader credential migration, or edits to other feature obligations.
+No authorization here permits implementation, release, broader credential
+migration or rewriting other feature obligations. Merge remains conditional;
+merged-state tracking/checkpoints precede any separately authorized cleanup.
 
 ### P. References
 
