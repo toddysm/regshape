@@ -627,6 +627,12 @@ Operation time includes preflight/local export, verification/publication and
 cleanup, excluding CLI rendering. Parallel overlap never increases the interval
 by summing durations.
 
+Terminal per-request, per-chain and child-scope timings are null when collection
+failed before their terminal update was retained. Keep already retained header
+timings/statuses, but do not infer EOF, closure or a duration from the last stored
+row. Whole-operation/remote intervals are retained in constant-size invocation
+state independently of detail storage. Text renders unavailable timings as Unknown.
+
 `request_attempt_count` counts every physical dispatch, including auth, retries,
 ranges and hops; `logical_call_count` counts logical operations before those
 expansions. `authentication_request_count` counts physical auth dispatches.
@@ -717,12 +723,12 @@ resolution consistently, not precision inferred from text.
 | --- | --- |
 | Top level | `type: "request_report"`, `schema_version: 1`, `operation: Operation`, `scopes: Scope[]`, `groups: Group[]`, `calls: Call[]`, `requests: Request[]`, `summary: Summary`, `collection: Collection` |
 | Operation | `id: str`, `name: str`, `direction: "pull" or "push"`, `source: str or null`, `destination: str or null`, `outcome: "succeeded", "failed" or "cancelled"`, `failure: Failure or null`, `started_at: UTC ISO-8601 str` |
-| Scope | `id: str`, `parent_id: str or null`, `name: str`, `started_offset_s: number`, `finished_offset_s: number` |
+| Scope | `id: str`, `parent_id: str or null`, `name: str`, `started_offset_s: number`, `finished_offset_s: number or null` |
 | Group | `id: str`, `category: "authentication", "discovery" or "asset"`, `name: str`, `kind: "unknown", "index", "manifest", "config", "layer", "content", "blob" or null`, `digest: str or null`, `digest_source: "requested", "descriptor", "response_header", "verified" or null`, `verified: bool`, `references: Reference[]` |
 | Reference | `parent_group_id: str or null`, `ordinal: int or null`, `role: "root", "manifest", "subject", "config", "layer", "content" or "blob"`, `platform: str or null` |
-| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number` |
+| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number or null` |
 | Range | `start: int`, `end: int or null` inclusive; null end means open range |
-| Request | `sequence: int>=1`, `call_id: str`, `attempt: int>=1`, `hop: int>=0`, `method: str`, `endpoint: str`, `status: int[100,599] or null`, `failure: Failure or null`, `started_offset_s: number`, `headers_s: number or null`, `full_response_s: number or null`, `elapsed_s: number`, `body_state: "complete", "incomplete" or "not_received"`, `sent_body_bytes: int or null`, `received_body_bytes: int or null`, `redirect_to_sequence: int or null`, `redirect_target: str or null` |
+| Request | `sequence: int>=1`, `call_id: str`, `attempt: int>=1`, `hop: int>=0`, `method: str`, `endpoint: str`, `status: int[100,599] or null`, `failure: Failure or null`, `started_offset_s: number`, `headers_s: number or null`, `full_response_s: number or null`, `elapsed_s: number or null`, `body_state: "complete", "incomplete", "not_received" or "unknown"`, `sent_body_bytes: int or null`, `received_body_bytes: int or null`, `redirect_to_sequence: int or null`, `redirect_target: str or null` |
 | Failure | `code: str` from sanitized domain/exception type or fixed report code, `stage: "dispatch", "headers", "body", "operation", "collection", "export" or "cleanup"`, `publication_uncertain: bool`; no exception message |
 | Summary | `operation_elapsed_s`, `remote_elapsed_s`: number; `logical_call_count`, `request_attempt_count`, `authentication_request_count`, `redirect_hop_count`: int; `unique_endpoint_count`, `assets_uploaded`, `assets_already_present`, `verified_download_bytes`, `acknowledged_upload_bytes`, `sent_body_bytes`, `received_body_bytes`: int or null |
 | Collection | `complete: bool`, `missing_request_count: int`, `failure: Failure or null` |
@@ -799,6 +805,16 @@ Complete standalone example, one unverified buffered manifest receive:
 `verified_download_bytes` is null here: an advertised digest is not verification.
 For incomplete reads, `full_response_s` is null and `elapsed_s` captures the
 interrupted duration. For pre-header failure, `status`/`headers_s` are null.
+If a retained initial row loses its terminal update to a collection write failure,
+`elapsed_s`, `full_response_s` and the call's `chain_elapsed_s` are null,
+`body_state` is `unknown`, and the chain is `incomplete`. A lost scope completion
+sets `finished_offset_s` to null. Unknown response observation is not a claim that
+no response arrived. Retained headers/status remain valid; unavailable terminal
+byte totals are null, not the last stored prefix count. `collection.complete`
+is false. Export normalizes unfinished records from retained lifecycle state,
+without requiring another write after detail storage has frozen.
+For example, `{"elapsed_s": null, "full_response_s": null, "body_state": "unknown"}`
+is a partial record excerpt, not an additional standalone report shape.
 For no-network operations calls/requests are empty, remote/counts are zero;
 asset/verification totals remain null unless supported operation metadata proves them.
 Authentication group is always present, even when empty. Discovery is present
@@ -848,7 +864,7 @@ service is introduced. Existing insecure mode remains explicit and unchanged.
 | Redirect rejected, malformed or too many hops | Keep every sent hop and sanitized target if safe; chain blocked/failed; no invented destination call |
 | Retry/range/entity restart | Retain old records and actual repeated sends; accepted asset bytes reset only under existing policy |
 | Cancellation or immutable exception | Join/drain workers and close responses; finalize available report; propagate same primary exception |
-| Spool ceiling/disk-full/SQLite lock or collection write error | Freeze stored detail, continue only constant-size dispatch/missing counters, mark incomplete, unavailable unique/asset totals null; do not alter transfer/publication policy |
+| Spool ceiling/disk-full/SQLite lock or collection write error | Freeze stored detail, continue constant-size dispatch/missing counters and invocation clocks, mark incomplete, unavailable unique/asset totals null; do not alter transfer/publication policy |
 | Sole collection failure after operation success | Make report available as incomplete; surface RequestReportError/nonzero CLI after result without rollback claim |
 | Primary operation plus collection failure | Preserve operation error; report collection failure as secondary using existing helper |
 | Export/stderr/log broken pipe | Preserve sink/primary exception; avoid repeated writes to failed sink; do not print success-shaped replacement |
@@ -860,8 +876,12 @@ service is introduced. Existing insecure mode remains explicit and unchanged.
 records, not for lost metadata updates to an already stored request. Such an
 update still makes collection incomplete. A partially updated record becomes
 explicitly incomplete/unknown; do not use stale values as exact completion.
-Counters are constant-size state and survive detail-storage failure. If even
-coverage cannot be established, collection fails visibly, not as an empty report.
+Unknown terminal timings use the nullable fields in PM-2; they never become zero
+or a fabricated duration. Test a stored dispatch/header row whose EOF/close update
+cannot be persisted, including lost child-scope completion.
+Counters and invocation clocks are constant-size state and survive detail-storage
+failure. If even coverage cannot be established, collection fails visibly, not as
+an empty report.
 
 Collector exit on a sole collection error raises only after callers can access
 the report within the collector lifetime; the CLI catches/maps it after operation
