@@ -268,6 +268,18 @@ class TestResolveHubCredentials:
         load.assert_called_once_with(None)
         assert get.call_count == (4 if config else 0)
 
+    @pytest.mark.parametrize("registry", ["docker.io", REGISTRY])
+    def test_invalid_helper_name_preserves_resolution_boundary(self, registry):
+        """A NUL-bearing helper suffix fails sanitized; only non-Hub may use exact auths."""
+        config = _auth_config(registry, "stored-user", "stored-password")
+        config["credsStore"] = "desktop\x00"
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config):
+            if registry == "docker.io":
+                with pytest.raises(AuthError, match="credential helper execution failed"):
+                    resolve_credentials(registry)
+            else:
+                assert resolve_credentials(registry) == ("stored-user", "stored-password")
+
     @pytest.mark.parametrize("registry,keys", HUB_CASES)
     def test_complete_explicit_pair_bypasses_all_store_access(self, registry, keys):
         """Explicit credentials, including empty strings, bypass configuration and helpers."""
@@ -739,6 +751,20 @@ class TestAuthLoginCommand:
             "store failed : helper unavailable\n"
         )
 
+
+    def test_login_invalid_helper_name_uses_auth_error_rendering(self):
+        """Invalid process arguments render code 1 before credential prompts or verification."""
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value={"credsStore": "desktop\x00"}),
+            patch("regshape.cli.auth.registry_login") as login,
+            patch("regshape.cli.auth.click.prompt") as prompt,
+        ):
+            result = self._runner().invoke(regshape, ["auth", "login", "-r", "docker.io"])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr == "Error [docker.io]: Error while getting credentials : credential helper execution failed\n"
+        login.assert_not_called()
+        prompt.assert_not_called()
 
     @pytest.mark.parametrize("output,status", [
         (b"helper-sensitive-fixture", 1),

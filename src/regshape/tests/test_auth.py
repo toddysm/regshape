@@ -549,6 +549,7 @@ class TestCredstoreGet:
     @pytest.mark.parametrize("error", [
         FileNotFoundError('helper-sensitive-fixture'),
         PermissionError('helper-sensitive-fixture'),
+        ValueError('helper-sensitive-fixture'),
     ])
     def test_execution_errors_do_not_echo_os_details(self, error, caplog):
         """Unavailable helpers fail explicitly without exposing OS exception contents."""

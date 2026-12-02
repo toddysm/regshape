@@ -60,7 +60,8 @@ def get(store: str = 'desktop', registry: str | None = None) -> dict:
     :param registry: Exact server-address string sent to the helper on stdin.
     :returns: Parsed credential object, possibly empty or incomplete.
     :raises CredentialNotFoundError: On the standardized nonzero helper miss.
-    :raises AuthError: If registry is absent, process execution fails, status is
+    :raises AuthError: If registry is absent, process execution fails (including
+        an invalid helper name), status is
         otherwise nonzero, JSON is invalid/non-object, or credential types are invalid.
     """
     if registry is None:
@@ -72,7 +73,7 @@ def get(store: str = 'desktop', registry: str | None = None) -> dict:
     except FileNotFoundError:
         log.error("Credential helper executable cannot be found")
         raise AuthError("Error while getting credentials", "credential helper cannot be found") from None
-    except (OSError, UnicodeError):
+    except (OSError, ValueError):
         log.error("Credential helper execution failed")
         raise AuthError("Error while getting credentials", "credential helper execution failed") from None
 

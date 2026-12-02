@@ -44,7 +44,7 @@ policy is unchanged. No supported credentials yields `(None, None)`.
 `dockercredstore.get` checks nonzero process status before JSON decoding. Only
 the whitespace-trimmed response `credentials not found in native keychain`
 raises `CredentialNotFoundError`, a subclass of `AuthError` that permits continued
-Hub probing. Missing executables, other nonzero responses, malformed or non-object
+Hub probing. Missing executables, invalid helper names, other nonzero responses, malformed or non-object
 JSON and non-string `Username`/`Secret` fields raise sanitized `AuthError` without
 raw helper output. A successful secret containing the miss text is not a miss.
 Empty or incomplete successful credential objects remain logged fallback results.
