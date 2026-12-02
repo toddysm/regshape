@@ -21,6 +21,16 @@ then pass the caller-owned client to registry operations. See the
 [client setup example](manifests.md#protocol-defaults) and
 [scoped authentication and ownership](downloads.md#scoped-authentication-and-ownership).
 
+Bare `docker.io`, `index.docker.io` and `registry-1.docker.io` (case-insensitive)
+dispatch directly to `registry-1.docker.io` in ordinary and pooled transports.
+`client.config.registry` retains the supplied spelling; `client.base_url` exposes
+the dispatch URL. Explicit ports, trailing dots, whitespace, paths, userinfo and
+lookalike hosts do not receive this mapping. Authentication trusts only the
+actual API origin, not redirected alias hosts; valid external token realms and
+successful content-delivery-network redirects remain supported. This routing
+change does not yet add credential lookup aliases or alter credential storage,
+logout, reference defaults or repository names.
+
 ## Entry points
 
 - **Installed identity:** `get_version_info` in `regshape.libs.version` returns

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Tests for :mod:`regshape.libs.transport.client`."""
+"""Client/configuration contracts, including exact Hub routing without config mutation."""
 
 from unittest.mock import MagicMock, call, patch
 
@@ -20,6 +20,44 @@ PATH = "/v2/myrepo/myimage/manifests/latest"
 BEARER_WWW_AUTH = 'Bearer realm="https://auth.example.io/token",service="acr.example.io"'
 BASIC_WWW_AUTH = 'Basic realm="registry"'
 TOKEN = "mytoken"
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("insecure", [False, True])
+@pytest.mark.parametrize(("authority", "expected"), [
+    ("docker.io", "registry-1.docker.io"),
+    ("index.docker.io", "registry-1.docker.io"),
+    ("registry-1.docker.io", "registry-1.docker.io"),
+    ("Docker.IO", "registry-1.docker.io"),
+    ("INDEX.Docker.IO", "registry-1.docker.io"),
+    ("REGISTRY-1.DOCKER.IO", "registry-1.docker.io"),
+    ("docker.io:443", "docker.io:443"),
+    ("index.docker.io:5000", "index.docker.io:5000"),
+    ("registry-1.docker.io:443", "registry-1.docker.io:443"),
+    ("docker.io.", "docker.io."),
+    (" docker.io", " docker.io"),
+    ("docker.io ", "docker.io "),
+    ("docker.io/v1/", "docker.io/v1/"),
+    ("user@docker.io", "user@docker.io"),
+    ("docker.io@other.example", "docker.io@other.example"),
+    ("docker.io.example", "docker.io.example"),
+    ("auth.docker.io", "auth.docker.io"),
+    ("Registry.EXAMPLE", "Registry.EXAMPLE"),
+])
+def test_routing_preserves_authority_boundaries_and_safe_fork(
+    authority: str, expected: str, insecure: bool, middleware: bool,
+) -> None:
+    """Only bare Hub aliases map; config spelling, resolver input and safe-fork support survive."""
+    config = TransportConfig(authority, insecure=insecure, enable_middleware=middleware)
+    with patch(
+        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None),
+    ) as resolve:
+        client = RegistryClient(config)
+    scheme = "http" if insecure else "https"
+    assert client.base_url == f"{scheme}://{expected}"
+    assert client.config is config and config.registry == authority
+    resolve.assert_called_once_with(authority, None, None)
+    assert client.supports_download_fork()
 
 
 # ---------------------------------------------------------------------------
