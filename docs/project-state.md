@@ -175,7 +175,7 @@ the first version of every operation in that row.
 | Capability | State | Tracking | PRD doc | Docs (arch/dev) | Docs (user) | Landed |
 | --- | --- | --- | --- | --- | --- | --- |
 | Registry authentication and Docker credential resolution | Implemented | - | - | - | [Command reference: authentication](../specs/cli/auth.md) | - |
-| Docker Hub hostname normalization and credential aliases | Planned | [#147](https://github.com/toddysm/regshape/issues/147) | [Captured requirements](https://github.com/toddysm/regshape/issues/147) | - | - | - |
+| Docker Hub hostname normalization and credential aliases | Planned | [#147](https://github.com/toddysm/regshape/issues/147) | [Owner-approved design: Docker Hub identity](../specs/auth/docker-hub-identity.md) | [Design and native breakdown #248](https://github.com/toddysm/regshape/issues/248) | - | - |
 | Docker configuration identity-token refresh support | Planned | [#148](https://github.com/toddysm/regshape/issues/148) | [Captured requirements](https://github.com/toddysm/regshape/issues/148) | - | - | - |
 | Docker-free, macOS Keychain and Podman authentication guidance | Planned | [#86](https://github.com/toddysm/regshape/issues/86) | [Documentation requirements](https://github.com/toddysm/regshape/issues/86) | - | - | - |
 | Manifest retrieval, metadata, push, and deletion | Implemented | - | - | [API reference: manifests](../specs/operations/manifests.md) | [Command reference: manifests](../specs/cli/manifest.md) | - |
