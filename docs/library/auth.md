@@ -6,6 +6,61 @@ Import `login` and `verify_credentials` from `regshape.libs.auth`. Both accept
 explicit credentials and run without Click, a command context or interactive
 prompts. Credential resolution and prompting remain separate concerns.
 
+## `resolve_credentials`
+
+Import `resolve_credentials` from `regshape.libs.auth.credentials`:
+
+```python
+resolve_credentials(
+    registry: str,
+    username: str | None = None,
+    password: str | None = None,
+    docker_config_path: str | None = None,
+) -> tuple[str | None, str | None]
+```
+
+A complete explicit pair returns immediately without configuration or helper
+access, including empty strings. Partial explicit input retains the existing
+behavior: look up a complete stored pair or return `(None, None)`; do not merge
+an explicit value with a different stored identity.
+
+For bare `docker.io`, `index.docker.io` and `registry-1.docker.io` (ASCII
+case-insensitive), read the Docker configuration once and search these keys,
+deduplicated in order:
+
+1. Exact supplied registry string, preserving case.
+2. `https://index.docker.io/v1/`.
+3. `registry-1.docker.io`.
+4. `docker.io`.
+5. `index.docker.io`.
+
+The first nonempty `credHelpers` entry in this order selects **one** helper;
+otherwise use global `credsStore`. Query that helper with the candidate server
+addresses in order, before decoding any `auths` entries. After genuine misses
+or logged empty results, search `auths` in the same order. An exact `auths`
+entry does not outrank an aliased helper. Existing auths decoding and diagnostic
+policy is unchanged. No supported credentials yields `(None, None)`.
+
+`dockercredstore.get` checks nonzero process status before JSON decoding. Only
+the whitespace-trimmed response `credentials not found in native keychain`
+raises `CredentialNotFoundError`, a subclass of `AuthError` that permits continued
+Hub probing. Missing executables, invalid helper names, other nonzero responses, malformed or non-object
+JSON and non-string `Username`/`Secret` fields raise sanitized `AuthError` without
+raw helper output. A successful secret containing the miss text is not a miss.
+Empty or incomplete successful credential objects remain logged fallback results.
+Hub faults propagate instead of silently trying auths or anonymous access;
+`auth login` renders resolution faults as authentication errors with exit code 1,
+before prompting or reporting success.
+
+Other registry strings, including explicit ports, trailing dots and arbitrary
+Docker-looking URLs, remain exact-key-only and retain logged helper-error fallback.
+Resolution is read-only: it never migrates, duplicates, deletes or refreshes
+credentials. `store_credentials` and `erase_credentials` still select helpers and
+mutate entries by the exact supplied registry key; aliases do not expand writes
+or logout. Download workers reuse the client's resolved credential snapshot
+without additional configuration or helper lookups. Credential-key aliases do
+not expand trusted authentication-challenge origins.
+
 ## `verify_credentials`
 
 ```python

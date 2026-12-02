@@ -1,7 +1,8 @@
 """Network-free credential-boundary regressions using real Requests redirect machinery.
 
 An in-memory adapter receives PreparedRequests, including synthetic Basic auth
-at token endpoints. No credential lookup, socket, proxy or netrc access is used.
+at token endpoints. Credential lookups use synthetic config/helper fixtures;
+no real configuration, socket, proxy or netrc access is used.
 The tests distinguish the challenge issuer from a registry-approved token realm.
 Hub cases verify actual prepared API dispatch and reject redirected alias issuers.
 """
@@ -15,7 +16,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from threading import Barrier
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -25,7 +26,7 @@ from urllib3.response import HTTPResponse
 
 from regshape.libs.auth.download import negotiate_download_token
 from regshape.libs.blobs import DownloadOptions, get_blob
-from regshape.libs.errors import AuthError
+from regshape.libs.errors import AuthError, CredentialNotFoundError
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.transport.download import DownloadTransport
 from regshape.libs.transport.middleware import RetryConfig
@@ -158,6 +159,63 @@ def test_hub_dispatch_uses_actual_api_hostname(
     assert all(urlsplit(request.url).hostname == "registry-1.docker.io" for request in wire.sent)
     assert all(urlsplit(request.url).path == BLOB for request in wire.sent)
     assert len(wire.sent) == 2
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("source", ["auths", "helper"])
+@pytest.mark.parametrize("foreign_issuer", [False, True])
+def test_stored_hub_credentials_respect_actual_challenge_origin(
+    tmp_path: Path, wire: WireAdapter, middleware: bool, source: str, foreign_issuer: bool,
+) -> None:
+    """Resolved aliases authenticate at the API origin, never at a redirected credential alias."""
+    api = "https://registry-1.docker.io"
+    alias = "https://index.docker.io/v1/"
+    foreign = "https://index.docker.io/challenge"
+    config = {"auths": {alias: {"auth": base64.b64encode(":".join(CREDENTIALS).encode()).decode()}}}
+    if source == "helper":
+        config["credHelpers"] = {alias: "selected"}
+
+    def registry_reply(request: requests.PreparedRequest) -> WireResponse:
+        """Require a token from the trusted API issuer without bypassing Requests auth."""
+        if request.headers.get("Authorization") == "Bearer synthetic-token":
+            return WireResponse(request, 200, PAYLOAD)
+        return WireResponse(request, 401, headers={"WWW-Authenticate": challenge(TOKEN_ORIGIN)})
+
+    wire.routes[api + BLOB] = registry_reply
+    if foreign_issuer:
+        wire.reply(api + BLOB, 307, headers={"Location": foreign})
+        wire.reply(foreign, 401, headers={"WWW-Authenticate": challenge(TOKEN_ORIGIN)})
+    wire.reply(TOKEN_ORIGIN + "/token", 200, b'{"token":"synthetic-token"}')
+    path = tmp_path / "blob"
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+        patch("regshape.libs.auth.credentials.dockercredstore.get", side_effect=[
+            CredentialNotFoundError("missing"), {"Username": CREDENTIALS[0], "Secret": CREDENTIALS[1]},
+        ]) as get,
+    ):
+        original = RegistryClient(TransportConfig("Docker.IO", enable_middleware=middleware))
+        if foreign_issuer:
+            with pytest.raises(AuthError, match="response origin"):
+                original.get(BLOB)
+            with pytest.raises(AuthError, match="response origin"):
+                get_blob(original, "repo", DIGEST, str(path), max_bytes=len(PAYLOAD), total_size=len(PAYLOAD))
+            assert not path.exists()
+            assert not any(request.url.startswith(TOKEN_ORIGIN) for request in wire.sent)
+            assert all("Authorization" not in request.headers for request in wire.sent)
+        else:
+            with original.get(BLOB) as response:
+                assert response.content == PAYLOAD
+            assert get_blob(original, "repo", DIGEST, str(path), max_bytes=len(PAYLOAD), total_size=len(PAYLOAD)).digest == DIGEST
+            assert path.read_bytes() == PAYLOAD
+            tokens = [request for request in wire.sent if request.url.startswith(TOKEN_ORIGIN)]
+            assert tokens
+            expected = "Basic " + base64.b64encode(":".join(CREDENTIALS).encode()).decode()
+            assert all(request.headers["Authorization"] == expected for request in tokens)
+        load.assert_called_once_with(None)
+        assert get.call_args_list == ([
+            call(store="selected", registry="Docker.IO"), call(store="selected", registry=alias),
+        ] if source == "helper" else [])
+    assert original.config.registry == "Docker.IO"
 
 
 @pytest.mark.parametrize("middleware", [False, True])

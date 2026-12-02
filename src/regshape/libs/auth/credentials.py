@@ -8,7 +8,9 @@
     :platform: Unix, Windows
     :synopsis: Resolves, verifies, stores and removes registry credentials.
                Resolution uses explicit arguments, Docker credential helpers,
-               Docker config auths, then anonymous access.
+               Docker config auths, then anonymous access. Hub reads probe bounded
+               aliases and propagate helper faults; writes and removals use exact
+               keys and non-Hub reads retain logged helper-error fallback.
     moduleauthor:: ToddySM <toddysm@gmail.com>
 """
 
@@ -20,9 +22,10 @@ import os
 from typing import Optional, Tuple
 
 from regshape.libs._http import ClosingResponse
+from regshape.libs._registry import _credential_keys
 from regshape.libs.auth import dockerconfig, dockercredstore
 from regshape.libs.decorators.timing import track_time
-from regshape.libs.errors import AuthError, CredentialStoreError
+from regshape.libs.errors import AuthError, CredentialNotFoundError, CredentialStoreError
 
 log = logging.getLogger(__name__)
 
@@ -36,12 +39,19 @@ def resolve_credentials(
     """
     Resolve credentials for *registry* using the following priority chain:
 
-    1. Explicit *username* / *password* arguments (highest priority).
-    2. Docker ``credHelpers`` entry for the registry — calls the credential
-       helper via :mod:`dockercredstore`.
+    1. Complete explicit *username* / *password* pair, bypassing all store access.
+    2. Per-registry ``credHelpers`` override, then global ``credsStore``.
     3. Base64-encoded entry in the ``auths`` section of the Docker config file
        loaded by :mod:`dockerconfig`.
     4. Anonymous — returns ``(None, None)`` (lowest priority).
+
+    Accepted bare Hub hosts probe the exact input, historical index URL, API host,
+    docker.io and index.docker.io keys, deduplicated in that order. Configuration
+    is loaded once; the first nonempty alias override selects one helper for all
+    candidates before any auths lookup. Only typed misses or logged empty results
+    permit fallback. Other registries retain exact-key lookup and logged fallback
+    on helper AuthError. A partial explicit pair is ignored, not merged with storage.
+    Resolution never stores, removes or refreshes credentials.
 
     :param registry: The registry hostname (e.g., ``registry.example.com``).
     :type registry: str
@@ -54,12 +64,42 @@ def resolve_credentials(
     :returns: A ``(username, password)`` tuple. Either value may be ``None``
               when using anonymous access.
     :rtype: tuple[str | None, str | None]
+    :raises AuthError: If a Hub credential helper fails other than a genuine miss.
     """
 
     # Priority 1 — explicit flags
     if username is not None and password is not None:
         log.debug("Using explicit credentials for %s", registry)
         return username, password
+
+    keys = _credential_keys(registry)
+    if len(keys) > 1:
+        config = dockerconfig.load_config(docker_config_path)
+        if config:
+            helpers = config.get("credHelpers", {})
+            cred_helper = next(
+                (helpers[key] for key in keys if helpers.get(key)), None,
+            ) or config.get("credsStore")
+            if cred_helper:
+                log.debug("Using credential helper '%s' for %s", cred_helper, registry)
+                for key in keys:
+                    try:
+                        creds = dockercredstore.get(store=cred_helper, registry=key)
+                    except CredentialNotFoundError:
+                        log.debug("No helper credentials found for %s", key)
+                        continue
+                    stored_username = creds.get('Username')
+                    stored_password = creds.get('Secret')
+                    if stored_username and stored_password:
+                        return stored_username, stored_password
+                    log.debug("Credential helper returned empty credentials for %s", key)
+            for key in keys:
+                stored = _get_auth_from_config(key, config)
+                if stored:
+                    log.debug("Using docker config auths entry for %s", key)
+                    return stored
+        log.debug("No credentials found for %s; using anonymous access", registry)
+        return None, None
 
     # Priority 2 — Docker credHelpers
     cred_helper = _get_cred_helper(registry, docker_config_path)
@@ -294,7 +334,9 @@ def _get_cred_helper(
         docker_config_path: Optional[str] = None,
 ) -> Optional[str]:
     """
-    Return the credential helper name configured for *registry*.
+    Return the helper for the exact registry key, including writes and removals.
+
+    No Hub alias probing occurs here; global credsStore remains the fallback.
 
     Resolution order:
 

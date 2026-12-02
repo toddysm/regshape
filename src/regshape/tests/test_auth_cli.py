@@ -38,7 +38,7 @@ from regshape.libs.auth.credentials import (
     resolve_credentials,
     store_credentials,
 )
-from regshape.libs.errors import AuthError
+from regshape.libs.errors import AuthError, CredentialNotFoundError
 
 
 # ---------------------------------------------------------------------------
@@ -49,6 +49,7 @@ REGISTRY = "registry.example.com"
 
 
 def _b64(username: str, password: str) -> str:
+    """Encode a synthetic pair, preserving password colons for Docker auths fixtures."""
     return base64.b64encode(f"{username}:{password}".encode()).decode()
 
 
@@ -155,6 +156,182 @@ class TestResolveCredentials:
                    return_value=None) as mock_load:
             resolve_credentials(REGISTRY, docker_config_path="/tmp/config.json")
             mock_load.assert_called_with("/tmp/config.json")
+
+
+HUB_CASES = [
+    ("docker.io", ("docker.io", "https://index.docker.io/v1/", "registry-1.docker.io", "index.docker.io")),
+    ("index.docker.io", ("index.docker.io", "https://index.docker.io/v1/", "registry-1.docker.io", "docker.io")),
+    ("registry-1.docker.io", ("registry-1.docker.io", "https://index.docker.io/v1/", "docker.io", "index.docker.io")),
+    ("Docker.IO", ("Docker.IO", "https://index.docker.io/v1/", "registry-1.docker.io", "docker.io", "index.docker.io")),
+    ("INDEX.Docker.IO", ("INDEX.Docker.IO", "https://index.docker.io/v1/", "registry-1.docker.io", "docker.io", "index.docker.io")),
+    ("REGISTRY-1.DOCKER.IO", ("REGISTRY-1.DOCKER.IO", "https://index.docker.io/v1/", "registry-1.docker.io", "docker.io", "index.docker.io")),
+]
+
+
+class TestResolveHubCredentials:
+    """Verify bounded source/key lookup and faults without real config or helpers."""
+
+    @pytest.mark.parametrize("registry,keys,stored_key", [
+        (registry, keys, key) for registry, keys in HUB_CASES for key in keys
+    ])
+    @pytest.mark.parametrize("source", ["auths", "helper", "global"])
+    def test_source_key_matrix(self, registry, keys, stored_key, source):
+        """Every accepted input finds every supported key; helpers outrank exact auths."""
+        config = _auth_config(stored_key, "stored-user", "stored:password")
+        if source != "auths":
+            config = _auth_config(registry, "auths-user", "auths-password")
+            config.update(
+                {"credHelpers": {keys[-1]: "selected"}} if source == "helper"
+                else {"credsStore": "selected"}
+            )
+
+        def helper_lookup(*, store, registry):
+            """Return a synthetic pair only at its key; all other probes are typed misses."""
+            if registry == stored_key:
+                return {"Username": "stored-user", "Secret": "stored:password"}
+            raise CredentialNotFoundError("missing")
+
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get", side_effect=helper_lookup) as get,
+        ):
+            assert resolve_credentials(registry, docker_config_path="synthetic.json") == ("stored-user", "stored:password")
+        load.assert_called_once_with("synthetic.json")
+        if source == "auths":
+            get.assert_not_called()
+        else:
+            assert get.call_args_list == [
+                call(store="selected", registry=key) for key in keys[:keys.index(stored_key) + 1]
+            ]
+
+    @pytest.mark.parametrize("registry,keys", HUB_CASES)
+    @pytest.mark.parametrize("selected_index", [0, 1, 2])
+    def test_one_override_helper_and_auths_order(self, registry, keys, selected_index):
+        """First nonempty alias override wins globally; all misses then prefer exact auths."""
+        helpers = {key: (f"helper-{index}" if index >= selected_index else "")
+                   for index, key in enumerate(keys)}
+        config = {"credHelpers": helpers, "credsStore": "global", "auths": {
+            key: {"auth": _b64(key, "stored-password")} for key in keys
+        }}
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get",
+                  side_effect=CredentialNotFoundError("missing")) as get,
+        ):
+            assert resolve_credentials(registry) == (registry, "stored-password")
+        assert get.call_args_list == [call(store=f"helper-{selected_index}", registry=key) for key in keys]
+        load.assert_called_once_with(None)
+
+    @pytest.mark.parametrize("credentials", [{}, {"Username": "alice"}, {"Username": "", "Secret": "token"}])
+    def test_empty_helper_results_are_logged_then_fall_back(self, credentials, caplog):
+        """Compatible empty pairs are observable and can fall through to aliased auths."""
+        config = _auth_config("https://index.docker.io/v1/", "stored", "password")
+        config["credsStore"] = "selected"
+        caplog.set_level("DEBUG", logger="regshape.libs.auth.credentials")
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get", return_value=credentials) as get,
+        ):
+            assert resolve_credentials("docker.io") == ("stored", "password")
+        assert get.call_count == 4
+        assert "returned empty credentials" in caplog.text
+
+    @pytest.mark.parametrize("prior_misses", [0, 2])
+    def test_fault_does_not_switch_helper_or_decode_auths(self, prior_misses):
+        """A Hub fault propagates immediately, even when another source has credentials."""
+        config = _auth_config("docker.io", "stored", "password")
+        config.update({"credHelpers": {"index.docker.io": "selected"}, "credsStore": "global"})
+        error = AuthError("helper failed", "sanitized fault")
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get",
+                  side_effect=[CredentialNotFoundError("missing")] * prior_misses + [error]) as get,
+            patch("regshape.libs.auth.credentials._get_auth_from_config") as decode,
+            pytest.raises(AuthError) as caught,
+        ):
+            resolve_credentials("docker.io")
+        assert caught.value is error
+        assert get.call_args_list == [
+            call(store="selected", registry=key) for key in HUB_CASES[0][1][:prior_misses + 1]
+        ]
+        decode.assert_not_called()
+
+    @pytest.mark.parametrize("config", [None, {}, {"credsStore": "selected"}])
+    def test_anonymous_after_exhausting_supported_sources(self, config):
+        """Missing config or exhausted typed helper misses return anonymous after one config load."""
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get",
+                  side_effect=CredentialNotFoundError("missing")) as get,
+        ):
+            assert resolve_credentials("docker.io") == (None, None)
+        load.assert_called_once_with(None)
+        assert get.call_count == (4 if config else 0)
+
+    @pytest.mark.parametrize("registry", ["docker.io", REGISTRY])
+    def test_invalid_helper_name_preserves_resolution_boundary(self, registry):
+        """A NUL-bearing helper suffix fails sanitized; only non-Hub may use exact auths."""
+        config = _auth_config(registry, "stored-user", "stored-password")
+        config["credsStore"] = "desktop\x00"
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config):
+            if registry == "docker.io":
+                with pytest.raises(AuthError, match="credential helper execution failed"):
+                    resolve_credentials(registry)
+            else:
+                assert resolve_credentials(registry) == ("stored-user", "stored-password")
+
+    @pytest.mark.parametrize("registry,keys", HUB_CASES)
+    def test_complete_explicit_pair_bypasses_all_store_access(self, registry, keys):
+        """Explicit credentials, including empty strings, bypass configuration and helpers."""
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config") as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+        ):
+            assert resolve_credentials(registry, "explicit", "") == ("explicit", "")
+        load.assert_not_called()
+        get.assert_not_called()
+
+    @pytest.mark.parametrize("explicit", [("explicit", None), (None, "explicit")])
+    def test_partial_explicit_pair_is_not_merged(self, explicit):
+        """Partial input retains stored-pair or anonymous semantics, never mixed identities."""
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config",
+                   return_value=_auth_config("index.docker.io", "stored", "password")):
+            assert resolve_credentials("docker.io", *explicit) == ("stored", "password")
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=None) as load:
+            assert resolve_credentials("docker.io", *explicit) == (None, None)
+        load.assert_called_once_with(None)
+
+    def test_invalid_auth_entry_retains_logged_decoder_fallback(self, caplog):
+        """Existing invalid-Base64 diagnostics allow the next alias to supply direct fields."""
+        config = {"auths": {
+            "docker.io": {"auth": "!!!not-valid-base64!!!"},
+            "https://index.docker.io/v1/": {"Username": "stored", "Secret": "password"},
+        }}
+        caplog.set_level("DEBUG", logger="regshape.libs.auth.credentials")
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config):
+            assert resolve_credentials("docker.io") == ("stored", "password")
+        assert "Failed to decode auth entry" in caplog.text
+
+    @pytest.mark.parametrize("registry", [
+        REGISTRY, "docker.io:443", "index.docker.io:5000", "docker.io.", "docker.io.example",
+        "auth.docker.io", " docker.io", "docker.io/", "user@docker.io", "doc\u212aer.io",
+        "https://index.docker.io/v1/",
+    ])
+    def test_non_hub_exact_key_and_logged_fault_fallback(self, registry, caplog):
+        """Non-alias inputs never probe Hub keys and keep their original helper-error policy."""
+        config = _auth_config("index.docker.io", "alias-user", "alias-password")
+        config["credHelpers"] = {"index.docker.io": "alias-helper", registry: "exact-helper"}
+        config["auths"][registry] = {"auth": _b64("exact-user", "exact-password")}
+        caplog.set_level("DEBUG", logger="regshape.libs.auth.credentials")
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get", side_effect=AuthError("sanitized fault")) as get,
+        ):
+            assert resolve_credentials(registry) == ("exact-user", "exact-password")
+            del config["auths"][registry]
+            assert resolve_credentials(registry) == (None, None)
+        assert get.call_args_list == [call(store="exact-helper", registry=registry)] * 2
+        assert "Credential helper lookup failed" in caplog.text
 
 
 # ===========================================================================
@@ -575,6 +752,46 @@ class TestAuthLoginCommand:
         )
 
 
+    def test_login_invalid_helper_name_uses_auth_error_rendering(self):
+        """Invalid process arguments render code 1 before credential prompts or verification."""
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value={"credsStore": "desktop\x00"}),
+            patch("regshape.cli.auth.registry_login") as login,
+            patch("regshape.cli.auth.click.prompt") as prompt,
+        ):
+            result = self._runner().invoke(regshape, ["auth", "login", "-r", "docker.io"])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr == "Error [docker.io]: Error while getting credentials : credential helper execution failed\n"
+        login.assert_not_called()
+        prompt.assert_not_called()
+
+    @pytest.mark.parametrize("output,status", [
+        (b"helper-sensitive-fixture", 1),
+        (b'{"Secret":"helper-sensitive-fixture"', 0),
+        (b'{"Username":42,"Secret":"helper-sensitive-fixture"}', 0),
+    ])
+    def test_login_resolution_fault_uses_auth_error_rendering(self, output, status):
+        """Real helper-protocol faults render code 1 before prompting, verifying or storing."""
+        process = MagicMock()
+        process.communicate.return_value = (output, b"")
+        process.returncode = status
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value={"credsStore": "selected"}),
+            patch("regshape.libs.auth.dockercredstore.Popen", return_value=process),
+            patch("regshape.cli.auth.registry_login") as login,
+            patch("regshape.cli.auth.click.prompt") as prompt,
+        ):
+            result = self._runner().invoke(regshape, ["auth", "login", "-r", "docker.io"])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error [docker.io]: Error while getting credentials : credential helper")
+        assert "helper-sensitive-fixture" not in result.output
+        assert "Login succeeded" not in result.output
+        login.assert_not_called()
+        prompt.assert_not_called()
+
+
 # ===========================================================================
 # TestAuthLogoutCommand
 # ===========================================================================
@@ -728,3 +945,35 @@ class TestAuthLoginTelemetry:
         assert "super-secret-token" not in result.stderr
         assert "<redacted>" in result.stderr
         assert "> GET" in result.stderr
+
+
+@pytest.mark.parametrize("registry", ["docker.io", "Docker.IO"])
+@pytest.mark.parametrize("helper", [None, "global"])
+def test_hub_helper_mutations_remain_exact_only(registry, helper, tmp_path):
+    """Aliased helper overrides never select write/erase helpers or mutate alias auths."""
+    alias = "https://index.docker.io/v1/"
+    config = _auth_config(alias, "alias-user", "alias-password")
+    config["credHelpers"] = {alias: "alias-helper"}
+    if helper:
+        config["credsStore"] = helper
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(config))
+    with (
+        patch("regshape.libs.auth.credentials.dockercredstore.store") as store,
+        patch("regshape.libs.auth.credentials.dockercredstore.erase") as erase,
+    ):
+        assert _get_cred_helper(registry, str(config_path)) == helper
+        store_credentials(registry, "exact-user", "exact-password", str(config_path))
+        stored_config = json.loads(config_path.read_text())
+        assert stored_config["auths"][alias] == config["auths"][alias]
+        assert erase_credentials(registry, str(config_path)) is True
+    if helper:
+        store.assert_called_once_with(store=helper, registry=registry,
+                                      credentials={"Username": "exact-user", "Secret": "exact-password"})
+        erase.assert_called_once_with(store=helper, registry=registry)
+        assert stored_config == config
+    else:
+        store.assert_not_called()
+        erase.assert_not_called()
+        assert stored_config["auths"][registry] == {"auth": _b64("exact-user", "exact-password")}
+    assert json.loads(config_path.read_text()) == config

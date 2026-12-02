@@ -1,5 +1,6 @@
 """Verify SDK authentication outcomes, configuration and persistence ordering."""
 
+import base64
 import json
 from unittest.mock import MagicMock, call, patch
 
@@ -7,7 +8,12 @@ import pytest
 import requests
 
 from regshape.libs.auth import login, verify_credentials
-from regshape.libs.errors import AuthError, CredentialStoreError
+from regshape.libs.auth.credentials import resolve_credentials
+from regshape.libs.errors import (
+    AuthError,
+    CredentialNotFoundError,
+    CredentialStoreError,
+)
 
 REGISTRY = "registry.example.com"
 
@@ -166,3 +172,33 @@ def test_login_reports_storage_failure():
     assert str(caught.value) == (
         "Could not store credentials : store failed : helper unavailable"
     )
+
+
+@pytest.mark.parametrize("source", ["auths", "helper"])
+def test_resolved_hub_pair_verifies_before_exact_key_storage(source):
+    """A stored alias pair passes through explicit SDK login, verifying before exact storage."""
+    registry = "docker.io"
+    alias = "https://index.docker.io/v1/"
+    config = {"auths": {alias: {"auth": base64.b64encode(b"stored-user:stored-password").decode()}}}
+    if source == "helper":
+        config["credHelpers"] = {alias: "selected"}
+    calls = MagicMock()
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+        patch("regshape.libs.auth.credentials.dockercredstore.get", side_effect=[
+            CredentialNotFoundError("missing"), {"Username": "stored-user", "Secret": "stored-password"},
+        ]) as get,
+        patch("regshape.libs.auth.credentials.verify_credentials") as verify,
+        patch("regshape.libs.auth.credentials.store_credentials") as store,
+    ):
+        calls.attach_mock(verify, "verify")
+        calls.attach_mock(store, "store")
+        pair = resolve_credentials(registry, docker_config_path="synthetic.json")
+        assert pair == ("stored-user", "stored-password")
+        login(registry, *pair, docker_config_path="synthetic.json")
+    load.assert_called_once_with("synthetic.json")
+    assert get.call_count == (2 if source == "helper" else 0)
+    assert calls.mock_calls == [
+        call.verify(registry, *pair, insecure=False, timeout=10),
+        call.store(registry, *pair, docker_config_path="synthetic.json"),
+    ]

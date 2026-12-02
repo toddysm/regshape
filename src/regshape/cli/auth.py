@@ -69,7 +69,7 @@ def login(ctx, registry, username, password, password_stdin, docker_config):
 
     The library verifies and persists the resolved credentials, including
     authentication challenge handling. This command owns only credential
-    input, error rendering and the success message.
+    input, error rendering (including resolution failures) and the success message.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -80,12 +80,15 @@ def login(ctx, registry, username, password, password_stdin, docker_config):
         password = click.get_text_stream("stdin").read().strip()
 
     # Priority: explicit flag > stored credentials > prompt
-    resolved_username, resolved_password = resolve_credentials(
-        registry,
-        username=username,
-        password=password,
-        docker_config_path=docker_config,
-    )
+    try:
+        resolved_username, resolved_password = resolve_credentials(
+            registry,
+            username=username,
+            password=password,
+            docker_config_path=docker_config,
+        )
+    except AuthError as error:
+        emit_error(registry, str(error))
 
     # If still missing after resolution, prompt interactively
     if resolved_username is None:

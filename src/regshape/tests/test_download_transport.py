@@ -13,7 +13,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -22,7 +22,7 @@ import requests
 from regshape.libs.artifacts import pull_artifact
 from regshape.libs.auth.download import negotiate_download_token
 from regshape.libs.blobs import DownloadOptions, get_blob
-from regshape.libs.errors import AuthError
+from regshape.libs.errors import AuthError, CredentialNotFoundError
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.transport.download import DownloadTransport
 from regshape.libs.transport.middleware import (
@@ -227,6 +227,38 @@ def test_worker_snapshot_retains_supplied_registry_and_mapped_origin(
         resolve.assert_called_once_with(authority, None, None)
     assert borrowed.config is config and config.registry == authority
     assert borrowed.last_response is None and context.closed
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("source", ["auths", "helper"])
+def test_workers_reuse_real_aliased_credential_resolution(middleware: bool, source: str) -> None:
+    """Root and peer download workers reuse aliased credentials without more store access."""
+    alias = "https://index.docker.io/v1/"
+    config = {"auths": {alias: {"auth": base64.b64encode(b"stored-user:stored-password").decode()}}}
+    if source == "helper":
+        config["credHelpers"] = {alias: "selected"}
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+        patch("regshape.libs.auth.credentials.dockercredstore.get", side_effect=[
+            CredentialNotFoundError("missing"), {"Username": "stored-user", "Secret": "stored-password"},
+        ]) as get,
+    ):
+        borrowed = RegistryClient(TransportConfig("Docker.IO", enable_middleware=middleware))
+        load.side_effect = AssertionError("Worker reread Docker configuration")
+        get.side_effect = AssertionError("Worker queried credential helper")
+        context = DownloadTransport(borrowed, DownloadOptions())
+        with context as root:
+            peer = context.fork()
+            for worker in (root, peer):
+                assert (worker._username, worker._password) == ("stored-user", "stored-password")
+                assert worker.config.registry == "Docker.IO"
+                assert worker.base_url == "https://registry-1.docker.io"
+                assert worker.supports_download_fork()
+        load.assert_called_once_with(None)
+        assert get.call_args_list == ([
+            call(store="selected", registry="Docker.IO"), call(store="selected", registry=alias),
+        ] if source == "helper" else [])
+    assert context.closed
 
 
 @pytest.mark.parametrize("middleware", [False, True])
