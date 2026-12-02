@@ -12,6 +12,9 @@
   match [main at cee043d9](https://github.com/toddysm/regshape/commit/cee043d951f3e7df48e7c76947f47b5867b9ae0c).
 - Owner approved this design and breakdown on 2026-12-02 (UTC), then authorized
   publication for agent review with hosted continuous integration (CI).
+- Owner subsequently authorized review fixes, per-thread replies/resolution and
+  merge after green current-head CI. Material behavior changes still require
+  approval of their specific scope; implementation is not authorized.
 - This specification uses the repository's existing `specs/` layout rather than
   introducing a separate requirements directory.
 
@@ -19,8 +22,12 @@
 
 ### 1. Executive overview
 
-Make Docker Hub references work without requiring users to know its internal
-registry hostname or copy Docker credentials between configuration entries.
+For developers using the Python software development kit (SDK) or CLI to read
+Docker Hub artifacts, make explicit Hub references work without requiring the
+internal registry hostname or a second login after Docker credential setup.
+The immediate driver is the routing and credential-discovery defect reported in
+[#147](https://github.com/toddysm/regshape/issues/147), not measured adoption growth
+or a release-date commitment.
 The Python library owns both behaviors; the command-line interface (CLI)
 exposes them without its own hostname mapping.
 
@@ -41,21 +48,47 @@ No live Docker Hub probe or access to the user's credential store was performed.
 > are not available. This is a reported interoperability bug, not a measured
 > adoption initiative; no customer or performance evidence is invented.
 
+There is no independent affected-user count in the available evidence.
+Source inspection supports the mechanism, not its frequency in production.
+The maintainer can request a sanitized reproduction and installed build identity
+when another user reports it; that is evidence gathering, not an existing dataset.
+
 ### 3. Customer scenarios
 
 The developer described by #147 supplies `docker.io/library/ubuntu:latest`
 to an existing registry operation. Today the request targets the website and
 can fail while parsing its response. With this change, the library dispatches
-directly to the registry API while preserving the repository and tag.
+directly to the registry API while preserving the repository and tag. The
+developer receives the requested manifest through the existing command/API
+instead of a website-JSON parsing error and can continue their artifact workflow.
 
 The same developer has already logged in using Docker. Their native helper or
 configuration contains Docker Hub credentials under the historical index URL.
 RegShape discovers those existing credentials and uses them in its normal
-Bearer challenge exchange. The developer does not need a second login.
+Bearer challenge exchange. The developer does not need a second login for the read operation.
 
-If no credentials exist, public access remains anonymous. If the configured
-helper is broken, the developer receives an actionable authentication error
-instead of a failure being disguised as an anonymous lookup.
+When configuration has no supported credentials and any selected helper reports
+standardized misses, public access remains anonymous. A broken or missing helper,
+or a nonstandard nonzero miss response, intentionally stops the read with a
+sanitized authentication error rather than silently selecting anonymous access.
+The developer repairs the helper or selects a separate empty Docker configuration
+directory through `DOCKER_CONFIG` for a deliberately anonymous non-auth command.
+This avoids deleting or rewriting their existing credentials. A complete explicit
+SDK username/password pair bypasses lookup. `(None, None)` instead requests
+stored lookup and is not an anonymous override.
+
+The developer also downloads a blob or artifact through pooled workers. They
+still supply the explicit Hub repository, receive verified content through the
+existing output/progress workflow, and reuse the operation's resolved credential
+snapshot rather than encountering the website failure or repeated helper calls.
+The same routing contract applies when they choose the legacy backend.
+
+A developer supplying `docker.io:5000/team/image:tag` or
+`docker.io.example/team/image:tag` is deliberately addressing another authority.
+RegShape preserves that authority and its exact credential key, rather than
+silently redirecting the operation or using Docker Hub credentials there.
+Connection or authentication failure at that supplied authority keeps its
+existing error behavior; these exclusions are in scope under R4.
 
 ### 4. Outcomes, scope, and non-goals
 
@@ -102,6 +135,13 @@ stores under `docker.io`; logging out with that same spelling removes that entry
 This proposal does not promise that `auth logout -r docker.io` removes credentials
 written by Docker under its historical URL.
 
+After that exact-key logout, a subsequent read can still authenticate through
+the historical URL or another remaining alias. The logout message refers only
+to the requested key; it is not proof of an anonymous next operation or a logout
+from Docker itself. Use a separate empty `DOCKER_CONFIG` for anonymous reads.
+Inspect the selected source/key with SDK diagnostics as described in section 11;
+normal CLI success output does not disclose the selected account.
+
 Graphical interfaces, infrastructure-as-code templates, and deployment resources
 are not applicable: this is a local library/CLI compatibility correction.
 
@@ -125,16 +165,56 @@ Existing CLI login success output remains:
 Login succeeded.
 ```
 
+End-to-end read view against a controlled successful registry fixture, with
+synthetic existing Docker Hub credentials and a minimal OCI image-index response.
+The reference is illustrative, not an assertion about the live Ubuntu response:
+
+```text
+$ regshape manifest get --artifact docker.io/library/ubuntu:latest --raw --no-progress
+{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}
+```
+
+This illustrates the existing command output, not a live test result. The
+credential-reuse step is automatic and read-only; no `auth login` is needed.
+For a controlled SDK example, an application supplies a test Docker config
+containing only the historical key and performs the actual manifest operation:
+
+```python
+import json
+
+from regshape.libs.auth.credentials import resolve_credentials
+from regshape.libs.manifests.operations import get_manifest
+from regshape.libs.transport import RegistryClient, TransportConfig
+
+username, password = resolve_credentials(
+    "docker.io", docker_config_path="synthetic-docker-config.json",
+)
+client = RegistryClient(TransportConfig(
+    "docker.io", username=username, password=password,
+))
+body, content_type, digest = get_manifest(client, "library/ubuntu", "latest")
+print(json.loads(body)["schemaVersion"])
+```
+
+With synthetic `demo:demo` credentials returned by that fixture and a synthetic
+successful registry response, the printed output is `2`. This is a design sample,
+not a claim that the synthetic account can authenticate to live Docker Hub.
+
 Proposed CLI error view when a configured Hub helper cannot be executed:
 
 ```text
-Error [docker.io]: Docker Hub credential helper 'desktop' failed; repair it or provide explicit credentials.
+Error [docker.io]: Docker Hub credential helper 'desktop' failed; repair it or select a working Docker configuration.
 ```
 
 That error exits with code 1. It does not include helper stdout, passwords, or
 tokens. To maintain this CLI contract, credential resolution in `auth login`
 must be covered by its existing authentication-error renderer; currently that
 lookup occurs before the command's exception handler.
+Explicit credentials bypass lookup for a non-persisting SDK operation, but do
+not repair login storage: login can still fail when its exact-key storage helper
+is missing. Use a working `--docker-config` for login or repair the helper.
+For non-auth commands, the existing `DOCKER_CONFIG` selects the configuration;
+this design adds no per-command credential/config flags.
 
 ### 8. Success measures
 
@@ -152,6 +232,18 @@ The issue report is the baseline; these are proposed deterministic delivery
 gates, not results already achieved. Do not promise a particular Docker Hub
 quota, download speed, or successful authorization of every repository.
 
+| Gate | Available baseline | Required target | Measurement point |
+| --- | --- | --- | --- |
+| Implementation review | Reported website redirect and historical-key miss in #147; no production rate measured | Every R1-R6 fixture and relevant hosted regression check passes on the implementation head | Before its authorized merge |
+| Documentation and close-out | No delivered Hub alias guidance | Required user docs complete; all required children complete; inventory becomes Implemented | Before #147 can close |
+| Release verification | No installed release carrying this change yet | Confirm the released build contains the merged implementation and request a sanitized reproduction of the reported workflow on that build | When an owner-selected release is available |
+
+The last gate can confirm a reported user's outcome; it does not measure all Hub
+users or prove population-wide adoption. No fixed release date, adoption target,
+or post-release success rate is supported by the evidence. Collecting that data
+would require a separately approved measurement effort. The maintainer owns
+recording release/reproduction evidence without credentials or account names.
+
 ### 9. Pricing
 
 No RegShape pricing or billing change. Docker Hub continues to control its
@@ -165,21 +257,78 @@ deduplicated. Load configuration once per non-explicit resolution and query
 one selected helper at most once per candidate. Worker count must not multiply
 credential-store lookups.
 
+For successful credentials at candidate `k`, lookup adds up to `k - 1`
+process launches compared with a one-key lookup. With all candidates missing,
+the worst-case completed-call cost is the sum of at most five helper durations
+plus configuration load/decoding. Lowercase accepted hostnames deduplicate to
+four keys; a distinct case spelling can use five. There is no measured duration
+or percentile claim. During implementation, synthetic counters must verify
+early stopping, the candidate cap and zero additional worker lookups; any
+real-helper timing collected separately must state platform, helper version and
+configuration, rather than turning an invocation bound into a latency guarantee.
+
 No additional registry probes are introduced by normalization. Existing HTTP
 timeouts, pool limits, and retry budgets remain unchanged.
 
 > NOTE: No new latency service-level objective is proposed for external Docker
 > helpers or Docker Hub. Existing helper calls have no subprocess timeout; this
 > proposal does not claim to solve helper hangs or establish a new timeout policy.
+If a helper never returns, credential resolution and client construction remain
+blocked before registry dispatch; HTTP timeout/retry settings cannot interrupt a
+subprocess. The caller must cancel their CLI/process or isolate/correct the
+helper configuration before retrying. Cancellation does not promise to terminate
+the external helper; no helper-kill or subprocess deadline contract is introduced.
 
 ### 11. Troubleshooting
 
 Existing HTTP telemetry shows `registry-1.docker.io` as the dispatch hostname.
 Credential diagnostics identify the source and selected key, never the secret.
-A helper failure asks the caller to repair its configuration or supply explicit
-credentials. A genuine miss remains distinguishable from an execution failure.
+A helper failure asks the caller to repair its configuration or select a working
+configuration. Explicit credentials are a lookup bypass only for non-persisting
+SDK operations, not a storage bypass for login. A genuine miss remains
+distinguishable from an execution failure.
 Registry authentication rejection and throttling retain existing error/retry
 handling; credential discovery does not establish repository permissions.
+
+Source/key diagnostics are DEBUG messages on
+`regshape.libs.auth.credentials`, accessible through the application's Python
+logging configuration. They include source, candidate key and helper suffix,
+not username, secret, account identifier or raw helper output. Root `--verbose`
+currently records a context value; it does not configure this logger.
+`--debug-calls`/`--log-file` expose HTTP telemetry, not credential DEBUG logs.
+No new default CLI output, flag, account-status command or automatic identity
+report is promised.
+
+For SDK troubleshooting, configure only that logger and a caller-owned handler:
+
+```python
+import logging
+
+logger = logging.getLogger("regshape.libs.auth.credentials")
+logger.setLevel(logging.DEBUG)
+logger.addHandler(logging.StreamHandler())
+```
+
+Treat emitted key selection as evidence of which configuration entry was used,
+not proof of the account identity or repository permissions. If identities
+conflict, inspect the selected local credential source securely without copying
+usernames or secrets into bug reports.
+
+Triage:
+
+1. Record the installed build identity, command/reference and backend without
+   credentials. A failure before any HTTP event points to resolution/construction.
+2. A sanitized helper fault is not a miss; repair the helper or select the
+   intended configuration. A nonstandard nonzero result is a protocol fault
+   under D5; it does not retry anonymously.
+3. For a completed lookup, SDK DEBUG source/key messages distinguish an exact
+   or aliased entry from all standardized misses and the final anonymous result.
+4. Existing HTTP telemetry must show `registry-1.docker.io` for a bare Hub alias.
+   A website dispatch points to an older build or a normalization regression;
+   explicit-port/lookalike dispatches remain deliberately unchanged.
+5. With correct routing, an authentication rejection or 429 is registry policy,
+   not evidence that credential lookup failed. Confirm the selected key locally,
+   supported credential type and expected repository permissions before retrying.
 
 ### 12. Security and privacy
 
@@ -197,9 +346,17 @@ for Docker Hub or existing external token services.
 
 ### 13. Risks and decisions awaiting approval
 
-The main risks are mismatched pooled origins, conflicting credentials, and
-helper faults misclassified as misses. The engineering rules and tests below
-mitigate them.
+These qualitative likelihood assessments are not production-frequency estimates.
+
+| Risk | Impact | Likelihood | Owner and mitigation |
+| --- | --- | --- | --- |
+| Incorrect trusted origin or cross-origin credential negotiation | Highest: credential exposure or unsafe authentication | Plausible shared-transport regression; unmeasured | Transport implementer #249, with maintainer review; exact mapping, unchanged origin guards and negative prepared-request tests |
+| Conflicting alias entries choose an unexpected credential source | Wrong identity or rejected repository access | Plausible where multiple keys exist; unmeasured | Credential implementer #250; deterministic precedence and safe source/key diagnostics |
+| Nonstandard misses or broken helpers now fail previously anonymous reads | Public-read compatibility regression | Plausible across helper implementations; unmeasured | Credential implementer #250 and docs implementer #251; exact miss taxonomy, synthetic failures and explicit anonymous-recovery guidance |
+| Sequential or hanging helper calls | Increased startup latency or blocked construction | Unknown; no timing data | Credential implementer #250; bounded invocation count and documented lack of deadline; new timeout policy requires separate scope |
+
+The repository maintainer accepts residual risks at the design/build gates;
+implementer roles name responsibility without assigning unclaimed work to a person.
 
 The owner-approved scope is read-only alias resolution, not a unified
 login/logout credential identity. This baseline specifies read-only
@@ -215,6 +372,13 @@ Implemented only through the reviewed close-out after required work completes.
 No package publication or release date is authorized by this proposal.
 
 > NOTE: Target release and calendar dates remain owner decisions.
+Preview/general-availability cloud rollout rings do not apply: this is a local
+library/CLI package fix, not a hosted service deployment. The applicable stages
+are reviewed design, implementation validation, documentation/close-out and
+owner-selected package release. A target release is desirable before release
+planning, but is not a prerequisite to implementing the approved correction;
+no date/version is inferred from repository milestones. Package publication
+still requires separate authorization.
 
 ## Part II - Engineering design
 
@@ -255,8 +419,41 @@ Existing CLI/library separation makes a library-owned correction appropriate.
   or the standardized missing-credentials response.
 
 These gaps directly explain the reported routing and discovery problems.
+The timing is driven by the concrete #147 reproduction across both existing
+backends and the owner's request to correct it now. Source inspection supports
+fixing the central routing/lookup paths together; it does not establish incidence
+or a shipping deadline. That is the priority rationale, not a claimed usage trend.
 
 ### D. Proposed design
+
+Component relationship view for reviewers, scoped to the proposed correction
+against the evidence baseline. Arrows mean caller-to-callee interaction, not
+trust equivalence or deployment order:
+
+```text
+SDK / CLI operation
+  | constructs
+  v
+RegistryClient -- resolves once --> resolve_credentials
+  |                                   | loads configuration / invokes helper
+  |                                   v
+  |                            Docker config / dockercredstore.get
+  |
+  +-- borrows snapshot --> DownloadTransport --> _DownloadAuth / worker clients
+
+RegistryClient.base_url ------- calls host mapping --------+
+_DownloadAuth.base_url -------- calls host mapping --------+--> _registry rules
+resolve_credentials ---------- calls candidate ordering ---+
+
+Ordinary / worker clients -- dispatch --> mapped registry API
+Actual 401 issuer -------- validated --> existing origin guard
+Validated challenge ------ negotiates --> existing token service
+```
+
+`_registry` is the proposed pure module; the remaining components already exist.
+The view shows the D1-D5 connections, not a new store or global token cache.
+Login/storage consistency and constructor-error coverage are unresolved review
+discoveries requiring scoped approval; this view does not imply they are fixed.
 
 #### D1. Shared identity rules
 
@@ -360,6 +557,10 @@ On nonzero status, recognize only Docker's exact standardized response after
 whitespace trimming: `credentials not found in native keychain`.
 Represent that miss with a proposed `CredentialNotFoundError(AuthError)`.
 Hub resolution catches only that specific miss for continued alias lookup.
+If a helper reports a missing credential with different output and nonzero
+status, the result is an `AuthError`, not an anonymous fallback, even for a public
+repository. This is an intentional fail-closed boundary; no substring matching,
+localized-message guessing or blanket exception fallback is permitted.
 
 Other nonzero statuses, a missing executable, invalid JSON, a non-object JSON
 result, and invalid username/secret types raise sanitized `AuthError`.
@@ -413,6 +614,11 @@ added to a local client bug fix.
 > NOTE: Longitudinal adoption instrumentation is not available and is not
 > proposed. This is an explicit measurement gap, not an assertion that the
 > general product-analytics rubric is satisfied.
+After release, the maintainer can link installed-build reproductions to #147
+and collect opt-in, sanitized selected-key evidence from users who report the
+issue. This can demonstrate that an individual workflow uses the alias, not how
+many users adopted it or stopped using it. There is no per-user persisted
+measurement backend; automated fixtures establish capability, not adoption.
 
 Incremental costs are local fixed-size host/key matching and at most five
 helper invocations per Hub resolution. No new service or registry request is
@@ -434,6 +640,8 @@ No firewall, private-endpoint, or infrastructure resource is provisioned.
 | No config or no credentials | Existing logged anonymous result; public access may still succeed |
 | Standardized helper miss | Try next candidate; after misses, consider `auths` |
 | Broken helper or invalid helper protocol | Sanitized `AuthError`; do not impersonate an anonymous miss for Hub |
+| Nonstandard nonzero missing-credential output | Treat as a helper protocol fault, including for public reads; use an intentional empty configuration for anonymous access |
+| Helper never returns | Resolution/client construction waits before HTTP; caller cancellation/configuration repair is required; no helper deadline or automatic child-process cleanup guarantee |
 | Malformed `auths` entry | Existing decoder diagnostics and fallthrough behavior; do not expand this into config validation cleanup |
 | Conflicting entries | Source precedence, then requested-key/alias order |
 | Explicit port or lookalike | Exact authority and credential key only |
@@ -441,6 +649,7 @@ No firewall, private-endpoint, or infrastructure resource is provisioned.
 | Throttling or network timeout | Existing backend retry/timeout policy; no new retries |
 | Concurrent download workers | Shared resolved snapshot; no repeated helper access |
 | Identity-token configuration | Refresh semantics remain #148; do not claim support from a successful key lookup |
+| Exact-key logout leaves another Hub alias | Logout reports the requested key only; a later read can still select the remaining alias; DEBUG source/key evidence or an empty `DOCKER_CONFIG` makes selection/recovery explicit |
 
 ### E. Risk identification and assessment
 
@@ -461,6 +670,11 @@ faults surface instead of disappearing into anonymous fallback. Direct
 `dockercredstore.get` callers receive sanitized `AuthError` on a nonzero result
 even if its stdout happens to look like credential JSON.
 These changes must be documented; there is no signature or persistence change.
+Failing public reads with a broken/missing configured helper is intentional,
+including the existing working `registry-1.docker.io` input. To regain anonymous
+non-auth reads without deleting credentials, use `DOCKER_CONFIG` pointing to a
+separate directory with an empty `config.json`. For login, choose a functioning
+`--docker-config` instead: explicit credentials still need successful storage.
 
 ### G. Security risk management
 
@@ -483,6 +697,9 @@ Fixture evidence links success measures to actual dispatch URL, credential
 source, and helper-call count. Existing HTTP telemetry identifies the API host;
 sanitized errors separate protocol faults from missing credentials.
 There is no new continuously operated backend or alerting service.
+Section 11 gives the customer triage sequence and separates SDK credential DEBUG
+logging from CLI HTTP telemetry. Section 8 ties fixture/build gates and later
+installed-build reproduction evidence to rollout without claiming adoption data.
 
 ### J. Dependencies
 
