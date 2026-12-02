@@ -74,8 +74,10 @@ When configuration has no supported credentials and any selected helper reports
 standardized misses, public access remains anonymous. A broken or missing helper,
 or a nonstandard nonzero miss response, intentionally stops the read with a
 sanitized authentication error rather than silently selecting anonymous access.
-The developer repairs the helper or selects a separate empty Docker configuration
-directory through `DOCKER_CONFIG` for a deliberately anonymous non-auth command.
+The developer repairs the helper or points `DOCKER_CONFIG` to a separate directory
+containing a valid `config.json` whose contents are `{}` for a deliberately
+anonymous non-auth command. An empty directory is insufficient: when that file
+is absent, existing config discovery falls back to `~/.docker/config.json`.
 This avoids deleting or rewriting their existing credentials. A complete explicit
 SDK username/password pair bypasses lookup. `(None, None)` instead requests
 stored lookup and is not an anonymous override.
@@ -148,7 +150,8 @@ written by Docker under its historical URL.
 After that exact-key logout, a subsequent read can still authenticate through
 the historical URL or another remaining alias. The logout message refers only
 to the requested key; it is not proof of an anonymous next operation or a logout
-from Docker itself. Use a separate empty `DOCKER_CONFIG` for anonymous reads.
+from Docker itself. For anonymous reads, point `DOCKER_CONFIG` to a separate
+directory containing a valid `config.json` with `{}`, not an empty directory.
 Inspect the selected source/key with SDK diagnostics as described in section 11;
 normal CLI success output does not disclose the selected account.
 
@@ -743,7 +746,7 @@ No firewall, private-endpoint, or infrastructure resource is provisioned.
 | No config or no credentials | Existing logged anonymous result; public access may still succeed |
 | Standardized helper miss | Try next candidate; after misses, consider `auths` |
 | Broken helper or invalid helper protocol | Sanitized `AuthError`; do not impersonate an anonymous miss for Hub |
-| Nonstandard nonzero missing-credential output | Treat as a helper protocol fault, including for public reads; use an intentional empty configuration for anonymous access |
+| Nonstandard nonzero missing-credential output | Treat as a helper protocol fault, including for public reads; for anonymous access select a separate directory whose valid `config.json` contains `{}` |
 | Helper never returns | Resolution/client construction waits before HTTP; caller cancellation/configuration repair is required; no helper deadline or automatic child-process cleanup guarantee |
 | Malformed `auths` entry | Existing decoder diagnostics and fallthrough behavior; do not expand this into config validation cleanup |
 | Conflicting entries | Source precedence, then requested-key/alias order |
@@ -752,7 +755,7 @@ No firewall, private-endpoint, or infrastructure resource is provisioned.
 | Throttling or network timeout | Existing backend retry/timeout policy; no new retries |
 | Concurrent download workers | Shared resolved snapshot; no repeated helper access |
 | Identity-token configuration | Refresh semantics remain #148; do not claim support from a successful key lookup |
-| Exact-key logout leaves another Hub alias | Logout reports the requested key only; a later read can still select the remaining alias; DEBUG source/key evidence or an empty `DOCKER_CONFIG` makes selection/recovery explicit |
+| Exact-key logout leaves another Hub alias | Logout reports the requested key only; a later read can still select the remaining alias; DEBUG source/key evidence or `DOCKER_CONFIG` selecting a separate directory containing a valid `config.json` with `{}` makes selection/recovery explicit |
 | Login has only aliased stored credentials | Exact-only pre-login lookup cannot copy them; prompt for explicit login values; default non-auth reads still reuse the alias |
 | Login writer and default reader choose different helpers | Library login rejects with sanitized `AuthError` before verification/storage; choose matching working configuration; no silent write or helper fallback |
 | Hub resolution fails in client construction | Existing affected CLI error boundary handles `AuthError` from construction/factories as well as the operation; preserve code 1, context and cleanup |
@@ -780,7 +783,9 @@ and intentional high-level login preflight; persistence keys/format are unchange
 Failing public reads with a broken/missing configured helper is intentional,
 including the existing working `registry-1.docker.io` input. To regain anonymous
 non-auth reads without deleting credentials, use `DOCKER_CONFIG` pointing to a
-separate directory with an empty `config.json`. For login, choose a functioning
+separate directory containing a valid `config.json` whose contents are `{}`.
+An absent file falls back to the normal Docker config; a zero-byte file is not
+valid JSON. For login, choose a functioning
 `--docker-config` instead: explicit credentials still need successful storage.
 
 ### G. Security risk management
