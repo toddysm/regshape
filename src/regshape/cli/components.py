@@ -5,14 +5,10 @@ module only declares options, adapts typed observations and emits metadata after
 display/scenario/telemetry cleanup. Complete public files are never removed here.
 """
 
-import os
-import sys
 from collections.abc import Callable
 from dataclasses import asdict
 from functools import partial, wraps
-from pathlib import Path
 from typing import Any, TypeVar
-from unicodedata import normalize
 
 import click
 import requests
@@ -22,6 +18,7 @@ from regshape.cli.downloads import (
     _DownloadOutput,
     download_options,
     download_policy,
+    separate_log_output,
 )
 from regshape.cli.formatting import emit_error, emit_json, emit_text
 from regshape.cli.options import artifact_option
@@ -46,7 +43,6 @@ from regshape.libs.refs import parse_artifact_ref
 from regshape.libs.transport import RegistryClient, TransportConfig
 
 _DEFAULTS = ArtifactLimits()
-_DARWIN_PC_CASE_SENSITIVE = 11  # sys/unistd.h; not exposed in Python's pathconf_names.
 _Event = TypeVar("_Event")
 _HELP = """Save exact verified component bytes from a simple artifact manifest.
 
@@ -144,7 +140,7 @@ def _after_telemetry(
             download_retries=kwargs["download_retries"], scratch_dir=kwargs["scratch_dir"],
         )
         try:
-            _separate_log_output(kwargs["output"])
+            separate_log_output(kwargs["output"])
         except (OSError, RuntimeError) as error:
             emit_error("--log-file", f"Cannot inspect log/output separation: {error}")
         limits = ArtifactLimits(
@@ -179,46 +175,6 @@ def _after_telemetry(
                 warnings.result_failed()
                 raise
     return wrapper
-
-
-def _separate_log_output(output: str) -> None:
-    """Reject equivalent log/output paths before telemetry can create or append to either.
-
-    Resolve parent/symlink spellings and detect existing hard links. On Darwin,
-    query the actual volume's case policy before comparing absent leaf names.
-    Linux has no portable read-only case-policy query, so ambiguous same-parent
-    names fail closed, including canonical Unicode spelling differences.
-    Missing parents are left to SDK output preflight, before telemetry opens.
-    This is a usage check, not a reservation against concurrent namespace changes.
-    """
-    ctx = click.get_current_context()
-    log_path = ctx.obj.get("log_file") if ctx.obj else None
-    if not log_path:
-        return
-    target, log = Path(output).resolve(), Path(log_path).resolve()
-    target_exists, log_exists = target.exists(), log.exists()
-    aliases = target == log or (target_exists and log_exists and target.samefile(log))
-    target_name, log_name = normalize("NFD", target.name), normalize("NFD", log.name)
-    if (
-        not aliases and not (target_exists or log_exists)
-        and target_name.casefold() == log_name.casefold()
-        and target.parent.exists() and log.parent.exists()
-        and target.parent.samefile(log.parent)
-    ):
-        if sys.platform == "darwin":
-            sensitive = os.pathconf(target.parent, _DARWIN_PC_CASE_SENSITIVE)
-            if sensitive not in (0, 1):
-                raise OSError("Cannot establish filesystem case sensitivity")
-            aliases = sensitive == 0 or target_name == log_name
-        elif sys.platform.startswith("linux"):
-            raise click.BadParameter(
-                "Cannot prove log/output separation for case- or Unicode-equivalent filenames on Linux; "
-                "choose names differing beyond case.", param_hint="--log-file",
-            )
-    if aliases:
-        raise click.BadParameter(
-            "Telemetry log and component output must name different files.", param_hint="--log-file",
-        )
 
 
 def _operation(

@@ -17,13 +17,18 @@ if TYPE_CHECKING:
 
 class RegShapeError(Exception):
     """
-    A base error class from which all other errors inheirt.
+    A base error class from which all other errors inherit.
 
     It is not recommended to do a generic catch for this class but to handle
     individual errors.
     """
-    def __init__(self, message: str = None, cause: str = None, *args: object) -> None:
-        self.message = f"{message} : {cause}"
+    def __init__(self, message: str | None = None, cause: str | None = None, *args: object) -> None:
+        """Format the message, appending cause text only when it is supplied.
+
+        ``None`` omits the cause and separator; explicit strings, including an
+        empty string, retain the existing ``message : cause`` format.
+        """
+        self.message = str(message) if cause is None else f"{message} : {cause}"
         super().__init__(self.message, *args)
 
 class AuthError(RegShapeError):

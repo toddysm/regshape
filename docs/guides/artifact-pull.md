@@ -354,7 +354,7 @@ can always succeed.
 | Situation | What to do |
 | --- | --- |
 | Unsupported native operation, unsafe parent/ACL, Windows | Use a supported Linux/macOS environment meeting the trust contract; do not disable safety checks. |
-| Existing output | Choose another new destination; inspect existing content before any manual removal. No resume is attempted. |
+| Existing output | Choose a new `--output` path. Preflight leaves the existing destination unchanged, opens no telemetry log, and performs no credential lookup or downloads. Overwrite and resume are unsupported. |
 | Missing/corrupt object, invalid source/tag, exhausted budget | Fix the source or deliberately adjust the named budget; retry to a new destination. A partial graph is not success. |
 | HTTP 429 / retry exhaustion | Wait for quota, reduce `--concurrency`/`--ranges-per-blob` or use pooled `--sequential`, and deliberately choose `--download-retries N`. Do not bypass integrity checks. |
 | Missing range metadata or ETag-change warning | Check the selected strategy/final outcome, not just transferred bytes; a safe full fallback can succeed only after digest/size verification. See [fallback recovery](parallel-downloads.md#4-handle-capability-fallback-and-retries). |
@@ -364,6 +364,29 @@ can always succeed.
 | Summary/diagnostic/log failure **after publication** | Exit is nonzero, but complete output is retained. Verify that output before retrying; failure is not proof that the destination is absent. |
 | Partial push | Previously uploaded blobs/documents remain; no rollback deletes them. Correct the failure, inspect remote state, and explicitly retry. |
 | Lost response to final root PUT | Outcome is uncertain: the tag may have changed remotely. Verify destination identity before retrying; do not assume unchanged state. |
+
+Repeating a successful pull with the same output path exits 1. For example,
+when `/safe/package-layout` already exists, the diagnostic is:
+
+```text
+Error: Artifact destination already exists: '/safe/package-layout'
+Existing content was not modified. Choose a new --output path.
+Artifact pulls do not support overwrite or resume.
+```
+
+Keep the existing copy and retry with a different, absent destination under a
+safe parent, for example `--output ./package-layout-copy`. The diagnostic quotes
+the absolute path and escapes control characters so filenames cannot inject
+terminal controls or extra diagnostic lines. This applies to
+directory and archive output, including with `--json` (no success record is
+emitted). Nothing is automatically deleted, merged, overwritten, or resumed.
+The unchanged-content statement describes this preflight rejection, not every
+failure after transfer or publication.
+
+If you use `--log-file`, select a path distinct from `--output`. An initially
+absent shared path (including equivalent spellings) is a usage error, rejected
+before telemetry creates either entry. Existing destinations are still rejected
+by preflight first.
 
 Readers must wait for successful completion and validate the output. Directory
 installation is no-replace, but there is **no atomic whole-directory visibility
