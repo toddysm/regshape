@@ -1,14 +1,22 @@
 # CLI: `auth`
 
+<!-- doc-type: reference -->
+
 ## Overview
 
-The `auth` command group manages credentials for OCI registries. It provides
-`login` and `logout` subcommands that persist credentials locally (via the
-Docker credential store or `~/.docker/config.json`) and verify them against
-the registry before storing.
+The authentication command-line interface (CLI) manages credentials for
+Open Container Initiative (OCI) registries. `login` verifies credentials before
+persisting them; `logout` removes the requested exact key without contacting
+the registry. The library owns credential selection, verification and storage;
+the CLI handles input and presentation.
 
-All other `regshape` commands resolve credentials automatically using the
-**credential resolution chain** (see [Credential Resolution](#credential-resolution)).
+This reference describes unreleased 0.2 development behavior. Check installed
+command help before using these examples with an older release.
+
+Registry commands resolve credentials automatically using the
+[credential resolution chain](#credential-resolution). There are no global
+`--username` / `--password` options, and non-auth commands do not accept them.
+Both auth subcommands emit plain text; they have no `--json` option.
 
 ## Usage
 
@@ -33,8 +41,8 @@ regshape auth logout [OPTIONS] --registry <registry>
 | Option              | Short | Type   | Default        | Description |
 |---------------------|-------|--------|----------------|-------------|
 | `--registry`        | `-r`  | string | required       | Registry hostname (e.g., `registry.example.com`) |
-| `--username`        | `-u`  | string | prompt         | Username (overrides global `--username`) |
-| `--password`        | `-p`  | string | prompt (hidden)| Password (overrides global `--password`) |
+| `--username`        | `-u`  | string | none           | Explicit username; provide a complete pair to bypass stored lookup |
+| `--password`        | `-p`  | string | none           | Explicit password or token; prefer stdin or hidden prompting |
 | `--password-stdin`  |       | flag   | false          | Read password from stdin instead of prompting |
 | `--docker-config`   |       | path   | none           | Alternate Docker config file path |
 | `--time-methods`    |       | flag   | false          | Print execution time for individual method calls |
@@ -43,43 +51,57 @@ regshape auth logout [OPTIONS] --registry <registry>
 
 ### Behavior
 
-1. Resolve credentials from flags, `--password-stdin` or stored Docker
-   credentials; prompt interactively for any missing username/password.
-2. Delegate verification and persistence to
+1. Reject simultaneous `--password` and `--password-stdin` with usage exit 2.
+2. Call library configuration preflight **before** prompts, stdin reads or
+   credential lookup. For bare Hub hosts, default read and exact-write helpers
+   must match; otherwise exit 1 with [recovery guidance](#helper-faults-and-recovery).
+3. Read `--password-stdin` if requested, trimming surrounding whitespace.
+   Resolve a complete explicit pair or credentials for the **exact supplied
+   registry key**, with alias lookup disabled. A partial explicit pair is not
+   merged with a stored identity: a complete stored pair wins, or both missing
+   values are prompted for. Password prompts are hidden.
+4. Delegate verification and persistence to
    [`regshape.libs.auth.login`](../../docs/library/auth.md#login).
-   The library uses `RegistryClient` for `GET /v2/`, including the full
-   authentication challenge/retry cycle. Only a final `200` succeeds.
-3. After successful verification, the library stores credentials using the
-   configured credential helper, global `credsStore` or Docker config `auths`
-   fallback. Failed verification never attempts storage.
-4. Print `Login succeeded.`. The CLI retains responsibility for input and
+   The library repeats preflight, then uses `RegistryClient` for `GET /v2/`,
+   including the full authentication challenge/retry cycle. Only a final `200`
+   succeeds.
+5. After successful verification, store only the exact requested key using its
+   `credHelpers` entry, global `credsStore`, or Docker config `auths` fallback.
+   Failed preflight or verification never attempts storage. Base64 `auths`
+   encoding is not encryption.
+6. Print `Login succeeded.`. The CLI retains responsibility for input and
    error rendering; it makes no HTTP requests itself.
+
+If only `https://index.docker.io/v1/` has credentials, `auth login -r docker.io`
+does not reuse or copy them and may prompt. Normal read commands do reuse them.
+Complete explicit credentials skip resolution, **not** login's configuration
+preflight. Keep the configuration stable during login; no cross-process locking
+is provided. A final `/v2/` success does not prove repository pull/push scope.
 
 ### Exit Codes
 
 | Code | Meaning |
 |------|---------|
 | 0    | Login successful |
-| 1    | Authentication failed (wrong credentials or registry unreachable) |
+| 1    | Preflight, resolution, verification, connection or storage failed |
+| 2    | Invalid command usage |
 
 ### Examples
 
 ```bash
-# Interactive prompt for credentials
-regshape auth login -r registry.example.com
+# Interactive login; the password is hidden
+regshape auth login -r docker.io
 
-# Explicit credentials
-regshape auth login -r registry.example.com -u alice -p s3cr3t
-
-# Read password from stdin (e.g., from a secrets manager)
+# Read an already-provided token from stdin; do not put it in command arguments
 echo "$MY_TOKEN" | regshape auth login -r registry.example.com -u alice --password-stdin
 
-# JSON output
-regshape --json auth login -r registry.example.com -u alice -p s3cr3t
-
-# Telemetry: log scenario timing and HTTP call details
-regshape auth login -r registry.example.com --time-scenarios --debug-calls
+# Select an existing alternate configuration file
+regshape auth login -r docker.io --docker-config /path/to/config.json
 ```
+
+Replace the example registry, username and existing config path as needed;
+obtain `MY_TOKEN` from your trusted secret-input mechanism, without shell tracing.
+Do not post tokens or helper output in logs or bug reports.
 
 ### Output Format
 
@@ -89,17 +111,14 @@ regshape auth login -r registry.example.com --time-scenarios --debug-calls
 Login succeeded.
 ```
 
-#### JSON (`--json`)
-
-```json
-{"status": "success", "registry": "registry.example.com"}
-```
-
 #### Error (plain text)
 
 ```
-Error: Login failed for registry.example.com: <reason>
+Error [registry.example.com]: Login failed : authentication rejected (status 403)
 ```
+
+Errors go to stderr with exit 1 and no success message. Usage errors follow
+Click's usage format and exit 2.
 
 ---
 
@@ -117,12 +136,20 @@ Error: Login failed for registry.example.com: <reason>
 
 ### Behavior
 
-1. If the registry has a `credHelpers` entry in `~/.docker/config.json`,
-   call `dockercredstore.erase()`.
-2. Otherwise, remove the registry's entry from the `auths` section of
-   `~/.docker/config.json`.
-3. If no credentials are found for the registry, exit `0` with an
-   informational message (idempotent).
+1. Select the exact supplied registry's `credHelpers` entry, otherwise global
+   `credsStore`, in the selected Docker config. With a helper, call its `erase`
+   operation for that exact key.
+2. Without a helper, remove only that exact entry from `auths`. An absent
+   exact `auths` entry returns the informational "Not logged in" message.
+3. Do not probe or delete other Hub aliases. `auth logout -r docker.io` does
+   **not** remove Docker's historical `https://index.docker.io/v1/` key or
+   `Docker.IO`. Later reads can still authenticate using those entries.
+
+Helper-backed success is reported when the helper erase call returns normally;
+it is not proof that all Hub credentials were removed. There is no alias-wide
+logout or automatic migration. Manage other keys deliberately using the store's
+own tools. Identity-token refresh remains separately tracked in
+[#148](https://github.com/toddysm/regshape/issues/148).
 
 ### Exit Codes
 
@@ -135,7 +162,7 @@ Error: Login failed for registry.example.com: <reason>
 
 ```bash
 regshape auth logout -r registry.example.com
-regshape --json auth logout -r registry.example.com
+regshape auth logout -r docker.io
 ```
 
 ### Output Format
@@ -152,54 +179,132 @@ or, if no stored credentials:
 Not logged in to registry.example.com.
 ```
 
-#### JSON (`--json`)
-
-```json
-{"status": "success", "registry": "registry.example.com"}
-```
-
 ---
 
 ## Credential Resolution
 
-All `regshape` commands (not just `auth`) resolve credentials using the
-following priority chain implemented in `libs/auth/credentials.resolve_credentials()`:
+Registry commands delegate to the library resolver. Login intentionally uses
+exact-key-only lookup; logout does not resolve credentials.
 
 | Priority | Source | Notes |
 |----------|--------|-------|
-| 1 | `--username` / `--password` global flags | Explicit always wins |
-| 2 | Docker `credHelpers` for the registry | `dockercredstore.get()` |
-| 3 | `~/.docker/config.json` `auths` section | `dockerconfig.load_config()` |
-| 4 | Anonymous | `username=None, password=None` |
+| 1 | Complete explicit pair | Available through SDK arguments and auth-login input, not global flags |
+| 2 | One configured helper | First nonempty `credHelpers` in candidate-key order, otherwise global `credsStore` |
+| 3 | Docker config `auths` | Candidate-key order, only after helper misses or logged empty/incomplete successful results |
+| 4 | Anonymous | `(None, None)` only when no supported pair is found without a Hub helper fault |
 
-Anonymous credentials still work with registries such as Docker Hub because
-`AuthMiddleware` completes the Bearer challenge exchange without credentials,
-which those registries accept for public repositories.
+For **bare** `docker.io`, `index.docker.io` and `registry-1.docker.io`
+(ASCII case-insensitive), both ordinary and pooled transports contact
+`registry-1.docker.io`, while preserving the original configured registry.
+Read credentials from these fixed keys, deduplicated in order:
 
----
+1. Exact supplied string, preserving case.
+2. `https://index.docker.io/v1/`.
+3. `registry-1.docker.io`.
+4. `docker.io`.
+5. `index.docker.io`.
 
-## Implementation
+The historical URL is a credential key, never a registry endpoint. Host
+recognition is case-insensitive, but credential keys are not: `Docker.IO`
+checks that spelling first and does not discover arbitrary mixed-case entries.
+The first matching override selects **one helper for every candidate**; misses
+do not switch to a different alias helper or global store. An exact `auths`
+entry does not outrank an aliased helper.
 
-| File | Role |
-|------|------|
-| `src/regshape/libs/auth/credentials.py` | Credential resolution, verification, login, storage and removal |
-| `src/regshape/cli/auth.py` | Click `auth` group + `login` / `logout` commands |
-| `src/regshape/cli/main.py` | Top-level group; registers `auth` group; calls `resolve_credentials()` |
+Explicit ports (`docker.io:443`, `docker.io:5000`), trailing dots, whitespace,
+paths, user information and lookalike hosts are not normalized into Hub aliases.
+Other authorities retain exact-key reads and existing logged helper-error
+fallback. Credential aliases do not expand trusted authentication origins.
 
----
+The first existing configuration file wins: the auth command's `--docker-config`
+file, then `$DOCKER_CONFIG/config.json`, then `~/.docker/config.json`.
+A missing override can fall through; it is not an isolated config namespace.
+Other registry commands use the environment/default selection, not an auth
+command's prior `--docker-config` flag.
 
-## Error Messages
+### Reuse existing Docker credentials
 
-| Scenario | Message |
-|----------|---------|
-| Wrong credentials | `Error: Login failed for <registry>: authentication rejected` |
-| Registry unreachable | `Error: Login failed for <registry>: <connection error>` |
-| No cred helper found | Falls back to docker config file silently |
-| Credential store error | `Error: Could not store credentials: <reason>` |
+If Docker login has already populated the selected store, no RegShape login
+or credential migration is required for reads:
 
----
+```bash
+regshape manifest get --artifact docker.io/library/ubuntu:latest --no-progress
+```
 
-## Open Questions
+This explicitly selects registry `docker.io` and repository `library/ubuntu`.
+There is no implicit Docker Hub registry or automatic `library/` prefix;
+do not shorten the reference to `ubuntu:latest`. The command prints manifest
+JSON, not credentials. It may also work anonymously for public content after
+genuine misses; repository permissions, service availability and rate limits
+still apply.
 
-- [ ] Should `login` validate the token scope (e.g., `push`/`pull`) or just `/v2/` reachability?
-- [ ] Should `auth status <registry>` be added to display current credential source?
+## Helper faults and recovery
+
+For Hub, only a nonzero helper response consisting of
+`credentials not found in native keychain` after whitespace trimming is a
+genuine miss. Empty/incomplete successful objects remain logged fallback
+results. A missing executable, invalid helper name, other nonzero response,
+malformed/non-object JSON or non-string credential fields is a fault: exit 1,
+not anonymous access or `auths` fallback, even for public repositories. A
+successful secret containing the miss text is not a miss.
+
+Example helper-read error on stderr, without raw helper output:
+
+```text
+Error [docker.io]: Error while getting credentials : credential helper cannot be found
+```
+
+Restore the selected helper executable on `PATH` and unlock its store if needed.
+Verify that it implements the Docker credential-helper protocol. Inspect
+`credHelpers` and `credsStore` privately in the selected config; do not dump
+the whole file or run a helper `get` command into a shared log.
+
+Login also rejects configurations where alias reads and exact-key storage
+would select different helpers. For example, these **illustrative config
+fields**, not a replacement for the whole file, conflict for `docker.io`:
+
+```json
+{
+  "credsStore": "desktop",
+  "credHelpers": {"registry-1.docker.io": "osxkeychain"}
+}
+```
+
+`regshape auth login -r docker.io` fails before prompting, reading stdin,
+resolving credentials, contacting the registry or writing:
+
+```text
+Error [docker.io]: Login failed : Docker Hub reads and login storage select different credential helpers; add a credHelpers entry for 'docker.io' matching the Docker Hub helper, or remove the alias override in the selected Docker configuration
+```
+
+Choose a helper that is installed and working on your platform. If the alias
+reader is the intended helper, deliberately add the matching exact-key override,
+preserving all other configuration:
+
+```json
+{
+  "credsStore": "desktop",
+  "credHelpers": {
+    "registry-1.docker.io": "osxkeychain",
+    "docker.io": "osxkeychain"
+  }
+}
+```
+
+Alternatively, deliberately remove the shadowing alias override so reads and
+writes select the intended global helper (or both use `auths`). For
+`Docker.IO`, the exact override must use `Docker.IO`, not `docker.io`.
+RegShape does not modify these settings automatically; explicit credentials
+do not bypass this guard. Fix the selected configuration, then retry the same
+operation. Do not delete the whole Docker config or unrelated credentials as
+a workaround.
+
+The new helper-read/preflight messages omit credentials and helper suffixes.
+Do not assume legacy storage errors or all debug logs are safe to share.
+
+## Related documentation
+
+- [SDK authentication, signatures and lifecycle](../../docs/library/auth.md)
+- [SDK client setup](../../docs/library/README.md#client-setup)
+- [Manifest command and explicit artifact references](manifest.md#artifact-reference-format)
+- [Approved Docker Hub identity design](../auth/docker-hub-identity.md)
