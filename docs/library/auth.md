@@ -64,6 +64,10 @@ returns `(None, None)` rather than reporting a configuration error. No helper
 is selected, so Hub helper-fault checks are never reached and anonymous
 negotiation can proceed. Validate the selected file's JSON and readability
 privately before treating anonymous resolution as evidence of absent credentials.
+The same failed load makes `erase_credentials` select no helper and treat
+`auths` as empty, returning `False` without invoking the intended helper.
+`regshape auth logout` then prints `Not logged in to <registry>.` and exits 0;
+credentials in the intended helper can remain untouched.
 
 ## `resolve_credentials`
 
@@ -266,8 +270,12 @@ exit status**. If invocation/communication raises no exception,
 `erase_credentials` returns `True` even when the helper exits nonzero, for
 example because its store is locked or the key is unknown. This means only
 that the helper ran, not that it removed credentials. The CLI then prints
-`Removing login credentials for <registry>.` and exits 0; a helper-backed path
-never reports `Not logged in`. These primitives do not verify credentials.
+`Removing login credentials for <registry>.` and exits 0; once a helper is
+actually selected, that erase path never reports `Not logged in`. An unreadable
+or invalid-JSON config can prevent helper selection and produce `False` and
+the CLI's `Not logged in` message instead, without erasing helper credentials;
+see [configuration selection](#docker-configuration-selection).
+These primitives do not verify credentials.
 
 `login("docker.io", ...)` writes the exact `docker.io` key after preflight and
 verification. Erasing that key, including via `regshape auth logout -r docker.io`,
