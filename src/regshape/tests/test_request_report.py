@@ -586,6 +586,52 @@ def test_explicit_graph_order_is_independent_from_group_creation_order(reports):
     assert [request.sequence for request in report.iter_requests()] == [2, 3, 1]
 
 
+@pytest.mark.parametrize("shared_first", [False, True])
+def test_shared_digest_uses_earliest_explicit_graph_order(reports, shared_first):
+    """Late discovery of an earlier shared occurrence reorders groups, calls and requests."""
+    other_digest = "sha256:" + "b" * 64
+    with reports.operation("pull", "pull") as scope:
+        if shared_first:
+            shared = scope.add_group("Later shared", kind="blob", digest=DIGEST, order=2)
+            _request(scope, shared)
+        other = scope.add_group("Other", kind="blob", digest=other_digest, order=1)
+        _request(scope, other)
+        shared = scope.add_group("First shared", kind="blob", digest=DIGEST, order=0)
+        _request(scope, shared)
+        if not shared_first:
+            assert scope.add_group("Later shared", kind="blob", digest=DIGEST, order=2) == shared
+            _request(scope, shared)
+    [report] = reports.iter_reports()
+    assert [group.id for group in report.iter_groups()] == ["authentication", shared, other]
+    assert [group.name for group in report.iter_groups()] == ["Authentication", "First shared", "Other"]
+    assert [call.group_id for call in report.iter_calls()] == [shared, shared, other]
+    assert [request.sequence for request in report.iter_requests()] == (
+        [1, 3, 2] if shared_first else [2, 3, 1]
+    )
+
+
+@pytest.mark.parametrize("invalid", [
+    {"redirect_target": "https://host:invalid-port/private?token=secret"},
+    {"redirect_to_sequence": 0},
+    {"error": ValueError("secret-primary"), "stage": "invalid"},
+])
+def test_invalid_completion_metadata_does_not_consume_dispatch(reports, invalid):
+    """Rejected completion metadata leaves the real request completable exactly once."""
+    with reports.operation("pull", "pull") as scope:
+        group = scope.add_group("Blob", kind="blob")
+        call = scope.start_call(group, URL)
+        sequence = scope.start_request(call, URL, "GET")
+        with pytest.raises(ValueError):
+            scope.finish_request(sequence, body_state="complete", received_body_bytes=7, **invalid)
+        scope.finish_request(sequence, body_state="complete", received_body_bytes=7)
+    [report] = reports.iter_reports()
+    assert report.collection.complete
+    assert report.summary.received_body_bytes == 7
+    [request] = report.iter_requests()
+    assert request.body_state == "complete" and request.elapsed_s is not None
+    assert request.redirect_target is request.redirect_to_sequence is None
+
+
 def test_allocation_failure_removes_partial_owned_spool(tmp_path, monkeypatch):
     """An acquisition failure neither leaks a partial spool nor its raw path/message."""
     def failed_connect(*args, **kwargs):

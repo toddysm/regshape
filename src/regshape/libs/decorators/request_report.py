@@ -395,17 +395,19 @@ class _Invocation:
 
     def put(
         self, kind: str, key: str, ordering: str, record: _Record,
-        *, extra: tuple[tuple[str, tuple], ...] = (),
+        *, group_id: str | None = None, extra: tuple[tuple[str, tuple], ...] = (),
     ) -> bool:
-        """Sanitized bounded metadata write; storage failure freezes detail, not transfers."""
+        """Write bounded metadata and group indexes; storage failure freezes detail, not transfers."""
         if self.failure is not None:
             return False
         data = json.dumps(_plain(record), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        if isinstance(record, Call):
+            group_id = record.group_id
         try:
             self.collector._store.write([(
-                "INSERT INTO records VALUES (?,?,?,?,?) ON CONFLICT(operation,kind,key) "
-                "DO UPDATE SET data=excluded.data",
-                (self.ordinal, kind, key, ordering, data),
+                "INSERT INTO records VALUES (?,?,?,?,?,?) ON CONFLICT(operation,kind,key) "
+                "DO UPDATE SET ordering=excluded.ordering,data=excluded.data",
+                (self.ordinal, kind, key, ordering, data, group_id),
             ), *extra])
             return True
         except RequestReportError as error:
@@ -415,10 +417,12 @@ class _Invocation:
             self.freeze(RequestReportError("spool_write"))
             return False
 
-    def rows(self, kind: str, record_type: type[_T]) -> Iterator[_T]:
+    def rows(
+        self, kind: str, record_type: type[_T], group_id: str | None = None,
+    ) -> Iterator[_T]:
         """Yield typed detail; read errors freeze collection and propagate to the consumer."""
         try:
-            for raw in self.collector._store.rows(self.ordinal, kind):
+            for raw in self.collector._store.rows(self.ordinal, kind, group_id):
                 yield _decode(record_type, raw)
         except (RequestReportError, sqlite3.Error, OSError, ArtifactError) as error:
             failure = RequestReportError(error.code, error.stage) if isinstance(
@@ -471,6 +475,7 @@ class ReportScope:
         response or verification metadata arrives. References are never folded
         into this bounded record. ``order`` is an optional zero-based graph/
         selection ordinal for groups declared by concurrent workers.
+        For a shared digest, the earliest supplied ordinal and its display label win.
         """
         if order is not None:
             _count(order)
@@ -486,7 +491,16 @@ class ReportScope:
             if digest is not None:
                 existing = self._inv.get("digest", digest)
                 if existing:
-                    return json.loads(existing[1])
+                    identity = json.loads(existing[1])
+                    if order is not None:
+                        current = self._inv.get("group", identity)
+                        if current is not None:
+                            ordering = current[0][0] + f"{order:020}"
+                            if ordering < current[0]:
+                                record = replace(_decode(Group, current[1]),
+                                                 name=sanitize_report_text(name))
+                                self._inv.put("group", identity, ordering, record)
+                    return identity
             if category == "discovery":
                 existing = self._inv.get("group", "discovery")
                 if existing:
@@ -506,7 +520,7 @@ class ReportScope:
             return
         try:
             self._inv.collector._store.write([(
-                "INSERT INTO records VALUES (?,?,?,?,?)",
+                "INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
                 (self._inv.ordinal, "digest", digest, digest, json.dumps(group_id)),
             )])
         except RequestReportError as error:
@@ -585,11 +599,8 @@ class ReportScope:
                     if self._inv.failure is None:
                         raise ValueError("Unresolved request-report causal identity")
                     related_call_id = related_call_attempt = None
-            group_order = "0" * 21
             if group_id != "authentication" and self._inv.failure is None:
-                group = self._required("group", group_id)
-                if group is not None:
-                    group_order = group[0]
+                self._required("group", group_id)
             if call_id is None:
                 if attempt != 1:
                     raise ValueError("Initial request-report attempt must be one")
@@ -601,7 +612,7 @@ class ReportScope:
                 if attempt <= 1:
                     raise ValueError("Retry attempt must increase")
                 self._required("call", f"{call_id}:{attempt - 1}")
-                logical_order = first[0].split(":")[1] if first else "0" * 20
+                logical_order = first[0].split(":")[0] if first else "0" * 20
                 if first is not None and _decode(Call, first[1]).group_id != group_id:
                     raise ValueError("Request-report retry changed its group")
                 if self._inv.get("call", f"{call_id}:{attempt}") is not None:
@@ -611,7 +622,7 @@ class ReportScope:
             record = Call(call_id, self.record.id, group_id, attempt, reason,
                           related_call_id, related_call_attempt, byte_range, endpoint)
             self._inv.put("call", f"{call_id}:{attempt}",
-                          f"{group_order}:{logical_order}:{attempt:020}", record)
+                          f"{logical_order}:{attempt:020}", record)
             return call_id
 
     def finish_call(
@@ -685,8 +696,10 @@ class ReportScope:
             request = Request(sequence, call_id, attempt, hop, method, endpoint, None, None,
                               _seconds(now - invocation.started))
             stored = invocation.put("request", str(sequence),
-                                    (call[0] if call else "") + f":{hop:020}", request, extra=(
-                ("INSERT INTO records VALUES (?,?,?,?,?)",
+                                    (call[0] if call else "") + f":{hop:020}", request,
+                                    group_id=None if record_call is None else record_call.group_id,
+                                    extra=(
+                ("INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
                  (invocation.ordinal, "hop", hop_key, hop_key, json.dumps(sequence))),
                 ("INSERT OR IGNORE INTO endpoints VALUES (?,?)",
                  (invocation.ordinal, hmac.digest(invocation.key, equality, "sha256"))),
@@ -723,13 +736,18 @@ class ReportScope:
         redirect_to_sequence: int | None = None, redirect_target: str | None = None,
         registry_path: bool = False,
     ) -> None:
-        """Observe EOF/error/close once, without consuming bytes or modifying the primary error."""
+        """Observe completion once; reject invalid metadata before mutating dispatch accounting."""
         _count(sequence, minimum=1)
         if body_state not in {"complete", "incomplete", "not_received", "unknown"}:
             raise ValueError("Invalid request-report body state")
-        for count in (sent_body_bytes, received_body_bytes, redirect_to_sequence):
+        for count in (sent_body_bytes, received_body_bytes):
             if count is not None:
                 _count(count)
+        if redirect_to_sequence is not None:
+            _count(redirect_to_sequence, minimum=1)
+        failure = None if error is None else Failure.from_exception(error, stage)
+        target = None if redirect_target is None else sanitize_report_url(
+            redirect_target, registry_path=registry_path)
         with self._inv.collector._store.lock:
             self._check()
             invocation = self._inv
@@ -751,12 +769,11 @@ class ReportScope:
             record = _decode(Request, retained[1])
             elapsed = _seconds(max(0.0, now - invocation.started - record.started_offset_s))
             invocation.put("request", str(sequence), ordering, replace(
-                record, failure=None if error is None else Failure.from_exception(error, stage),
+                record, failure=failure,
                 elapsed_s=elapsed, full_response_s=elapsed if body_state == "complete" else None,
                 body_state=body_state, sent_body_bytes=sent_body_bytes,
                 received_body_bytes=received_body_bytes, redirect_to_sequence=redirect_to_sequence,
-                redirect_target=None if redirect_target is None else sanitize_report_url(
-                    redirect_target, registry_path=registry_path),
+                redirect_target=target,
             ))
 
     def record_asset_totals(
@@ -858,7 +875,7 @@ class _OperationContext(AbstractContextManager[ReportScope]):
                                          self.source, self.destination)
                 try:
                     self.collector._store.write([(
-                        "INSERT INTO records VALUES (?,?,?,?,?)",
+                        "INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
                         (ordinal, "invocation", "root", "0", "{}"),
                     )])
                 except RequestReportError as error:
@@ -975,11 +992,13 @@ class RequestReport:
 
     def iter_calls(self) -> Iterator[Call]:
         """Yield grouped logical-call/attempt ordering, retaining all repeated attempts."""
-        return self._inv.rows("call", Call)
+        for group in self.iter_groups():
+            yield from self._inv.rows("call", Call, group.id)
 
     def iter_requests(self) -> Iterator[Request]:
         """Yield grouped physical hops; sequence still reflects actual dispatch order."""
-        return self._inv.rows("request", Request)
+        for group in self.iter_groups():
+            yield from self._inv.rows("request", Request, group.id)
 
     def _groups_json(self) -> Iterator[dict]:
         """Stream group dictionaries whose reference arrays remain lazy."""

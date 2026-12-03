@@ -66,8 +66,10 @@ class ReportStore:
             self.db.execute("PRAGMA temp_store=MEMORY")
             self.write([
                 ("CREATE TABLE records (operation INTEGER, kind TEXT, key TEXT, "
-                 "ordering TEXT, data TEXT, PRIMARY KEY(operation,kind,key))", ()),
+                 "ordering TEXT, data TEXT, group_id TEXT, PRIMARY KEY(operation,kind,key))", ()),
                 ("CREATE INDEX record_order ON records(operation,kind,ordering,key)", ()),
+                ("CREATE INDEX record_group_order ON records"
+                 "(operation,kind,group_id,ordering,key)", ()),
                 ("CREATE TABLE endpoints (operation INTEGER, fingerprint BLOB, "
                  "PRIMARY KEY(operation,fingerprint))", ()),
             ])
@@ -134,19 +136,28 @@ class ReportStore:
             ).fetchone()
             return row
 
-    def rows(self, operation: int, kind: str) -> Iterator[str]:
+    def rows(self, operation: int, kind: str, group_id: str | None = None) -> Iterator[str]:
         """Yield JSON via indexed keyset pages of at most 256 records.
 
+        A group filter uses its own ordering index, so changed graph ordinals
+        never require sorting or rewriting all of a group's retained details.
         No lock or cursor is held while a caller renders or consumes a record.
         Closing the collector invalidates even an already-started iterator.
         """
         after = ("", "")
+        query = (
+            "SELECT ordering,key,data FROM records WHERE operation=? AND kind=? "
+            "AND (ordering,key)>(?,?) ORDER BY ordering,key LIMIT ?"
+            if group_id is None else
+            "SELECT ordering,key,data FROM records WHERE operation=? AND kind=? AND group_id=? "
+            "AND (ordering,key)>(?,?) ORDER BY ordering,key LIMIT ?"
+        )
+        parameters = (operation, kind) if group_id is None else (operation, kind, group_id)
         while True:
             with self.lock:
                 rows = self._connection().execute(
-                    "SELECT ordering,key,data FROM records WHERE operation=? AND kind=? "
-                    "AND (ordering,key)>(?,?) ORDER BY ordering,key LIMIT ?",
-                    (operation, kind, *after, PAGE_ROWS),
+                    query,
+                    (*parameters, *after, PAGE_ROWS),
                 ).fetchall()
             if not rows:
                 return

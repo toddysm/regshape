@@ -113,6 +113,9 @@ their parent; `collector.operation(..., independent=True)` starts an independent
 report. Worker threads explicitly enter `scope.bind()` rather than relying on
 implicit context inheritance. Drain workers before their owning scope exits;
 an exited child rejects further observation/binding even while its parent is active.
+Concurrent graph observers should consistently supply group `order` ordinals.
+Shared digests use the earliest ordinal/label, including for previously retained
+calls and requests, without rewriting all detail rows or materializing a sort.
 
 The collector constructor accepts `max_spool_bytes=268435456` (256 MiB) and
 `spool_dir=None` (the system temporary directory). A supplied parent must already
