@@ -116,10 +116,12 @@ class ReportStore:
                         db.rollback()
                     except sqlite3.Error as secondary:
                         report_secondary_failure(error, secondary, "Request-report rollback")
-                raise RequestReportError(
-                    "spool_limit" if getattr(error, "sqlite_errorcode", None) == 13
-                    else "spool_write"
-                ) from None
+                code = getattr(error, "sqlite_errorcode", None)
+                # Python 3.10 exposes only SQLite's fixed SQLITE_FULL message.
+                full = code == 13 or (
+                    code is None and error.args == ("database or disk is full",)
+                )
+                raise RequestReportError("spool_limit" if full else "spool_write") from None
 
     def get(self, operation: int, kind: str, key: str) -> tuple[str, str] | None:
         """Return one bounded record's ordering/JSON, or None when not retained."""

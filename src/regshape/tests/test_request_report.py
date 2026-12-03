@@ -561,6 +561,37 @@ def test_new_root_reservation_failure_never_prevents_operation(tmp_path, monkeyp
     assert operation_ran == [True]
 
 
+@pytest.mark.parametrize("message,failure_code", [
+    ("database or disk is full", "spool_limit"),
+    ("secret-write-path", "spool_write"),
+])
+def test_sqlite_failure_without_error_code_is_sanitized(tmp_path, monkeypatch, message, failure_code):
+    """Python 3.10-style SQLite failures keep correct safe codes without retaining messages."""
+    original_connect = sqlite3.connect
+
+    class FailingConnection(sqlite3.Connection):
+        """Allow schema setup but reject record insertions without sqlite_errorcode."""
+
+        def execute(self, sql, parameters=()):
+            """Raise the older exception shape only after the collector has acquired its store."""
+            if sql.startswith("INSERT"):
+                raise sqlite3.OperationalError(message)
+            return super().execute(sql, parameters)
+
+    def failing_connect(*args, **kwargs):
+        """Preserve native SQLite behavior except for the injected insertion failure."""
+        return original_connect(*args, **kwargs, factory=FailingConnection)
+
+    monkeypatch.setattr("regshape.libs.decorators._request_report_store.sqlite3.connect", failing_connect)
+    with pytest.raises(RequestReportError, match=failure_code):
+        with RequestReportCollector(spool_dir=tmp_path) as collector:
+            with collector.operation("pull", "pull"):
+                pass
+            [report] = collector.iter_reports()
+            assert report.collection.failure.code == failure_code
+            assert message not in json.dumps(_json(report))
+
+
 def test_real_limit_boundary_and_private_cleanup(tmp_path):
     """Pre-reservation keeps database plus rollback journal below the configured disk ceiling."""
     budget = 262144
