@@ -57,9 +57,11 @@ regshape auth logout [OPTIONS] --registry <registry>
    must match; otherwise exit 1 with [recovery guidance](#helper-faults-and-recovery).
 3. Read `--password-stdin` if requested, trimming surrounding whitespace.
    Resolve a complete explicit pair or credentials for the **exact supplied
-   registry key**, with alias lookup disabled. A partial explicit pair is not
-   merged with a stored identity: a complete stored pair wins, or both missing
-   values are prompted for. Password prompts are hidden.
+   registry key**, with alias lookup disabled. For a partial explicit pair,
+   the supplied value is ignored: a complete stored pair for the exact key
+   wins; otherwise both username and password are prompted for. For example,
+   `-u alice` alone uses a stored pair for `bob` if present; without a stored
+   pair, the CLI prompts for the username again. Password prompts are hidden.
 4. Delegate verification and persistence to
    [`regshape.libs.auth.login`](../../docs/library/auth.md#login).
    The library repeats preflight, then uses `RegistryClient` for `GET /v2/`,
@@ -145,18 +147,21 @@ Click's usage format and exit 2.
    **not** remove Docker's historical `https://index.docker.io/v1/` key or
    `Docker.IO`. Later reads can still authenticate using those entries.
 
-Helper-backed success is reported when the helper erase call returns normally;
-it is not proof that all Hub credentials were removed. There is no alias-wide
-logout or automatic migration. Manage other keys deliberately using the store's
-own tools. Identity-token refresh remains separately tracked in
+The helper's **exit status is not checked**. If invocation/communication raises
+no exception, logout prints `Removing login credentials for <registry>.` and
+exits 0 even if the helper exits nonzero, for example for a locked store or an
+unknown key. This means only that the helper ran, not that removal succeeded;
+a helper-backed setup never prints `Not logged in`. There is no alias-wide
+logout or automatic migration. Manage other keys deliberately using the
+store's own tools. Identity-token refresh remains separately tracked in
 [#148](https://github.com/toddysm/regshape/issues/148).
 
 ### Exit Codes
 
 | Code | Meaning |
 |------|---------|
-| 0    | Logout successful (or no credentials to remove) |
-| 1    | Error removing credentials |
+| 0    | Direct `auths` removal/no entry, or helper invocation completed (helper exit status unchecked) |
+| 1    | A removal exception was reported; a nonzero helper exit alone is not detected |
 
 ### Examples
 
@@ -173,7 +178,7 @@ regshape auth logout -r docker.io
 Removing login credentials for registry.example.com.
 ```
 
-or, if no stored credentials:
+or, without a helper, if the exact `auths` entry is absent:
 
 ```
 Not logged in to registry.example.com.
@@ -190,7 +195,7 @@ exact-key-only lookup; logout does not resolve credentials.
 |----------|--------|-------|
 | 1 | Complete explicit pair | Available through SDK arguments and auth-login input, not global flags |
 | 2 | One configured helper | First nonempty `credHelpers` in candidate-key order, otherwise global `credsStore` |
-| 3 | Docker config `auths` | Candidate-key order, only after helper misses or logged empty/incomplete successful results |
+| 3 | Docker config `auths` | Candidate-key order; for Hub, after helper misses or logged empty/incomplete successful results; other registries also fall back after logged helper `AuthError` |
 | 4 | Anonymous | `(None, None)` only when no supported pair is found without a Hub helper fault |
 
 For **bare** `docker.io`, `index.docker.io` and `registry-1.docker.io`
@@ -221,6 +226,13 @@ file, then `$DOCKER_CONFIG/config.json`, then `~/.docker/config.json`.
 A missing override can fall through; it is not an isolated config namespace.
 Other registry commands use the environment/default selection, not an auth
 command's prior `--docker-config` flag.
+
+If the selected file cannot be read or contains invalid JSON, the loader logs
+at debug level and treats it as no configuration; it does **not** retry the
+next file. Without a complete explicit pair, resolution returns `(None, None)`
+and can proceed anonymously without a configuration error. No helper is
+selected, so the Hub helper-fault checks do not run. Validate the selected file's
+JSON and readability privately before concluding that credentials are absent.
 
 ### Reuse existing Docker credentials
 
@@ -256,7 +268,9 @@ Error [docker.io]: Error while getting credentials : credential helper cannot be
 
 Restore the selected helper executable on `PATH` and unlock its store if needed.
 Verify that it implements the Docker credential-helper protocol. Inspect
-`credHelpers` and `credsStore` privately in the selected config; do not dump
+`credHelpers` and `credsStore` privately in the selected config, and validate
+its JSON and readability: an unreadable or invalid-JSON file is treated as no
+config rather than a helper fault, with no retry of later files. Do not dump
 the whole file or run a helper `get` command into a shared log.
 
 Login also rejects configurations where alias reads and exact-key storage
