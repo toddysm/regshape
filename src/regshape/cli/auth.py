@@ -18,6 +18,7 @@ import requests
 from regshape.cli.formatting import emit_error
 from regshape.cli.telemetry import telemetry_options
 from regshape.libs.auth import login as registry_login
+from regshape.libs.auth import validate_login_configuration
 from regshape.libs.auth.credentials import erase_credentials, resolve_credentials
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import AuthError, CredentialStoreError
@@ -70,17 +71,19 @@ def login(ctx, registry, username, password, password_stdin, docker_config):
     The library verifies and persists the resolved credentials, including
     authentication challenge handling. This command owns only credential
     input, error rendering (including resolution failures) and the success message.
+    Library configuration preflight precedes prompts and password-stdin reads;
+    the library repeats it at login before verification/storage.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     # --- Resolve password ---------------------------------------------------
     if password_stdin and password is not None:
         raise click.UsageError("--password and --password-stdin are mutually exclusive")
-    if password_stdin:
-        password = click.get_text_stream("stdin").read().strip()
-
     # Priority: explicit flag > stored credentials > prompt
     try:
+        validate_login_configuration(registry, docker_config_path=docker_config)
+        if password_stdin:
+            password = click.get_text_stream("stdin").read().strip()
         resolved_username, resolved_password = resolve_credentials(
             registry,
             username=username,

@@ -185,6 +185,39 @@ def _verify_credentials(
 verify_credentials = _verify_credentials
 
 
+def validate_login_configuration(
+        registry: str,
+        *,
+        docker_config_path: str | None = None,
+) -> None:
+    """Reject conflicting Hub read/write helpers before collecting credentials.
+
+    Compare configured helper suffixes only, without invoking helpers, resolving
+    credentials, verifying against a registry or writing configuration. Non-Hub
+    authorities require no configuration lookup. Passing this check does not
+    establish that a helper works or credentials are valid. Configuration must
+    remain stable; :func:`login` repeats the check before verification/storage.
+
+    :param registry: Caller-supplied registry key, preserving spelling and case.
+    :param docker_config_path: Alternate Docker config file used for login.
+    :returns: ``None`` when read and storage helpers match or the host is not Hub.
+    :raises AuthError: If bare Hub read and exact-key storage helpers differ.
+        The diagnostic names the requested key and recovery steps, not helpers
+        or credential values.
+    """
+    keys = _credential_keys(registry)
+    if len(keys) > 1:
+        config = dockerconfig.load_config(docker_config_path) or {}
+        if _select_cred_helper(keys, config) != _select_cred_helper((registry,), config):
+            raise AuthError(
+                "Login failed",
+                "Docker Hub reads and login storage select different credential "
+                f"helpers; add a credHelpers entry for {registry!r} matching the "
+                "Docker Hub helper, or remove the alias override in the selected "
+                "Docker configuration",
+            )
+
+
 def login(
         registry: str,
         username: str,
@@ -216,15 +249,7 @@ def login(
     """
     if username is None or password is None:
         raise AuthError("Login failed", "username and password must not be None")
-    keys = _credential_keys(registry)
-    if len(keys) > 1:
-        config = dockerconfig.load_config(docker_config_path) or {}
-        if _select_cred_helper(keys, config) != _select_cred_helper((registry,), config):
-            raise AuthError(
-                "Login failed",
-                "Docker Hub reads and login storage select different credential "
-                "helpers; select matching working Docker credential configuration",
-            )
+    validate_login_configuration(registry, docker_config_path=docker_config_path)
     verify_credentials(
         registry, username, password, insecure=insecure, timeout=timeout,
     )

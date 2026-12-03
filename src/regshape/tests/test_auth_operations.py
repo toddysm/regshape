@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 import requests
 
-from regshape.libs.auth import login, verify_credentials
+from regshape.libs.auth import login, validate_login_configuration, verify_credentials
 from regshape.libs.auth.credentials import resolve_credentials
 from regshape.libs.errors import (
     AuthError,
@@ -225,13 +225,42 @@ def test_hub_login_rejects_conflicting_helpers_before_io(config, resolved):
     ):
         if resolved:
             pair = resolve_credentials(registry, docker_config_path="synthetic.json")
-        with pytest.raises(AuthError, match="select matching working Docker credential configuration") as caught:
+        with pytest.raises(AuthError, match="add a credHelpers entry for 'Docker.IO'") as caught:
             login(registry, *pair, docker_config_path="synthetic.json")
     assert get.call_count == int(resolved)
     verify.assert_not_called()
     request.assert_not_called()
     store.assert_not_called()
+    assert "matching the Docker Hub helper, or remove the alias override" in str(caught.value)
     assert all(value not in str(caught.value) for value in ("synthetic-user", "synthetic-token", "reader", "writer"))
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_login_configuration_preflight_is_read_only(conflict):
+    """The public SDK preflight compares helpers without credentials, HTTP or mutations."""
+    config = {
+        "credHelpers": {"index.docker.io": "read-helper"},
+        "credsStore": "write-helper" if conflict else "read-helper",
+    }
+    original_config = json.dumps(config, sort_keys=True)
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+        patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+        patch("regshape.libs.auth.credentials.verify_credentials") as verify,
+        patch("regshape.libs.auth.credentials.store_credentials") as store,
+        patch("requests.request") as request,
+    ):
+        if conflict:
+            with pytest.raises(AuthError, match="add a credHelpers entry for 'Docker.IO'"):
+                validate_login_configuration("Docker.IO", docker_config_path="synthetic.json")
+        else:
+            assert validate_login_configuration("Docker.IO", docker_config_path="synthetic.json") is None
+    load.assert_called_once_with("synthetic.json")
+    get.assert_not_called()
+    verify.assert_not_called()
+    store.assert_not_called()
+    request.assert_not_called()
+    assert json.dumps(config, sort_keys=True) == original_config
 
 
 @pytest.mark.parametrize("registry", ["docker.io", "Docker.IO", "index.docker.io", "REGISTRY-1.DOCKER.IO"])

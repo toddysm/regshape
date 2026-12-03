@@ -763,10 +763,11 @@ class TestAuthLoginCommand:
         alias = "https://index.docker.io/v1/"
         config = _auth_config(alias, "historical-user", "historical-token")
         if source == "helper":
-            config["credHelpers"] = {alias: "selected"}
+            config["credsStore"] = "selected"
         with (
             patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
-            patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+            patch("regshape.libs.auth.credentials.dockercredstore.get",
+                  side_effect=CredentialNotFoundError("missing")) as get,
             patch("regshape.cli.auth.registry_login") as login,
             patch("regshape.libs.auth.credentials.store_credentials") as store,
         ):
@@ -775,7 +776,10 @@ class TestAuthLoginCommand:
         assert "Username for docker.io" in result.output
         assert "historical" not in result.output
         assert "Login succeeded" not in result.output
-        get.assert_not_called()
+        if source == "helper":
+            get.assert_called_once_with(store="selected", registry="docker.io")
+        else:
+            get.assert_not_called()
         login.assert_not_called()
         store.assert_not_called()
 
@@ -817,6 +821,38 @@ class TestAuthLoginCommand:
         assert all(value not in result.output for value in ("entered", "private-token", "reader", "writer", "Login succeeded"))
         verify.assert_not_called()
         store.assert_not_called()
+
+    @pytest.mark.parametrize("flags", [[], ["-u", "entered"], ["-u", "entered", "--password-stdin"]])
+    def test_hub_helper_conflict_fails_before_credential_input(self, flags):
+        """Interactive and stdin login reject conflicts before prompts, reads or lookup."""
+        config = {"credHelpers": {"index.docker.io": "read-helper"}, "credsStore": "write-helper"}
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+            patch("regshape.cli.auth.click.prompt") as prompt,
+            patch("regshape.cli.auth.click.get_text_stream") as stream,
+            patch("regshape.cli.auth.resolve_credentials") as resolve,
+            patch("regshape.cli.auth.registry_login") as login,
+            patch("regshape.libs.auth.credentials.store_credentials") as store,
+            patch("requests.request") as request,
+        ):
+            result = self._runner().invoke(
+                regshape, ["auth", "login", "-r", "Docker.IO", "--docker-config", "synthetic.json", *flags],
+            )
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr == (
+            "Error [Docker.IO]: Login failed : Docker Hub reads and login storage select different credential "
+            "helpers; add a credHelpers entry for 'Docker.IO' matching the Docker Hub helper, "
+            "or remove the alias override in the selected Docker configuration\n"
+        )
+        assert all(value not in result.output for value in ("read-helper", "write-helper", "Login succeeded"))
+        load.assert_called_once_with("synthetic.json")
+        prompt.assert_not_called()
+        stream.assert_not_called()
+        resolve.assert_not_called()
+        login.assert_not_called()
+        store.assert_not_called()
+        request.assert_not_called()
 
     def test_login_delegates_to_library(self):
         """The CLI forwards resolved input and connection/storage options to the SDK."""
