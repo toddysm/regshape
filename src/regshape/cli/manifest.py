@@ -156,7 +156,8 @@ def _get_with_progress(
     cleanup. Unexpected output/transport-callback exceptions propagate unchanged.
     The outer command finalizes only after this scenario wrapper also returns.
     Manifest negotiation defaults belong to the SDK; only user overrides
-    are forwarded by this command.
+    are forwarded by this command. Credential-construction failures use the
+    same deferred diagnostic boundary as operation failures.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -168,9 +169,8 @@ def _get_with_progress(
     except ValueError as exc:
         raise _ManifestCommandFailure(str(exc)) from exc
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         body, _, _ = get_manifest(
             client=client,
             repo=repo,
@@ -231,6 +231,7 @@ def info(ctx, image_ref, accept):
     from response headers.  Credentials are resolved automatically from
     the credential store populated by ``auth login``.
     Unless overridden with ``--accept``, negotiation is owned by the SDK.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -239,9 +240,8 @@ def info(ctx, image_ref, accept):
     except ValueError as exc:
         emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         digest, media_type, size = head_manifest(
             client=client,
             repo=repo,
@@ -284,6 +284,7 @@ def descriptor(ctx, image_ref, accept):
     Descriptor object in another manifest.  Credentials are resolved
     automatically from the credential store populated by ``auth login``.
     Unless overridden with ``--accept``, negotiation is owned by the SDK.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -292,9 +293,8 @@ def descriptor(ctx, image_ref, accept):
     except ValueError as exc:
         emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         digest, media_type, size = head_manifest(
             client=client,
             repo=repo,
@@ -355,6 +355,7 @@ def put(ctx, image_ref, manifest_file, from_stdin, content_type):
     credential store populated by ``auth login``.
     The SDK infers Content-Type unless the user supplies an override; the
     command passes the original file/stdin bytes without parsing them.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -375,9 +376,8 @@ def put(ctx, image_ref, manifest_file, from_stdin, content_type):
     else:
         body = sys.stdin.buffer.read()
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         digest = push_manifest(
             client=client,
             repo=repo,
@@ -409,6 +409,7 @@ def delete(ctx, image_ref):
     The OCI Distribution Spec requires deletion by digest; tag references
     and malformed digests are rejected by the library with exit code 2.
     Validation precedes automatic credential resolution from ``auth login``.
+    Credential-construction failures exit 1 through the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -420,9 +421,8 @@ def delete(ctx, image_ref):
     except ValueError as exc:
         emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         delete_manifest(
             client=client,
             repo=repo,

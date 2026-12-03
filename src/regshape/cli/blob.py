@@ -77,6 +77,7 @@ def blob_head(ctx, repo, digest):
     Issues a HEAD request to the registry for the blob identified by REPO
     and DIGEST.  Credentials are resolved automatically from the credential
     store populated by ``auth login``.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -85,9 +86,8 @@ def blob_head(ctx, repo, digest):
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         info = head_blob(client=client, repo=repo_name, digest=digest)
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
         emit_error(f"{repo}@{digest}", str(exc))
@@ -169,6 +169,7 @@ def blob_get(
     global slots and one full stream per blob; --ranges-per-blob above one
     enables eligible ranged receipt. --sequential keeps pooled transport while
     --legacy-transport bypasses it. Credentials are resolved automatically.
+    Credential-construction failures exit 1 without emitting a blob result.
 
     \f
     :param download_warnings: Invocation collector owned outside telemetry/output.
@@ -193,9 +194,8 @@ def blob_get(
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         with ProgressDisplay(disabled=no_progress) as progress:
             download_warnings.display = progress
             info = get_blob(
@@ -253,6 +253,7 @@ def blob_delete(ctx, repo, digest):
 
     Warning: deleting a blob may break manifests that reference it if the
     registry does not enforce referential integrity.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -261,9 +262,8 @@ def blob_delete(ctx, repo, digest):
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         delete_blob(client=client, repo=repo_name, digest=digest)
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
         emit_error(f"{repo}@{digest}", str(exc))
@@ -334,6 +334,7 @@ def blob_upload(ctx, repo, source_file, digest, media_type, chunked, chunk_size,
 
     Both modes verify the confirmed digest returned by the registry against
     DIGEST before reporting success.  Credentials are resolved automatically.
+    Credential-construction failures exit 1 without emitting an upload result.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -341,9 +342,8 @@ def blob_upload(ctx, repo, source_file, digest, media_type, chunked, chunk_size,
         registry, repo_name = parse_repository_ref(repo)
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         with ProgressDisplay(disabled=no_progress) as progress, open(source_file, "rb") as fh:
             if chunked:
                 result = upload_blob_chunked_result(
@@ -400,6 +400,7 @@ def blob_mount(ctx, repo, digest, from_repo):
     Created response indicates success.  A 202 Accepted response means the
     registry does not support mounting or cannot access the source; in that
     case the command exits 1 and directs you to use 'blob upload' instead.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -407,9 +408,8 @@ def blob_mount(ctx, repo, digest, from_repo):
         registry, repo_name = parse_repository_ref(repo)
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         result = mount_blob_result(
             client=client,
             repo=repo_name,

@@ -18,6 +18,7 @@ import requests
 from regshape.cli.formatting import emit_error
 from regshape.cli.telemetry import telemetry_options
 from regshape.libs.auth import login as registry_login
+from regshape.libs.auth import validate_login_configuration
 from regshape.libs.auth.credentials import erase_credentials, resolve_credentials
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import AuthError, CredentialStoreError
@@ -63,29 +64,32 @@ def login(ctx, registry, username, password, password_stdin, docker_config):
 
     Credentials can be supplied via --username / --password flags, read from
     stdin with --password-stdin (useful for tokens piped from a secrets
-    manager), or resolved automatically from the Docker credential store or
-    ~/.docker/config.json.  If both flags are omitted and no stored credentials
-    are found, the command prompts interactively.
+    manager), or resolved from the exact registry key in the Docker credential
+    store or ~/.docker/config.json, never copied from a Hub alias. If no exact-key
+    credentials are found, the command prompts interactively.
 
     The library verifies and persists the resolved credentials, including
     authentication challenge handling. This command owns only credential
     input, error rendering (including resolution failures) and the success message.
+    Library configuration preflight precedes prompts and password-stdin reads;
+    the library repeats it at login before verification/storage.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     # --- Resolve password ---------------------------------------------------
     if password_stdin and password is not None:
         raise click.UsageError("--password and --password-stdin are mutually exclusive")
-    if password_stdin:
-        password = click.get_text_stream("stdin").read().strip()
-
     # Priority: explicit flag > stored credentials > prompt
     try:
+        validate_login_configuration(registry, docker_config_path=docker_config)
+        if password_stdin:
+            password = click.get_text_stream("stdin").read().strip()
         resolved_username, resolved_password = resolve_credentials(
             registry,
             username=username,
             password=password,
             docker_config_path=docker_config,
+            use_aliases=False,
         )
     except AuthError as error:
         emit_error(registry, str(error))

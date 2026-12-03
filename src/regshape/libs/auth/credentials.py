@@ -9,8 +9,9 @@
     :synopsis: Resolves, verifies, stores and removes registry credentials.
                Resolution uses explicit arguments, Docker credential helpers,
                Docker config auths, then anonymous access. Hub reads probe bounded
-               aliases and propagate helper faults; writes and removals use exact
-               keys and non-Hub reads retain logged helper-error fallback.
+               aliases unless disabled and propagate helper faults; login checks
+               helper consistency before verification. Writes and removals use
+               exact keys and non-Hub reads retain logged helper-error fallback.
     moduleauthor:: ToddySM <toddysm@gmail.com>
 """
 
@@ -35,6 +36,8 @@ def resolve_credentials(
         username: Optional[str] = None,
         password: Optional[str] = None,
         docker_config_path: Optional[str] = None,
+        *,
+        use_aliases: bool = True,
 ) -> Tuple[Optional[str], Optional[str]]:
     """
     Resolve credentials for *registry* using the following priority chain:
@@ -52,6 +55,8 @@ def resolve_credentials(
     permit fallback. Other registries retain exact-key lookup and logged fallback
     on helper AuthError. A partial explicit pair is ignored, not merged with storage.
     Resolution never stores, removes or refreshes credentials.
+    With ``use_aliases=False``, Hub helper selection and lookup use only the
+    supplied exact key, retaining Hub fault propagation rather than fallback.
 
     :param registry: The registry hostname (e.g., ``registry.example.com``).
     :type registry: str
@@ -61,6 +66,9 @@ def resolve_credentials(
     :type password: str, optional
     :param docker_config_path: Alternate path to the Docker config file.
     :type docker_config_path: str, optional
+    :param use_aliases: Probe Hub aliases by default; disable for exact-key login
+        lookup without copying credentials from another key. Non-Hub lookup is
+        unchanged.
     :returns: A ``(username, password)`` tuple. Either value may be ``None``
               when using anonymous access.
     :rtype: tuple[str | None, str | None]
@@ -74,12 +82,11 @@ def resolve_credentials(
 
     keys = _credential_keys(registry)
     if len(keys) > 1:
+        if not use_aliases:
+            keys = (registry,)
         config = dockerconfig.load_config(docker_config_path)
         if config:
-            helpers = config.get("credHelpers", {})
-            cred_helper = next(
-                (helpers[key] for key in keys if helpers.get(key)), None,
-            ) or config.get("credsStore")
+            cred_helper = _select_cred_helper(keys, config)
             if cred_helper:
                 log.debug("Using credential helper '%s' for %s", cred_helper, registry)
                 for key in keys:
@@ -178,6 +185,39 @@ def _verify_credentials(
 verify_credentials = _verify_credentials
 
 
+def validate_login_configuration(
+        registry: str,
+        *,
+        docker_config_path: str | None = None,
+) -> None:
+    """Reject conflicting Hub read/write helpers before collecting credentials.
+
+    Compare configured helper suffixes only, without invoking helpers, resolving
+    credentials, verifying against a registry or writing configuration. Non-Hub
+    authorities require no configuration lookup. Passing this check does not
+    establish that a helper works or credentials are valid. Configuration must
+    remain stable; :func:`login` repeats the check before verification/storage.
+
+    :param registry: Caller-supplied registry key, preserving spelling and case.
+    :param docker_config_path: Alternate Docker config file used for login.
+    :returns: ``None`` when read and storage helpers match or the host is not Hub.
+    :raises AuthError: If bare Hub read and exact-key storage helpers differ.
+        The diagnostic names the requested key and recovery steps, not helpers
+        or credential values.
+    """
+    keys = _credential_keys(registry)
+    if len(keys) > 1:
+        config = dockerconfig.load_config(docker_config_path) or {}
+        if _select_cred_helper(keys, config) != _select_cred_helper((registry,), config):
+            raise AuthError(
+                "Login failed",
+                "Docker Hub reads and login storage select different credential "
+                f"helpers; add a credHelpers entry for {registry!r} matching the "
+                "Docker Hub helper, or remove the alias override in the selected "
+                "Docker configuration",
+            )
+
+
 def login(
         registry: str,
         username: str,
@@ -191,6 +231,9 @@ def login(
 
     Credentials are stored only after successful verification. This operation
     does not resolve missing credentials, prompt or print a success message.
+    For bare Hub hosts, configured read and exact-key storage helpers must match
+    before verification or storage, even with explicit credentials. Configuration
+    must remain stable during login; this operation does not lock or rewrite it.
 
     :param registry: Registry hostname, optionally with a port, without a scheme.
     :param username: Explicit username to verify and store.
@@ -198,11 +241,15 @@ def login(
     :param insecure: Use HTTP instead of HTTPS when ``True``.
     :param docker_config_path: Alternate Docker config file used for storage.
     :param timeout: Registry request timeout in seconds; defaults to 10.
-    :raises AuthError: If either credential is ``None`` or verification fails.
+    :raises AuthError: If either credential is ``None``, Hub read/storage helper
+        selection conflicts, or verification fails.
     :raises CredentialStoreError: If storage raises an ``AuthError``.
     :raises requests.exceptions.RequestException: On verification transport errors.
     :raises ValueError: If the registry is empty or includes a scheme.
     """
+    if username is None or password is None:
+        raise AuthError("Login failed", "username and password must not be None")
+    validate_login_configuration(registry, docker_config_path=docker_config_path)
     verify_credentials(
         registry, username, password, insecure=insecure, timeout=timeout,
     )
@@ -329,6 +376,19 @@ def erase_credentials(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+def _select_cred_helper(keys: tuple[str, ...], config: dict) -> Optional[str]:
+    """Select one configured helper for ordered keys, without invoking it.
+
+    The first nonempty per-key override wins over the global store; ``None``
+    denotes direct auths storage/lookup. Passing one key preserves exact-key
+    writer semantics; multiple keys implement Hub reader precedence.
+    """
+    helpers = config.get("credHelpers", {})
+    return next(
+        (helpers[key] for key in keys if helpers.get(key)), None,
+    ) or config.get("credsStore") or None
+
+
 def _get_cred_helper(
         registry: str,
         docker_config_path: Optional[str] = None,
@@ -354,12 +414,7 @@ def _get_cred_helper(
     config = dockerconfig.load_config(docker_config_path)
     if not config:
         return None
-    # Per-registry override takes precedence
-    helper = config.get("credHelpers", {}).get(registry)
-    if helper:
-        return helper
-    # Fall back to the global default credential store
-    return config.get("credsStore") or None
+    return _select_cred_helper((registry,), config)
 
 
 def _get_auth_from_config(

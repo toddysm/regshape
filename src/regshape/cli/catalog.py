@@ -102,14 +102,14 @@ def catalog_list(ctx, registry, page_size, last, fetch_all, as_json, output):
 
     Exit codes: 0=success, 1=HTTP/transport error, 2=usage error,
     3=registry does not support the catalog API.
+    Credential-construction failures use the existing code-1 error boundary.
     """
     if fetch_all and last:
         emit_error(registry, "--all and --last are mutually exclusive", exit_code=2)
 
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         if fetch_all:
             result = list_catalog_all(client, page_size=page_size)
         else:

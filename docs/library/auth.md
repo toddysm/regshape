@@ -4,7 +4,8 @@
 
 Import `login` and `verify_credentials` from `regshape.libs.auth`. Both accept
 explicit credentials and run without Click, a command context or interactive
-prompts. Credential resolution and prompting remain separate concerns.
+prompts. Credential resolution and prompting remain separate concerns. Use
+`validate_login_configuration` from the same package before collecting input.
 
 ## `resolve_credentials`
 
@@ -16,6 +17,8 @@ resolve_credentials(
     username: str | None = None,
     password: str | None = None,
     docker_config_path: str | None = None,
+    *,
+    use_aliases: bool = True,
 ) -> tuple[str | None, str | None]
 ```
 
@@ -23,6 +26,11 @@ A complete explicit pair returns immediately without configuration or helper
 access, including empty strings. Partial explicit input retains the existing
 behavior: look up a complete stored pair or return `(None, None)`; do not merge
 an explicit value with a different stored identity.
+
+Set `use_aliases=False` for exact-key-only helper selection, helper lookup and
+`auths` lookup, as used by `auth login` before prompting. Hub helper faults still
+propagate in this mode; non-Hub behavior and existing positional calls are
+unchanged.
 
 For bare `docker.io`, `index.docker.io` and `registry-1.docker.io` (ASCII
 case-insensitive), read the Docker configuration once and search these keys,
@@ -123,6 +131,14 @@ as in `verify_credentials`. `docker_config_path` selects an alternate Docker
 configuration file according to the existing credential-storage lookup rules.
 Without an override, storage uses the usual Docker configuration.
 
+For bare Hub hosts, login first compares the default alias-enabled reader's
+configured helper with the exact-key writer's helper (`None` means direct
+`auths`). A mismatch raises sanitized `AuthError` before verification or storage,
+even for explicit credentials. Add a `credHelpers` entry for the exact requested
+registry key matching the Docker Hub helper, or remove the alias override in
+the selected Docker configuration; login does not rewrite it. This assumes the
+configuration remains stable during login and adds no cross-process locking.
+
 Storage uses the configured registry credential helper or global `credsStore`.
 Without a helper, it writes a Base64-encoded `auths` entry in the Docker config.
 Base64 is not encryption; use a credential helper when available.
@@ -148,3 +164,26 @@ To verify without persisting, call `verify_credentials` instead.
 
 The [CLI authentication command](../../specs/cli/auth.md) uses this library
 operation after resolving flags, stored credentials or interactive input.
+
+## `validate_login_configuration`
+
+```python
+validate_login_configuration(
+    registry: str,
+    *,
+    docker_config_path: str | None = None,
+) -> None
+```
+
+Check that bare Hub read and exact-key storage helpers match before collecting
+credentials. This library preflight reads configuration only: it invokes no
+helper, does not resolve or decode stored credentials, makes no registry request
+and performs no write. It returns `None` for matching helpers (including no helpers) and for
+non-Hub authorities, which require no configuration read.
+
+A mismatch raises sanitized `AuthError` naming the exact requested registry key
+and configuration recovery steps, never helper suffixes or secrets. Passing
+preflight does not prove a helper is available or credentials are valid. The
+configuration must remain stable; `login` repeats the check before verification
+and storage. The CLI calls this function before prompts or `--password-stdin`
+reads. Other SDK callers can use it before their own input flow.

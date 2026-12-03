@@ -51,6 +51,27 @@ def _runner():
 
 class TestPingCommand:
 
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_constructor_auth_error_is_local_failure_not_reachable(self, as_json):
+        """Helper failures cannot become successful authentication-required ping results."""
+        error = AuthError("Credential lookup failed", "sanitized helper fault")
+        with (
+            patch("regshape.libs.transport.client.resolve_credentials", side_effect=error),
+            patch("regshape.cli.ping.ping_registry") as ping,
+            patch("requests.request") as request,
+        ):
+            result = _runner().invoke(regshape, ["ping", "-r", "docker.io", *(["--json"] if as_json else [])])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        if as_json:
+            assert json.loads(result.stderr) == {
+                "registry": "docker.io", "reachable": False, "error": str(error),
+            }
+        else:
+            assert result.stderr == f"Error: Registry docker.io is not reachable: {error}\n"
+        ping.assert_not_called()
+        request.assert_not_called()
+
     def test_success_plain_text(self):
         with patch("regshape.cli.ping.ping_registry", return_value=_ping_result()):
             result = _runner().invoke(regshape, ["ping", "-r", REGISTRY])

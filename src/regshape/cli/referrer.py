@@ -114,6 +114,7 @@ def referrer_list(
     Use ``--artifact-type`` to filter by artifact type.  Use ``--all``
     to follow pagination and retrieve every referrer.  Use ``--json``
     to receive the full Image Index object instead of one referrer per line.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -129,9 +130,8 @@ def referrer_list(
         except ReferenceValidationError as exc:
             emit_error(image_ref, str(exc), exit_code=2)
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         reference = resolve_digest(client=client, repo=repo, reference=reference)
 
         if fetch_all:
