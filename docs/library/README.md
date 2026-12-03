@@ -31,8 +31,10 @@ the dispatch URL. Explicit ports, trailing dots, whitespace, paths, userinfo and
 lookalike hosts do not receive this mapping. Authentication trusts only the
 actual API origin, not redirected alias hosts; valid external token realms and
 successful content-delivery-network redirects remain supported. This routing
-change does not yet add credential lookup aliases or alter credential storage,
-logout, reference defaults or repository names.
+uses [fixed read-only credential aliases](auth.md#resolve_credentials) as well.
+Storage and logout remain exact-key-only; reference defaults and repository
+names do not change. See [helper faults and recovery](auth.md#helper-faults-and-safe-recovery)
+for the distinction between absent credentials and a broken configured helper.
 
 ## Entry points
 
@@ -46,7 +48,11 @@ logout, reference defaults or repository names.
   `regshape.libs.decorators` configure scoped diagnostics and cleanup; see
   [managed telemetry scopes](telemetry.md#managed-telemetry-scopes).
 - **Authentication:** `verify_credentials` and `login` in `regshape.libs.auth`
-  verify explicit credentials, with optional persistence through login; see
+  verify explicit credentials, with optional persistence through login.
+  `validate_login_configuration` checks Hub read/write-helper consistency
+  before an application collects input; `resolve_credentials` in
+  `regshape.libs.auth.credentials` reads existing Docker credentials.
+  See
   [credential verification](auth.md#verify_credentials) and [login](auth.md#login).
 - **Manifests:** `regshape.libs.manifests` owns
   [protocol defaults](manifests.md#protocol-defaults) and `resolve_digest` for

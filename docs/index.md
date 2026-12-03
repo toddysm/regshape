@@ -47,6 +47,7 @@ to build your own tools. The CLI tool is built on top of the libraries and uses
 - [Library transfer callbacks](library/transfer-progress.md)
 - [Library telemetry configuration and sessions](library/telemetry.md) (unreleased 0.2 development API)
 - [Library credential verification and login](library/auth.md) (unreleased 0.2 development API)
+- [CLI authentication, Docker Hub credential aliases and safe recovery](../specs/cli/auth.md)
 - [Manifest defaults and tag-to-digest resolution](library/manifests.md) (unreleased 0.2 development API)
 - [Registry ping SDK and authentication-required results](library/ping.md) (unreleased 0.2 development API)
 - [Manifest receive observations](library/transfer-progress.md#manifest-receive-observations)

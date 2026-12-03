@@ -7,6 +7,56 @@ explicit credentials and run without Click, a command context or interactive
 prompts. Credential resolution and prompting remain separate concerns. Use
 `validate_login_configuration` from the same package before collecting input.
 
+These interfaces and Docker Hub behavior target unreleased 0.2 development
+builds, not necessarily the published 0.1.1 package.
+
+## Docker Hub network identity
+
+`RegistryClient` and the built-in pooled download transport distinguish a
+network authority from a credential key:
+
+| Supplied registry | Network authority | Credential reads |
+| --- | --- | --- |
+| `docker.io`, `index.docker.io`, `registry-1.docker.io` | `registry-1.docker.io` | Fixed Hub keys below |
+| ASCII case variants, such as `Docker.IO` | `registry-1.docker.io` | Exact case first, then fixed Hub keys |
+| `docker.io:443`, `docker.io:5000` | Unchanged, including the port | Exact key only |
+| Other authorities, including `docker.io.`, `docker.io.example`, `auth.docker.io` | Unchanged | Exact key only |
+| `https://index.docker.io/v1/` | Not a valid transport registry | Historical credential key only |
+
+Use a hostname without a URL scheme for `TransportConfig.registry`. Mapping
+does not trim whitespace, paths or user information into accepted Hub aliases.
+`client.config.registry` retains the supplied spelling; `client.base_url`
+exposes the mapped HTTPS URL (HTTP only with `insecure=True`). Credential aliases
+do not make redirected alias origins trusted for authentication challenges.
+
+Choose the registry and repository explicitly; no Docker-style default
+registry or automatic `library/` prefix is added:
+
+```python
+from regshape.libs.manifests import get_manifest
+from regshape.libs.transport import RegistryClient, TransportConfig
+
+client = RegistryClient(TransportConfig(registry="docker.io"))
+body, media_type, digest = get_manifest(client, "library/ubuntu", "latest")
+```
+
+This network example reuses credentials from an existing Docker login,
+including the historical Docker Hub key, without copying them or calling
+RegShape `login`. The caller owns the client. A public repository may work
+anonymously only after credential sources are exhausted without a helper
+fault; private access and rate limits still depend on registry policy.
+`get_manifest` returns manifest text, media type and reported digest, not
+credentials. See the [manifest reference](manifests.md#protocol-defaults).
+
+## Docker configuration selection
+
+The existing lookup selects the **first existing file** among
+`docker_config_path`, `$DOCKER_CONFIG/config.json`, and
+`~/.docker/config.json` (the user's home directory on Windows as well).
+The argument names a file; `DOCKER_CONFIG` names a directory. A missing
+override can therefore fall through to another file; it is not configuration
+isolation. Inspect the selected file privately when diagnosing precedence.
+
 ## `resolve_credentials`
 
 Import `resolve_credentials` from `regshape.libs.auth.credentials`:
@@ -41,6 +91,12 @@ deduplicated in order:
 3. `registry-1.docker.io`.
 4. `docker.io`.
 5. `index.docker.io`.
+
+Keys are case-sensitive even though bare-host recognition is not. For
+`docker.io`, deduplication produces `docker.io`,
+`https://index.docker.io/v1/`, `registry-1.docker.io`, `index.docker.io`.
+For `Docker.IO`, all five keys remain; an unrelated mixed-case stored key is
+not discovered unless supplied exactly.
 
 The first nonempty `credHelpers` entry in this order selects **one** helper;
 otherwise use global `credsStore`. Query that helper with the candidate server
@@ -162,7 +218,7 @@ login("registry.example.com", username, password)
 The application owns credential input and success/error presentation.
 To verify without persisting, call `verify_credentials` instead.
 
-The [CLI authentication command](../../specs/cli/auth.md) uses this library
+The [CLI authentication reference](../../specs/cli/auth.md) uses this library
 operation after resolving flags, stored credentials or interactive input.
 
 ## `validate_login_configuration`
@@ -187,3 +243,60 @@ preflight does not prove a helper is available or credentials are valid. The
 configuration must remain stable; `login` repeats the check before verification
 and storage. The CLI calls this function before prompts or `--password-stdin`
 reads. Other SDK callers can use it before their own input flow.
+
+## Exact-key storage and logout
+
+`store_credentials(registry, username, password, docker_config_path=None)` and
+`erase_credentials(registry, docker_config_path=None)` are low-level primitives
+in `regshape.libs.auth.credentials`. Each selects only the exact registry's
+`credHelpers` entry, then global `credsStore`, then direct `auths` storage.
+Neither applies alias lookup, network normalization or the high-level login
+preflight. `store_credentials` returns `None`; `erase_credentials` returns a
+boolean indicating removal, with helper-backed success reported when the
+erase call returns normally. These primitives do not verify credentials.
+
+`login("docker.io", ...)` writes the exact `docker.io` key after preflight and
+verification. Erasing that key, including via `regshape auth logout -r docker.io`,
+does **not** remove `https://index.docker.io/v1/`, other Hub aliases or
+case-variant keys. Later reads can still find those credentials. RegShape does
+not migrate keys or perform alias-wide logout; manage other entries deliberately
+with the credential store's own tools. Identity-token refresh remains separate
+work in [#148](https://github.com/toddysm/regshape/issues/148); an
+`identitytoken`-only entry is not a supported username/password pair here.
+
+## Helper faults and safe recovery
+
+No supported stored pair means `(None, None)` and permits anonymous negotiation;
+it does not establish access to a private repository. A configured Hub helper
+fault is different: `resolve_credentials` raises `AuthError` immediately rather
+than switching helpers, decoding `auths` or trying anonymously, even for public
+content. This applies to `use_aliases=False` as well. A helper's nonstandard
+nonzero missing-credential message is a fault, not the typed miss described
+above. Existing non-Hub logged fallback behavior is unchanged.
+
+1. Locate the selected configuration using the file search order above.
+   Review only the needed `credHelpers`/`credsStore` settings privately; do not
+   publish the configuration or Base64 `auths` values.
+2. For execution/protocol faults, restore the intended
+   `docker-credential-<suffix>` executable on `PATH`, unlock its store if
+   required, and check its Docker-helper compatibility. Do not paste raw
+   helper `get` output: it can contain a password or token.
+3. For login's read/write-helper mismatch, add an exact, case-preserving
+   `credHelpers` override matching the intended Hub reader, or deliberately
+   remove the shadowing alias override. Keep unrelated configuration entries;
+   RegShape does not edit these settings for you. See the
+   [CLI conflict example](../../specs/cli/auth.md#helper-faults-and-recovery).
+4. Retry the same explicit registry/repository operation. If credentials are
+   absent or expired, log in deliberately after fixing helper selection.
+   Login may prompt when only alias-key credentials exist: it resolves the
+   exact key only and never copies a pair from another key.
+
+The new Hub helper-read and preflight diagnostics omit raw helper output,
+helper suffixes and credential values. This is not a general guarantee that
+all legacy storage errors or debugging logs are safe to share.
+
+## Related documentation
+
+- [CLI authentication, output and recovery](../../specs/cli/auth.md)
+- [SDK client setup](README.md#client-setup)
+- [Approved Docker Hub identity design](../../specs/auth/docker-hub-identity.md)
