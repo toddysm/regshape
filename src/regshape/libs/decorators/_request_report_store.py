@@ -79,7 +79,7 @@ class ReportStore:
                 failure = RequestReportError("spool_allocation")
             try:
                 self.close()
-            except RequestReportError as cleanup:
+            except BaseException as cleanup:
                 report_secondary_failure(failure, cleanup, "Request-report allocation cleanup")
             if failure is error:
                 raise

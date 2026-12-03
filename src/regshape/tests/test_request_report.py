@@ -647,7 +647,10 @@ def test_allocation_failure_removes_partial_owned_spool(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("exception_type", [KeyboardInterrupt, SystemExit])
-def test_cancelled_allocation_releases_owned_files_and_handles(tmp_path, monkeypatch, exception_type):
+@pytest.mark.parametrize("cleanup_cancellation", [False, True])
+def test_cancelled_allocation_releases_owned_files_and_handles(
+    tmp_path, monkeypatch, exception_type, cleanup_cancellation, caplog,
+):
     """Construction cancellation closes every acquired handle and preserves the exact primary."""
     from regshape.libs.decorators._request_report_store import ReportStore
 
@@ -663,12 +666,15 @@ def test_cancelled_allocation_releases_owned_files_and_handles(tmp_path, monkeyp
         """Record the failed constructor's released resources for ownership assertions."""
         original_close(store)
         closed.append(store)
+        if cleanup_cancellation:
+            raise SystemExit("secret-cleanup")
 
     monkeypatch.setattr("regshape.libs.decorators._request_report_store.sqlite3.connect", cancelled_connect)
     monkeypatch.setattr(ReportStore, "close", close)
     with pytest.raises(exception_type) as caught:
         RequestReportCollector(spool_dir=tmp_path)
     assert caught.value is primary
+    assert "secret-cleanup" not in caplog.text
     assert list(tmp_path.iterdir()) == []
     assert len(closed) == 1
     assert closed[0].closed and closed[0].db is None
