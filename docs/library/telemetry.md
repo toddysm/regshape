@@ -93,6 +93,8 @@ or enable command-line reports; transport and operation integration are separate
 delivery items in [the approved design](../../specs/request-reporting.md).
 
 ```python
+import sys
+
 from regshape.libs.decorators import (
     RequestReportCollector, TelemetryConfig, request_report_scope, telemetry_session,
 )
@@ -103,7 +105,7 @@ with RequestReportCollector() as reports:
         with request_report_scope("local preparation", "pull"):
             pass
     for report in reports.iter_reports():
-        report.write_json(report_stream, indent=2)  # caller-owned text stream
+        report.write_json(sys.stdout, indent=2)
 ```
 
 This example intentionally produces a no-network report. Operations/observers
@@ -129,10 +131,17 @@ trusted effective user/administrators, no symlink path components or permissive
 access-control lists, and no unprotected writable ancestors. Unsupported native
 safety primitives fail with `RequestReportError` before collection. No insecure
 or unbounded-memory fallback is used. Directory/file permissions are 0700/0600.
-The database and rollback journal share the ceiling; conservative pre-transaction
-reservation can exhaust the usable budget before the nominal byte ceiling.
-SQLite uses a 2 MiB cache; detail iteration uses pages of at most 256 records.
-These limits do not cap total application memory.
+The on-disk database and reserved in-memory rollback-journal payload share the
+ceiling; conservative pre-transaction reservation can exhaust the usable budget
+before the nominal byte ceiling. The rollback reservation still covers every
+existing database page rather than moving unbounded storage into memory.
+SQLite uses `journal_mode=MEMORY` and `synchronous=OFF`: the private, ephemeral
+spool supports transaction rollback but is not durable or recoverable after a
+process crash. No per-observation journal file or durability synchronization is
+needed. SQLite's 2 MiB page cache excludes the separately reserved journal and
+allocator overhead; these limits do not cap total application memory.
+Detail iteration uses pages of at most 256 records. Integrated elapsed/CPU and
+peak-memory acceptance remains a separate validation item in the approved design.
 Constant-size identity/accounting state is retained per top-level operation
 until collector close, independently of detail-storage availability.
 
@@ -147,7 +156,12 @@ or closes the borrowed output. A sink exception propagates unchanged; short
 writes raise `RequestReportError`.
 
 Storage failure freezes detail but preserves invocation counters/clocks and marks
-the report incomplete. Iterator read failures also freeze collection, even when
+the report incomplete. Explicit operation-owned asset and verification totals
+also survive; unavailable endpoint counts and request-byte totals remain `null`.
+Requests timeout and connection exceptions retain the safe `TimeoutError` and
+`ConnectionError` classifications rather than collapsing into `OSError`;
+exception messages are never retained.
+Iterator read failures also freeze collection, even when
 their iteration/export exception is caught. Allocation cancellation releases
 already-acquired resources and propagates unchanged.
 Interrupted SQLite batches are rolled back before reuse; if rollback itself fails,

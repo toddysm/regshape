@@ -26,6 +26,8 @@ from types import TracebackType
 from typing import Literal, TextIO, TypeVar
 from urllib.parse import urlsplit
 
+import requests
+
 from regshape.libs._http import report_secondary_failure
 from regshape.libs.decorators._request_report_store import ReportStore
 from regshape.libs.decorators.sanitization import (
@@ -126,9 +128,13 @@ class Failure(_Record):
     def from_exception(
         cls, error: BaseException, stage: Stage, *, publication_uncertain: bool = False,
     ) -> Failure:
-        """Classify by trusted base type, never by an arbitrary exception class name."""
+        """Classify trusted types, distinguishing Requests timeouts before connection errors."""
         if isinstance(error, RequestReportError):
             code = error.code
+        elif isinstance(error, requests.exceptions.Timeout):
+            code = "TimeoutError"
+        elif isinstance(error, requests.exceptions.ConnectionError):
+            code = "ConnectionError"
         else:
             code = "OperationError"
             for kind in (KeyboardInterrupt, CancelledError, AsyncCancelledError, TimeoutError, ConnectionError,
@@ -1046,7 +1052,7 @@ class RequestReport:
 
     @property
     def summary(self) -> Summary:
-        """Return intervals, never sums of overlapping physical request durations."""
+        """Return intervals and proven asset totals, even when detail storage is incomplete."""
         self._inv.collector._check()
         invocation = self._inv
         if invocation.finished is None:
@@ -1070,9 +1076,8 @@ class RequestReport:
             _seconds(invocation.finished - invocation.started),
             remote_elapsed,
             invocation.calls, invocation.requests, invocation.auth_requests, invocation.redirects,
-            endpoints, invocation.uploaded if complete else None,
-            invocation.present if complete else None, invocation.verified_bytes if complete else None,
-            invocation.acknowledged_bytes if complete else None,
+            endpoints, invocation.uploaded, invocation.present, invocation.verified_bytes,
+            invocation.acknowledged_bytes,
             invocation.sent if complete else None, invocation.received if complete else None,
         )
 

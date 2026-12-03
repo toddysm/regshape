@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import pytest
+import requests
 
 from regshape.libs.decorators import (
     RequestReportCollector, RequestReportError, TelemetryConfig,
@@ -388,6 +389,55 @@ def test_preheader_error_unknown_bytes_and_no_fabricated_final_endpoint(reports)
     [call] = report.iter_calls()
     assert call.final_endpoint is None and call.last_endpoint is not None
     assert call.range == Range(0, None)
+
+
+@pytest.mark.parametrize(("exception_type", "code"), [
+    (requests.exceptions.ConnectTimeout, "TimeoutError"),
+    (requests.exceptions.ReadTimeout, "TimeoutError"),
+    (requests.exceptions.ConnectionError, "ConnectionError"),
+])
+def test_requests_transport_failures_keep_timeout_and_connection_classifications(
+    reports, exception_type, code,
+):
+    """Transport-native failures retain safe distinctions without retaining their messages."""
+    with reports.operation("pull", "pull") as scope:
+        group = scope.add_group("Blob")
+        call = scope.start_call(group, URL)
+        sequence = scope.start_request(call, URL, "GET")
+        scope.finish_request(
+            sequence, body_state="not_received",
+            error=exception_type("secret-transport-message"), stage="dispatch",
+        )
+        scope.finish_call(call, 1, state="failed")
+    [report] = reports.iter_reports()
+    data = _json(report)
+    assert data["requests"][0]["failure"]["code"] == code
+    assert "secret-transport-message" not in json.dumps(data)
+
+
+@pytest.mark.parametrize("totals_after_failure", [False, True])
+def test_frozen_detail_preserves_explicit_operation_asset_totals(tmp_path, totals_after_failure):
+    """Authoritative in-memory totals survive detail failure regardless of observation order."""
+    totals = {
+        "assets_uploaded": 2, "assets_already_present": 3,
+        "verified_download_bytes": 100, "acknowledged_upload_bytes": 50,
+    }
+    with pytest.raises(RequestReportError, match="spool_limit"):
+        with RequestReportCollector(spool_dir=tmp_path) as collector:
+            with collector.operation("push", "push") as scope:
+                group = scope.add_group("Blob")
+                _request(scope, group)
+                if not totals_after_failure:
+                    scope.record_asset_totals(**totals)
+                scope._inv.freeze(RequestReportError("spool_limit"))
+                if totals_after_failure:
+                    scope.record_asset_totals(**totals)
+            [report] = collector.iter_reports()
+            summary = _json(report)["summary"]
+            assert {name: summary[name] for name in totals} == totals
+            assert summary["unique_endpoint_count"] is None
+            assert summary["sent_body_bytes"] is summary["received_body_bytes"] is None
+            assert not report.collection.complete
 
 
 def test_spool_failure_freezes_detail_preserves_clocks_and_lost_terminal(tmp_path, monkeypatch):
@@ -1078,7 +1128,7 @@ def test_sqlite_failure_without_error_code_is_sanitized(tmp_path, monkeypatch, m
 
 
 def test_real_limit_boundary_and_private_cleanup(tmp_path):
-    """Pre-reservation keeps database plus rollback journal below the configured disk ceiling."""
+    """Bound database bytes plus reserved memory-journal payload without disk journal writes."""
     budget = 262144
     collector = RequestReportCollector(max_spool_bytes=budget, spool_dir=tmp_path)
     path = collector._store.path
@@ -1086,11 +1136,16 @@ def test_real_limit_boundary_and_private_cleanup(tmp_path):
     assert path.parent.stat().st_mode & 0o777 == 0o700
     observed_journal_sizes = []
     observed_totals = []
+    reserved_journal = 0
+    page_bytes = collector._store.db.execute("PRAGMA page_size").fetchone()[0]
 
     def observe_transaction(sql):
-        """Measure actual database/journal bytes while bounded transactions are live."""
+        """Measure disk bytes plus the pre-write rollback reservation, including after growth."""
+        nonlocal reserved_journal
+        if sql.startswith("PRAGMA max_page_count="):
+            reserved_journal = budget - int(sql.partition("=")[2]) * page_bytes
         sizes = {p.name: p.stat().st_size for p in path.parent.iterdir()}
-        observed_totals.append(sum(sizes.values()))
+        observed_totals.append(sum(sizes.values()) + reserved_journal)
         if "report.sqlite-journal" in sizes:
             observed_journal_sizes.append(sizes["report.sqlite-journal"])
 
@@ -1103,6 +1158,7 @@ def test_real_limit_boundary_and_private_cleanup(tmp_path):
                 while scope._inv.failure is None:
                     _request(scope, group)
                     count += 1
+                    observe_transaction("")
                     assert sum(p.stat().st_size for p in path.parent.iterdir()) <= budget
                     assert count < 1000
                 for _ in range(3):
@@ -1113,7 +1169,8 @@ def test_real_limit_boundary_and_private_cleanup(tmp_path):
             assert report.collection.missing_request_count >= 3
             assert report.summary.unique_endpoint_count is None
             assert report.collection.failure.code == "spool_limit"
-            assert observed_journal_sizes and max(observed_journal_sizes) > 0
+            assert not observed_journal_sizes
+            assert reserved_journal > 0
             assert max(observed_totals) <= budget
     assert not path.parent.exists()
     collector.close()
@@ -1191,7 +1248,7 @@ def test_streaming_export_pages_and_shared_references(reports, monkeypatch):
     assert len(data["groups"][-1]["references"]) == 270
     assert data == _json(report, 2)
     assert report._inv.collector._store.db.execute("PRAGMA cache_size").fetchone()[0] == -2048
-    assert report._inv.collector._store.db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert report._inv.collector._store.db.execute("PRAGMA journal_mode").fetchone()[0] == "memory"
 
 
 def test_export_preserves_original_sink_failure_without_retry(reports):

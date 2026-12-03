@@ -30,11 +30,13 @@ _JOURNAL_HEADERS = 131072
 class ReportStore:
     """Own a private database and serialize bounded transactions, not network I/O.
 
-    Each transaction reserves a rollback journal large enough to hold every
+    Each transaction reserves in-memory rollback-journal payload for every
     existing database page plus two maximum-size sector headers. SQLite's page
-    ceiling bounds database growth *before* writing. This deliberately leaves
-    some configured disk budget unused. Cache spill is disabled for the small
-    transactions; indexed iteration never creates an unbounded sort file.
+    ceiling bounds database growth *before* writing; database bytes plus the
+    journal reservation share the budget. This is not a process-memory cap.
+    The ephemeral spool needs transaction rollback, not crash recovery or
+    durable commits. Cache spill is disabled for the small transactions;
+    indexed iteration never creates an unbounded sort file.
     """
 
     def __init__(self, budget: int, parent: os.PathLike[str] | None) -> None:
@@ -60,8 +62,8 @@ class ReportStore:
                 pass
             self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=0)
             self.db.execute("PRAGMA page_size=4096")
-            self.db.execute("PRAGMA journal_mode=DELETE")
-            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.execute("PRAGMA journal_mode=MEMORY")
+            self.db.execute("PRAGMA synchronous=OFF")
             self.db.execute("PRAGMA cache_size=-2048")
             self.db.execute("PRAGMA cache_spill=OFF")
             self.db.execute("PRAGMA temp_store=MEMORY")
