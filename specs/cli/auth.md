@@ -59,9 +59,16 @@ regshape auth logout [OPTIONS] --registry <registry>
    Resolve a complete explicit pair or credentials for the **exact supplied
    registry key**, with alias lookup disabled. For a partial explicit pair,
    the supplied value is ignored: a complete stored pair for the exact key
-   wins; otherwise both username and password are prompted for. For example,
+   wins. Otherwise the CLI attempts to prompt for both username and password;
+   this requires interactive input still to be available. For example,
    `-u alice` alone uses a stored pair for `bob` if present; without a stored
    pair, the CLI prompts for the username again. Password prompts are hidden.
+   With `--password-stdin` but no `-u`, the piped password is ignored as a
+   partial pair. A complete stored exact-key pair is used if available;
+   otherwise stdin has already been consumed and the username prompt hits
+   end-of-file, printing `Username for <registry>:Aborted!` and exiting 1
+   instead of collecting credentials. Supply `-u` with `--password-stdin`
+   for a complete explicit pair in unattended login.
 4. Delegate verification and persistence to
    [`regshape.libs.auth.login`](../../docs/library/auth.md#login).
    The library repeats preflight, then uses `RegistryClient` for `GET /v2/`,
@@ -85,7 +92,7 @@ is provided. A final `/v2/` success does not prove repository pull/push scope.
 | Code | Meaning |
 |------|---------|
 | 0    | Login successful |
-| 1    | Preflight, resolution, verification, connection or storage failed |
+| 1    | Preflight, resolution, verification, connection or storage failed, or input aborted (including exhausted stdin) |
 | 2    | Invalid command usage |
 
 ### Examples
@@ -151,16 +158,20 @@ The helper's **exit status is not checked**. If invocation/communication raises
 no exception, logout prints `Removing login credentials for <registry>.` and
 exits 0 even if the helper exits nonzero, for example for a locked store or an
 unknown key. This means only that the helper ran, not that removal succeeded;
-a helper-backed setup never prints `Not logged in`. There is no alias-wide
-logout or automatic migration. Manage other keys deliberately using the
-store's own tools. Identity-token refresh remains separately tracked in
+once a helper is actually selected, that erase path never prints `Not logged in`.
+If configuration cannot be read or contains invalid JSON, no helper is selected:
+logout can instead print `Not logged in to <registry>.` and exit 0 without
+invoking the intended helper or removing its credentials. Validate configuration
+before interpreting this message; see [configuration selection](#credential-resolution).
+There is no alias-wide logout or automatic migration. Manage other keys
+deliberately using the store's own tools. Identity-token refresh remains separately tracked in
 [#148](https://github.com/toddysm/regshape/issues/148).
 
 ### Exit Codes
 
 | Code | Meaning |
 |------|---------|
-| 0    | Direct `auths` removal/no entry, or helper invocation completed (helper exit status unchecked) |
+| 0    | Direct `auths` removal/no entry (including config load treated as empty), or helper invocation completed (helper exit status unchecked) |
 | 1    | A removal exception was reported; a nonzero helper exit alone is not detected |
 
 ### Examples
@@ -178,7 +189,8 @@ regshape auth logout -r docker.io
 Removing login credentials for registry.example.com.
 ```
 
-or, without a helper, if the exact `auths` entry is absent:
+or, when no helper is selected and no exact `auths` entry can be read,
+including an unreadable or invalid-JSON selected config:
 
 ```
 Not logged in to registry.example.com.
@@ -231,8 +243,12 @@ If the selected file cannot be read or contains invalid JSON, the loader logs
 at debug level and treats it as no configuration; it does **not** retry the
 next file. Without a complete explicit pair, resolution returns `(None, None)`
 and can proceed anonymously without a configuration error. No helper is
-selected, so the Hub helper-fault checks do not run. Validate the selected file's
-JSON and readability privately before concluding that credentials are absent.
+selected, so the Hub helper-fault checks do not run. Logout also treats the
+failed load as empty configuration, returns `False` from `erase_credentials`,
+and prints `Not logged in to <registry>.` with exit 0 without invoking the
+intended helper. Its stored credentials can remain. Validate the selected
+file's JSON and readability privately before concluding that credentials are
+absent or removed.
 
 ### Reuse existing Docker credentials
 
