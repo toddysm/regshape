@@ -397,18 +397,18 @@ class _Invocation:
         self, kind: str, key: str, ordering: str, record: _Record,
         *, group_id: str | None = None, extra: tuple[tuple[str, tuple], ...] = (),
     ) -> bool:
-        """Write bounded metadata and group indexes; storage failure freezes detail, not transfers."""
+        """Freeze detail on failed writes; propagate interruption only after recording incompleteness."""
         if self.failure is not None:
             return False
-        if isinstance(record, Call):
-            record = replace(record, group_id=self.resolve_group(record.group_id))
-            group_id = record.group_id
-        elif group_id is not None:
-            group_id = self.resolve_group(group_id)
-        if self.failure is not None:
-            return False
-        data = json.dumps(_plain(record), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
         try:
+            if isinstance(record, Call):
+                record = replace(record, group_id=self.resolve_group(record.group_id))
+                group_id = record.group_id
+            elif group_id is not None:
+                group_id = self.resolve_group(group_id)
+            if self.failure is not None:
+                return False
+            data = json.dumps(_plain(record), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
             self.collector._store.write([(
                 "INSERT INTO records VALUES (?,?,?,?,?,?) ON CONFLICT(operation,kind,key) "
                 "DO UPDATE SET ordering=excluded.ordering,data=excluded.data",
@@ -421,6 +421,9 @@ class _Invocation:
         except (sqlite3.Error, OSError, ArtifactError):
             self.freeze(RequestReportError("spool_write"))
             return False
+        except BaseException:
+            self.freeze(RequestReportError("spool_write"))
+            raise
 
     def resolve_group(self, identity: str, *, retained: bool = False) -> str:
         """Resolve a stable provisional handle to its single canonical digest identity.
@@ -543,7 +546,7 @@ class ReportScope:
             return identity
 
     def _put_digest(self, digest: str, group_id: str) -> None:
-        """Persist only a validated digest lookup; no unbounded reverse map is retained."""
+        """Persist a validated lookup; cancellation freezes detail before propagating unchanged."""
         if self._inv.failure is not None:
             return
         try:
@@ -555,6 +558,9 @@ class ReportScope:
             self._inv.freeze(error)
         except (sqlite3.Error, OSError, ArtifactError):
             self._inv.freeze(RequestReportError("spool_write"))
+        except BaseException:
+            self._inv.freeze(RequestReportError("spool_write"))
+            raise
 
     def update_group(
         self, group_id: str, *, digest: str, digest_source: DigestSource, verified: bool = False,
@@ -597,6 +603,9 @@ class ReportScope:
                 except (sqlite3.Error, OSError, ArtifactError):
                     self._inv.freeze(RequestReportError("spool_write"))
                     return
+                except BaseException:
+                    self._inv.freeze(RequestReportError("spool_write"))
+                    raise
                 self._inv.put("group", canonical, min(current[0], target[0]), record, extra=(
                     ("INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
                      (self._inv.ordinal, "group_alias", group_id, canonical, "{}")),
@@ -721,7 +730,10 @@ class ReportScope:
         self, call_id: str, url: str, method: str, *, attempt: int = 1, hop: int = 0,
         registry_path: bool = False,
     ) -> int:
-        """Number a physical dispatch under lock; raw URL is discarded after keyed equality."""
+        """Number dispatches under lock, counting failed/interrupted recording as missing detail.
+
+        Raw URLs are discarded after keyed endpoint equality is computed.
+        """
         _count(attempt, minimum=1)
         _count(hop)
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}", method):
@@ -758,17 +770,20 @@ class ReportScope:
             sequence = invocation.requests
             request = Request(sequence, call_id, attempt, hop, method, endpoint, None, None,
                               _seconds(now - invocation.started))
-            stored = invocation.put("request", str(sequence),
-                                    (call[0] if call else "") + f":{hop:020}", request,
-                                    group_id=None if record_call is None else record_call.group_id,
-                                    extra=(
-                ("INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
-                 (invocation.ordinal, "hop", hop_key, hop_key, json.dumps(sequence))),
-                ("INSERT OR IGNORE INTO endpoints VALUES (?,?)",
-                 (invocation.ordinal, hmac.digest(invocation.key, equality, "sha256"))),
-            ))
-            if not stored:
-                invocation.missing += 1
+            stored = False
+            try:
+                stored = invocation.put("request", str(sequence),
+                                        (call[0] if call else "") + f":{hop:020}", request,
+                                        group_id=None if record_call is None else record_call.group_id,
+                                        extra=(
+                    ("INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
+                     (invocation.ordinal, "hop", hop_key, hop_key, json.dumps(sequence))),
+                    ("INSERT OR IGNORE INTO endpoints VALUES (?,?)",
+                     (invocation.ordinal, hmac.digest(invocation.key, equality, "sha256"))),
+                ))
+            finally:
+                if not stored:
+                    invocation.missing += 1
             return sequence
 
     def record_headers(self, sequence: int, status: int) -> None:

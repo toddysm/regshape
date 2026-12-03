@@ -151,6 +151,8 @@ their iteration/export exception is caught. Allocation cancellation releases
 already-acquired resources and propagates unchanged.
 Interrupted SQLite batches are rolled back before reuse; if rollback itself fails,
 further detail reads/writes fail explicitly rather than exposing uncommitted rows.
+Observer-write cancellation also marks collection incomplete and retains exact
+missing-dispatch accounting before propagating the original cancellation.
 Cancellation while persisting scope completion still finalizes invocation accounting;
 an existing operation exception takes precedence over that secondary cancellation.
 Catch an operation exception **inside the collector's

@@ -740,6 +740,47 @@ def test_cancelled_sqlite_write_rolls_back_before_other_observation(
     assert store.get(0, "probe", "after") == ("2", "{}")
 
 
+@pytest.mark.parametrize("kind", ["call", "request", "digest", "merge"])
+def test_cancelled_observation_cannot_leave_complete_collection(tmp_path, monkeypatch, kind):
+    """Interrupted metadata allocation freezes collection and counts any missing dispatch detail."""
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    primary = KeyboardInterrupt("secret-observation")
+    try:
+        with pytest.raises(KeyboardInterrupt) as caught:
+            with collector.operation("pull", "pull") as scope:
+                group = scope.add_group("Root")
+                call = scope.start_call(group, URL) if kind == "request" else None
+                if kind == "merge":
+                    scope.add_group("Shared", digest=DIGEST)
+                    _request(scope, group)
+                original_write = collector._store.write
+
+                def cancelled_write(statements):
+                    """Cancel the selected observer write, leaving finalization itself usable."""
+                    if any(parameters[1] == kind or kind == "merge" and sql.startswith(
+                        "UPDATE records SET group_id",
+                    ) for sql, parameters in statements):
+                        raise primary
+                    return original_write(statements)
+
+                monkeypatch.setattr(collector._store, "write", cancelled_write)
+                if kind == "request":
+                    scope.start_request(call, URL, "GET")
+                elif kind == "call":
+                    scope.start_call(group, URL)
+                elif kind == "merge":
+                    scope.update_group(group, digest=DIGEST, digest_source="response_header")
+                else:
+                    scope.add_group("Resolved", digest=DIGEST)
+        assert caught.value is primary
+        [report] = collector.iter_reports()
+        assert not report.collection.complete
+        assert report.collection.failure.code == "spool_write"
+        assert report.collection.missing_request_count == (1 if kind == "request" else 0)
+    finally:
+        collector.close()
+
+
 def test_partial_reconciliation_failure_freezes_detail_without_failing_operation(
     tmp_path, monkeypatch,
 ):
