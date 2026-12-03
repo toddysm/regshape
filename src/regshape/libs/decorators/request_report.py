@@ -417,12 +417,17 @@ class _Invocation:
             return False
 
     def rows(self, kind: str, record_type: type[_T]) -> Iterator[_T]:
-        """Yield typed immutable detail; read errors remain explicit to the consumer."""
+        """Yield typed detail; read errors freeze collection and propagate to the consumer."""
         try:
             for raw in self.collector._store.rows(self.ordinal, kind):
                 yield _decode(record_type, raw)
-        except (sqlite3.Error, OSError, ArtifactError):
-            raise RequestReportError("spool_read") from None
+        except (RequestReportError, sqlite3.Error, OSError, ArtifactError) as error:
+            failure = RequestReportError(error.code, error.stage) if isinstance(
+                error, RequestReportError
+            ) else RequestReportError("spool_read")
+            with self.collector._store.lock:
+                self.freeze(failure)
+            raise failure from None
 
 
 class ReportScope:

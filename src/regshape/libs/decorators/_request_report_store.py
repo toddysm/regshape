@@ -38,7 +38,7 @@ class ReportStore:
     """
 
     def __init__(self, budget: int, parent: os.PathLike[str] | None) -> None:
-        """Allocate/check the namespace and schema; remove owned files on failure."""
+        """Acquire the namespace/schema; clean up on failure without replacing cancellation."""
         from regshape.libs.artifacts.storage import SafeDirectory
 
         self.lock = threading.RLock()
@@ -71,14 +71,16 @@ class ReportStore:
                 ("CREATE TABLE endpoints (operation INTEGER, fingerprint BLOB, "
                  "PRIMARY KEY(operation,fingerprint))", ()),
             ])
-        except (OSError, sqlite3.Error, ArtifactError, RequestReportError) as error:
-            failure = error if isinstance(error, RequestReportError) else RequestReportError(
-                "spool_allocation"
-            )
+        except BaseException as error:
+            failure: BaseException = error
+            if isinstance(error, (OSError, sqlite3.Error, ArtifactError)):
+                failure = RequestReportError("spool_allocation")
             try:
                 self.close()
             except RequestReportError as cleanup:
                 report_secondary_failure(failure, cleanup, "Request-report allocation cleanup")
+            if failure is error:
+                raise
             raise failure from None
 
     def _connection(self) -> sqlite3.Connection:

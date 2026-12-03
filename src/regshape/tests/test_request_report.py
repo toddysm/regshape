@@ -381,6 +381,35 @@ def test_detail_read_failure_does_not_abort_dispatch_accounting(tmp_path, monkey
             assert "secret-read-detail" not in json.dumps(_json(report))
 
 
+@pytest.mark.parametrize("view", ["scopes", "groups", "export"])
+@pytest.mark.parametrize("safe_error", [False, True])
+def test_caught_iterator_read_failure_still_freezes_collection(tmp_path, monkeypatch, view, safe_error):
+    """Catching a read/export failure cannot make collection complete or context exit succeed."""
+    code = "spool_write" if safe_error else "spool_read"
+    with pytest.raises(RequestReportError, match=code):
+        with RequestReportCollector(spool_dir=tmp_path) as collector:
+            with collector.operation("pull", "pull"):
+                pass
+            [report] = collector.iter_reports()
+
+            def unreadable(*args):
+                """Fail iterator consumption through either storage-error channel."""
+                if safe_error:
+                    raise RequestReportError("spool_write")
+                raise sqlite3.OperationalError("secret-read-detail")
+
+            monkeypatch.setattr(collector._store, "rows", unreadable)
+            with pytest.raises(RequestReportError, match=code):
+                if view == "export":
+                    report.write_json(io.StringIO())
+                else:
+                    list(report.iter_scopes() if view == "scopes" else report.iter_groups())
+            assert not report.collection.complete
+            assert report.collection.failure.code == code
+            assert collector._invocations[1].failure.__context__ is None
+            assert "secret-read-detail" not in repr(report.collection)
+
+
 def test_duplicate_hops_and_duplicate_completion_do_not_change_counts(reports):
     """One physical hop cannot be inserted twice or completed twice while another is active."""
     with reports.operation("pull", "pull") as scope:
@@ -472,6 +501,35 @@ def test_allocation_failure_removes_partial_owned_spool(tmp_path, monkeypatch):
         RequestReportCollector(spool_dir=tmp_path)
     assert "secret-path" not in str(caught.value)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("exception_type", [KeyboardInterrupt, SystemExit])
+def test_cancelled_allocation_releases_owned_files_and_handles(tmp_path, monkeypatch, exception_type):
+    """Construction cancellation closes every acquired handle and preserves the exact primary."""
+    from regshape.libs.decorators._request_report_store import ReportStore
+
+    primary = exception_type("cancelled-allocation")
+    closed = []
+    original_close = ReportStore.close
+
+    def cancelled_connect(*args, **kwargs):
+        """Cancel after private directory/file creation but before the connection is assigned."""
+        raise primary
+
+    def close(store):
+        """Record the failed constructor's released resources for ownership assertions."""
+        original_close(store)
+        closed.append(store)
+
+    monkeypatch.setattr("regshape.libs.decorators._request_report_store.sqlite3.connect", cancelled_connect)
+    monkeypatch.setattr(ReportStore, "close", close)
+    with pytest.raises(exception_type) as caught:
+        RequestReportCollector(spool_dir=tmp_path)
+    assert caught.value is primary
+    assert list(tmp_path.iterdir()) == []
+    assert len(closed) == 1
+    assert closed[0].closed and closed[0].db is None
+    assert closed[0].directory.closed and closed[0].parent.closed
 
 
 def test_short_export_write_is_explicit_and_never_retried(reports):

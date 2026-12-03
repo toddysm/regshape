@@ -138,7 +138,10 @@ or closes the borrowed output. A sink exception propagates unchanged; short
 writes raise `RequestReportError`.
 
 Storage failure freezes detail but preserves invocation counters/clocks and marks
-the report incomplete. Catch an operation exception **inside the collector's
+the report incomplete. Iterator read failures also freeze collection, even when
+their iteration/export exception is caught. Allocation cancellation releases
+already-acquired resources and propagates unchanged.
+Catch an operation exception **inside the collector's
 lifetime** to inspect/export its report and then re-raise the same exception.
 A sole collection error is raised on collector context exit, after in-lifetime
 inspection is possible; it does not roll back remote mutations. Primary operation,
