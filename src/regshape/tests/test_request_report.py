@@ -729,8 +729,9 @@ def test_cancelled_sqlite_write_rolls_back_before_other_observation(
         ])
     assert caught.value is primary
     assert "secret-adapter-cancellation" not in caplog.text
-    store.db.set_authorizer(None)
     if rollback_denied:
+        # Python 3.10 cannot disable an authorizer by passing None.
+        store.db.set_authorizer(lambda *unused: sqlite3.SQLITE_OK)
         with pytest.raises(RequestReportError, match="spool_write"):
             store.get(0, "probe", "first")
         return
