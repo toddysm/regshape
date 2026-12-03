@@ -525,8 +525,40 @@ def test_primary_exception_wins_over_collection_and_cleanup(tmp_path, monkeypatc
         assert caught.value is primary
         assert "secret-primary" not in caplog.text
         assert "preserving the original error" in caplog.text
+        assert sum("Request-report collection failed" in record.getMessage()
+                   for record in caplog.records) == 1
     finally:
         original_close()
+
+
+@pytest.mark.parametrize("failure_code", ["spool_limit", "spool_write"])
+def test_new_root_reservation_failure_never_prevents_operation(tmp_path, monkeypatch, failure_code):
+    """A later operation still runs when root-detail reservation exhausts its shared spool."""
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    operation_ran = []
+    with pytest.raises(RequestReportError, match=failure_code):
+        with collector:
+            with collector.operation("first", "pull"):
+                pass
+
+            def unavailable(statements):
+                """Fail subsequent reservations as if the budget/disk became unavailable."""
+                raise RequestReportError(failure_code)
+
+            monkeypatch.setattr(collector._store, "write", unavailable)
+            with collector.operation("second", "push") as scope:
+                operation_ran.append(True)
+                group = scope.add_group("Blob", kind="blob")
+                _request(scope, group)
+            first, second = collector.iter_reports()
+            assert first.collection.complete
+            assert not second.collection.complete
+            assert second.operation.outcome == "succeeded"
+            assert second.collection.failure.code == failure_code
+            assert second.summary.request_attempt_count == second.collection.missing_request_count == 1
+            assert list(second.iter_requests()) == []
+            assert second.summary.operation_elapsed_s > 0
+    assert operation_ran == [True]
 
 
 def test_real_limit_boundary_and_private_cleanup(tmp_path):
@@ -734,6 +766,22 @@ def test_controls_upload_identifiers_and_unknown_root_reconciliation(reports):
     assert group.digest_source == "response_header" and not group.verified
     assert sanitize_report_url("https://host/v2/repo/blobs/uploads/session", registry_path=True).endswith(
         "/blobs/uploads/<session>")
+
+
+@pytest.mark.parametrize("scheme", ["HTTP", "HTTPS", "HtTpS"])
+def test_embedded_mixed_case_urls_are_sanitized_before_all_label_retention(reports, scheme):
+    """Case-insensitive schemes cannot leak through operation/group/platform labels or SQLite."""
+    label = f"Label {scheme}://user:report-password@host/opaque-secret?token=report-token#fragment"
+    with reports.operation(label, "pull") as scope:
+        group = scope.add_group(label, kind="blob")
+        scope.add_reference(group, Reference(None, None, "blob", label))
+    [report] = reports.iter_reports()
+    data = json.dumps(_json(report))
+    raw = reports._store.path.read_bytes()
+    for secret in ("report-password", "opaque-secret", "report-token", "fragment"):
+        assert secret not in data
+        assert secret.encode() not in raw
+    assert "<redacted-path>" in report.operation.name
 
 
 @pytest.mark.parametrize("module", [

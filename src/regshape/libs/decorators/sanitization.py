@@ -106,7 +106,8 @@ def sanitize_report_text(value: str) -> str:
     """
     if not isinstance(value, str) or len(value) > 4096:
         raise ValueError("Invalid request-report text")
-    value = re.sub(r"https?://[^\s]+", lambda match: sanitize_report_url(match[0]), value)
+    value = re.sub(r"https?://[^\s]+", lambda match: sanitize_report_url(match[0]), value,
+                   flags=re.IGNORECASE)
     return "".join(
         f"\\u{ord(char):04x}"
         if unicodedata.category(char) in {"Cc", "Cf", "Cs"} else char

@@ -124,6 +124,8 @@ The database and rollback journal share the ceiling; conservative pre-transactio
 reservation can exhaust the usable budget before the nominal byte ceiling.
 SQLite uses a 2 MiB cache; detail iteration uses pages of at most 256 records.
 These limits do not cap total application memory.
+Constant-size identity/accounting state is retained per top-level operation
+until collector close, independently of detail-storage availability.
 
 Completed reports expose immutable `operation`, `summary` and `collection`
 records plus `iter_scopes()`, `iter_groups()`, `iter_calls()`, `iter_requests()`

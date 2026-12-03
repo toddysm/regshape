@@ -842,11 +842,15 @@ class _OperationContext(AbstractContextManager[ReportScope]):
                 ordinal = self.collector._next_operation + 1
                 invocation = _Invocation(self.collector, ordinal, self.name, self.direction,
                                          self.source, self.destination)
-                # Each root must reserve disk metadata before retaining its constant-size state.
-                self.collector._store.write([(
-                    "INSERT INTO records VALUES (?,?,?,?,?)",
-                    (ordinal, "invocation", "root", "0", "{}"),
-                )])
+                try:
+                    self.collector._store.write([(
+                        "INSERT INTO records VALUES (?,?,?,?,?)",
+                        (ordinal, "invocation", "root", "0", "{}"),
+                    )])
+                except RequestReportError as error:
+                    invocation.freeze(error)
+                except (sqlite3.Error, OSError, ArtifactError):
+                    invocation.freeze(RequestReportError("spool_write"))
                 self.collector._next_operation = ordinal
                 self.collector._invocations[ordinal] = invocation
             identity = invocation.identity("scope")
@@ -882,8 +886,6 @@ class _OperationContext(AbstractContextManager[ReportScope]):
                                 exc, "operation",
                                 publication_uncertain=invocation.publication_uncertain),
                         )
-                    if exc is not None and invocation.failure is not None:
-                        report_secondary_failure(exc, invocation.failure, "Request-report collection")
         finally:
             self.binding.__exit__(exc_type, exc, traceback)
         return False
@@ -995,8 +997,8 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
 
     Reporting is opt-in. The default 256 MiB budget includes database/journal
     growth; a 2 MiB SQLite cache and <=256-row iterator pages bound detail caches,
-    not total application memory. Invocation accounting is constant-size per
-    allocated root (each must first reserve spool metadata). Existing native
+    not total application memory. Constant-size accounting is retained per
+    top-level operation until close, even if its detail allocation fails. Existing native
     private-namespace prerequisites apply; unsupported platforms fail visibly.
     """
 
