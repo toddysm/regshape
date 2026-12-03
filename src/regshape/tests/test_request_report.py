@@ -633,6 +633,142 @@ def test_invalid_completion_metadata_does_not_consume_dispatch(reports, invalid)
     assert request.redirect_target is request.redirect_to_sequence is None
 
 
+@pytest.mark.parametrize("known_first", [False, True])
+def test_unknown_digest_merges_shared_details_and_keeps_provisional_handles(
+    reports, known_first, monkeypatch,
+):
+    """Reconciliation preserves paged references, in-flight work, retries and old parent handles."""
+    with reports.operation("pull", "pull") as scope:
+        if known_first:
+            known = scope.add_group("Later shared", kind="layer", digest=DIGEST, order=1)
+        provisional = scope.add_group("Root manifest", kind="manifest", order=0)
+        if not known_first:
+            known = scope.add_group("Later shared", kind="layer", digest=DIGEST, order=1)
+        call = scope.start_call(provisional, URL)
+        sequence = scope.start_request(call, URL, "GET")
+        for ordinal in range(257):
+            scope.add_reference(provisional, Reference(None, ordinal, "root", None))
+        scope.add_reference(known, Reference(provisional, 257, "layer", None))
+        _request(scope, known)
+        store = scope._inv.collector._store
+        original_write = store.write
+        batches = []
+
+        def measured_write(statements):
+            """Measure actual reconciliation batch sizes rather than only the configured limit."""
+            if any(sql.startswith("UPDATE records SET ") for sql, _ in statements):
+                batches.append(len(statements))
+            return original_write(statements)
+
+        monkeypatch.setattr(store, "write", measured_write)
+        scope.update_group(provisional, digest=DIGEST, digest_source="verified", verified=True)
+        assert max(batches) <= 256
+        assert sum(batches) == 259
+        scope.finish_request(sequence, body_state="complete", received_body_bytes=7)
+        scope.finish_call(call, 1, state="complete")
+        _request(scope, provisional, call_id=call, attempt=2)
+        scope.add_reference(provisional, Reference(provisional, 258, "root", None))
+        assert scope.add_group("Shared again", digest=DIGEST) == known
+    [report] = reports.iter_reports()
+    assert report.collection.complete
+    groups = list(report.iter_groups())
+    assert [group.id for group in groups] == ["authentication", known]
+    assert groups[1].name == "Root manifest" and groups[1].kind == "manifest"
+    assert groups[1].verified
+    assert {record.group_id for record in report.iter_calls()} == {known}
+    assert [record.sequence for record in report.iter_requests()] == [1, 3, 2]
+    references = list(report.iter_references(provisional))
+    assert [reference.ordinal for reference in references] == list(range(259))
+    assert [reference.parent_group_id for reference in references[-2:]] == [known, known]
+    assert len(_json(report)["groups"][1]["references"]) == 259
+
+
+def test_partial_reconciliation_failure_freezes_detail_without_failing_operation(
+    tmp_path, monkeypatch,
+):
+    """A failed migration retains resolvable known rows and truthful invocation accounting."""
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    try:
+        with collector.operation("pull", "pull") as scope:
+            provisional = scope.add_group("Root", order=0)
+            known = scope.add_group("Shared", digest=DIGEST, order=1)
+            _request(scope, provisional)
+            original_write = collector._store.write
+
+            def failed_move(statements):
+                """Interrupt after one committed detail batch, before the alias is published."""
+                original_write(statements)
+                if any(sql.startswith("UPDATE records SET group_id") for sql, _ in statements):
+                    raise OSError("secret-migration")
+
+            monkeypatch.setattr(collector._store, "write", failed_move)
+            scope.update_group(provisional, digest=DIGEST, digest_source="response_header")
+        [report] = collector.iter_reports()
+        assert report.operation.outcome == "succeeded"
+        assert not report.collection.complete
+        assert report.collection.failure.code == "spool_write"
+        assert report.summary.request_attempt_count == 1
+        assert [call.group_id for call in report.iter_calls()] == [provisional]
+        assert {group.id for group in report.iter_groups()} == {"authentication", provisional, known}
+        assert "secret-migration" not in json.dumps(_json(report))
+    finally:
+        collector.close()
+
+
+def test_reconciled_handles_remain_resolvable_after_collection_freezes(tmp_path):
+    """A later capacity failure does not invalidate already retained canonical references."""
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    try:
+        with collector.operation("pull", "pull") as scope:
+            provisional = scope.add_group("Root", order=0)
+            known = scope.add_group("Shared", digest=DIGEST, order=1)
+            _request(scope, provisional)
+            scope.add_reference(provisional, Reference(provisional, 0, "root", None))
+            scope.update_group(provisional, digest=DIGEST, digest_source="response_header")
+        scope._inv.freeze(RequestReportError("spool_limit"))
+        [report] = collector.iter_reports()
+        assert not report.collection.complete
+        assert {record.group_id for record in report.iter_calls()} == {known}
+        assert [reference.parent_group_id for reference in report.iter_references(provisional)] == [known]
+        assert len(_json(report)["groups"][1]["references"]) == 1
+    finally:
+        collector.close()
+
+
+@pytest.mark.parametrize("primary_present", [False, True])
+def test_scope_finalization_cancellation_preserves_primary_and_finishes_accounting(
+    tmp_path, monkeypatch, caplog, primary_present,
+):
+    """A cancelled detail completion cannot mask an operation error or strand its report."""
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    primary = ValueError("secret-operation")
+    cancellation = SystemExit("secret-finalization")
+    try:
+        with pytest.raises(ValueError if primary_present else SystemExit) as caught:
+            with collector.operation("pull", "pull") as scope:
+                original_put = scope._inv.put
+
+                def cancelled_completion(kind, *args, **kwargs):
+                    """Cancel only scope persistence, after the operation has already entered."""
+                    if kind == "scope":
+                        raise cancellation
+                    return original_put(kind, *args, **kwargs)
+
+                monkeypatch.setattr(scope._inv, "put", cancelled_completion)
+                if primary_present:
+                    raise primary
+        assert caught.value is (primary if primary_present else cancellation)
+        [report] = collector.iter_reports()
+        assert report.summary.operation_elapsed_s >= 0
+        assert scope._inv.active_scopes == 0
+        assert report.operation.outcome == ("failed" if primary_present else "succeeded")
+        assert not report.collection.complete
+        assert "secret-operation" not in caplog.text
+        assert "secret-finalization" not in caplog.text
+    finally:
+        collector.close()
+
+
 def test_allocation_failure_removes_partial_owned_spool(tmp_path, monkeypatch):
     """An acquisition failure neither leaks a partial spool nor its raw path/message."""
     def failed_connect(*args, **kwargs):

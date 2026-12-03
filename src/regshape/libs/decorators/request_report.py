@@ -400,9 +400,14 @@ class _Invocation:
         """Write bounded metadata and group indexes; storage failure freezes detail, not transfers."""
         if self.failure is not None:
             return False
-        data = json.dumps(_plain(record), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
         if isinstance(record, Call):
+            record = replace(record, group_id=self.resolve_group(record.group_id))
             group_id = record.group_id
+        elif group_id is not None:
+            group_id = self.resolve_group(group_id)
+        if self.failure is not None:
+            return False
+        data = json.dumps(_plain(record), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
         try:
             self.collector._store.write([(
                 "INSERT INTO records VALUES (?,?,?,?,?,?) ON CONFLICT(operation,kind,key) "
@@ -417,13 +422,35 @@ class _Invocation:
             self.freeze(RequestReportError("spool_write"))
             return False
 
+    def resolve_group(self, identity: str, *, retained: bool = False) -> str:
+        """Resolve a stable provisional handle to its single canonical digest identity.
+
+        Retained iteration reads aliases even after detail collection freezes;
+        its enclosing iterator normalizes and records any storage read failure.
+        Observer lookups instead stop with the normal frozen-detail policy.
+        """
+        alias = self.collector._store.get(self.ordinal, "group_alias", identity) if retained else (
+            self.get("group_alias", identity)
+        )
+        return identity if alias is None else alias[0]
+
     def rows(
         self, kind: str, record_type: type[_T], group_id: str | None = None,
     ) -> Iterator[_T]:
         """Yield typed detail; read errors freeze collection and propagate to the consumer."""
         try:
+            if kind.startswith("reference:"):
+                kind = "reference:" + self.resolve_group(kind.split(":", 1)[1], retained=True)
             for raw in self.collector._store.rows(self.ordinal, kind, group_id):
-                yield _decode(record_type, raw)
+                record = _decode(record_type, raw)
+                if isinstance(record, Call):
+                    yield replace(record, group_id=self.resolve_group(record.group_id, retained=True))
+                elif isinstance(record, Reference) and record.parent_group_id is not None:
+                    yield replace(record, parent_group_id=self.resolve_group(
+                        record.parent_group_id, retained=True,
+                    ))
+                else:
+                    yield record
         except (RequestReportError, sqlite3.Error, OSError, ArtifactError) as error:
             failure = RequestReportError(error.code, error.stage) if isinstance(
                 error, RequestReportError
@@ -502,9 +529,10 @@ class ReportScope:
                                 self._inv.put("group", identity, ordering, record)
                     return identity
             if category == "discovery":
-                existing = self._inv.get("group", "discovery")
+                discovery = self._inv.resolve_group("discovery")
+                existing = self._inv.get("group", discovery)
                 if existing:
-                    return "discovery"
+                    return discovery
             identity = "discovery" if category == "discovery" else self._inv.identity("group")
             group = Group(identity, category, sanitize_report_text(name), kind, digest,
                           digest_source, verified)
@@ -531,7 +559,7 @@ class ReportScope:
     def update_group(
         self, group_id: str, *, digest: str, digest_source: DigestSource, verified: bool = False,
     ) -> None:
-        """Reconcile a previously unknown digest without inventing verification."""
+        """Reconcile an actual digest, merging shared details while keeping old handles usable."""
         _digest(digest)
         if digest_source not in {"requested", "descriptor", "response_header", "verified"}:
             raise ValueError("Invalid request-report digest source")
@@ -539,6 +567,7 @@ class ReportScope:
             self._check()
             if self._inv.failure is not None:
                 return
+            group_id = self._inv.resolve_group(group_id)
             current = self._required("group", group_id)
             if current is None:
                 return
@@ -547,7 +576,34 @@ class ReportScope:
                 raise ValueError("Request-report asset digest changed")
             existing = self._inv.get("digest", digest)
             if existing is not None and json.loads(existing[1]) != group_id:
-                raise ValueError("Request-report digest already belongs to another group")
+                canonical = json.loads(existing[1])
+                target = self._required("group", canonical)
+                if target is None:
+                    return
+                known = _decode(Group, target[1])
+                first = group if current[0] < target[0] else known
+                record = replace(
+                    first, id=canonical, digest=digest,
+                    digest_source=known.digest_source if known.verified else digest_source,
+                    verified=known.verified or verified,
+                )
+                try:
+                    self._inv.collector._store.move_group_details(
+                        self._inv.ordinal, group_id, canonical,
+                    )
+                except RequestReportError as error:
+                    self._inv.freeze(error)
+                    return
+                except (sqlite3.Error, OSError, ArtifactError):
+                    self._inv.freeze(RequestReportError("spool_write"))
+                    return
+                self._inv.put("group", canonical, min(current[0], target[0]), record, extra=(
+                    ("INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
+                     (self._inv.ordinal, "group_alias", group_id, canonical, "{}")),
+                    ("DELETE FROM records WHERE operation=? AND kind=? AND key=?",
+                     (self._inv.ordinal, "group", group_id)),
+                ))
+                return
             if self._inv.put("group", group_id, current[0], replace(
                 group, digest=digest, digest_source=digest_source, verified=verified,
             )) and existing is None:
@@ -563,9 +619,12 @@ class ReportScope:
                 _count(reference.ordinal)
             if self._inv.failure is not None:
                 return
+            group_id = self._inv.resolve_group(group_id)
             self._required("group", group_id)
             if reference.parent_group_id is not None:
-                self._required("group", reference.parent_group_id)
+                parent = self._inv.resolve_group(reference.parent_group_id)
+                self._required("group", parent)
+                reference = replace(reference, parent_group_id=parent)
             identity = self._inv.identity("reference")
             self._inv.put("reference:" + group_id, identity, f"{self._inv.next_id:020}",
                           replace(reference, platform=None if reference.platform is None
@@ -591,6 +650,7 @@ class ReportScope:
         endpoint = sanitize_report_url(url, registry_path=registry_path)
         with self._inv.collector._store.lock:
             self._check()
+            group_id = self._inv.resolve_group(group_id)
             if (related_call_id is None) != (related_call_attempt is None):
                 raise ValueError("Incomplete request-report causal identity")
             if related_call_attempt is not None:
@@ -613,7 +673,8 @@ class ReportScope:
                     raise ValueError("Retry attempt must increase")
                 self._required("call", f"{call_id}:{attempt - 1}")
                 logical_order = first[0].split(":")[0] if first else "0" * 20
-                if first is not None and _decode(Call, first[1]).group_id != group_id:
+                if (first is not None
+                        and self._inv.resolve_group(_decode(Call, first[1]).group_id) != group_id):
                     raise ValueError("Request-report retry changed its group")
                 if self._inv.get("call", f"{call_id}:{attempt}") is not None:
                     raise ValueError("Duplicate request-report attempt")
@@ -901,23 +962,32 @@ class _OperationContext(AbstractContextManager[ReportScope]):
             with self.collector._store.lock:
                 ended = time.perf_counter()
                 self.scope._finished = True
-                invocation.put("scope", self.scope.record.id,
-                               f"{int(self.scope.record.id.split('-')[1]):020}", replace(
-                                   self.scope.record,
-                                   finished_offset_s=_seconds(ended - invocation.started)))
-                invocation.active_scopes -= 1
-                if self.scope.record.parent_id is None:
-                    if invocation.active_requests or invocation.active_scopes:
-                        invocation.freeze(RequestReportError("report_coverage"))
-                    invocation.finished = ended
-                    if exc is not None:
-                        cancelled = isinstance(exc, (KeyboardInterrupt, CancelledError, AsyncCancelledError))
-                        invocation.operation = replace(
-                            invocation.operation, outcome="cancelled" if cancelled else "failed",
-                            failure=Failure.from_exception(
-                                exc, "operation",
-                                publication_uncertain=invocation.publication_uncertain),
-                        )
+                try:
+                    invocation.put("scope", self.scope.record.id,
+                                   f"{int(self.scope.record.id.split('-')[1]):020}", replace(
+                                       self.scope.record,
+                                       finished_offset_s=_seconds(ended - invocation.started)))
+                except BaseException as error:
+                    invocation.freeze(RequestReportError("spool_write"))
+                    if exc is None:
+                        raise
+                    report_secondary_failure(exc, error, "Request-report scope finalization")
+                finally:
+                    invocation.active_scopes -= 1
+                    if self.scope.record.parent_id is None:
+                        if invocation.active_requests or invocation.active_scopes:
+                            invocation.freeze(RequestReportError("report_coverage"))
+                        invocation.finished = ended
+                        if exc is not None:
+                            cancelled = isinstance(
+                                exc, (KeyboardInterrupt, CancelledError, AsyncCancelledError),
+                            )
+                            invocation.operation = replace(
+                                invocation.operation, outcome="cancelled" if cancelled else "failed",
+                                failure=Failure.from_exception(
+                                    exc, "operation",
+                                    publication_uncertain=invocation.publication_uncertain),
+                            )
         finally:
             self.binding.__exit__(exc_type, exc, traceback)
         return False

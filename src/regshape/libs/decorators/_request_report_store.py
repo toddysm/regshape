@@ -85,6 +85,41 @@ class ReportStore:
                 raise
             raise failure from None
 
+    def move_group_details(self, operation: int, source: str, destination: str) -> None:
+        """Move canonical grouping in <=256-key transactions without materializing shared details.
+
+        The caller holds the store lock and publishes the alias only after all
+        batches succeed. Original serialized identities remain resolvable through
+        that alias; a failed move leaves both group records for incomplete output.
+        """
+        with self.lock:
+            for kind in ("call", "request", "reference:" + source):
+                references = kind.startswith("reference:")
+                select = (
+                    "SELECT key FROM records WHERE operation=? AND kind=? "
+                    "ORDER BY ordering,key LIMIT ?"
+                ) if references else (
+                    "SELECT key FROM records WHERE operation=? AND kind=? AND group_id=? "
+                    "ORDER BY ordering,key LIMIT ?"
+                )
+                update = (
+                    "UPDATE records SET kind=? WHERE operation=? AND kind=? AND key=?"
+                ) if references else (
+                    "UPDATE records SET group_id=? WHERE operation=? AND kind=? AND key=?"
+                )
+                parameters = (operation, kind) if references else (operation, kind, source)
+                while True:
+                    keys = self._connection().execute(
+                        select, (*parameters, PAGE_ROWS),
+                    ).fetchall()
+                    if not keys:
+                        break
+                    value = "reference:" + destination if references else destination
+                    self.write([
+                        (update, (value, operation, kind, key))
+                        for (key,) in keys
+                    ])
+
     def _connection(self) -> sqlite3.Connection:
         """Verify live ownership before accessing the borrowed SQLite handle."""
         if self.closed or self.db is None or self.directory is None:
