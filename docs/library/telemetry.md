@@ -154,6 +154,7 @@ Interrupted SQLite batches are rolled back before reuse; if rollback itself fail
 further detail reads/writes fail explicitly rather than exposing uncommitted rows.
 Observer-write cancellation also marks collection incomplete and retains exact
 missing-dispatch accounting before propagating the original cancellation.
+Interrupted observer lookups likewise mark incomplete terminal metadata explicitly.
 Cancellation while persisting scope completion still finalizes invocation accounting;
 an existing operation exception takes precedence over that secondary cancellation.
 Catch an operation exception **inside the collector's

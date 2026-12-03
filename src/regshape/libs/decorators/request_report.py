@@ -391,6 +391,9 @@ class _Invocation:
             self.freeze(error)
         except (sqlite3.Error, OSError, ArtifactError):
             self.freeze(RequestReportError("spool_read"))
+        except BaseException:
+            self.freeze(RequestReportError("spool_read"))
+            raise
         return None
 
     def put(

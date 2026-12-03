@@ -786,6 +786,41 @@ def test_cancelled_observation_cannot_leave_complete_collection(tmp_path, monkey
         collector.close()
 
 
+@pytest.mark.parametrize("kind", ["call", "request"])
+def test_cancelled_terminal_lookup_cannot_leave_complete_collection(tmp_path, monkeypatch, kind):
+    """Interrupted completion lookup marks retained but unfinished terminal records incomplete."""
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    primary = KeyboardInterrupt("secret-terminal-lookup")
+    try:
+        with pytest.raises(KeyboardInterrupt) as caught:
+            with collector.operation("pull", "pull") as scope:
+                group = scope.add_group("Root")
+                call = scope.start_call(group, URL)
+                sequence = scope.start_request(call, URL, "GET")
+                if kind == "call":
+                    scope.finish_request(sequence, body_state="complete", received_body_bytes=7)
+                original_get = collector._store.get
+
+                def cancelled_get(operation, record_kind, key):
+                    """Cancel only the terminal observer lookup, not scope finalization."""
+                    if record_kind == kind:
+                        raise primary
+                    return original_get(operation, record_kind, key)
+
+                monkeypatch.setattr(collector._store, "get", cancelled_get)
+                if kind == "call":
+                    scope.finish_call(call, 1, state="complete")
+                else:
+                    scope.finish_request(sequence, body_state="complete", received_body_bytes=7)
+        assert caught.value is primary
+        [report] = collector.iter_reports()
+        assert not report.collection.complete
+        assert report.collection.failure.code == "spool_read"
+        assert report.summary.request_attempt_count == 1
+    finally:
+        collector.close()
+
+
 def test_partial_reconciliation_failure_freezes_detail_without_failing_operation(
     tmp_path, monkeypatch,
 ):
