@@ -698,7 +698,8 @@ def test_short_export_write_is_explicit_and_never_retried(reports):
     assert sink.writes == 1
 
 
-def test_primary_exception_wins_over_collection_and_cleanup(tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("cleanup_type", ["error", "cancel"])
+def test_primary_exception_wins_over_collection_and_cleanup(tmp_path, monkeypatch, caplog, cleanup_type):
     """Class-based scopes preserve even immutable exceptions; cleanup errors are secondary."""
     class ImmutableError(Exception):
         """Reject Python-side traceback/attribute mutation by context-manager helpers."""
@@ -713,6 +714,8 @@ def test_primary_exception_wins_over_collection_and_cleanup(tmp_path, monkeypatc
 
     def broken_close():
         """Inject a safe cleanup failure; the test later releases the actual store."""
+        if cleanup_type == "cancel":
+            raise SystemExit("secret-cleanup")
         raise RequestReportError("spool_cleanup", "cleanup")
 
     try:
@@ -724,6 +727,7 @@ def test_primary_exception_wins_over_collection_and_cleanup(tmp_path, monkeypatc
                     raise primary
         assert caught.value is primary
         assert "secret-primary" not in caplog.text
+        assert "secret-cleanup" not in caplog.text
         assert "preserving the original error" in caplog.text
         assert sum("Request-report collection failed" in record.getMessage()
                    for record in caplog.records) == 1

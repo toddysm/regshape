@@ -1108,7 +1108,7 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
         primary = exc if exc is not None else failure
         try:
             self.close()
-        except RequestReportError as cleanup:
+        except BaseException as cleanup:
             if primary is None:
                 raise
             report_secondary_failure(primary, cleanup, "Request-report cleanup")
