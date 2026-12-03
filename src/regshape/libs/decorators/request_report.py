@@ -43,7 +43,7 @@ BodyState = Literal["complete", "incomplete", "not_received", "unknown"]
 ChainState = Literal["complete", "blocked", "failed", "cancelled", "incomplete"]
 _T = TypeVar("_T", bound="_Record")
 _active_scope: ContextVar[ReportScope | None] = ContextVar("request_report_scope", default=None)
-_ENUM_VALUES = {
+_ENUM_VALUES: dict[str, set[str | None]] = {
     "direction": {"pull", "push"},
     "outcome": {"succeeded", "failed", "cancelled"},
     "category": {"authentication", "discovery", "asset"},
