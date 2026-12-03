@@ -83,3 +83,114 @@ and root `--log-file` value into a library session. Option names, defaults,
 output formats and exit codes are unchanged. The adapter uses
 `restore_config=False` so existing outer result/warning scopes retain access
 to the command configuration after the owned log closes.
+
+## Request-report foundation
+
+`TelemetryConfig.request_report_collector` defaults to `None`. The opt-in
+`RequestReportCollector` owns sanitized metadata storage, not clients or output
+streams. This foundation does **not** automatically observe existing transfers
+or enable command-line reports; transport and operation integration are separate
+delivery items in [the approved design](../../specs/request-reporting.md).
+
+```python
+import sys
+
+from regshape.libs.decorators import (
+    RequestReportCollector, TelemetryConfig, request_report_scope, telemetry_session,
+)
+
+with RequestReportCollector() as reports:
+    config = TelemetryConfig(request_report_collector=reports)
+    with telemetry_session(config):
+        with request_report_scope("local preparation", "pull"):
+            pass
+    for report in reports.iter_reports():
+        report.write_json(sys.stdout, indent=2)
+```
+
+This example intentionally produces a no-network report. Operations/observers
+explicitly establish scopes and record facts; `telemetry_session` does not
+finalize reports or close the collector. Nested operations aggregate once into
+their parent; `collector.operation(..., independent=True)` starts an independent
+report. Worker threads explicitly enter `scope.bind()` rather than relying on
+implicit context inheritance. Drain workers before their owning scope exits;
+an exited child rejects further observation/binding even while its parent is active.
+Concurrent graph observers should consistently supply group `order` ordinals.
+Shared digests use the earliest ordinal/label/kind, including for previously retained
+calls and requests. Updating a previously unknown digest to an existing identity
+merges references and detail indexes in batches of at most 256 records; provisional
+observer handles remain usable for completion, retries and later references.
+Declarations and updates merge stronger verification; later header metadata cannot
+downgrade established verification or its provenance.
+Ordinal-only changes need no detail rewrite, and iteration never materializes a sort.
+
+The collector constructor accepts `max_spool_bytes=268435456` (256 MiB) and
+`spool_dir=None` (the system temporary directory). A supplied parent must already
+exist and satisfy the existing native private-namespace policy: Linux/macOS,
+trusted effective user/administrators, no symlink path components or permissive
+access-control lists, and no unprotected writable ancestors. Unsupported native
+safety primitives fail with `RequestReportError` before collection. No insecure
+or unbounded-memory fallback is used. Directory/file permissions are 0700/0600.
+The on-disk database and reserved in-memory rollback-journal payload share the
+ceiling; conservative pre-transaction reservation can exhaust the usable budget
+before the nominal byte ceiling. The rollback reservation still covers every
+existing database page rather than moving unbounded storage into memory.
+SQLite uses `journal_mode=MEMORY` and `synchronous=OFF`: the private, ephemeral
+spool supports transaction rollback but is not durable or recoverable after a
+process crash. No per-observation journal file or durability synchronization is
+needed. SQLite's 2 MiB page cache excludes the separately reserved journal and
+allocator overhead; these limits do not cap total application memory.
+Detail iteration uses pages of at most 256 records. Integrated elapsed/CPU and
+peak-memory acceptance remains a separate validation item in the approved design.
+Constant-size identity/accounting state is retained per top-level operation
+until collector close, independently of detail-storage availability.
+
+Completed reports expose immutable `operation`, `summary` and `collection`
+records plus `iter_scopes()`, `iter_groups()`, `iter_calls()`, `iter_requests()`
+and `iter_references(group_id)`. References are not materialized on group records.
+Schema-v1 JSON includes required nullable fields; unknown values are `null`,
+durations are finite nonnegative seconds at microsecond resolution, and actual
+physical sequence is distinct from deterministic grouped display order. Export
+streams references and requests, can be repeated before close, and never flushes
+or closes the borrowed output. A sink exception propagates unchanged; short
+writes raise `RequestReportError`.
+
+Storage failure freezes detail but preserves invocation counters/clocks and marks
+the report incomplete. Explicit operation-owned asset and verification totals
+also survive; unavailable endpoint counts and request-byte totals remain `null`.
+Requests timeout and connection exceptions retain the safe `TimeoutError` and
+`ConnectionError` classifications rather than collapsing into `OSError`;
+exception messages are never retained.
+Iterator read failures also freeze collection, even when
+their iteration/export exception is caught. Allocation cancellation releases
+already-acquired resources and propagates unchanged.
+Interrupted SQLite batches are rolled back before reuse; if rollback itself fails,
+further detail reads/writes fail explicitly rather than exposing uncommitted rows.
+Observer-write cancellation also marks collection incomplete and retains exact
+missing-dispatch accounting before propagating the original cancellation.
+Interrupted observer lookups likewise mark incomplete terminal metadata explicitly.
+Cancellation while persisting scope completion still finalizes invocation accounting;
+an existing operation exception takes precedence over that secondary cancellation.
+Catch an operation exception **inside the collector's
+lifetime** to inspect/export its report and then re-raise the same exception.
+A sole collection error is raised on collector context exit, after in-lifetime
+inspection is possible; it does not roll back remote mutations. Primary operation,
+export or cancellation exceptions win over secondary collection/cleanup failures.
+`close()` deletes only owned storage and destroys endpoint equality keys.
+Reports and even already-started iterators become invalid after close.
+
+Metadata is sanitized before storage: no bodies, header values, raw exception
+messages, URL credentials, fragments or query contents. Foreign opaque paths
+are redacted; validated registry upload paths replace session identifiers.
+Local/unrecognized source and destination locations are wholly redacted;
+only validated registry references retain repository/tag/digest metadata.
+Endpoint equality uses invocation-keyed fingerprints, not sanitized display
+strings. Labels escape terminal control/bidirectional characters; oversized
+metadata is rejected, never silently truncated.
+
+Normal/error exit removes owned files. Abrupt process termination may leave a
+private `.regshape-private-*` directory under the selected parent. After verifying
+that its owning process has stopped and identifying that exact owned directory,
+the owner can remove its request-report database/journal and empty directory;
+do not remove unrelated private namespaces. Exports/log retention remains the
+caller's responsibility.

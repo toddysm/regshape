@@ -141,7 +141,9 @@ class TestLogFileIntegration:
         assert "requests: 1" in log.getvalue()
 
 
-@pytest.mark.parametrize("module", ["regshape.libs", "regshape.libs.decorators"])
+@pytest.mark.parametrize("module", [
+    "regshape.libs", "regshape.libs.decorators", "regshape.libs.decorators.request_report",
+])
 def test_library_import_does_not_load_cli_framework(module: str) -> None:
     """Fresh SDK imports must not transitively load Click or CLI modules."""
     env = os.environ.copy()
@@ -163,6 +165,31 @@ def test_library_import_does_not_load_cli_framework(module: str) -> None:
         text=True,
         timeout=30,
     )
+
+
+def test_disabled_request_reporting_acquires_no_storage(monkeypatch) -> None:
+    """Python defaults leave operation scopes inert and never instantiate a spool."""
+    from regshape.libs.decorators import request_report_scope
+    import regshape.libs.decorators.request_report as report_module
+
+    def unexpected_store(*args, **kwargs):
+        """Fail if disabled reporting attempts any storage acquisition."""
+        raise AssertionError("disabled reporting allocated storage")
+
+    monkeypatch.setattr(report_module, "ReportStore", unexpected_store)
+    with telemetry_session(TelemetryConfig()):
+        with request_report_scope("local", "pull") as scope:
+            assert scope is None
+
+
+@pytest.mark.skipif(sys.platform in {"darwin", "linux"}, reason="Native backend is available")
+def test_request_spool_rejects_missing_native_safety_primitives(tmp_path) -> None:
+    """Unsupported platforms fail explicitly rather than retaining insecure metadata."""
+    from regshape.libs.decorators import RequestReportCollector, RequestReportError
+
+    with pytest.raises(RequestReportError, match="spool_allocation"):
+        RequestReportCollector(spool_dir=tmp_path)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_session_borrows_streams_and_runs_library_decorators() -> None:

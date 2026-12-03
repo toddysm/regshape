@@ -125,6 +125,8 @@ jobs:
       - name: Test bounded receives and transport compatibility
         run: >-
           python -m pytest -q
+          src/regshape/tests/test_request_report.py
+          src/regshape/tests/test_telemetry_log_file.py
           src/regshape/tests/test_download_validation.py
           src/regshape/tests/test_blob_batch.py
           src/regshape/tests/test_blob_ranges.py
@@ -164,6 +166,8 @@ jobs:
       - name: Test command, progress and parser compatibility
         run: >-
           python -m pytest -q
+          src/regshape/tests/test_request_report.py
+          src/regshape/tests/test_telemetry_log_file.py
           src/regshape/tests/test_version.py
           src/regshape/tests/test_version_cli.py
           src/regshape/tests/test_telemetry_cli.py
@@ -210,6 +214,7 @@ jobs:
       - name: Test native safety boundaries and unsupported-platform guards
         run: >-
           python -m pytest -q
+          src/regshape/tests/test_request_report.py
           src/regshape/tests/test_version.py
           src/regshape/tests/test_version_cli.py
           src/regshape/tests/test_download_validation.py
@@ -228,6 +233,10 @@ jobs:
           src/regshape/tests/test_artifact_pull_cli.py
           src/regshape/tests/test_layout_inspection.py
           src/regshape/tests/test_layout_inspect_cli.py
+      - name: Test report import isolation, disabled mode and platform boundary
+        run: >-
+          python -m pytest -q src/regshape/tests/test_telemetry_log_file.py
+          -k "library_import_does_not_load_cli_framework or disabled_request_reporting_acquires_no_storage or request_spool_rejects_missing_native_safety_primitives"
       - name: Test portable Homebrew helpers and native-platform skips
         if: always() && runner.os == 'Windows'
         run: >-
