@@ -111,7 +111,8 @@ explicitly establish scopes and record facts; `telemetry_session` does not
 finalize reports or close the collector. Nested operations aggregate once into
 their parent; `collector.operation(..., independent=True)` starts an independent
 report. Worker threads explicitly enter `scope.bind()` rather than relying on
-implicit context inheritance.
+implicit context inheritance. Drain workers before their owning scope exits;
+an exited child rejects further observation/binding even while its parent is active.
 
 The collector constructor accepts `max_spool_bytes=268435456` (256 MiB) and
 `spool_dir=None` (the system temporary directory). A supplied parent must already
@@ -152,6 +153,8 @@ Reports and even already-started iterators become invalid after close.
 Metadata is sanitized before storage: no bodies, header values, raw exception
 messages, URL credentials, fragments or query contents. Foreign opaque paths
 are redacted; validated registry upload paths replace session identifiers.
+Local/unrecognized source and destination locations are wholly redacted;
+only validated registry references retain repository/tag/digest metadata.
 Endpoint equality uses invocation-keyed fingerprints, not sanitized display
 strings. Labels escape terminal control/bidirectional characters; oversized
 metadata is rejected, never silently truncated.

@@ -18,6 +18,8 @@ import unicodedata
 from typing import Dict
 from urllib.parse import urlsplit, urlunsplit
 
+from regshape.libs.refs import parse_artifact_ref
+
 # Headers whose values must never appear in logs.
 SENSITIVE_HEADERS: frozenset[str] = frozenset({
     "authorization",
@@ -155,19 +157,29 @@ def sanitize_report_url(value: str, *, registry_path: bool = False) -> str:
 
 
 def sanitize_report_location(value: str | None) -> str | None:
-    """Sanitize a URL or caller-validated image/local operation label.
+    """Keep sanitized HTTP origins or validated registry references; redact opaque locations.
 
-    URL locations use conservative path redaction. Non-URL labels keep useful
-    source/destination metadata but never query strings, fragments or userinfo.
+    Local/unrecognized paths retain no segments. Import the shared metadata-only
+    component validator lazily to avoid decorator initialization cycles.
     """
     if value is None:
         return None
-    if "://" in value:
+    if not isinstance(value, str):
+        raise ValueError("Invalid request-report location")
+    if re.match(r"https?://", value, re.IGNORECASE):
         return sanitize_report_url(value)
+    if len(value) > 4096:
+        raise ValueError("Invalid request-report location")
     label = value.split("#", 1)[0].split("?", 1)[0]
-    first, separator, rest = label.partition("/")
-    if "@" in first:
-        first = first.rsplit("@", 1)[1]
-    return sanitize_report_text(first + separator + rest) + (
+    try:
+        if label.startswith((".", "~")):
+            raise ValueError("Local path")
+        registry, repository, reference = parse_artifact_ref(label)
+        from regshape.libs.components import validate_component_source
+
+        validate_component_source(registry, repository, reference)
+    except ValueError:
+        label = "/<redacted-path>"
+    return sanitize_report_text(label) + (
         "?<redacted>" if "?" in value.split("#")[0] else ""
     )

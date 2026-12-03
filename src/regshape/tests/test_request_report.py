@@ -1,6 +1,7 @@
 """Model, scope, privacy, lifecycle and resource contracts for opt-in request reports."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import FrozenInstanceError, fields
 import io
 import json
@@ -144,6 +145,101 @@ def test_concurrent_independent_invocations_and_explicit_worker_binding(reports)
     assert [report.summary.request_attempt_count for report in result] == [2, 1, 1, 0]
     assert len(list(result[0].iter_scopes())) == 2
     assert all(len(list(report.iter_scopes())) == 1 for report in result[1:])
+
+
+def test_completed_child_rejects_observers_and_binding(reports):
+    """A closed child cannot record work or reactivate while its parent remains active."""
+    with reports.operation("parent", "pull") as parent:
+        group = parent.add_group("Blob", kind="blob")
+        with reports.operation("child", "pull") as child:
+            _request(child, group)
+        with pytest.raises(RuntimeError, match="complete"):
+            child.add_group("Late group", kind="blob")
+        with pytest.raises(RuntimeError, match="complete"):
+            child.start_call(group, URL)
+        with pytest.raises(RuntimeError, match="complete"):
+            with child.bind():
+                pass
+        _request(parent, group)
+    [report] = reports.iter_reports()
+    assert report.summary.request_attempt_count == 2
+
+
+def test_closed_scope_in_copied_context_cannot_parent_new_operation(reports):
+    """An inherited task context cannot attach new work to an already-finished child."""
+    with reports.operation("parent", "pull"):
+        with reports.operation("child", "pull"):
+            context = copy_context()
+
+        def late_operation():
+            """Try to create a descendant through the stale copied parent capability."""
+            with reports.operation("late", "pull"):
+                pass
+
+        with pytest.raises(RuntimeError, match="complete"):
+            context.run(late_operation)
+    [report] = reports.iter_reports()
+    assert len(list(report.iter_scopes())) == 2
+
+
+def test_scope_binding_reentry_cannot_lose_previous_context(reports):
+    """Reject concurrent reuse of one binding while preserving its original restore token."""
+    with reports.operation("parent", "pull") as parent:
+        binding = parent.bind()
+        with binding:
+            with pytest.raises(RuntimeError, match="entered"):
+                with binding:
+                    pass
+        with reports.operation("child", "pull") as child:
+            assert child.record.parent_id == parent.record.id
+
+
+@pytest.mark.parametrize("location", [
+    "/home/user/private-project/path-canary",
+    "./private-project/path-canary",
+    "../private-project/path-canary",
+    r"C:\Users\private-project\path-canary",
+    "opaque/path-canary",
+    "file:///home/user/private-project/path-canary",
+    "registry.example/team/../path-canary",
+])
+def test_opaque_locations_are_redacted_before_retention(reports, location):
+    """Local/unrecognized locations expose no private segments in model, JSON or SQLite."""
+    with reports.operation("copy", "pull", source=location, destination=location):
+        pass
+    [report] = reports.iter_reports()
+    assert report.operation.source == report.operation.destination == "/<redacted-path>"
+    retained = json.dumps(_json(report)).encode() + reports._store.path.read_bytes()
+    assert b"path-canary" not in retained
+    assert b"private-project" not in retained
+
+
+@pytest.mark.parametrize("location", [
+    "registry.example/team/app:latest",
+    "localhost:5000/team/app",
+    "registry.example/team/app@" + DIGEST,
+])
+def test_validated_registry_locations_retain_useful_identity(reports, location):
+    """Strictly validated registry references keep their repository and tag/digest metadata."""
+    with reports.operation("copy", "push", source=location, destination=location):
+        pass
+    [report] = reports.iter_reports()
+    assert report.operation.source == report.operation.destination == location
+
+
+def test_scope_context_retains_only_presanitized_labels(reports):
+    """Deferred contexts retain no raw locations/labels, including expanded control escapes."""
+    context = reports.operation(
+        "copy" + "\u202e" * 700 + " HTTPS://user:label-canary@host/path?token=location-canary",
+        "pull", source="/home/private/location-canary",
+        destination="https://user:location-canary@host/path?token=location-canary",
+    )
+    assert "canary" not in repr(vars(context))
+    with context:
+        pass
+    [report] = reports.iter_reports()
+    assert report.operation.name.startswith("copy\\u202e")
+    assert "canary" not in json.dumps(_json(report))
 
 
 def test_shared_references_retry_cause_and_grouped_order(reports):

@@ -342,12 +342,11 @@ class _Invocation:
         self, collector: RequestReportCollector, ordinal: int, name: str,
         direction: Direction, source: str | None, destination: str | None,
     ) -> None:
-        """Retain sanitized operation identity and a private ephemeral endpoint key."""
+        """Retain pre-sanitized operation identity and create a private endpoint key."""
         self.collector = collector
         self.ordinal = ordinal
         self.operation = Operation(
-            f"op-{ordinal}", sanitize_report_text(name), direction,
-            sanitize_report_location(source), sanitize_report_location(destination),
+            f"op-{ordinal}", name, direction, source, destination,
             "succeeded", None, datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         )
         self.started = time.perf_counter()
@@ -443,15 +442,22 @@ class ReportScope:
         """Borrow invocation storage; this scope never owns its collector or streams."""
         self._inv = invocation
         self.record = record
+        self._finished = False
 
     def _check(self) -> None:
-        """Reject observers after operation completion or collector close."""
+        """Reject observers after this scope/operation completes or its collector closes."""
         self._inv.collector._check()
+        if self._finished:
+            raise RuntimeError("Request-report scope is complete")
         if self._inv.finished is not None:
             raise RuntimeError("Request-report operation is complete")
 
     def bind(self) -> AbstractContextManager[ReportScope]:
-        """Bind this exact scope in a worker; restore its prior context on every exit."""
+        """Bind this live scope in a worker and restore its prior context on exit.
+
+        Drain workers before their owning scope exits; closed scopes reject
+        both new bindings and further observation.
+        """
         return _ScopeBinding(self)
 
     def add_group(
@@ -803,8 +809,11 @@ class _ScopeBinding(AbstractContextManager[ReportScope]):
 
     def __enter__(self) -> ReportScope:
         """Activate this explicit scope in the current thread/task only."""
-        self.scope._check()
-        self.token = _active_scope.set(self.scope)
+        with self.scope._inv.collector._store.lock:
+            self.scope._check()
+            if self.token is not None:
+                raise RuntimeError("Request-report binding is already entered")
+            self.token = _active_scope.set(self.scope)
         return self.scope
 
     def __exit__(self, exc_type, exc, traceback) -> Literal[False]:
@@ -823,12 +832,12 @@ class _OperationContext(AbstractContextManager[ReportScope]):
         self, collector: RequestReportCollector, name: str, direction: Direction,
         source: str | None, destination: str | None, independent: bool,
     ) -> None:
-        """Defer scope allocation until entry, before an operation does local preparation."""
+        """Retain sanitized labels now; defer scope allocation until operation entry."""
         self.collector = collector
-        self.name = name
+        self.name = sanitize_report_text(name)
         self.direction = direction
-        self.source = source
-        self.destination = destination
+        self.source = sanitize_report_location(source)
+        self.destination = sanitize_report_location(destination)
         self.independent = independent
         self.binding: _ScopeBinding
 
@@ -839,8 +848,8 @@ class _OperationContext(AbstractContextManager[ReportScope]):
             parent = _active_scope.get()
             parent_id = None
             if (not self.independent and parent is not None
-                    and parent._inv.collector is self.collector
-                    and parent._inv.finished is None):
+                    and parent._inv.collector is self.collector):
+                parent._check()
                 invocation = parent._inv
                 parent_id = parent.record.id
             else:
@@ -860,7 +869,7 @@ class _OperationContext(AbstractContextManager[ReportScope]):
                 self.collector._invocations[ordinal] = invocation
             identity = invocation.identity("scope")
             record = Scope(identity, parent_id,
-                           sanitize_report_text(self.name),
+                           self.name,
                            _seconds(time.perf_counter() - invocation.started))
             invocation.put("scope", identity, f"{invocation.next_id:020}", record)
             invocation.active_scopes += 1
@@ -874,6 +883,7 @@ class _OperationContext(AbstractContextManager[ReportScope]):
         try:
             with self.collector._store.lock:
                 ended = time.perf_counter()
+                self.scope._finished = True
                 invocation.put("scope", self.scope.record.id,
                                f"{int(self.scope.record.id.split('-')[1]):020}", replace(
                                    self.scope.record,
