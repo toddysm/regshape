@@ -57,6 +57,14 @@ The argument names a file; `DOCKER_CONFIG` names a directory. A missing
 override can therefore fall through to another file; it is not configuration
 isolation. Inspect the selected file privately when diagnosing precedence.
 
+If that selected file cannot be read or contains invalid JSON,
+`dockerconfig.load_config()` logs at debug level and returns `None`; it does
+**not** try the next file. Without a complete explicit pair, resolution then
+returns `(None, None)` rather than reporting a configuration error. No helper
+is selected, so Hub helper-fault checks are never reached and anonymous
+negotiation can proceed. Validate the selected file's JSON and readability
+privately before treating anonymous resolution as evidence of absent credentials.
+
 ## `resolve_credentials`
 
 Import `resolve_credentials` from `regshape.libs.auth.credentials`:
@@ -252,8 +260,14 @@ in `regshape.libs.auth.credentials`. Each selects only the exact registry's
 `credHelpers` entry, then global `credsStore`, then direct `auths` storage.
 Neither applies alias lookup, network normalization or the high-level login
 preflight. `store_credentials` returns `None`; `erase_credentials` returns a
-boolean indicating removal, with helper-backed success reported when the
-erase call returns normally. These primitives do not verify credentials.
+boolean: direct `auths` removal returns `True`, and an absent exact entry returns
+`False`. With a helper, `dockercredstore.erase()` does **not check the helper's
+exit status**. If invocation/communication raises no exception,
+`erase_credentials` returns `True` even when the helper exits nonzero, for
+example because its store is locked or the key is unknown. This means only
+that the helper ran, not that it removed credentials. The CLI then prints
+`Removing login credentials for <registry>.` and exits 0; a helper-backed path
+never reports `Not logged in`. These primitives do not verify credentials.
 
 `login("docker.io", ...)` writes the exact `docker.io` key after preflight and
 verification. Erasing that key, including via `regshape auth logout -r docker.io`,
@@ -275,8 +289,10 @@ nonzero missing-credential message is a fault, not the typed miss described
 above. Existing non-Hub logged fallback behavior is unchanged.
 
 1. Locate the selected configuration using the file search order above.
-   Review only the needed `credHelpers`/`credsStore` settings privately; do not
-   publish the configuration or Base64 `auths` values.
+   Validate its JSON and readability privately: an unreadable or invalid-JSON
+   file is treated as no configuration, not a helper fault, with no retry of
+   later files. Review only the needed `credHelpers`/`credsStore` settings; do
+   not publish the configuration or Base64 `auths` values.
 2. For execution/protocol faults, restore the intended
    `docker-credential-<suffix>` executable on `PATH`, unlock its store if
    required, and check its Docker-helper compatibility. Do not paste raw
@@ -288,8 +304,9 @@ above. Existing non-Hub logged fallback behavior is unchanged.
    [CLI conflict example](../../specs/cli/auth.md#helper-faults-and-recovery).
 4. Retry the same explicit registry/repository operation. If credentials are
    absent or expired, log in deliberately after fixing helper selection.
-   Login may prompt when only alias-key credentials exist: it resolves the
-   exact key only and never copies a pair from another key.
+   `regshape auth login` may prompt when only alias-key credentials exist: the
+   CLI resolves the exact key only and never copies a pair from another key.
+   SDK `login()` accepts explicit credentials and never resolves or prompts.
 
 The new Hub helper-read and preflight diagnostics omit raw helper output,
 helper suffixes and credential values. This is not a general guarantee that
