@@ -475,7 +475,7 @@ class ReportScope:
         response or verification metadata arrives. References are never folded
         into this bounded record. ``order`` is an optional zero-based graph/
         selection ordinal for groups declared by concurrent workers.
-        For a shared digest, the earliest supplied ordinal and its display label win.
+        For a shared digest, the earliest supplied ordinal and its label/kind win.
         """
         if order is not None:
             _count(order)
@@ -498,7 +498,7 @@ class ReportScope:
                             ordering = current[0][0] + f"{order:020}"
                             if ordering < current[0]:
                                 record = replace(_decode(Group, current[1]),
-                                                 name=sanitize_report_text(name))
+                                                 name=sanitize_report_text(name), kind=kind)
                                 self._inv.put("group", identity, ordering, record)
                     return identity
             if category == "discovery":
