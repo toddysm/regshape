@@ -47,6 +47,7 @@ class ReportStore:
         self.parent: SafeDirectory | None = None
         self.directory: SafeDirectory | None = None
         self.db: sqlite3.Connection | None = None
+        self._transaction_failed = False
         if budget < _JOURNAL_HEADERS + 16 * _PAGE_BYTES:
             raise RequestReportError("spool_limit")
         anchor = Path(tempfile.gettempdir()).resolve() if parent is None else Path(parent)
@@ -124,6 +125,8 @@ class ReportStore:
         """Verify live ownership before accessing the borrowed SQLite handle."""
         if self.closed or self.db is None or self.directory is None:
             raise RuntimeError("Request-report collector is closed")
+        if self._transaction_failed:
+            raise RequestReportError("spool_write")
         self.directory.verify()
         current = os.stat(self.path, follow_symlinks=False)
         if not os.path.samestat(current, self.directory.files["report.sqlite"]):
@@ -135,6 +138,8 @@ class ReportStore:
 
         Raise on allocation, lock, ownership or write failure. The collector,
         not this store, decides how to freeze detail while preserving transfers.
+        Attempt rollback for every interruption; a failed rollback invalidates
+        further reads/writes, without replacing the active primary exception.
         """
         with self.lock:
             db = self._connection()
@@ -149,12 +154,15 @@ class ReportStore:
                 for sql, parameters in statements:
                     db.execute(sql, parameters)
                 db.commit()
-            except sqlite3.Error as error:
+            except BaseException as error:
                 if db.in_transaction:
                     try:
                         db.rollback()
-                    except sqlite3.Error as secondary:
+                    except BaseException as secondary:
+                        self._transaction_failed = True
                         report_secondary_failure(error, secondary, "Request-report rollback")
+                if not isinstance(error, sqlite3.Error):
+                    raise
                 code = getattr(error, "sqlite_errorcode", None)
                 # Python 3.10 exposes only SQLite's fixed SQLITE_FULL message.
                 full = code == 13 or (

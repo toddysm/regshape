@@ -683,6 +683,63 @@ def test_unknown_digest_merges_shared_details_and_keeps_provisional_handles(
     assert len(_json(report)["groups"][1]["references"]) == 259
 
 
+@pytest.mark.parametrize("weaker_first", [False, True])
+def test_shared_verification_is_not_downgraded_by_later_headers(reports, weaker_first):
+    """Concurrent verification/header completion order cannot erase established verification."""
+    updates = [{"digest_source": "verified", "verified": True},
+               {"digest_source": "response_header"}]
+    with reports.operation("pull", "pull") as scope:
+        group_id = scope.add_group("Root", digest=DIGEST)
+        for update in reversed(updates) if weaker_first else updates:
+            scope.update_group(group_id, digest=DIGEST, **update)
+    [report] = reports.iter_reports()
+    _, group = report.iter_groups()
+    assert group.verified and group.digest_source == "verified"
+
+
+@pytest.mark.parametrize("exception_type", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("rollback_denied", [False, True])
+def test_cancelled_sqlite_write_rolls_back_before_other_observation(
+    reports, exception_type, rollback_denied, caplog,
+):
+    """Rollback the whole batch or refuse further use, without replacing the original cancellation."""
+    primary = exception_type("secret-adapter-cancellation")
+
+    class CancelledValue:
+        """Synthetic SQLite value interrupted during parameter adaptation inside a transaction."""
+
+        def __conform__(self, protocol):
+            """Cancel the second insert after the first row has already been written."""
+            raise primary
+
+    store = reports._store
+    if rollback_denied:
+        def authorizer(action, argument, *unused):
+            """Reject only rollback, simulating a secondary native cleanup failure."""
+            return sqlite3.SQLITE_DENY if (
+                action == sqlite3.SQLITE_TRANSACTION and argument == "ROLLBACK"
+            ) else sqlite3.SQLITE_OK
+
+        store.db.set_authorizer(authorizer)
+    insert = "INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)"
+    with pytest.raises(exception_type) as caught:
+        store.write([
+            (insert, (0, "probe", "first", "0", "{}")),
+            (insert, (0, "probe", "second", "1", CancelledValue())),
+        ])
+    assert caught.value is primary
+    assert "secret-adapter-cancellation" not in caplog.text
+    store.db.set_authorizer(None)
+    if rollback_denied:
+        with pytest.raises(RequestReportError, match="spool_write"):
+            store.get(0, "probe", "first")
+        return
+    assert not store.db.in_transaction
+    assert store.get(0, "probe", "first") is None
+    store.write([(insert, (0, "probe", "after", "2", "{}"))])
+    assert store.get(0, "probe", "after") == ("2", "{}")
+
+
 def test_partial_reconciliation_failure_freezes_detail_without_failing_operation(
     tmp_path, monkeypatch,
 ):

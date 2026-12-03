@@ -559,7 +559,7 @@ class ReportScope:
     def update_group(
         self, group_id: str, *, digest: str, digest_source: DigestSource, verified: bool = False,
     ) -> None:
-        """Reconcile an actual digest, merging shared details while keeping old handles usable."""
+        """Merge actual shared identities without weakening verification or invalidating handles."""
         _digest(digest)
         if digest_source not in {"requested", "descriptor", "response_header", "verified"}:
             raise ValueError("Invalid request-report digest source")
@@ -605,7 +605,9 @@ class ReportScope:
                 ))
                 return
             if self._inv.put("group", group_id, current[0], replace(
-                group, digest=digest, digest_source=digest_source, verified=verified,
+                group, digest=digest,
+                digest_source=group.digest_source if group.verified else digest_source,
+                verified=group.verified or verified,
             )) and existing is None:
                 self._put_digest(digest, group_id)
 

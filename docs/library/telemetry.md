@@ -118,6 +118,7 @@ Shared digests use the earliest ordinal/label/kind, including for previously ret
 calls and requests. Updating a previously unknown digest to an existing identity
 merges references and detail indexes in batches of at most 256 records; provisional
 observer handles remain usable for completion, retries and later references.
+Later header metadata cannot downgrade established verification or its provenance.
 Ordinal-only changes need no detail rewrite, and iteration never materializes a sort.
 
 The collector constructor accepts `max_spool_bytes=268435456` (256 MiB) and
@@ -148,6 +149,8 @@ Storage failure freezes detail but preserves invocation counters/clocks and mark
 the report incomplete. Iterator read failures also freeze collection, even when
 their iteration/export exception is caught. Allocation cancellation releases
 already-acquired resources and propagates unchanged.
+Interrupted SQLite batches are rolled back before reuse; if rollback itself fails,
+further detail reads/writes fail explicitly rather than exposing uncommitted rows.
 Cancellation while persisting scope completion still finalizes invocation accounting;
 an existing operation exception takes precedence over that secondary cancellation.
 Catch an operation exception **inside the collector's
