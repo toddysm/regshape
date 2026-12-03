@@ -38,6 +38,25 @@ class AuthError(RegShapeError):
     pass
 
 
+class RequestReportError(RegShapeError):
+    """Reporting failed without changing the underlying operation's outcome.
+
+    Only fixed codes are accepted; paths, URLs and original exception messages
+    are deliberately not retained. ``stage`` identifies the failing boundary.
+    """
+
+    def __init__(self, code: str, stage: str = "collection") -> None:
+        """Create a safe diagnostic, rejecting unrecognized classifications."""
+        if code not in {
+            "spool_allocation", "spool_limit", "spool_write", "spool_read",
+            "spool_cleanup", "report_export", "report_coverage",
+        } or stage not in {"collection", "export", "cleanup"}:
+            raise ValueError("Invalid request-report error classification")
+        self.code = code
+        self.stage = stage
+        super().__init__(f"Request reporting failed ({code}, {stage})")
+
+
 class CredentialNotFoundError(AuthError):
     """A helper returned Docker's standardized nonzero missing-credential response.
 

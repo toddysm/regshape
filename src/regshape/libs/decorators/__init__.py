@@ -25,6 +25,13 @@ from typing import IO, Literal, Optional
 
 from regshape.libs._http import report_secondary_failure
 from regshape.libs.decorators.metrics import PerformanceMetrics
+from regshape.libs.decorators.request_report import (
+    RequestReport,
+    RequestReportCollector,
+    ReportScope,
+    request_report_scope,
+)
+from regshape.libs.errors import RequestReportError
 from regshape.libs.decorators.streams import TextOutput
 
 
@@ -54,6 +61,9 @@ class TelemetryConfig:
         and cleared by ``@track_scenario`` (or by :func:`flush_telemetry` for
         commands that have no scenario wrapper).
     :param metrics: Aggregate performance metrics.
+    :param request_report_collector: Optional caller-owned request-report store.
+        Defaults to None. Operations explicitly establish reporting scopes;
+        telemetry-session exit neither finalizes reports nor closes the collector.
     """
     time_methods_enabled: bool = False
     time_scenarios_enabled: bool = False
@@ -66,6 +76,7 @@ class TelemetryConfig:
     log_file: Optional[IO] = field(default=None, repr=False)
     method_timings: list[tuple[str, float]] = field(default_factory=list)
     metrics: PerformanceMetrics = field(default_factory=PerformanceMetrics)
+    request_report_collector: RequestReportCollector | None = field(default=None, repr=False)
 
 
 _telemetry_config: ContextVar[TelemetryConfig] = ContextVar(
@@ -214,6 +225,11 @@ from regshape.libs.decorators.timing import track_time  # noqa: E402
 
 __all__ = [
     'TelemetryConfig',
+    'RequestReport',
+    'RequestReportCollector',
+    'RequestReportError',
+    'ReportScope',
+    'request_report_scope',
     'PerformanceMetrics',
     'TextOutput',
     'configure_telemetry',
