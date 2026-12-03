@@ -56,10 +56,15 @@ def ping(ctx, registry, as_json):
     the credential store populated by ``auth login``. Authentication-required
     results are rendered as reachable with a login hint and exit code 0,
     except raw HTTP 403 responses retain the legacy error output and exit 1.
+    Local credential-construction failures exit 1, not reachable/auth-required.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
+    try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
+    except AuthError as exc:
+        _error(registry, str(exc), as_json)
+        sys.exit(1)
 
     try:
         result = ping_registry(client, raise_on_auth=False)

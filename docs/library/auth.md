@@ -16,6 +16,8 @@ resolve_credentials(
     username: str | None = None,
     password: str | None = None,
     docker_config_path: str | None = None,
+    *,
+    use_aliases: bool = True,
 ) -> tuple[str | None, str | None]
 ```
 
@@ -23,6 +25,11 @@ A complete explicit pair returns immediately without configuration or helper
 access, including empty strings. Partial explicit input retains the existing
 behavior: look up a complete stored pair or return `(None, None)`; do not merge
 an explicit value with a different stored identity.
+
+Set `use_aliases=False` for exact-key-only helper selection, helper lookup and
+`auths` lookup, as used by `auth login` before prompting. Hub helper faults still
+propagate in this mode; non-Hub behavior and existing positional calls are
+unchanged.
 
 For bare `docker.io`, `index.docker.io` and `registry-1.docker.io` (ASCII
 case-insensitive), read the Docker configuration once and search these keys,
@@ -122,6 +129,13 @@ failure never attempts storage. Connection parameters have the same meaning
 as in `verify_credentials`. `docker_config_path` selects an alternate Docker
 configuration file according to the existing credential-storage lookup rules.
 Without an override, storage uses the usual Docker configuration.
+
+For bare Hub hosts, login first compares the default alias-enabled reader's
+configured helper with the exact-key writer's helper (`None` means direct
+`auths`). A mismatch raises sanitized `AuthError` before verification or storage,
+even for explicit credentials. Select a working configuration with matching
+read/write helper selection; login does not rewrite it. This assumes the
+configuration remains stable during login and adds no cross-process locking.
 
 Storage uses the configured registry credential helper or global `credsStore`.
 Without a helper, it writes a Base64-encoded `auths` entry in the Docker config.

@@ -19,11 +19,12 @@ REGISTRY = "registry.example.com"
 
 
 @pytest.mark.parametrize("operation", [verify_credentials, login])
+@pytest.mark.parametrize("registry", [REGISTRY, "docker.io"])
 @pytest.mark.parametrize(
     ("username", "password"), [(None, None), (None, "token"), ("alice", None)]
 )
 def test_missing_credentials_rejected_before_io(
-    operation, username, password, tmp_path
+    operation, registry, username, password, tmp_path
 ):
     """Missing explicit credentials cannot resolve or overwrite stored credentials."""
     config_path = tmp_path / "config.json"
@@ -37,7 +38,7 @@ def test_missing_credentials_rejected_before_io(
         patch("regshape.libs.auth.credentials.store_credentials") as store,
         pytest.raises(AuthError, match="username and password must not be None"),
     ):
-        operation(REGISTRY, username, password, **options)
+        operation(registry, username, password, **options)
 
     factory.assert_not_called()
     load.assert_not_called()
@@ -176,12 +177,12 @@ def test_login_reports_storage_failure():
 
 @pytest.mark.parametrize("source", ["auths", "helper"])
 def test_resolved_hub_pair_verifies_before_exact_key_storage(source):
-    """A stored alias pair passes through explicit SDK login, verifying before exact storage."""
+    """Intentional SDK login permits a resolved pair when read/write helpers match."""
     registry = "docker.io"
     alias = "https://index.docker.io/v1/"
     config = {"auths": {alias: {"auth": base64.b64encode(b"stored-user:stored-password").decode()}}}
     if source == "helper":
-        config["credHelpers"] = {alias: "selected"}
+        config["credsStore"] = "selected"
     calls = MagicMock()
     with (
         patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
@@ -196,9 +197,81 @@ def test_resolved_hub_pair_verifies_before_exact_key_storage(source):
         pair = resolve_credentials(registry, docker_config_path="synthetic.json")
         assert pair == ("stored-user", "stored-password")
         login(registry, *pair, docker_config_path="synthetic.json")
-    load.assert_called_once_with("synthetic.json")
+    assert load.call_args_list == [call("synthetic.json"), call("synthetic.json")]
     assert get.call_count == (2 if source == "helper" else 0)
     assert calls.mock_calls == [
         call.verify(registry, *pair, insecure=False, timeout=10),
         call.store(registry, *pair, docker_config_path="synthetic.json"),
     ]
+
+
+@pytest.mark.parametrize("resolved", [False, True])
+@pytest.mark.parametrize("config", [
+    {"credHelpers": {"registry-1.docker.io": "reader"}, "credsStore": "writer"},
+    {"credHelpers": {"https://index.docker.io/v1/": "reader"}},
+    {"credHelpers": {"Docker.IO": "", "docker.io": "reader"}, "credsStore": "writer"},
+])
+def test_hub_login_rejects_conflicting_helpers_before_io(config, resolved):
+    """Even explicit pairs cannot bypass a read/write helper conflict or cause writes."""
+    registry = "Docker.IO"
+    pair = ("synthetic-user", "synthetic-token")
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+        patch("regshape.libs.auth.credentials.dockercredstore.get",
+              return_value={"Username": pair[0], "Secret": pair[1]}) as get,
+        patch("regshape.libs.auth.credentials.verify_credentials") as verify,
+        patch("regshape.libs.auth.credentials.store_credentials") as store,
+        patch("requests.request") as request,
+    ):
+        if resolved:
+            pair = resolve_credentials(registry, docker_config_path="synthetic.json")
+        with pytest.raises(AuthError, match="select matching working Docker credential configuration") as caught:
+            login(registry, *pair, docker_config_path="synthetic.json")
+    assert get.call_count == int(resolved)
+    verify.assert_not_called()
+    request.assert_not_called()
+    store.assert_not_called()
+    assert all(value not in str(caught.value) for value in ("synthetic-user", "synthetic-token", "reader", "writer"))
+
+
+@pytest.mark.parametrize("registry", ["docker.io", "Docker.IO", "index.docker.io", "REGISTRY-1.DOCKER.IO"])
+@pytest.mark.parametrize("source", ["auths", "global", "overrides"])
+def test_hub_login_matching_helpers_keep_verify_then_exact_store(registry, source):
+    """Same suffixes, exact overrides and direct auths preserve verification/storage order."""
+    config = {"auths": {"https://index.docker.io/v1/": {"auth": "dXNlcjp0b2tlbg=="}}}
+    if source == "global":
+        config["credsStore"] = "selected"
+        config["credHelpers"] = {"index.docker.io": ""}
+    elif source == "overrides":
+        config["credHelpers"] = {registry: "selected", "https://index.docker.io/v1/": "other"}
+        config["credsStore"] = "other"
+    calls = MagicMock()
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+        patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+        patch("regshape.libs.auth.credentials.verify_credentials") as verify,
+        patch("regshape.libs.auth.credentials.store_credentials") as store,
+    ):
+        calls.attach_mock(verify, "verify")
+        calls.attach_mock(store, "store")
+        login(registry, "entered-user", "entered-token", docker_config_path="synthetic.json")
+    load.assert_called_once_with("synthetic.json")
+    get.assert_not_called()
+    assert calls.mock_calls == [
+        call.verify(registry, "entered-user", "entered-token", insecure=False, timeout=10),
+        call.store(registry, "entered-user", "entered-token", docker_config_path="synthetic.json"),
+    ]
+
+
+@pytest.mark.parametrize("registry", [REGISTRY, "docker.io:443", "https://index.docker.io/v1/"])
+def test_non_hub_login_does_not_apply_helper_consistency_guard(registry):
+    """Exact-only authorities retain login behavior without an extra configuration read."""
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config") as load,
+        patch("regshape.libs.auth.credentials.verify_credentials") as verify,
+        patch("regshape.libs.auth.credentials.store_credentials") as store,
+    ):
+        login(registry, "entered", "token")
+    load.assert_not_called()
+    verify.assert_called_once()
+    store.assert_called_once_with(registry, "entered", "token", docker_config_path=None)

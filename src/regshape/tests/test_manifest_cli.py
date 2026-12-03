@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 """
-Tests for :mod:`regshape.cli.manifest`.
+Tests for manifest commands and shared registry-construction error boundaries.
 """
 
 import json
@@ -13,6 +13,8 @@ import requests
 from click.testing import CliRunner
 
 from regshape.cli.main import regshape
+from regshape.cli.progress import ProgressDisplay
+from regshape.libs.decorators import TelemetryConfig, configure_telemetry, get_telemetry_config
 from regshape.libs.errors import AuthError, ManifestError
 from regshape.libs.manifests import (
     ManifestKind,
@@ -27,6 +29,7 @@ from regshape.libs.models.mediatype import (
     OCI_IMAGE_MANIFEST,
 )
 from regshape.libs.refs import parse_image_ref as _parse_image_ref
+from regshape.tests.test_artifact_options import runner as runner  # noqa: PLC0414 - minimum Click fixture
 
 # ---------------------------------------------------------------------------
 # Constants shared across tests
@@ -38,6 +41,92 @@ TAG = "latest"
 DIGEST = "sha256:" + "a" * 64
 LAYER_DIGEST = "sha256:" + "b" * 64
 CONFIG_DIGEST = "sha256:" + "c" * 64
+
+
+@pytest.mark.parametrize("arguments,context,has_progress", [
+    (["manifest", "get", "-a", "docker.io/repo:tag"], "docker.io/repo:tag", True),
+    (["manifest", "info", "-a", "docker.io/repo:tag"], "docker.io/repo:tag", False),
+    (["manifest", "descriptor", "-a", "docker.io/repo:tag"], "docker.io/repo:tag", False),
+    (["manifest", "put", "-a", "docker.io/repo:tag", "-f", "INPUT"], "docker.io/repo:tag", False),
+    (["manifest", "delete", "-a", f"docker.io/repo@{DIGEST}"], f"docker.io/repo@{DIGEST}", False),
+    (["blob", "head", "-r", "docker.io/repo", "-d", DIGEST], f"docker.io/repo@{DIGEST}", False),
+    (["blob", "get", "-r", "docker.io/repo", "-d", DIGEST], f"docker.io/repo@{DIGEST}", False),
+    (["blob", "delete", "-r", "docker.io/repo", "-d", DIGEST], f"docker.io/repo@{DIGEST}", False),
+    (["blob", "upload", "-r", "docker.io/repo", "-d", DIGEST, "-f", "INPUT"], f"docker.io/repo@{DIGEST}", False),
+    (["blob", "mount", "-r", "docker.io/repo", "-d", DIGEST, "--from-repo", "source"], f"docker.io/repo@{DIGEST}", False),
+    (["tag", "list", "-a", "docker.io/repo"], "docker.io/repo", False),
+    (["tag", "list", "-a", "docker.io/repo", "--all"], "docker.io/repo", False),
+    (["tag", "delete", "-a", "docker.io/repo:tag"], "docker.io/repo:tag", False),
+    (["catalog", "list", "-r", "docker.io"], "docker.io", False),
+    (["catalog", "list", "-r", "docker.io", "--all"], "docker.io", False),
+    (["referrer", "list", "-a", "docker.io/repo:tag"], "docker.io/repo:tag", False),
+    (["referrer", "list", "-a", "docker.io/repo:tag", "--all"], "docker.io/repo:tag", False),
+    (["artifact", "pull", "-a", "docker.io/repo:tag", "-o", "OUTPUT"], "docker.io/repo:tag", True),
+    (["config", "get", "-a", "docker.io/repo:tag", "-o", "OUTPUT"], "docker.io/repo:tag", True),
+    (["layer", "get", "-a", "docker.io/repo:tag", "-o", "OUTPUT", "--index", "0"], "docker.io/repo:tag", True),
+    (["layout", "push", "--path", "INPUT", "--dest", "docker.io/repo:tag"], "docker.io/repo:tag", False),
+    (["docker", "push", "--image", "local:tag", "--dest", "docker.io/repo:tag"], "docker push", True),
+])
+def test_registry_constructor_auth_faults_use_command_boundaries(
+    runner, tmp_path, monkeypatch, arguments, context, has_progress,
+):
+    """Direct and delegated constructors fail before HTTP/output and unwind logs/displays."""
+    source = tmp_path / "input.json"
+    source.write_text("{}")
+    output = tmp_path / "output"
+    args = [str(source) if arg == "INPUT" else str(output) if arg == "OUTPUT" else arg for arg in arguments]
+    error = AuthError("Credential lookup failed", "sanitized helper fault")
+    previous_config = get_telemetry_config()
+    logs = []
+    exits = []
+    original_exit = ProgressDisplay.__exit__
+
+    def fail_resolution(*args, **kwargs):
+        """Capture any command-owned log, then fail before registry I/O.
+
+        Docker push delegates without telemetry_options, so it has no owned log.
+        """
+        config = get_telemetry_config()
+        if arguments[0] != "docker":
+            assert config.log_file is not None and not config.log_file.closed
+            logs.append(config.log_file)
+        raise error
+
+    def exit_display(self, *args):
+        """Record completed cleanup through the production display implementation."""
+        result = original_exit(self, *args)
+        exits.append(self)
+        return result
+
+    monkeypatch.setattr(ProgressDisplay, "__exit__", exit_display)
+    configure_telemetry(TelemetryConfig())
+    try:
+        with (
+            patch("regshape.libs.transport.client.resolve_credentials", side_effect=fail_resolution) as resolve,
+            patch("requests.request") as request,
+            patch("requests.Session.request") as session_request,
+            patch("regshape.cli.layout.LayoutPushPlan"),
+            patch("regshape.libs.docker.operations.LayoutPushPlan") as docker_plan,
+            patch("regshape.libs.docker.operations.export_image"),
+            patch("regshape.libs.docker.operations.execute_layout_push") as execute,
+        ):
+            result = runner.invoke(regshape, ["--log-file", str(tmp_path / "telemetry.log"), *args])
+        assert result.exit_code == 1, (result.output, result.exception)
+        assert result.stdout == ""
+        assert f"Error [{context}]: {error}\n" in result.stderr
+        assert "Traceback" not in result.stderr and "done" not in result.stderr
+        resolve.assert_called_once()
+        request.assert_not_called()
+        session_request.assert_not_called()
+        execute.assert_not_called()
+        assert bool(logs) is (arguments[0] != "docker")
+        assert all(log.closed for log in logs)
+        assert bool(exits) is has_progress
+        assert not output.exists()
+        if arguments[0] == "docker":
+            docker_plan.return_value.__exit__.assert_called_once()
+    finally:
+        configure_telemetry(previous_config)
 
 # A minimal OCI Image Manifest JSON string
 _MANIFEST_JSON = json.dumps({

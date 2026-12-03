@@ -123,6 +123,7 @@ def tag_list(
     tags per request by default and rejects non-positive page sizes. Use
     ``--json`` for the full response object instead of one tag per line.
     No results are emitted until the entire requested traversal succeeds.
+    Credential-construction and operation failures share the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -134,9 +135,8 @@ def tag_list(
     except ValueError as exc:
         emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         operation = list_tags_all if fetch_all else list_tags
         result = operation(
             client=client,
@@ -177,6 +177,7 @@ def delete(ctx, image_ref):
     underlying manifest, which remains addressable by digest.  Credentials
     are resolved automatically from the credential store populated by
     ``auth login``.
+    Credential-construction failures exit 1 through the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
@@ -188,9 +189,8 @@ def delete(ctx, image_ref):
     except ValueError as exc:
         emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
 
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
     try:
+        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         delete_tag(
             client=client,
             repo=repo,
