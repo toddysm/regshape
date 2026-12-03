@@ -118,7 +118,8 @@ Shared digests use the earliest ordinal/label/kind, including for previously ret
 calls and requests. Updating a previously unknown digest to an existing identity
 merges references and detail indexes in batches of at most 256 records; provisional
 observer handles remain usable for completion, retries and later references.
-Later header metadata cannot downgrade established verification or its provenance.
+Declarations and updates merge stronger verification; later header metadata cannot
+downgrade established verification or its provenance.
 Ordinal-only changes need no detail rewrite, and iteration never materializes a sort.
 
 The collector constructor accepts `max_spool_bytes=268435456` (256 MiB) and

@@ -506,6 +506,7 @@ class ReportScope:
         into this bounded record. ``order`` is an optional zero-based graph/
         selection ordinal for groups declared by concurrent workers.
         For a shared digest, the earliest supplied ordinal and its label/kind win.
+        Repeated declarations strengthen verification but never weaken it.
         """
         if order is not None:
             _count(order)
@@ -522,13 +523,22 @@ class ReportScope:
                 existing = self._inv.get("digest", digest)
                 if existing:
                     identity = json.loads(existing[1])
-                    if order is not None:
+                    if order is not None or verified:
                         current = self._inv.get("group", identity)
                         if current is not None:
-                            ordering = current[0][0] + f"{order:020}"
-                            if ordering < current[0]:
-                                record = replace(_decode(Group, current[1]),
+                            original = _decode(Group, current[1])
+                            record, ordering = original, current[0]
+                            proposed = ordering if order is None else ordering[0] + f"{order:020}"
+                            if proposed < ordering:
+                                ordering = proposed
+                                record = replace(record,
                                                  name=sanitize_report_text(name), kind=kind)
+                            if verified and not record.verified:
+                                record = replace(
+                                    record, verified=True,
+                                    digest_source=digest_source or record.digest_source,
+                                )
+                            if ordering != current[0] or record != original:
                                 self._inv.put("group", identity, ordering, record)
                     return identity
             if category == "discovery":

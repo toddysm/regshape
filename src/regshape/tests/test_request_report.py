@@ -684,14 +684,18 @@ def test_unknown_digest_merges_shared_details_and_keeps_provisional_handles(
 
 
 @pytest.mark.parametrize("weaker_first", [False, True])
-def test_shared_verification_is_not_downgraded_by_later_headers(reports, weaker_first):
-    """Concurrent verification/header completion order cannot erase established verification."""
+@pytest.mark.parametrize("observer", ["update", "declare"])
+def test_shared_verification_is_not_downgraded_by_later_headers(reports, weaker_first, observer):
+    """Both shared-observer entry points retain verification regardless of header arrival order."""
     updates = [{"digest_source": "verified", "verified": True},
                {"digest_source": "response_header"}]
     with reports.operation("pull", "pull") as scope:
         group_id = scope.add_group("Root", digest=DIGEST)
         for update in reversed(updates) if weaker_first else updates:
-            scope.update_group(group_id, digest=DIGEST, **update)
+            if observer == "declare":
+                assert scope.add_group("Root", digest=DIGEST, **update) == group_id
+            else:
+                scope.update_group(group_id, digest=DIGEST, **update)
     [report] = reports.iter_reports()
     _, group = report.iter_groups()
     assert group.verified and group.digest_source == "verified"
