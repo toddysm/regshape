@@ -186,7 +186,7 @@ class _RangePart:
         self.receiving = False
 
     def job(self) -> _Job["_RangePart"]:
-        """Reserve scratch until ordered consumption, with a first-range negotiation barrier."""
+        """Reserve ordered scratch and retain the full blob's scope/asset through resets."""
         blob = self.blob
         return _Job(
             blob.full.transfer_id, blob.full.digest, self.run, self.cleanup,
@@ -199,6 +199,8 @@ class _RangePart:
             fallback=None if self.full else blob.fallback,
             finalize=blob.finalize,
             scratch_root=blob.scratch.root if blob.scratch is not None else None,
+            report_scope=blob.full.report_scope,
+            report_group=blob.full.report_group,
         )
 
     def validate(self) -> None:

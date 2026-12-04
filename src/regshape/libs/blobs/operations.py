@@ -33,6 +33,7 @@ import requests
 
 from regshape.libs._http import ClosingResponse
 from regshape.libs._http import download_total as _download_total
+from regshape.libs._pull_report import PullReport, verified_download
 from regshape.libs.blobs.download import (
     BlobDownload,
     DownloadOptions,
@@ -207,6 +208,8 @@ def _get_blob_with_context(
     The serial receiver verifies its retained identity inside the exclusive file
     context; its unchanged return type does not expose that identity to registration.
     A supplied transfer_id reaches the pooled receiver unchanged.
+    Reporting keeps this scope alive through worker/transport cleanup and binds
+    the requested address without fabricating a config/layer role.
     """
     if staging is not None and (
         output_path is None or str(Path(output_path)) != Path(output_path).name
@@ -216,27 +219,28 @@ def _get_blob_with_context(
     policy = resolve_download_options(
         client, download_options, requires_pooled=download_status_callback is not None,
     )
-    context = getattr(client, "_download_context", None)
-    if policy.transport == "legacy" or (
-        isinstance(context, DownloadTransport) and context.coordinator is None
-        and download_status_callback is None
-    ):
-        info = _get_blob_serial(
-            client, repo, digest, output_path, chunk_size,
-            progress_callback=progress_callback, total_size=total_size,
-            max_bytes=max_bytes, output_dir_fd=output_dir_fd,
-        )
-        if staging is not None and output_path is not None:
-            staging[0].register(output_path)
-        return info
-    from regshape.libs.blobs.batch import _receive_blob
+    with PullReport("blob get", client, repo, digest, output_path, blob=True):
+        context = getattr(client, "_download_context", None)
+        if policy.transport == "legacy" or (
+            isinstance(context, DownloadTransport) and context.coordinator is None
+            and download_status_callback is None
+        ):
+            info = _get_blob_serial(
+                client, repo, digest, output_path, chunk_size,
+                progress_callback=progress_callback, total_size=total_size,
+                max_bytes=max_bytes, output_dir_fd=output_dir_fd,
+            )
+            if staging is not None and output_path is not None:
+                staging[0].register(output_path)
+            return info
+        from regshape.libs.blobs.batch import _receive_blob
 
-    return _receive_blob(client, policy, BlobDownload(
-        digest, output_path, total_size, max_bytes, output_dir_fd, chunk_size,
-    ), repo, progress_callback=progress_callback,
-        download_status_callback=download_status_callback,
-        staging=staging, transfer_id=transfer_id,
-    )
+        return _receive_blob(client, policy, BlobDownload(
+            digest, output_path, total_size, max_bytes, output_dir_fd, chunk_size,
+        ), repo, progress_callback=progress_callback,
+            download_status_callback=download_status_callback,
+            staging=staging, transfer_id=transfer_id,
+        )
 
 
 def _get_blob_serial(
@@ -248,6 +252,8 @@ def _get_blob_serial(
 
     Caller owns transport lifetime. Existing progress, output cleanup and domain
     errors are unchanged; this receiver neither forks clients nor schedules jobs.
+    Hash success contributes the actual entity size to opt-in reporting before
+    later response/output cleanup or terminal observers can fail.
     """
     _validate_chunk_size(chunk_size)
     if max_bytes is not None:
@@ -306,6 +312,7 @@ def _get_blob_serial(
                     f"registry={client.config.registry} repo={repo}",
                 )
             info = _blob_info_from_response(response, digest)
+            verified_download(digest, progress.bytes_completed)
             processed = True
         finally:
             try:
@@ -334,6 +341,7 @@ def _get_blob_bounded(
     This opt-in path borrows a safe directory handle, never buffers an unbounded
     error body, and preserves immutable observer exceptions through close/cleanup.
     Blob redirects retain the transport's existing credential-stripping policy.
+    Opt-in reporting counts exact verified entity bytes, not response lengths.
     """
     from regshape.libs.manifests.download import _digest_algorithm
 
@@ -381,6 +389,7 @@ def _get_blob_bounded(
                 raise BlobError("Blob digest verification failed")
             content_type = response.headers.get("Content-Type", _DEFAULT_CONTENT_TYPE)
             info = BlobInfo(digest=digest, content_type=content_type, size=size)
+            verified_download(digest, size)
         output.verify_identity()
         output.close()
         progress.complete()

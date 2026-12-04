@@ -21,6 +21,7 @@ from regshape.libs._http import (
     download_total,
     report_secondary_failure,
 )
+from regshape.libs._pull_report import PullReport
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import ManifestError, ReferenceValidationError
 from regshape.libs.manifests._stream import entity_chunks, reject_redirect
@@ -351,13 +352,19 @@ def _download_manifest_with_context(
     after observer/response/file completion and final identity verification,
     inside receiver cleanup ownership; it may hand off to staging. Hook failures
     propagate unchanged and reclaim only unchanged receiver-owned output.
+    Report scope spans output cleanup; verified bytes are recorded after hashing,
+    independently of later publication or observer failures.
     """
     progress = _ManifestProgress(progress_callback)
     requested = _validate_inputs(
         repo, reference, accept, expected_digest, expected_size, max_bytes
     )
     path = Path(output_path)
-    with progress, _DownloadFile(path, output_dir_fd) as output:
+    with (
+        PullReport("manifest download", client, repo, reference, str(path),
+                   expected_digest=expected_digest) as report,
+        progress, _DownloadFile(path, output_dir_fd) as output,
+    ):
         with ClosingResponse(
             client.get(
                 f"/v2/{repo}/manifests/{reference}",
@@ -383,6 +390,7 @@ def _download_manifest_with_context(
             }
             hashers = {algorithm: hashlib.new(algorithm) for algorithm in algorithms}
             media_type = response.headers.get("Content-Type", "")
+            report.manifest(media_type, requested or expected_digest or reported)
             progress.kind = _manifest_kind(media_type)
             progress.total_bytes = (
                 expected_size
@@ -416,6 +424,7 @@ def _download_manifest_with_context(
                 if computed[_digest_algorithm(digest)] != digest:
                     raise ManifestError("Manifest digest verification failed")
             digest = requested or expected_digest or reported or computed["sha256"]
+            report.manifest(media_type, digest, verified=True, size=size)
         output.verify_identity()
         output.close()
         progress.emit(ManifestPhase.RECEIVED)

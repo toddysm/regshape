@@ -25,6 +25,8 @@ from regshape.libs._http import (
     report_secondary_failure,
 )
 from regshape.libs.errors import AuthError, BlobError
+from regshape.libs._pull_report import blob_group
+from regshape.libs.decorators.request_report import current_report_scope
 from regshape.libs.manifests._stream import entity_chunks
 from regshape.libs.manifests.download import (
     _DownloadFile,
@@ -246,7 +248,17 @@ class _FullBlob:
         self.output = _BlobOutput(output_path, max_bytes is not None, output_dir_fd)
         self.committed = False
         self.started = False
+        self.bind_report()
         self.job()
+
+    def bind_report(self) -> None:
+        """Capture a live scope/content identity before jobs cross the worker boundary.
+
+        Batches rebind after all entries/sinks validate and their operation starts.
+        No payload, client, or mutable context is copied into report storage.
+        """
+        self.report_scope = current_report_scope()
+        self.report_group = blob_group(self.digest)
 
     def job(self) -> _Job[BlobInfo]:
         """Describe zero-spool work with invoking-thread identity validation and cleanup."""
@@ -259,6 +271,8 @@ class _FullBlob:
             reason=self.reason,
             terminal=True,
             validate_result=self.output.verify_identity,
+            report_scope=self.report_scope,
+            report_group=self.report_group,
         )
 
     def _progress(

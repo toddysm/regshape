@@ -84,7 +84,12 @@ def strict_json(raw: bytes, limits: ArtifactLimits, cap: int) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Edge:
-    """One validated descriptor occurrence, retaining local metadata for this traversal."""
+    """One descriptor occurrence, including source-array ordinal and available platform label.
+
+    Ordinals are zero-based within manifests/layers, not the subject-first walk.
+    Subjects/configs have no ordinal. Platform is os/architecture[/variant] only
+    when those descriptor strings are present; missing fields remain unknown.
+    """
 
     digest: str
     size: int
@@ -92,6 +97,8 @@ class Edge:
     document: bool
     role: str | None = None
     data: str | None = None
+    ordinal: int | None = None
+    platform: str | None = None
 
 
 def _artifact_type(value: dict[str, Any]) -> str | None:
@@ -107,8 +114,13 @@ def _artifact_type(value: dict[str, Any]) -> str | None:
     return artifact_type
 
 
-def descriptor(value: Any, *, document: bool, role: str | None = None) -> Edge:
-    """Validate integrity/interpretation fields without coercion or path normalization."""
+def descriptor(
+    value: Any, *, document: bool, role: str | None = None, ordinal: int | None = None,
+) -> Edge:
+    """Validate integrity fields and retain source ordinals/platforms without normalizing paths.
+
+    Optional platform display metadata does not impose new graph-validation rules.
+    """
     if not isinstance(value, dict):
         raise ArtifactError("Descriptor must be an object")
     digest = value.get("digest")
@@ -139,7 +151,17 @@ def descriptor(value: Any, *, document: bool, role: str | None = None) -> Edge:
         or not all(isinstance(k, str) and isinstance(v, str) for k, v in value["annotations"].items())
     ):
         raise ArtifactError("Descriptor annotations must be string pairs")
-    return Edge(value["digest"], size, media_type, document, role, value.get("data"))
+    platform = value.get("platform")
+    platform_name = None
+    if isinstance(platform, dict) and all(
+        isinstance(platform.get(key), str) and platform[key] for key in ("os", "architecture")
+    ):
+        parts = [platform["os"], platform["architecture"]]
+        if isinstance(platform.get("variant"), str) and platform["variant"]:
+            parts.append(platform["variant"])
+        platform_name = "/".join(parts)
+    return Edge(value["digest"], size, media_type, document, role, value.get("data"),
+                ordinal, platform_name)
 
 
 def embedded_bytes(edge: Edge, limits: ArtifactLimits) -> bytes | None:
@@ -203,14 +225,20 @@ def parse_document(
             raise ArtifactError("Index requires manifests, without config/layers")
         if len(document["manifests"]) + len(children) > limits.max_edges:
             raise ArtifactError("Graph exceeds max_edges")
-        children.extend(descriptor(value, document=True) for value in document["manifests"])
+        children.extend(
+            descriptor(value, document=True, ordinal=ordinal)
+            for ordinal, value in enumerate(document["manifests"])
+        )
     else:
         if "manifests" in document or not isinstance(document.get("layers"), list):
             raise ArtifactError("Manifest requires config/layers, without manifests")
         if len(document["layers"]) + len(children) + 1 > limits.max_edges:
             raise ArtifactError("Graph exceeds max_edges")
         children.append(descriptor(document.get("config"), document=False, role="config"))
-        children.extend(descriptor(value, document=False, role="layer") for value in document["layers"])
+        children.extend(
+            descriptor(value, document=False, role="layer", ordinal=ordinal)
+            for ordinal, value in enumerate(document["layers"])
+        )
     return ParsedDocument(effective, tuple(children), artifact_type)
 
 
@@ -256,12 +284,14 @@ class GraphPlan:
 # response Content-Type. It never runs for reused references or embedded content.
 Acquire = Callable[[Edge, int], tuple[str, str]]
 Observe = Callable[[Edge, str, str], None]
+Describe = Callable[[Edge, ParsedDocument], None]
 
 
 def verify_graph(
     roots: tuple[Edge, ...], store: ContentStore, limits: ArtifactLimits, *,
     acquire: Acquire | None = None, observe: Observe | None = None,
     embedded_missing: bool = False,
+    describe: Describe | None = None,
 ) -> VerifiedGraph:
     """Iteratively verify the full closure, with unique reservations and per-edge checks.
 
@@ -269,36 +299,39 @@ def verify_graph(
     subtrees carry heights so reuse on a deeper path cannot bypass max_depth.
     Acquire receives the remaining byte budget before any new object is stored.
     In local validation inline data does not excuse a missing digest file.
+    ``describe`` receives each unique parsed document once, before its children;
+    it can retain all descriptor occurrences without observing local reverification.
     """
     graph = _walk_graph(
         roots, store, limits, acquire=acquire, observe=observe,
-        embedded_missing=embedded_missing, defer_blobs=False,
+        embedded_missing=embedded_missing, defer_blobs=False, describe=describe,
     )
     return VerifiedGraph(graph.roots, graph.objects, graph.reused_references, graph.bytes_reserved)
 
 
 def plan_graph(
     roots: tuple[Edge, ...], store: ContentStore, limits: ArtifactLimits, *,
-    acquire: Acquire, observe: Observe | None = None,
+    acquire: Acquire, observe: Observe | None = None, describe: Describe | None = None,
 ) -> GraphPlan:
     """Discover documents and reserve the complete closure before network blob receipt.
 
     :param acquire: Caller-thread document receiver, given remaining unique bytes.
     :param observe: Observer for verified documents/embedded objects only.
+    :param describe: Caller-thread unique document/descriptor metadata observer.
     :returns: An unverified plan; never suitable for publication without verify_graph.
     :raises ArtifactError: For the same structural, per-edge and budget violations
         as local verification. Acquisition and observer errors propagate unchanged.
     """
     return _walk_graph(
         roots, store, limits, acquire=acquire, observe=observe,
-        embedded_missing=True, defer_blobs=True,
+        embedded_missing=True, defer_blobs=True, describe=describe,
     )
 
 
 def _walk_graph(
     roots: tuple[Edge, ...], store: ContentStore, limits: ArtifactLimits, *,
     acquire: Acquire | None, observe: Observe | None,
-    embedded_missing: bool, defer_blobs: bool,
+    embedded_missing: bool, defer_blobs: bool, describe: Describe | None,
 ) -> GraphPlan:
     """Share iterative parsing, reservations, cycles, reuse heights and inline checks.
 
@@ -366,6 +399,8 @@ def _walk_graph(
         if raw is not None:
             parsed = parse_document(raw, limits, media_type=media_type, header=header)
             media_type, children = parsed.media_type, parsed.children
+            if describe is not None:
+                describe(edge, parsed)
         edges += len(children)
         if edges > limits.max_edges:
             raise ArtifactError("Graph exceeds max_edges")

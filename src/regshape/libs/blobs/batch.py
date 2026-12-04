@@ -19,6 +19,7 @@ from typing import TypeVar, cast
 import requests
 
 from regshape.libs.artifacts.models import ArtifactProgress
+from regshape.libs._pull_report import PullReport, verified_download
 from regshape.libs.artifacts.storage import SafeDirectory
 from regshape.libs.blobs._download_worker import _FullBlob
 from regshape.libs.blobs._ranges import _RangedBlob, _RangePart
@@ -245,9 +246,15 @@ def _source(
 def _consume(
     result: BlobInfo | _RangePart, coordinator: _Coordinator,
 ) -> BlobInfo | None:
-    """Translate only spool/sink OSError, preserving exact caller-thread observer exceptions."""
+    """Consume ordered parts and count only fully verified entities in the request report.
+
+    Translate only spool/sink OSError, preserving exact caller-thread observer exceptions.
+    """
     try:
-        return result.consume(coordinator) if isinstance(result, _RangePart) else result
+        info = result.consume(coordinator) if isinstance(result, _RangePart) else result
+        if info is not None:
+            verified_download(info.digest, info.size)
+        return info
     except requests.exceptions.RequestException:
         raise
     except OSError as error:
@@ -396,10 +403,16 @@ def get_blobs(
     results: dict[str, BlobInfo] = {}
     summary: list[DownloadStats] = []
 
-    with _coordinated(
-        client, policy, progress_callback=progress_callback,
-        download_status_callback=download_status_callback, summary=summary,
-    ) as (_, coordinator):
+    with (
+        PullReport("blob batch get", client, repo),
+        _coordinated(
+            client, policy, progress_callback=progress_callback,
+            download_status_callback=download_status_callback, summary=summary,
+        ) as (_, coordinator),
+    ):
+        for blob in blobs:
+            blob.bind_report()
+
         def receive(result: BlobInfo | _RangePart) -> None:
             """Index verified final results while allowing range parts to commit in source order."""
             info = _consume(result, coordinator)

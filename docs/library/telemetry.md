@@ -90,10 +90,11 @@ to the command configuration after the owned log closes.
 `RequestReportCollector` owns sanitized metadata storage, not clients or output
 streams. Inside an explicit report scope, the shared HTTP path observes actual
 ordinary, legacy and pooled adapter dispatches, including token GET/POST calls,
-authentication probes, retries and every automatic redirect hop. This does **not**
-automatically create operation scopes or enable command-line reports; asset
-attribution and command activation remain separate delivery items in
-[the approved design](../../specs/request-reporting.md).
+authentication probes, retries and every automatic redirect hop. With the collector
+configured, `pull_artifact`, `download_config`, `download_layer`, `get_blob`,
+`get_blobs`, `get_manifest` and `download_manifest` establish operation scopes
+automatically. Command-line activation and push attribution remain separate
+delivery items in [the approved design](../../specs/request-reporting.md).
 
 ```python
 import sys
@@ -118,6 +119,39 @@ their parent; `collector.operation(..., independent=True)` starts an independent
 report. Worker threads explicitly enter `scope.bind()` rather than relying on
 implicit context inheritance. Drain workers before their owning scope exits;
 an exited child rejects further observation/binding even while its parent is active.
+
+### Pull-side asset correlation
+
+Pull reports retain one asset group per content address and every actual request,
+including repeated reads, retries, redirects, discarded ranges and full-entity
+restarts. Graph metadata supplies root/descendant index and manifest identities,
+subjects, configuration references, zero-based layer/content ordinals and available
+platform labels. Shared objects keep all incoming references. Image configuration
+metadata distinguishes **Layer** from non-image **Content**; raw blob APIs use
+**Blob** when no descriptor role is known. Component operations attribute only
+the selected descriptor, not unrequested siblings or subjects.
+
+`get_manifest` reports advertised media type and digest without claiming hash
+verification. Missing headers remain unknown; it does not calculate an extra
+digest or issue a report-only probe. `download_manifest` verifies entity bytes and
+therefore can resolve a computed identity even without a digest header.
+Embedded graph objects are verified and referenced without inventing requests.
+
+`summary.verified_download_bytes` counts actual verified entity bytes once per
+address, including verified embedded content. It is not a network-byte or
+published-output counter: repeated attempts contribute to received-body bytes,
+and verification can succeed before a later publication/observer failure.
+Verified asset counts can be obtained from the groups whose `verified` flag is
+true. All verification bookkeeping is disk-backed and shares the collector's
+existing budget and incomplete-collection policy.
+If that bookkeeping fails, verified bytes are unknown (`null`), not a seemingly
+complete subtotal; the collection failure remains explicit.
+
+Operation elapsed time includes local preparation, verification, publication
+and cleanup. Remote elapsed time spans the first actual dispatch through the last
+response completion, close or failure; overlapping request durations are not
+summed. A failed or cancelled pull retains its report without changing its
+exception, output cleanup rules or existing result schema.
 The pooled coordinator explicitly carries the invocation's scope into its fresh
 worker contexts; the existing pooled dispatch counters are not counted twice.
 
