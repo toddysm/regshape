@@ -16,6 +16,7 @@ import logging
 import re
 import sys
 import time
+from types import TracebackType
 from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 from urllib.parse import urljoin
 
@@ -388,6 +389,18 @@ class _ResponseReader:
         """Forward consumer changes such as enforce_content_length to the real reader."""
         setattr(self._raw, name, value)
 
+    def __enter__(self) -> _ResponseReader:
+        """Retain the underlying context's entry checks while keeping reads observed."""
+        self._raw.__enter__()
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool | None:
+        """Delegate raw-context disposal/suppression without transferring response-lease ownership."""
+        return self._dispose(lambda: self._raw.__exit__(kind, error, traceback), error)
+
     def _count(self) -> None:
         """Use actual encoded bytes, or explicit unknown when a custom reader lacks tell."""
         try:
@@ -488,9 +501,13 @@ class _ResponseReader:
 
     def close(self) -> None:
         """Dispose without draining, retaining incomplete duration when EOF was not observed."""
-        primary = sys.exc_info()[1] if not self._hop.complete else None
+        self._dispose(self._raw.close, sys.exc_info()[1])
+
+    def _dispose(self, dispose: Callable[[], T], primary: BaseException | None) -> T:
+        """Observe borrowed raw disposal once, retaining an unfinished consumer's primary failure."""
+        primary = primary if not self._hop.complete else None
         try:
-            self._raw.close()
+            return dispose()
         except BaseException as error:
             self._hop.finish(
                 error=primary if primary is not None else error,

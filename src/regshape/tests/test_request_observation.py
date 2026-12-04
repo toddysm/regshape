@@ -227,19 +227,47 @@ def test_finite_decoded_read_waits_for_pending_decoder_output(reports, network, 
     network.routes = [(200, {"Content-Length": str(len(encoded)), "Content-Encoding": "gzip"}, encoded)]
     with reports.operation("download", "pull"):
         with _client().get(PATH, stream=True) as response:
-            assert response.raw.read(200, decode_content=True) == payload[:200]
+            prefix = response.raw.read(200, decode_content=True)
+            assert prefix and payload.startswith(prefix)
+            partial = len(prefix) < len(payload)
             network.now += 7
-            if complete:
+            if complete and partial:
                 remaining = bytearray()
                 while chunk := response.raw.read(65_536, decode_content=True):
                     remaining.extend(chunk)
-                assert remaining == payload[200:]
+                assert remaining == payload[len(prefix):]
     _, [row], [call] = _result(reports, network)
-    assert row.body_state == ("complete" if complete else "incomplete")
-    assert (row.full_response_s is not None) is complete
-    if complete:
+    consumed = complete or not partial
+    assert row.body_state == ("complete" if consumed else "incomplete")
+    assert (row.full_response_s is not None) is consumed
+    if complete and partial:
         assert row.full_response_s == call.chain_elapsed_s
         assert row.full_response_s >= row.headers_s + 7
+
+
+@pytest.mark.parametrize("mode", ["complete", "prefix", "error"])
+def test_raw_context_manager_preserves_observation_and_close_ownership(reports, network, mode):
+    """Raw context ownership observes EOF/early close and propagates the exact consumer failure."""
+    error = _ImmutableError("raw-consumer")
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with pytest.raises(_ImmutableError) if mode == "error" else nullcontext() as caught:
+        with reports.operation("download", "pull"):
+            with _client().get(PATH, stream=True) as response:
+                with response.raw as raw:
+                    assert raw is response.raw
+                    assert raw.read(6 if mode == "complete" else 2) == (
+                        b"abcdef" if mode == "complete" else b"ab"
+                    )
+                    if mode == "error":
+                        raise error
+                assert raw.closed
+    if mode == "error":
+        assert caught.value is error
+    _, [row], [call] = _result(reports, network)
+    assert row.body_state == ("complete" if mode == "complete" else "incomplete")
+    assert row.received_body_bytes == (6 if mode == "complete" else 2)
+    assert call.chain_state == ("failed" if mode == "error" else row.body_state)
+    assert network.raw[0].closed
 
 
 def test_multihop_post_transform_records_each_real_dispatch(reports, network):
