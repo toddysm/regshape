@@ -424,17 +424,15 @@ class _ResponseReader:
         """Delegate raw-context disposal/suppression without transferring response-lease ownership."""
         return self._dispose(lambda: self._raw.__exit__(kind, error, traceback), error)
 
-    def _count(self) -> None:
-        """Retain encoded counts only when the reader's framing exposes trustworthy tell values."""
-        if getattr(self._raw, "chunked", False):
-            self._hop.received = None
-            return
+    def _count(self) -> int | None:
+        """Return native progress independently of retained totals, which stay unknown for chunked bodies."""
         try:
             count = self._raw.tell()
         except (AttributeError, io.UnsupportedOperation):
-            self._hop.received = None
-        else:
-            self._hop.received = count if type(count) is int and count >= 0 else None
+            count = None
+        count = count if type(count) is int and count >= 0 else None
+        self._hop.received = None if getattr(self._raw, "chunked", False) else count
+        return count
 
     def read(self, amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
         """Preserve raw read arguments/results/errors; zero-length reads do not prove EOF."""
@@ -528,17 +526,16 @@ class _ResponseReader:
         *, read_all: bool = True,
     ) -> T:
         """Measure one read; empty decoded output with encoded progress does not prove EOF."""
-        received = self._hop.received
+        received = self._count()
         try:
             data = read(amt, *args, **kwargs)
-            self._count()
+            current = self._count()
         except BaseException as error:
             self._count()
             self._hop.finish(error=error)
             raise
         progressed = (
-            received is not None and self._hop.received is not None
-            and self._hop.received > received
+            received is not None and current is not None and current > received
         )
         if amt != 0 and (
             not data and not progressed
@@ -550,17 +547,16 @@ class _ResponseReader:
 
     def readinto(self, buffer: Any) -> int:
         """Observe zero-copy readinto, distinguishing decoder progress from an empty EOF."""
-        received = self._hop.received
+        received = self._count()
         try:
             count = self._raw.readinto(buffer)
-            self._count()
+            current = self._count()
         except BaseException as error:
             self._count()
             self._hop.finish(error=error)
             raise
         progressed = (
-            received is not None and self._hop.received is not None
-            and self._hop.received > received
+            received is not None and current is not None and current > received
         )
         if len(buffer) and (
             count == 0 and not progressed or self._drained()

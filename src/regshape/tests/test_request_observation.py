@@ -1153,3 +1153,32 @@ def test_empty_chunked_eof_is_independent_of_unknown_bytes(reports, chunked_serv
     assert row.received_body_bytes is None
     assert row.body_state == call.chain_state == "complete"
     assert row.full_response_s is not None
+
+
+@pytest.mark.parametrize("reader", ["read", "readinto"])
+@pytest.mark.parametrize("complete", [False, True])
+def test_chunked_gzip_header_progress_is_not_eof(reports, chunked_server, monkeypatch, reader, complete):
+    """Finite legacy decoded reads may yield empty headers; later consumption owns completion time."""
+    origin, payload = chunked_server
+    clock = _Network()
+    monkeypatch.setattr("time.perf_counter", clock.clock)
+    with reports.operation("download", "pull"):
+        with http_request(origin + "/gzip", stream=True) as response:
+            response.raw.decode_content = True
+            clock.now += 3
+            if reader == "read":
+                prefix = response.raw.read(1)
+            else:
+                buffer = bytearray(1)
+                prefix = bytes(buffer[:response.raw.readinto(buffer)])
+            assert payload.startswith(prefix) and len(prefix) < len(payload)
+            clock.now += 5
+            if complete:
+                assert prefix + response.raw.read() == payload
+    [report] = reports.iter_reports()
+    [row] = report.iter_requests()
+    [call] = report.iter_calls()
+    assert row.received_body_bytes is None
+    assert row.body_state == call.chain_state == ("complete" if complete else "incomplete")
+    assert row.full_response_s == (8 if complete else None)
+    assert row.elapsed_s == 8

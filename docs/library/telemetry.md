@@ -153,8 +153,11 @@ Version-optional raw JSON parsing also observes its reads; a parsing error after
 EOF does not retroactively fail the completed transfer.
 Empty framing uses urllib3's validated length, including equivalent zero-length
 header spellings, without reading the stream.
-An empty decoded prefix that still consumes encoded bytes is not treated as EOF;
-legacy gzip header-only reads retain the later drain's byte count and timing.
+An empty decoded prefix that still consumes encoded bytes is not treated as EOF.
+Native reader progress is tracked independently of nullable totals, so legacy
+chunked gzip header-only reads retain later consumption timing even when encoded
+counts stay unknown; early close remains incomplete. Genuine empty chunked EOF
+still completes normally.
 Captured dispatch, header and terminal timestamps precede report-store locking
 and persistence. Unproven paths, including same-origin `/v2/` authentication and
 redirect paths, remain redacted; an origin or path prefix is not operation metadata.
