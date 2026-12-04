@@ -107,8 +107,10 @@ def network(monkeypatch):
     network = _Network()
 
     def send(adapter, request, **kwargs):
-        """Bind the network stub below the observed adapter implementation."""
-        return network.send(request, **kwargs)
+        """Bind below observation and preserve native adapter access for authentication hooks."""
+        response = network.send(request, **kwargs)
+        response.connection = adapter
+        return response
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     monkeypatch.setattr("time.perf_counter", network.clock)
@@ -182,6 +184,66 @@ def test_invalid_range_metadata_does_not_reject_transport_request(reports, netwo
     _, [row], [call] = _result(reports, network)
     assert row.status == 416 and call.range is None
     assert "Unrepresentable byte range omitted from HTTP report" in caplog.text
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_digest_adapter_resends_are_authentication_attempts(reports, network, redirect):
+    """Requests' adapter-level Digest resend starts an attempt, retaining any subsequent redirect."""
+    network.routes = [
+        (401, {"Content-Length": "0", "WWW-Authenticate": 'Digest realm="test", nonce="nonce", qop="auth"'}, b""),
+        *([(302, {"Content-Length": "0", "Location": "/final"}, b"")] if redirect else []),
+        (200, {"Content-Length": "6"}, b"abcdef"),
+    ]
+    with reports.operation("download", "pull"):
+        with http_request(BASE + PATH, "GET", stream=True,
+                          auth=requests.auth.HTTPDigestAuth("user", "password")) as response:
+            assert response.content == b"abcdef"
+    report, rows, calls = _result(reports, network)
+    assert [row.attempt for row in rows] == ([1, 2, 2] if redirect else [1, 2])
+    assert [row.hop for row in rows] == ([0, 0, 1] if redirect else [0, 0])
+    assert rows[0].redirect_to_sequence is None
+    assert report.summary.redirect_hop_count == int(redirect)
+    assert len({row.call_id for row in rows}) == 1
+    assert [call.reason for call in calls] == ["initial", "authentication"]
+    assert all(call.chain_state == "complete" for call in calls)
+
+
+def test_digest_resend_error_keeps_primary_and_failed_attempt(reports, network):
+    """An adapter-level auth resend failure belongs to its new attempt without changing the exception."""
+    primary = _ImmutableError("private-digest-canary")
+    network.routes = [
+        (401, {"Content-Length": "0", "WWW-Authenticate": 'Digest realm="test", nonce="nonce", qop="auth"'}, b""),
+        primary,
+    ]
+    with reports.operation("download", "pull"):
+        with pytest.raises(_ImmutableError) as caught:
+            http_request(BASE + PATH, "GET", auth=requests.auth.HTTPDigestAuth("user", "password"))
+        assert caught.value is primary
+    _, rows, calls = _result(reports, network)
+    assert [row.attempt for row in rows] == [1, 2]
+    assert rows[0].failure is None and rows[0].redirect_to_sequence is None
+    assert rows[1].failure.stage == "dispatch"
+    assert [call.chain_state for call in calls] == ["complete", "failed"]
+    assert calls[1].reason == "authentication"
+
+
+@pytest.mark.skipif(not hasattr(HTTPResponse, "json"), reason="Native raw JSON is version-optional")
+@pytest.mark.parametrize("valid", [False, True])
+def test_native_raw_json_observes_transfer_before_parsing(reports, network, valid):
+    """Raw JSON parsing retains native results/errors after accounting for the complete transfer."""
+    payload = b'{"value": 1}' if valid else b"not-json"
+    network.routes = [(200, {"Content-Length": str(len(payload))}, payload)]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            if valid:
+                assert response.raw.json() == {"value": 1}
+            else:
+                with pytest.raises(ValueError):
+                    response.raw.json()
+    _, [row], [call] = _result(reports, network)
+    assert row.received_body_bytes == len(payload)
+    assert row.body_state == call.chain_state == "complete"
+    assert row.failure is None
 
 
 def test_stream_eof_includes_backpressure_without_eager_reads(reports, network):

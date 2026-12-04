@@ -126,6 +126,8 @@ inclusive byte range, retry/authentication reason and redirect relationships.
 Token requests and authentication probes use **Authentication**; an asset 401
 remains an asset. Unknown asset names/kinds stay unknown until operation metadata
 is supplied; the observer does not guess Layer or Config from a URL.
+Requests' adapter-level authentication resends, including Digest, start a new
+authentication attempt rather than a redirect hop.
 Custom HTTP method tokens are retained verbatim without a reporting-only length
 cap. Invalid byte-range annotations are omitted with a credential-safe warning;
 the original header and server response remain unchanged.
@@ -141,6 +143,8 @@ response bytes via the underlying reader, and never eagerly read or copy payload
 Encoded-byte totals for chunked bodies remain conservatively unknown rather than
 trusting urllib3 versions whose chunked readers do not update `tell()`. Native raw
 cached-data access and connection draining retain their caching/error policies.
+Version-optional raw JSON parsing also observes its reads; a parsing error after
+EOF does not retroactively fail the completed transfer.
 Empty framing uses urllib3's validated length, including equivalent zero-length
 header spellings, without reading the stream.
 Captured dispatch, header and terminal timestamps precede report-store locking

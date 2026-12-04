@@ -395,6 +395,9 @@ class _ResponseReader:
         if name == "read1":
             getattr(self._raw, name)
             return self._read1
+        if name == "json":
+            getattr(self._raw, name)
+            return self._json
         return getattr(self._raw, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -435,7 +438,15 @@ class _ResponseReader:
         return self._read(lambda _: self._raw.data, None, (), {})
 
     def drain_conn(self) -> None:
-        """Delegate native version-specific drain suppression while observing its reads.
+        """Delegate native version-specific drain suppression while observing its reads."""
+        self._consume(self._raw.drain_conn)
+
+    def _json(self, *args: Any, **kwargs: Any) -> Any:
+        """Preserve optional native JSON parsing; parsing errors do not fail a completed transfer."""
+        return self._consume(self._raw.json, *args, **kwargs)
+
+    def _consume(self, consume: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Observe native convenience consumers without changing their caching/error policies.
 
         Only this response's public/raw read entries are temporarily observed.
         Nested reads count once; restore exact instance/descriptor state on exit.
@@ -444,7 +455,7 @@ class _ResponseReader:
         bindings: list[tuple[str, Callable[..., bytes], bool]] = []
 
         def observe(read: Callable[..., bytes], read_all: bool) -> Callable[..., bytes]:
-            """Keep native drain policy and let the outermost reader own completion."""
+            """Keep native consumer policy and let the outermost reader own completion."""
             def observed_read(amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
                 """Observe one native read without completing nested decoder/framing work early."""
                 nonlocal active
@@ -464,7 +475,7 @@ class _ResponseReader:
                     local = name in vars(self._raw)
                     setattr(self._raw, name, observe(read, name == "read"))
                     bindings.append((name, read, local))
-            self._raw.drain_conn()
+            return consume(*args, **kwargs)
         finally:
             for name, read, local in reversed(bindings):
                 if local:
@@ -616,12 +627,26 @@ class ObservedHTTPAdapter(requests.adapters.HTTPAdapter):
     """Observe owned adapter dispatches; never install on caller-owned sessions globally."""
 
     def send(self, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
-        """Delegate without changes when disabled; otherwise observe below redirects/hooks."""
+        """Observe below hooks, allocating a new attempt for direct adapter auth/retry resends."""
         attempt = _attempt.get()
         if attempt is None:
             return super().send(request, **kwargs)
         if attempt.current is None and attempt.logical.identity is None:
             raise RuntimeError("Request-report attempt was not allocated")
+        current = attempt.current
+        if current is not None and not current.redirect:
+            previous = attempt
+            previous.settled, previous.response = True, None
+            previous.finish()
+            previous.logical.reason = (
+                "authentication" if current.status in (401, 407) else "retry"
+            )
+            attempt = previous.logical.begin(request)
+            continuation = _redirect_chain.get()
+            if continuation is not None and continuation.attempt is previous:
+                continuation.attempt = attempt
+            # The surrounding send_observed owns reset; recursive redirects must see the successor.
+            _attempt.set(attempt)
         return attempt.dispatch(request, lambda: super(ObservedHTTPAdapter, self).send(request, **kwargs))
 
 
@@ -673,6 +698,7 @@ def send_observed(
     try:
         response = send(request, **kwargs)
     except BaseException as error:
+        chain = _attempt.get() or chain
         chain.failure, chain.settled = Failure.from_exception(error, "headers"), True
         try:
             if chain.current is not None:
@@ -685,6 +711,7 @@ def send_observed(
                 close_response(chain.response, primary_error=error)
         raise
     else:
+        chain = _attempt.get() or chain
         chain.settled = True
         chain.response = None
         chain.finish()
