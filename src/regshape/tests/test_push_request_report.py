@@ -505,6 +505,47 @@ def test_uncertain_final_root_put_keeps_partial_facts_without_probes(
     assert registry.objects[address(root)] == root
 
 
+@pytest.mark.parametrize("publication", ["blob", "manifest"])
+@pytest.mark.parametrize("lost_count,final_status", [(0, 404), (1, 404), (2, 404), (1, 201)])
+def test_publication_retry_retains_each_lost_dispatch(reports, network, publication, lost_count, final_status):
+    """A later HTTP result cannot erase lost PUTs or turn an acknowledged retry into failure."""
+    raw = b"payload" if publication == "blob" else document(children=[])
+    digest = address(raw)
+    network.routes = [
+        *([(202, {"Content-Length": "0", "Location": "/v2/repo/blobs/uploads/private"}, b"")]
+          if publication == "blob" else []),
+        *(requests.ConnectionError("private-lost-publication") for _ in range(lost_count)),
+        (final_status, {"Content-Length": "0", "Docker-Content-Digest": digest}, b""),
+    ]
+    client = _client(
+        enable_retries=True,
+        retry_config=RetryConfig(max_retries=max(1, lost_count), backoff_factor=0),
+    )
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        error = BlobError if publication == "blob" else ManifestError
+        with pytest.raises(error) if final_status == 404 else nullcontext():
+            if publication == "blob":
+                assert upload_blob(client, "repo", raw, digest) == digest
+            else:
+                assert push_manifest(client, "repo", "release", raw, expected_digest=digest) == digest
+    report, rows, _ = _result(reports, network)
+    rows.sort(key=lambda row: row.sequence)
+    assert [row.method for row in rows] == [
+        *(["POST"] if publication == "blob" else []), *(["PUT"] * (lost_count + 1)),
+    ]
+    lost = [row for row in rows if row.status is None]
+    assert len(lost) == lost_count and all(row.failure.publication_uncertain for row in lost)
+    assert rows[-1].status == final_status
+    acknowledged = int(final_status == 201)
+    assert report.summary.assets_uploaded == acknowledged
+    assert report.summary.acknowledged_upload_bytes == acknowledged * len(raw)
+    if acknowledged:
+        assert report.operation.outcome == "succeeded" and report.operation.failure is None
+    else:
+        assert report.operation.outcome == "failed"
+        assert report.operation.failure.publication_uncertain == bool(lost_count)
+
+
 def test_publication_body_failure_retains_status_and_uncertainty(reports, network):
     """A final response whose body fails is not a completed acknowledgement, even after 201 headers."""
     raw = document(children=[])

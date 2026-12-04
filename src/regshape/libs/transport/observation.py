@@ -68,7 +68,6 @@ class AssetBinding(AbstractContextManager[None]):
         self.upload_id, self.chunk_index = upload_id, chunk_index
         self.byte_range, self.purpose = byte_range, purpose
         self.publication = publication
-        self.uncertain_sequence: int | None = None
 
     def __enter__(self) -> None:
         """Bind this asset for logical calls in the current thread only."""
@@ -76,16 +75,9 @@ class AssetBinding(AbstractContextManager[None]):
         self.attribution_token = _attribution.set(self if self.value is not None else None)
 
     def __exit__(self, exc_type, exc, traceback) -> Literal[False]:
-        """Retain a failed PUT's uncertainty, including cancellation, without changing its exception."""
-        try:
-            if (exc is not None and self.uncertain_sequence is not None and self.value is not None):
-                try:
-                    self.value[0].mark_publication_uncertain(sequence=self.uncertain_sequence)
-                except BaseException as secondary:
-                    report_secondary_failure(exc, secondary, "Publication observation")
-        finally:
-            _asset.reset(self.token)
-            _attribution.reset(self.attribution_token)
+        """Restore the prior identity without changing an active primary exception."""
+        _asset.reset(self.token)
+        _attribution.reset(self.attribution_token)
         return False
 
     def send(self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
@@ -440,15 +432,23 @@ class _Hop:
         self, *, complete: bool = False, error: BaseException | None = None,
         stage: Stage = "body", observed_at: float | None = None,
     ) -> None:
-        """Record one terminal instant; later hook/cleanup errors may annotate but never retime it."""
+        """Record one terminal instant; later hook/cleanup errors may annotate but never retime it.
+
+        Persist lost publication PUTs immediately, before a retry can return a
+        normal HTTP result and hide the earlier unacknowledged dispatch.
+        """
         attribution = self.chain.logical.attribution
-        if error is not None and attribution is not None and attribution.publication and self.method == "PUT":
-            attribution.uncertain_sequence = self.sequence
+        uncertain = (
+            error is not None and attribution is not None
+            and attribution.publication and self.method == "PUT"
+        )
         if self.finished:
             if error is not None and self.failure is None:
                 self.failure = Failure.from_exception(error, stage)
                 try:
                     self.chain.scope.record_request_failure(self.sequence, error, stage=stage)
+                    if uncertain:
+                        self.chain.scope.mark_publication_uncertain(sequence=self.sequence)
                     self.chain.finish()
                 except BaseException as secondary:
                     report_secondary_failure(error, secondary, "HTTP lifecycle observation")
@@ -465,6 +465,8 @@ class _Hop:
                 sent_body_bytes=self.sent, received_body_bytes=self.received,
                 error=error, stage=stage, observed_at=self.ended,
             )
+            if uncertain:
+                self.chain.scope.mark_publication_uncertain(sequence=self.sequence)
             self.chain.finish()
         except BaseException as secondary:
             if error is None:

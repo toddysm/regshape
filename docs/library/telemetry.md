@@ -364,6 +364,10 @@ A lost or cancelled final publication response retains the failed dispatch and
 asset does not count as uploaded, even if the registry committed it. Existing
 root-publication exceptions and retry policy remain unchanged; verify the
 destination before deciding to repeat the operation.
+Each lost PUT is marked when it fails, even if a configured retry later returns
+an ordinary HTTP error. Earlier lost attempts remain visible when a retry
+succeeds; the acknowledged content still counts once and the operation remains
+successful unless later operation work fails.
 
 Whole-operation time includes layout verification, Docker export/conversion and
 owned cleanup. Docker's local daemon sessions are not instrumented as remote
