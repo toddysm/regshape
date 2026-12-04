@@ -344,7 +344,8 @@ def _walk_graph(
 
     :param defer_blobs: Reserve network-only blob edges without acquisition,
         verification or success observations; all documents still verify.
-    :param verified: Retain successful inline/file hash proof before later graph work.
+    :param verified: Retain successful inline/file hash proof before later graph work,
+        including inline proof on reused descriptors before metadata consistency checks.
     :returns: Traversal records, not a claim that deferred content exists.
     """
     objects: dict[str, GraphObject] = {}
@@ -370,7 +371,8 @@ def _walk_graph(
         if edge.digest in visiting:
             raise ArtifactError("Cycle in artifact graph")
         if edge.digest in objects:
-            embedded_bytes(edge, limits)
+            if embedded_bytes(edge, limits) is not None and verified is not None:
+                verified(edge)
             existing = objects[edge.digest]
             if (
                 edge.size != existing.size or edge.media_type != existing.media_type

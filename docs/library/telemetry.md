@@ -289,8 +289,9 @@ verification. Missing headers remain unknown; it does not calculate an extra
 digest or issue a report-only probe. `download_manifest` verifies entity bytes and
 therefore can resolve a computed identity even without a digest header.
 Embedded graph objects are verified and referenced without inventing requests.
-Their successful hash proof is retained before later storage, progress callbacks
-or document parsing can fail.
+Their successful hash proof, including repeated descriptor data, is retained
+before later storage, progress callbacks, document parsing or descriptor
+consistency checks can fail.
 
 `summary.verified_download_bytes` counts actual verified entity bytes once per
 address, including verified embedded content. It is not a network-byte or

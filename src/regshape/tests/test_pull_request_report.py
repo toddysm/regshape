@@ -278,6 +278,33 @@ def test_embedded_hash_success_survives_later_graph_failure(
     assert report.summary.received_body_bytes == len(root)
 
 
+def test_reused_embedded_hash_survives_later_descriptor_metadata_failure(
+    tmp_path, monkeypatch, reports, network,
+):
+    """A repeated inline occurrence proves deferred blob bytes before incompatible metadata fails."""
+    payload = b"deferred embedded content"
+    first = document(config=edge(payload))
+    second = document(config=edge(
+        payload, "application/example.config", data=base64.b64encode(payload).decode(),
+    ))
+    root = document(children=[edge(first, OCI_MANIFEST), edge(second, OCI_MANIFEST)])
+    _registry(monkeypatch, network, root, {address(first): first, address(second): second})
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with pytest.raises(ArtifactError, match="Repeated descriptor has incompatible size/type"):
+            pull_artifact(
+                _client(), "repo", "moving", tmp_path / "out",
+                download_options=DownloadOptions(concurrency=3),
+            )
+    report, rows, calls = _result(reports, network)
+    groups = _assets(report)
+    assert report.operation.outcome == "failed" and not (tmp_path / "out").exists()
+    assert len(rows) == len(calls) == 3 and len(groups) == 4
+    assert groups[address(payload)].verified
+    assert groups[address(payload)].id not in {call.group_id for call in calls}
+    assert report.summary.verified_download_bytes == sum(map(len, (root, first, second, payload)))
+    assert report.summary.received_body_bytes == sum(map(len, (root, first, second)))
+
+
 def test_retry_retains_attempts_but_counts_verified_entity_once(
     tmp_path, monkeypatch, reports, network,
 ):
