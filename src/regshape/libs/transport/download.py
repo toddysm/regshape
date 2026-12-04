@@ -291,7 +291,7 @@ class _DownloadSession(requests.Session):
             raise RuntimeError("Download session is closed")
         if self._send_depth:
             self.context._record_dispatch()
-            return super().send(request, **kwargs)
+            return send_observed(self, request, kwargs, super().send)
         self.context._acquire()
         self.context._record_dispatch()
         self._send_depth += 1

@@ -13,12 +13,14 @@ import pytest
 import requests
 from urllib3.response import HTTPResponse
 
+from regshape.libs._http import ClosingResponse
 from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
 from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError, RequestReportError
 from regshape.libs.transport import RegistryClient, RetryConfig, TransportConfig
 from regshape.libs.transport.download import DownloadTransport
 from regshape.libs.blobs import DownloadOptions
+from regshape.tests.test_download_transport import server as server
 
 pytestmark = pytest.mark.skipif(sys.platform not in {"darwin", "linux"},
                                 reason="Report spooling requires native private namespaces")
@@ -80,6 +82,10 @@ class _Network:
                 if network.read_error is not None and network.reads > 1:
                     raise network.read_error
                 return super().read(size)
+
+            def read1(self, size=-1):
+                """Emulate a single network-buffer read even when the caller requests all bytes."""
+                return self.read(2 if size is None or size < 0 else min(2, size))
 
         raw = HTTPResponse(
             body=Reader(payload), headers=headers, status=status,
@@ -404,7 +410,8 @@ def test_body_failure_after_prefix_retains_exact_error_and_consumed_bytes(report
     assert "private-error-canary" not in repr(rows) + repr(calls)
 
 
-def test_http_call_from_hook_is_not_a_redirect_hop(reports, network):
+@pytest.mark.parametrize("pooled", [False, True])
+def test_http_call_from_hook_is_not_a_redirect_hop(reports, network, pooled):
     """Nested HTTP orchestration is a separate logical call while the outer response remains owned."""
     network.routes = [
         (200, {"Content-Length": "2"}, b"ok"),
@@ -413,11 +420,15 @@ def test_http_call_from_hook_is_not_a_redirect_hop(reports, network):
 
     def nested(response, **kwargs):
         """Perform one synthetic extra call as an existing consumer hook might do."""
-        assert http_request(BASE + "/nested").status_code == 204
+        assert http_request(BASE + "/nested", session=root._session).status_code == 204
         return response
 
     with reports.operation("download", "pull"):
-        assert _client().get(PATH, response_hook=nested).content == b"ok"
+        transport = DownloadTransport(_client(), DownloadOptions.sequential()) if pooled else None
+        with transport if pooled else nullcontext(_client()) as root:
+            assert root.get(PATH, response_hook=nested).content == b"ok"
+        if pooled:
+            assert transport.request_count == 2 and transport.active == 0
     report, rows, calls = _result(reports, network)
     assert len(calls) == 2 and report.summary.redirect_hop_count == 0
     assert all(row.hop == 0 for row in rows)
@@ -518,3 +529,156 @@ def test_upload_source_failure_identity_and_consumed_prefix(reports, network):
         assert caught.value is primary
     _, rows, _ = _result(reports, network)
     assert rows[0].sent_body_bytes == 3 and rows[0].status is None
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), _ImmutableError("consumer")])
+@pytest.mark.parametrize("complete", [False, True])
+def test_stream_consumer_failure_is_retained_when_owner_closes(reports, network, error, complete):
+    """Cancellation/callback errors outside the raw reader remain the primary failure during drainage."""
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with pytest.raises(type(error)) as caught:
+        with reports.operation("download", "pull"):
+            with ClosingResponse(_client().get(PATH, stream=True)) as response:
+                if complete:
+                    assert response.content == b"abcdef"
+                else:
+                    assert next(response.iter_content(3)) == b"abc"
+                raise error
+    assert caught.value is error
+    report, rows, calls = _result(reports, network)
+    cancelled = isinstance(error, KeyboardInterrupt)
+    assert report.operation.outcome == ("cancelled" if cancelled else "failed")
+    if complete:
+        assert calls[0].chain_state == "complete" and rows[0].failure is None
+        assert rows[0].full_response_s is not None
+    else:
+        assert calls[0].chain_state == ("cancelled" if cancelled else "failed")
+        assert rows[0].failure.stage == "body" and rows[0].full_response_s is None
+
+
+@pytest.mark.parametrize("method", ["iteration", "readlines", "readlines_zero", "readinto"])
+def test_raw_iteration_remains_supported(reports, network, method):
+    """The observer preserves raw file-like reads and complete byte accounting without another copy."""
+    network.routes = [(200, {"Content-Length": "6"}, b"ab\ncd\n")]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            if method == "iteration":
+                assert list(response.raw) == [b"ab\n", b"cd\n"]
+            elif method in {"readlines", "readlines_zero"}:
+                hint = 0 if method == "readlines_zero" else -1
+                assert response.raw.readlines(hint) == [b"ab\n", b"cd\n"]
+            else:
+                buffer = bytearray(6)
+                assert response.raw.readinto(buffer) == 6 and buffer == b"ab\ncd\n"
+    _, rows, _ = _result(reports, network)
+    assert rows[0].body_state == "complete" and rows[0].received_body_bytes == 6
+
+
+def test_raw_read1_preserves_optional_version_support_and_partial_eof(reports, network):
+    """read1(None) is a partial read, and legacy versions must not falsely advertise the method."""
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    supported = False
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            supported = hasattr(network.raw[0], "read1")
+            assert hasattr(response.raw, "read1") == supported
+            if supported:
+                assert response.raw.read1(None) == b"ab"
+    _, rows, _ = _result(reports, network)
+    assert rows[0].body_state == "incomplete" and rows[0].full_response_s is None
+    assert rows[0].received_body_bytes == (2 if supported else 0)
+
+
+@pytest.mark.parametrize("buffer_type", [bytearray, memoryview])
+def test_buffer_protocol_upload_remains_unchanged_on_real_transport(reports, server, buffer_type):
+    """Reporting must preserve urllib3's zero-copy bytes-like upload path rather than yield integers."""
+    authority, state = server
+    body = buffer_type(b"abc")
+    client = RegistryClient(TransportConfig(
+        authority, insecure=True, username="test-user", password="test-password",
+    ))
+    with reports.operation("upload", "push"):
+        assert client.post("/token", data=body).status_code == 200
+    [report] = reports.iter_reports()
+    [request] = report.iter_requests()
+    assert state.token_posts == 1 and bytes(body) == b"abc"
+    assert request.sent_body_bytes == 3 and request.body_state == "complete"
+    assert report.summary.request_attempt_count == 1 and report.collection.complete
+
+
+def test_unproven_same_origin_auth_and_redirect_paths_never_reach_storage(reports, network):
+    """Same-origin /v2 paths are not proof that opaque auth or redirect segments are public metadata."""
+    realm = BASE + "/v2/auth/private-realm-canary"
+    target = BASE + "/v2/download/private-redirect-canary"
+    network.routes = [
+        (401, {"WWW-Authenticate": f'Bearer realm="{realm}",service="registry"', "Content-Length": "0"}, b""),
+        (200, {"Content-Length": "15"}, b'{"token":"new"}'),
+        (302, {"Location": target, "Content-Length": "0"}, b""),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    with reports.operation("download", "pull"):
+        assert _client().get(PATH).content == b"ok"
+    report, _, _ = _result(reports, network)
+    output = io.StringIO()
+    report.write_json(output)
+    retained = output.getvalue().encode()
+    for path in reports._store.path.parent.iterdir():
+        if path.is_file():
+            retained += path.read_bytes()
+    assert b"private-realm-canary" not in retained
+    assert b"private-redirect-canary" not in retained
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_captured_http_times_exclude_delayed_terminal_persistence(reports, network, monkeypatch, empty):
+    """Storage delays after observed headers/EOF cannot inflate those boundary timestamps."""
+    from regshape.libs.decorators.request_report import ReportScope
+
+    record_headers, finish_request = ReportScope.record_headers, ReportScope.finish_request
+
+    def delayed_headers(scope, *args, **kwargs):
+        """Delay acquiring the header store, after the observer has already seen arrival."""
+        network.now += 19
+        return record_headers(scope, *args, **kwargs)
+
+    def delayed_finish(scope, *args, **kwargs):
+        """Delay terminal metadata without moving EOF or protocol-defined no-body completion."""
+        network.now += 23
+        return finish_request(scope, *args, **kwargs)
+
+    monkeypatch.setattr(ReportScope, "record_headers", delayed_headers)
+    monkeypatch.setattr(ReportScope, "finish_request", delayed_finish)
+    network.routes = [(204 if empty else 200, {"Content-Length": "0" if empty else "2"},
+                       b"" if empty else b"ok")]
+    with reports.operation("download", "pull"):
+        assert _client().get(PATH).content == (b"" if empty else b"ok")
+    report, [row], [call] = _result(reports, network)
+    assert row.headers_s == call.chain_headers_s == 2
+    expected = 2 if empty else 2 + 19 + 3 * network.reads
+    assert row.full_response_s == row.elapsed_s == call.chain_elapsed_s == expected
+    assert report.summary.remote_elapsed_s == expected
+
+
+def test_manually_validated_probe_redirects_continue_one_chain(reports, network):
+    """The auth probe's manual redirect policy links only actually dispatched validated targets."""
+    from regshape.libs.transport.middleware import AuthMiddleware
+    from regshape.libs.transport.models import RegistryRequest
+
+    network.routes = [
+        (302, {"Location": "/v2/probe-middle", "Content-Length": "0"}, b""),
+        (307, {"Location": "/v2/probe-final", "Content-Length": "0"}, b""),
+        (401, {"WWW-Authenticate": "Basic", "Content-Length": "0"}, b""),
+    ]
+    client = _client()
+    with reports.operation("authentication", "pull"):
+        response = AuthMiddleware._probe_v2_response(
+            client._terminal_handler, RegistryRequest("GET", PATH, {}, allow_redirects=False),
+            client.base_url,
+        )
+        response.raw_response.close()
+    report, rows, calls = _result(reports, network)
+    assert len(calls) == 1 and calls[0].chain_state == "complete"
+    assert [row.hop for row in rows] == [0, 1, 2]
+    assert [row.redirect_to_sequence for row in rows] == [2, 3, None]
+    assert report.summary.redirect_hop_count == 2
+    assert report.summary.authentication_request_count == 3

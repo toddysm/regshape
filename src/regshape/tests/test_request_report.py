@@ -340,25 +340,38 @@ def test_failure_fields_nulls_and_timing_units(reports, monkeypatch):
     assert "raw-secret" not in json.dumps(_json(report))
 
 
-def test_parallel_remote_interval_is_not_sum_of_request_durations(reports, monkeypatch):
-    """Overlapping requests contribute one first-to-last remote interval."""
+@pytest.mark.parametrize("captured", [False, True])
+def test_parallel_remote_interval_is_not_sum_of_request_durations(reports, monkeypatch, captured):
+    """Overlapping requests retain first-to-last boundaries even when captured facts persist out of order."""
     clock = [10.0]
     monkeypatch.setattr("regshape.libs.decorators.request_report.time.perf_counter", lambda: clock[0])
     with reports.operation("parallel", "pull") as scope:
         group = scope.add_group("Blob", kind="blob")
         one = scope.start_call(group, URL)
         two = scope.start_call(group, URL)
-        clock[0] = 11.0
-        first = scope.start_request(one, URL, "GET")
-        clock[0] = 11.2
-        second = scope.start_request(two, URL, "GET")
+        if captured:
+            clock[0] = 11.3
+            second = scope.start_request(two, URL, "GET", observed_at=11.2)
+            first = scope.start_request(one, URL, "GET", observed_at=11.0)
+        else:
+            clock[0] = 11.0
+            first = scope.start_request(one, URL, "GET")
+            clock[0] = 11.2
+            second = scope.start_request(two, URL, "GET")
         clock[0] = 11.3
         scope.record_headers(first, 200)
         scope.record_headers(second, 200)
-        clock[0] = 12.0
-        scope.finish_request(first, body_state="complete", sent_body_bytes=0, received_body_bytes=4)
-        clock[0] = 13.0
-        scope.finish_request(second, body_state="complete", sent_body_bytes=0, received_body_bytes=6)
+        if captured:
+            clock[0] = 14.0
+            scope.finish_request(second, body_state="complete", sent_body_bytes=0,
+                                 received_body_bytes=6, observed_at=13.0)
+            scope.finish_request(first, body_state="complete", sent_body_bytes=0,
+                                 received_body_bytes=4, observed_at=12.0)
+        else:
+            clock[0] = 12.0
+            scope.finish_request(first, body_state="complete", sent_body_bytes=0, received_body_bytes=4)
+            clock[0] = 13.0
+            scope.finish_request(second, body_state="complete", sent_body_bytes=0, received_body_bytes=6)
         clock[0] = 15.0
         scope.record_asset_totals(verified_download_bytes=10)
         with reports.operation("nested", "pull") as child:
@@ -665,6 +678,9 @@ def test_shared_digest_uses_earliest_explicit_graph_order(reports, shared_first)
     {"redirect_target": "https://host:invalid-port/private?token=secret"},
     {"redirect_to_sequence": 0},
     {"error": ValueError("secret-primary"), "stage": "invalid"},
+    {"observed_at": float("nan")},
+    {"observed_at": True},
+    {"observed_at": -1},
 ])
 def test_invalid_completion_metadata_does_not_consume_dispatch(reports, invalid):
     """Rejected completion metadata leaves the real request completable exactly once."""

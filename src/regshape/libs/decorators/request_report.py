@@ -80,6 +80,13 @@ def _seconds(value: float) -> float:
     return round(value, 6)
 
 
+def _timestamp(value: float | None) -> float:
+    """Sample or validate a captured perf_counter timestamp without rounding its precision."""
+    now = time.perf_counter() if value is None else value
+    _seconds(now)
+    return now
+
+
 @dataclass(frozen=True, slots=True)
 class _Record:
     """Shared scalar validation for immutable public records, including unknown nulls."""
@@ -754,12 +761,15 @@ class ReportScope:
 
     def start_request(
         self, call_id: str, url: str, method: str, *, attempt: int = 1, hop: int = 0,
-        registry_path: bool = False,
+        registry_path: bool = False, observed_at: float | None = None,
     ) -> int:
         """Number dispatches under lock, counting failed/interrupted recording as missing detail.
 
         Raw URLs are discarded after keyed endpoint equality is computed.
+        ``observed_at`` is a captured perf_counter timestamp; omitted timestamps
+        are sampled at entry, before metadata locking/persistence.
         """
+        now = _timestamp(observed_at)
         _count(attempt, minimum=1)
         _count(hop)
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}", method):
@@ -774,7 +784,6 @@ class ReportScope:
                                port, parsed.path or "/"), separators=(",", ":")).encode()
         with self._inv.collector._store.lock:
             self._check()
-            now = time.perf_counter()
             invocation = self._inv
             call = invocation.get("call", f"{call_id}:{attempt}") if invocation.failure is None else None
             if call is None and invocation.failure is None:
@@ -790,9 +799,10 @@ class ReportScope:
                 invocation.auth_requests += 1
             if hop:
                 invocation.redirects += 1
-            if invocation.first_remote is None:
+            if invocation.first_remote is None or now < invocation.first_remote:
                 invocation.first_remote = now
-            invocation.last_remote = now
+            if invocation.last_remote is None or now > invocation.last_remote:
+                invocation.last_remote = now
             sequence = invocation.requests
             request = Request(sequence, call_id, attempt, hop, method, endpoint, None, None,
                               _seconds(now - invocation.started))
@@ -812,8 +822,13 @@ class ReportScope:
                     invocation.missing += 1
             return sequence
 
-    def record_headers(self, sequence: int, status: int) -> None:
-        """Record headers before response hooks; no header values are accepted or retained."""
+    def record_headers(self, sequence: int, status: int, *, observed_at: float | None = None) -> None:
+        """Record header arrival using a captured perf_counter timestamp, or sample at entry.
+
+        No header values are accepted or retained; metadata persistence cannot
+        move the observed arrival boundary.
+        """
+        now = _timestamp(observed_at)
         if type(status) is not int or not 100 <= status <= 599:
             raise ValueError("Invalid request-report response status")
         with self._inv.collector._store.lock:
@@ -830,7 +845,7 @@ class ReportScope:
             self._inv.put("request", str(sequence), ordering, replace(
                 record, status=status,
                 headers_s=_seconds(max(
-                    0.0, time.perf_counter() - self._inv.started - record.started_offset_s)),
+                    0.0, now - self._inv.started - record.started_offset_s)),
             ))
 
     def finish_request(
@@ -838,9 +853,14 @@ class ReportScope:
         sent_body_bytes: int | None = None, received_body_bytes: int | None = None,
         error: BaseException | None = None, stage: Stage = "body",
         redirect_to_sequence: int | None = None, redirect_target: str | None = None,
-        registry_path: bool = False,
+        registry_path: bool = False, observed_at: float | None = None,
     ) -> None:
-        """Observe completion once; reject invalid metadata before mutating dispatch accounting."""
+        """Observe completion once, rejecting invalid metadata before mutating accounting.
+
+        ``observed_at`` is the captured perf_counter terminal boundary, sampled
+        at entry when omitted; later locking/persistence does not inflate it.
+        """
+        now = _timestamp(observed_at)
         _count(sequence, minimum=1)
         if body_state not in {"complete", "incomplete", "not_received", "unknown"}:
             raise ValueError("Invalid request-report body state")
@@ -855,7 +875,6 @@ class ReportScope:
         with self._inv.collector._store.lock:
             self._check()
             invocation = self._inv
-            now = time.perf_counter()
             retained = None
             if invocation.failure is None:
                 retained = self._required("request", str(sequence))
@@ -864,7 +883,8 @@ class ReportScope:
             if invocation.active_requests <= 0:
                 raise ValueError("Request-report dispatch already completed")
             invocation.active_requests -= 1
-            invocation.last_remote = now
+            if invocation.last_remote is None or now > invocation.last_remote:
+                invocation.last_remote = now
             invocation.sent = _total(invocation.sent, sent_body_bytes)
             invocation.received = _total(invocation.received, received_body_bytes)
             if invocation.failure is not None or retained is None:

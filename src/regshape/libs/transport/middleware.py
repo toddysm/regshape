@@ -24,7 +24,9 @@ from regshape.libs.auth import registryauth
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.body import _UploadBody
 from regshape.libs.transport.models import RegistryRequest, RegistryResponse
-from regshape.libs.transport.observation import authentication_retry, observe_authentication
+from regshape.libs.transport.observation import (
+    ObservedRedirectChain, authentication_retry, observe_authentication,
+)
 from regshape.libs.transport.urls import (
     MAX_REDIRECTS,
     REDIRECT_STATUSES,
@@ -545,11 +547,12 @@ class AuthMiddleware(BaseMiddleware):
             raise AuthError("Cannot safely resolve the authentication probe origin") from None
         visited: set[str] = set()
         redirects = 0
+        observation = ObservedRedirectChain()
         while True:
             if current_url in visited:
                 raise AuthError("Authentication probe redirect cycle detected")
             visited.add(current_url)
-            probe_response = next_handler(probe)
+            probe_response = observation.send(next_handler, probe)
             if probe_response.status_code == 401:
                 require_authentication_origin(probe_response.raw_response, origin)
             try:

@@ -135,9 +135,16 @@ body with null full-response duration. Redirect responses retain their own
 timings; blocked targets never become dispatched rows or successful final
 endpoints. Readers preserve Requests/urllib3 decoding and framing, count encoded
 response bytes via the underlying reader, and never eagerly read or copy payloads.
+Captured dispatch, header and terminal timestamps precede report-store locking
+and persistence. Unproven paths, including same-origin `/v2/` authentication and
+redirect paths, remain redacted; an origin or path prefix is not operation metadata.
 Upload counters count consumed source bytes where measurable, not acknowledged
-remote storage; unknown counts remain null. Source replay and callback failures
+remote storage; unknown counts remain null. Buffer-protocol upload bodies retain
+their original zero-copy transport interface. Source replay and callback failures
 remain owned by the existing upload path.
+Closing an unfinished response while its owning consumer propagates an error or
+cancellation retains that failure without modifying it. A later verification
+error after response EOF does not turn a completed response into a failed read.
 
 Instrumentation is installed only on fresh owned sessions/adapters. An explicit
 reporting call with an unsupported borrowed adapter fails with

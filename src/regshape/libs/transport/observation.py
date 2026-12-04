@@ -13,9 +13,10 @@ from contextvars import ContextVar
 from functools import wraps
 import io
 import re
+import sys
 import time
 from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import requests
 
@@ -33,6 +34,7 @@ P = ParamSpec("P")
 T = TypeVar("T")
 _logical: ContextVar[_LogicalCall | None] = ContextVar("report_logical_call", default=None)
 _attempt: ContextVar[_Attempt | None] = ContextVar("report_http_attempt", default=None)
+_redirect_chain: ContextVar[ObservedRedirectChain | None] = ContextVar("report_redirect_chain", default=None)
 _authentication: ContextVar[bool] = ContextVar("authentication_http_traffic", default=False)
 
 
@@ -44,14 +46,10 @@ def is_authentication_request() -> bool:
 class _LogicalCall:
     """Bounded identity shared by actual retry/auth resends of one logical call."""
 
-    def __init__(
-        self, scope: ReportScope, *, authentication: bool = False,
-        registry_origin: str | None = None,
-    ) -> None:
+    def __init__(self, scope: ReportScope, *, authentication: bool = False) -> None:
         """Borrow a scope and capture an optional causal call without retaining credentials."""
         self.scope = scope
         self.authentication = authentication
-        self.registry_origin = registry_origin
         self.group: str | None = None
         self.identity: str | None = None
         self.attempt = 0
@@ -62,15 +60,6 @@ class _LogicalCall:
             (parent.identity, parent.attempt)
             if authentication and parent is not None and parent.scope is scope
             and parent.identity is not None else (None, None)
-        )
-
-    def registry_path(self, url: str) -> bool:
-        """Trust registry path shapes only on this client's actual configured origin."""
-        return (
-            self.registry_origin is not None
-            and urlsplit(url).netloc == urlsplit(self.registry_origin).netloc
-            and urlsplit(url).scheme == urlsplit(self.registry_origin).scheme
-            and urlsplit(url).path.startswith("/v2/")
         )
 
     def begin(self, request: requests.PreparedRequest) -> _Attempt:
@@ -93,7 +82,6 @@ class _LogicalCall:
             self.group, url, call_id=self.identity, attempt=self.attempt,
             reason=self.reason, related_call_id=self.related[0],
             related_call_attempt=self.related[1], byte_range=byte_range,
-            registry_path=self.registry_path(url),
         )
         self.reason = "retry"
         return _Attempt(self, self.identity, self.attempt)
@@ -118,10 +106,8 @@ def observe_registry_call(
             return function(client, *args, **kwargs)
         parent = _logical.get()
         if parent is not None and parent.scope is scope and parent.worker:
-            if parent.registry_origin is None:
-                parent.registry_origin = client.base_url
             return function(client, *args, **kwargs)
-        token = _logical.set(_LogicalCall(scope, registry_origin=client.base_url))
+        token = _logical.set(_LogicalCall(scope))
         try:
             return function(client, *args, **kwargs)
         finally:
@@ -155,10 +141,8 @@ def observe_authentication(function: Callable[P, T]) -> Callable[P, T]:
     def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
         """Keep asset 401s outside Authentication and restore their context after negotiation."""
         scope = current_report_scope()
-        parent = _logical.get()
         token = None if scope is None else _logical.set(_LogicalCall(
             scope, authentication=True,
-            registry_origin=None if parent is None else parent.registry_origin,
         ))
         auth_token = _authentication.set(True)
         try:
@@ -168,6 +152,27 @@ def observe_authentication(function: Callable[P, T]) -> Callable[P, T]:
             if token is not None:
                 _logical.reset(token)
     return wrapped
+
+
+class ObservedRedirectChain:
+    """Explicit continuation capability for a caller-owned, validated manual redirect loop.
+
+    The caller validates each target before invoking ``send`` again. Hooks and
+    unrelated HTTP calls cannot borrow this chain. No response payload is retained.
+    """
+
+    def __init__(self) -> None:
+        """Capture the active scope; allocate no logical call until a real adapter dispatch."""
+        self.scope = current_report_scope()
+        self.attempt: _Attempt | None = None
+
+    def send(self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+        """Run one validated next hop, restoring the capability even on an immutable primary error."""
+        token = _redirect_chain.set(self)
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _redirect_chain.reset(token)
 
 
 class _Attempt:
@@ -194,14 +199,13 @@ class _Attempt:
         started = time.perf_counter()
         sequence = self.scope.start_request(
             self.identity, url, method, attempt=self.number, hop=self.hop,
-            registry_path=self.logical.registry_path(url),
+            observed_at=started,
         )
         if self.started is None:
             self.started = started
         if previous is not None:
             self.scope.record_redirect(
                 previous.sequence, url, next_sequence=sequence,
-                registry_path=self.logical.registry_path(url),
             )
             if previous.complete and self.redirect_seconds is not None:
                 self.redirect_seconds += previous.elapsed
@@ -211,14 +215,19 @@ class _Attempt:
         self.current = hop
         self.hop += 1
         original_body = request.body
+        buffer_size: int | None = None
         upload: _UploadReader | _UploadIterator | None = (
             _UploadReader(original_body) if hasattr(original_body, "read") else None
         )
         if upload is not None:
             request.body = upload
-        elif original_body is not None and not isinstance(original_body, (bytes, str)):
-            upload = _UploadIterator(original_body)
-            request.body = upload
+        elif original_body is not None and not isinstance(original_body, str):
+            try:
+                with memoryview(original_body) as buffer:
+                    buffer_size = buffer.nbytes
+            except TypeError:
+                upload = _UploadIterator(original_body)
+                request.body = upload
         try:
             response = send()
         except BaseException as error:
@@ -229,31 +238,32 @@ class _Attempt:
             request.body = original_body
         hop.sent = (
             upload.count if upload is not None else
-            len(original_body) if isinstance(original_body, bytes) else
-            0 if original_body is None else None
+            0 if original_body is None else buffer_size
         )
         hop.status = response.status_code
         hop.headers_at = time.perf_counter()
         self.response = response
-        self.scope.record_headers(sequence, response.status_code)
+        self.scope.record_headers(sequence, response.status_code, observed_at=hop.headers_at)
         hop.redirect = response.is_redirect
         if hop.redirect:
             target = urljoin(url, response.headers["Location"])
-            self.scope.record_redirect(
-                sequence, target, registry_path=self.logical.registry_path(target),
-            )
+            self.scope.record_redirect(sequence, target)
         response.raw = _ResponseReader(response.raw, hop)
         original_close = response.close
 
         def close() -> None:
             """Compose with Requests/raw close and later response leases; never consume payloads."""
+            primary = sys.exc_info()[1] if not hop.complete else None
             try:
                 original_close()
             except BaseException as error:
-                hop.finish(error=error, stage="cleanup")
+                hop.finish(
+                    error=primary if primary is not None else error,
+                    stage="body" if primary is not None else "cleanup",
+                )
                 raise
             finally:
-                hop.finish()
+                hop.finish(error=primary)
 
         response.close = close
         if method.upper() == "HEAD" or response.status_code in (204, 304) or (
@@ -261,7 +271,7 @@ class _Attempt:
             and not response.headers.get("Transfer-Encoding")
         ):
             hop.received = 0
-            hop.finish(complete=True)
+            hop.finish(complete=True, observed_at=hop.headers_at)
         return response
 
     def finish(self) -> None:
@@ -290,7 +300,6 @@ class _Attempt:
             chain_elapsed_s=(
                 None if self.started is None else max(0.0, hop.ended - self.started)
             ),
-            registry_path=hop.registry_path,
         )
 
 
@@ -300,8 +309,7 @@ class _Hop:
     def __init__(self, chain: _Attempt, sequence: int, url: str, started: float) -> None:
         """Retain sanitized endpoints and counters only; payloads/credentials are never stored."""
         self.chain, self.sequence, self.started = chain, sequence, started
-        self.registry_path = chain.logical.registry_path(url)
-        self.endpoint = sanitize_report_url(url, registry_path=self.registry_path)
+        self.endpoint = sanitize_report_url(url)
         self.status: int | None = None
         self.headers_at: float | None = None
         self.sent: int | None = None
@@ -314,7 +322,7 @@ class _Hop:
 
     def finish(
         self, *, complete: bool = False, error: BaseException | None = None,
-        stage: Stage = "body",
+        stage: Stage = "body", observed_at: float | None = None,
     ) -> None:
         """Record one terminal instant; later hook/cleanup errors may annotate but never retime it."""
         if self.finished:
@@ -328,7 +336,7 @@ class _Hop:
             return
         self.finished, self.complete = True, complete
         self.failure = None if error is None else Failure.from_exception(error, stage)
-        self.ended = time.perf_counter()
+        self.ended = time.perf_counter() if observed_at is None else observed_at
         self.elapsed = max(0.0, self.ended - self.started)
         try:
             self.chain.scope.finish_request(
@@ -336,7 +344,7 @@ class _Hop:
                     "complete" if complete else "not_received" if self.status is None else "incomplete"
                 ),
                 sent_body_bytes=self.sent, received_body_bytes=self.received,
-                error=error, stage=stage,
+                error=error, stage=stage, observed_at=self.ended,
             )
             self.chain.finish()
         except BaseException as secondary:
@@ -359,6 +367,9 @@ class _ResponseReader:
 
     def __getattr__(self, name: str) -> Any:
         """Preserve urllib3's remaining connection, framing and decoder interface."""
+        if name == "read1":
+            getattr(self._raw, name)
+            return self._read1
         return getattr(self._raw, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -378,9 +389,28 @@ class _ResponseReader:
         """Preserve raw read arguments/results/errors; zero-length reads do not prove EOF."""
         return self._read(self._raw.read, amt, args, kwargs)
 
-    def read1(self, amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
-        """Observe urllib3 2.x partial reads without exposing a bypass around lifecycle accounting."""
+    def _read1(self, amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
+        """Observe partial reads only where the underlying urllib3 version supports read1."""
         return self._read(self._raw.read1, amt, args, kwargs, read_all=False)
+
+    def readline(self, size: int = -1) -> bytes:
+        """Return the original line without treating an unbounded line read as whole-body EOF."""
+        return self._read(self._raw.readline, size, (), {}, read_all=False)
+
+    def readlines(self, hint: int = -1) -> list[bytes]:
+        """Preserve caller-requested line buffering and optional size hints without a second copy."""
+        return self._read(self._raw.readlines, hint or -1, (), {})
+
+    def __iter__(self) -> _ResponseReader:
+        """Retain the raw file-like iteration protocol."""
+        return self
+
+    def __next__(self) -> bytes:
+        """Yield one original line, letting readline account for actual EOF or read failure."""
+        line = self.readline()
+        if not line:
+            raise StopIteration
+        return line
 
     def _drained(self) -> bool:
         """Check exhausted framing without mistaking urllib3's pending decoded output for EOF."""
@@ -390,9 +420,9 @@ class _ResponseReader:
         )
 
     def _read(
-        self, read: Callable[..., bytes], amt: int | None, args: tuple[Any, ...], kwargs: dict[str, Any],
+        self, read: Callable[..., T], amt: int | None, args: tuple[Any, ...], kwargs: dict[str, Any],
         *, read_all: bool = True,
-    ) -> bytes:
+    ) -> T:
         """Measure one raw read; finite reads prove completion only with exhausted framing/decoder."""
         try:
             data = read(amt, *args, **kwargs)
@@ -444,13 +474,17 @@ class _ResponseReader:
 
     def close(self) -> None:
         """Dispose without draining, retaining incomplete duration when EOF was not observed."""
+        primary = sys.exc_info()[1] if not self._hop.complete else None
         try:
             self._raw.close()
         except BaseException as error:
-            self._hop.finish(error=error, stage="cleanup")
+            self._hop.finish(
+                error=primary if primary is not None else error,
+                stage="body" if primary is not None else "cleanup",
+            )
             raise
         finally:
-            self._hop.finish()
+            self._hop.finish(error=primary)
 
 
 class _UploadReader:
@@ -537,7 +571,16 @@ def send_observed(
     logical = _logical.get()
     if logical is None or logical.scope is not scope:
         logical = _LogicalCall(scope)
-    chain = logical.begin(request)
+    continuation = _redirect_chain.get()
+    if continuation is not None and continuation.scope is scope:
+        chain = continuation.attempt
+        if chain is None:
+            chain = continuation.attempt = logical.begin(request)
+        elif chain.current is None or not chain.current.redirect:
+            raise ValueError("Request-report continuation requires a redirect response")
+        chain.settled = False
+    else:
+        chain = logical.begin(request)
     token = _attempt.set(chain)
     try:
         response = send(request, **kwargs)
@@ -575,6 +618,7 @@ def observed_http_request(
     # recursive Session.send calls, not HTTP calls made inside hooks, share hops.
     enclosing = _attempt.get()
     logical_token = None
+    redirect_token = _redirect_chain.set(None) if enclosing is not None else None
     if enclosing is not None and _logical.get() is enclosing.logical:
         logical_token = _logical.set(_LogicalCall(enclosing.scope))
     token = _attempt.set(None)
@@ -592,5 +636,7 @@ def observed_http_request(
             return owned.request(method, url, headers=headers, **kwargs)
     finally:
         _attempt.reset(token)
+        if redirect_token is not None:
+            _redirect_chain.reset(redirect_token)
         if logical_token is not None:
             _logical.reset(logical_token)
