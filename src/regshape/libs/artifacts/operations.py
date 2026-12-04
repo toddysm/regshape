@@ -332,7 +332,7 @@ def pull_artifact(
         if callback is not None and not callable(callback):
             raise TypeError("Artifact observers must be callable")
     _pull_inputs(client.config.registry, repo, reference, output_path, output_format, limits)
-    with PullReport("artifact pull", client, repo, reference, str(output_path), bind_manifest=True) as report:
+    with PullReport("artifact pull", client, repo, reference, str(output_path)) as report:
         if policy.transport == "legacy":
             return _pull_artifact(
                 client, repo, reference, output_path, output_format=output_format,
@@ -373,6 +373,8 @@ def _pull_artifact(
     serial policies keep the original incremental acquisition order.
     ``report`` borrows the outer publication/transport lifetime; its document
     hook runs only during discovery, never during the second local verification.
+    Explicit manifest inheritance surrounds only internal receiver calls, not
+    outer publication callbacks that may resolve a mutable selector again.
     """
     observers = _Observers(progress_callback)
     if phase_callback is not None and not callable(phase_callback):
@@ -387,11 +389,15 @@ def _pull_artifact(
             with SafeDirectory.private_namespace(parent) as namespace, namespace.temporary() as staging:
                 store = ContentStore(staging, writable=True)
                 root_file = "root-" + uuid4().hex
-                received = download_manifest(
-                    client, repo, reference, ACCEPT, root_file,
-                    max_bytes=min(policy.max_manifest_bytes, policy.max_total_bytes),
-                    progress_callback=observers.root.manifest, output_dir_fd=staging.fd,
-                )
+                with AssetBinding(
+                    report.scope, report.group,
+                    reference=(client.config.registry, repo, reference),
+                ):
+                    received = download_manifest(
+                        client, repo, reference, ACCEPT, root_file,
+                        max_bytes=min(policy.max_manifest_bytes, policy.max_total_bytes),
+                        progress_callback=observers.root.manifest, output_dir_fd=staging.fd,
+                    )
                 staging.register(root_file)
                 parsed_root = parse_document(
                     staging.read_bytes(root_file, policy.max_manifest_bytes), policy,

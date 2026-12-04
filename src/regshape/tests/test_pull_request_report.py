@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 import requests
 
-from regshape.libs.artifacts import pull_artifact
+from regshape.libs.artifacts import ArtifactPhase, pull_artifact
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blob, get_blobs
 from regshape.libs.blobs._download_worker import _BlobOutput
@@ -722,3 +722,70 @@ def test_legacy_manifest_query_selector_is_redacted_in_initial_and_resolved_name
     for secret in (query_secret, fragment_secret):
         assert secret not in exported.getvalue()
         assert secret.encode() not in stored
+
+
+@pytest.mark.parametrize("concurrency", [0, 2])
+def test_publication_callback_same_tag_fetch_is_not_an_internal_manifest_receive(
+    tmp_path, monkeypatch, reports, network, concurrency,
+):
+    """A tag moving during publication cannot replace the verified graph's root identity or abort its publish."""
+    root, moved = document(children=[]), b"{}"
+    nested = False
+
+    def modify(request, result):
+        """Return the new tag target only for the callback's later request."""
+        if nested:
+            return 200, {
+                "Content-Length": str(len(moved)), "Content-Type": OCI_INDEX,
+                "Docker-Content-Digest": address(moved),
+            }, moved
+        return result
+
+    def phase(phase):
+        """Resolve the same selector again after root receipt and before publication."""
+        nonlocal nested
+        if phase is ArtifactPhase.PUBLISHING:
+            nested = True
+            get_manifest(_client(), "repo", "moving")
+
+    _registry(monkeypatch, network, root, {}, modify=modify)
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        result = pull_artifact(
+            _client(), "repo", "moving", tmp_path / "layout", phase_callback=phase,
+            download_options=(
+                DownloadOptions(concurrency=concurrency) if concurrency else DownloadOptions.legacy()
+            ),
+        )
+    report, rows, calls = _result(reports, network)
+    groups = _assets(report)
+    assert nested and report.operation.outcome == "succeeded"
+    assert len(rows) == len(calls) == len(groups) == 2
+    assert groups[address(root)].verified and not groups[address(moved)].verified
+    assert report.summary.verified_download_bytes == result.bytes_stored == len(root)
+    assert (tmp_path / "layout" / "blobs" / "sha256" / address(root).split(":")[1]).read_bytes() == root
+
+
+@pytest.mark.parametrize("first_blob", [False, True])
+def test_classification_survives_new_selector_reconciliation(reports, network, first_blob):
+    """Refine the canonical shared address, not a provisional group whose kind can be lost when merged."""
+    payload = b"{}"
+    network.routes = [
+        (200, {"Content-Length": "2", "Docker-Content-Digest": address(payload)}, payload),
+        (200, {
+            "Content-Length": "2", "Content-Type": OCI_INDEX,
+            "Docker-Content-Digest": address(payload),
+        }, payload),
+    ]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with reports.operation("reconciled manifest pull", "pull"):
+            if first_blob:
+                get_blob(_client(), "repo", address(payload), download_options=DownloadOptions.legacy())
+            else:
+                get_manifest(_client(), "repo", "one")
+            get_manifest(_client(), "repo", "two")
+    report, rows, calls = _result(reports, network)
+    [group] = _assets(report).values()
+    assert group.kind == "index" and group.digest == address(payload)
+    assert group.verified is first_blob
+    assert group.digest_source == ("verified" if first_blob else "response_header")
+    assert len(rows) == len(calls) == 2 and {call.group_id for call in calls} == {group.id}

@@ -59,7 +59,8 @@ class PullReport(AbstractContextManager["PullReport"]):
     """Own one nested pull interval and its optional root/blob asset binding.
 
     The outer operation includes preparation, worker draining and publication.
-    Manifest helpers inherit only explicitly matching source selectors; unrelated
+    Manifest helpers inherit only source bindings installed at internal receiver
+    call sites, not throughout outer publication/callback lifetimes. Unrelated
     nested calls get their own identities. Raw blobs never invent a config/layer
     role. Existing exceptions and public results remain untouched.
     """
@@ -67,13 +68,12 @@ class PullReport(AbstractContextManager["PullReport"]):
     def __init__(
         self, name: str, client: "RegistryClient", repo: str,
         reference: str | None = None, destination: str | None = None, *,
-        blob: bool = False, expected_digest: str | None = None, bind_manifest: bool = False,
+        blob: bool = False, expected_digest: str | None = None,
     ) -> None:
-        """Retain source facts; bind_manifest explicitly declares an internal same-source receiver."""
+        """Retain source labels and expected identity; defer scope/binding acquisition until entry."""
         self.name, self.client, self.repo = name, client, repo
         self.reference, self.destination, self.blob = reference, destination, blob
         self.expected_digest = expected_digest
-        self.bind_manifest = bind_manifest
         self.scope: ReportScope | None = None
         self.group: str | None = None
         self.display_reference: str | None = None
@@ -126,10 +126,7 @@ class PullReport(AbstractContextManager["PullReport"]):
                         self.scope.add_reference(self.group, Reference(None, None, "root", None))
                     elif self.blob and self.scope.record.parent_id is None:
                         self.scope.add_reference(self.group, Reference(None, None, "blob", None))
-                    self.stack.enter_context(AssetBinding(
-                        self.scope, self.group,
-                        reference=selector if self.bind_manifest else None,
-                    ))
+                    self.stack.enter_context(AssetBinding(self.scope, self.group))
             return self
         except BaseException:
             self.stack.__exit__(*sys.exc_info())
@@ -142,7 +139,11 @@ class PullReport(AbstractContextManager["PullReport"]):
 
     def manifest(self, media_type: str, digest: str | None, *, verified: bool = False,
                  size: int | None = None) -> None:
-        """Reconcile received facts without weakening a previously resolved kind or verification."""
+        """Refine the canonical identity after alias reconciliation, retaining verification.
+
+        Classify after merging so an older placeholder cannot discard the
+        received document's known media type. Absent media types never downgrade.
+        """
         if self.scope is None or self.group is None:
             return
         media_type = media_type.partition(";")[0].strip().lower()
@@ -150,10 +151,6 @@ class PullReport(AbstractContextManager["PullReport"]):
             "index" if media_type in INDEX_MEDIA_TYPES else
             "manifest" if media_type in MANIFEST_MEDIA_TYPES else "unknown"
         )
-        if kind != "unknown":
-            self.scope.describe_group(
-                self.group, name=f"Root {kind} ({self.display_reference})" if self.root else None, kind=kind,
-            )
         identity = self.requested or known_digest(digest)
         if identity is not None:
             self.scope.update_group(
@@ -163,6 +160,10 @@ class PullReport(AbstractContextManager["PullReport"]):
             )
             if verified and size is not None:
                 self.scope.record_verified_download(identity, size)
+        if kind != "unknown":
+            self.scope.describe_group(
+                self.group, name=f"Root {kind} ({self.display_reference})" if self.root else None, kind=kind,
+            )
 
     def document(
         self, edge: "Edge", parsed: "ParsedDocument", *, selected: "Edge | None" = None,

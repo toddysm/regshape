@@ -130,6 +130,10 @@ platform labels. Shared objects keep all incoming references. Image configuratio
 metadata distinguishes **Layer** from non-image **Content**; raw blob APIs use
 **Blob** when no descriptor role is known. Component operations attribute only
 the selected descriptor, not unrequested siblings or subjects.
+Only internal manifest receivers inherit a declared asset. Callback-initiated
+fetches have independent identities until actual digests reconcile, even when
+they reuse a mutable tag. Received media types refine the canonical shared
+identity; absent media types do not erase a known classification.
 
 `get_manifest` reports advertised media type and digest without claiming hash
 verification. Missing headers remain unknown; it does not calculate an extra

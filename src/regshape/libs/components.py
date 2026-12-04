@@ -49,6 +49,7 @@ from regshape.libs.progress import (
 )
 from regshape.libs.refs import format_ref, reject_unsafe_reference
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import AssetBinding
 
 T = TypeVar("T")
 Component = Literal["config", "layer"]
@@ -287,7 +288,7 @@ def _download(
         client.config.registry, repo, reference, output_path, component, layer_index, limits,
     )
     with (
-        PullReport(f"{component} get", client, repo, reference, str(output), bind_manifest=True) as report,
+        PullReport(f"{component} get", client, repo, reference, str(output)) as report,
         ExitStack() as owned,
     ):
         parent = owned.enter_context(_owned_io(
@@ -308,14 +309,18 @@ def _download(
             )
         )
         with acquisition as (worker, _):
-            received = _download_manifest_with_context(
-                worker, repo, reference, DEFAULT_MANIFEST_ACCEPT, manifest_name,
-                max_bytes=min(budget.max_manifest_bytes, budget.max_total_bytes),
-                progress_callback=observers.manifest, output_dir_fd=staging.fd,
-                on_received=lambda receiver: _owned_io(
-                    lambda: receiver.handoff(staging), "Cannot register received manifest",
-                ),
-            )
+            with AssetBinding(
+                report.scope, report.group,
+                reference=(worker.config.registry, repo, reference),
+            ):
+                received = _download_manifest_with_context(
+                    worker, repo, reference, DEFAULT_MANIFEST_ACCEPT, manifest_name,
+                    max_bytes=min(budget.max_manifest_bytes, budget.max_total_bytes),
+                    progress_callback=observers.manifest, output_dir_fd=staging.fd,
+                    on_received=lambda receiver: _owned_io(
+                        lambda: receiver.handoff(staging), "Cannot register received manifest",
+                    ),
+                )
             raw = _owned_io(
                 lambda: staging.read_bytes(manifest_name, budget.max_manifest_bytes),
                 "Cannot read received manifest",
