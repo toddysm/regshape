@@ -988,6 +988,28 @@ def test_long_query_does_not_change_real_dispatch_or_endpoint_identity(reports, 
     assert "private-query-canary" not in repr(rows) + repr(list(report.iter_calls()))
 
 
+@pytest.mark.parametrize("header", [b"bytes=0-1", b"bytes=9-3"])
+def test_byte_valued_range_keeps_native_dispatch(reports, server, header):
+    """Requests-supported byte headers reach the server unchanged while metadata parsing stays optional."""
+    authority, state = server
+    state.mode = "anonymous"
+    state.pre_auth_failures = 1
+    state.failure_status = 206
+    with reports.operation("download", "pull"):
+        with http_request("http://" + authority + PATH, headers={"Range": header}) as response:
+            assert response.status_code == 206
+            assert response.request.headers["Range"] == header
+    [report] = reports.iter_reports()
+    [row] = report.iter_requests()
+    [call] = report.iter_calls()
+    assert state.requests == report.summary.request_attempt_count == 1
+    assert row.body_state == call.chain_state == "complete"
+    if header == b"bytes=0-1":
+        assert call.range.start == 0 and call.range.end == 1
+    else:
+        assert call.range is None
+
+
 def test_long_redirect_paths_keep_exact_equality_and_safe_metadata(reports, network):
     """Long actual redirect targets remain dispatchable, redacted and distinct by their real paths."""
     target = "/private-path-canary/" + "x" * 17000 + "?sig=private-query-canary"

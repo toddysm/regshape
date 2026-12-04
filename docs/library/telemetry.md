@@ -130,7 +130,8 @@ Requests' adapter-level authentication resends, including Digest, start a new
 authentication attempt rather than a redirect hop.
 Custom HTTP method tokens are retained verbatim without a reporting-only length
 cap. Invalid byte-range annotations are omitted with a credential-safe warning;
-the original header and server response remain unchanged.
+the original header and server response remain unchanged. Both text and
+Requests-supported byte-valued Range headers are parsed without rewriting them.
 Transport-accepted status codes outside the report's 100-599 range remain
 unchanged on the response; their report status is null with a credential-safe
 warning, while header and body timing are still recorded. Raw URL length does

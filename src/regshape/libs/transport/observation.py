@@ -65,7 +65,7 @@ class _LogicalCall:
         )
 
     def begin(self, request: requests.PreparedRequest) -> _Attempt:
-        """Allocate one attempt lazily at actual dispatch, not at cache lookup or queue entry."""
+        """Allocate at dispatch; parse str/byte Range metadata without changing the original header."""
         url = request.url
         if url is None:
             raise ValueError("Prepared request has no URL")
@@ -76,7 +76,9 @@ class _LogicalCall:
                 kind=None if self.authentication else "unknown",
             )
         self.attempt += 1
-        match = re.fullmatch(r"bytes=([0-9]+)-([0-9]*)", request.headers.get("Range", ""))
+        raw_range = request.headers.get("Range", "")
+        range_text = raw_range.decode("latin-1") if isinstance(raw_range, bytes) else raw_range
+        match = re.fullmatch(r"bytes=([0-9]+)-([0-9]*)", range_text)
         byte_range = None
         if match is not None:
             try:
