@@ -4,6 +4,8 @@ Only network I/O is replaced. Existing graph verification, upload replay,
 publication checks, response ownership and immutable callbacks remain active.
 """
 
+from asyncio import CancelledError as AsyncCancelledError
+from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from dataclasses import asdict
 import io
@@ -45,6 +47,7 @@ class _Registry:
         self.serial = 0
         self.mount_status = 201
         self.lose_reference = None
+        self.publication_error = requests.ConnectionError("private-response-loss")
         self.head_status = None
         monkeypatch.setattr(network, "send", self.dispatch)
 
@@ -81,7 +84,7 @@ class _Registry:
                 self.objects[digest] = request.body
                 self.publications.append((reference, digest))
                 if reference == self.lose_reference:
-                    self.network.routes.append(requests.ConnectionError("private-response-loss"))
+                    self.network.routes.append(self.publication_error)
                     return self.send(request, **kwargs)
             else:
                 digest = query["digest"][0]
@@ -314,7 +317,8 @@ def test_caller_executed_mount_fallback_aggregates_only_actual_calls(monkeypatch
 
 
 @pytest.mark.parametrize("api", [upload_blob_stream_result, upload_blob_chunked_result])
-def test_acknowledgement_survives_immutable_completion_callback_error(monkeypatch, reports, network, api):
+@pytest.mark.parametrize("phase", [TransferPhase.VERIFYING, TransferPhase.COMPLETED])
+def test_acknowledgement_survives_immutable_callback_error(monkeypatch, reports, network, api, phase):
     """Acknowledged bytes remain factual even if a later callback fails; the exception stays identical."""
     _Registry(monkeypatch, network)
     primary = _ImmutableError("private-callback-error")
@@ -322,7 +326,7 @@ def test_acknowledgement_survives_immutable_completion_callback_error(monkeypatc
 
     def callback(event):
         """Fail after acknowledgement, not during the HTTP client's body consumption."""
-        if event.phase == TransferPhase.COMPLETED:
+        if event.phase == phase:
             raise primary
 
     with telemetry_session(TelemetryConfig(request_report_collector=reports)):
@@ -331,6 +335,30 @@ def test_acknowledgement_survives_immutable_completion_callback_error(monkeypatc
     report, _, _ = _result(reports, network)
     assert caught.value is primary and report.operation.outcome == "failed"
     assert report.summary.assets_uploaded == 1 and report.summary.acknowledged_upload_bytes == len(raw)
+
+
+@pytest.mark.parametrize("api", [upload_blob_stream_result, upload_blob_chunked_result])
+def test_invalid_acknowledgement_keeps_verification_callback_failure(reports, network, api):
+    """A mismatched digest is not acknowledged, and verification callbacks retain failure precedence."""
+    raw = b"payload"
+    network.routes = [
+        (202, {"Content-Length": "0", "Location": "/v2/repo/blobs/uploads/private"}, b""),
+        *([(202, {"Content-Length": "0"}, b"")] if api is upload_blob_chunked_result else []),
+        (201, {"Content-Length": "0", "Docker-Content-Digest": address(b"other")}, b""),
+    ]
+    primary = _ImmutableError("private-verification-callback")
+
+    def callback(event):
+        """Preserve the existing observer failure before the digest mismatch is raised."""
+        if event.phase == TransferPhase.VERIFYING:
+            raise primary
+
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with pytest.raises(_ImmutableError) as caught:
+            api(_client(), "repo", io.BytesIO(raw), address(raw), progress_callback=callback)
+    report, _, _ = _result(reports, network)
+    assert caught.value is primary and report.operation.outcome == "failed"
+    assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0
 
 
 def test_chunk_retry_retains_chunk_identity_without_duplicate_acknowledged_bytes(reports, network):
@@ -452,6 +480,25 @@ def test_publication_body_failure_retains_status_and_uncertainty(reports, networ
     assert row.status == 201 and row.full_response_s is None
     assert row.failure.publication_uncertain and report.operation.failure.publication_uncertain
     assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), CancelledError(), AsyncCancelledError()])
+def test_cancelled_publication_retains_uncertain_commit(tmp_path, monkeypatch, reports, network, error):
+    """Cancellation after a committed root keeps uncertainty and the identical primary exception."""
+    registry = _Registry(monkeypatch, network)
+    registry.lose_reference, registry.publication_error = "release", error
+    root = document(children=[])
+    source = tmp_path / "layout"
+    write_layout(source, root, {})
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with pytest.raises(type(error)) as caught:
+            push_layout(source, _client(), "repo", tag_override="release")
+    report, [row], [call] = _result(reports, network)
+    assert caught.value is error and report.operation.outcome == "cancelled"
+    assert report.operation.failure.publication_uncertain and row.failure.publication_uncertain
+    assert row.method == "PUT" and row.status is None and call.chain_state == "cancelled"
+    assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0
+    assert registry.objects[address(root)] == root
 
 
 @pytest.mark.parametrize("middleware", [False, True])

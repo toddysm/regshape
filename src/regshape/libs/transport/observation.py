@@ -76,10 +76,9 @@ class AssetBinding(AbstractContextManager[None]):
         self.attribution_token = _attribution.set(self if self.value is not None else None)
 
     def __exit__(self, exc_type, exc, traceback) -> Literal[False]:
-        """Restore the prior identity without modifying an active primary exception."""
+        """Retain a failed PUT's uncertainty, including cancellation, without changing its exception."""
         try:
-            if (isinstance(exc, requests.exceptions.RequestException)
-                    and self.uncertain_sequence is not None and self.value is not None):
+            if (exc is not None and self.uncertain_sequence is not None and self.value is not None):
                 try:
                     self.value[0].mark_publication_uncertain(sequence=self.uncertain_sequence)
                 except BaseException as secondary:

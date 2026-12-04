@@ -567,9 +567,10 @@ def upload_blob_stream_result(
 
     Owns each POST/PUT response, closing before success is reported and preserving
     primary transfer/observer failures if response cleanup also fails.
-    Opt-in reporting counts acknowledged bytes after existing commit/digest
-    checks and before later completion observers can fail; replays are physical
-    requests, not duplicate logical asset bytes.
+    Opt-in reporting retains valid commit/digest acknowledgements before
+    verification/completion observers can fail; replays are physical requests,
+    not duplicate logical asset bytes. Callback and digest-error precedence is
+    unchanged.
     """
     with (
         PushReport("blob upload streamed", destination=lambda: f"{client.config.registry}/{repo}") as report,
@@ -593,14 +594,14 @@ def upload_blob_stream_result(
                 if response.request is not None and len(body) and response.request.body is not body:
                     raise BlobError("Streamed upload redirect removed the counted request body")
                 progress.check_complete()
-                progress.emit(TransferPhase.VERIFYING)
                 confirmed = response.headers.get("Docker-Content-Digest", "")
+                if (report.scope is not None and (not confirmed or confirmed == digest)
+                        and response.request is not None and response.request.method == "PUT"):
+                    report.acknowledge(digest, body.position)
+                progress.emit(TransferPhase.VERIFYING)
                 if confirmed and confirmed != digest:
                     raise BlobError("Registry confirmed a different digest for the streamed upload")
                 confirmed = confirmed or digest
-                if (report.scope is not None and response.request is not None
-                        and response.request.method == "PUT"):
-                    report.acknowledge(digest, body.position)
                 result = BlobUploadResult(
                     confirmed, body.position, _blob_location(response, repo, confirmed),
                 )
@@ -742,7 +743,8 @@ def _upload_blob_chunks(
     payload size after confirmation. Each response is closed before advancing
     success, without masking primary errors.
     The borrowed report binds only actual client calls; progress and source
-    callbacks remain outside request attribution.
+    callbacks remain outside request attribution. A valid final acknowledgement
+    is retained before verification callbacks without changing error precedence.
     """
     registry = client.config.registry
 
@@ -803,17 +805,17 @@ def _upload_blob_chunks(
     )) as put_response:
         _raise_for_upload_error(put_response, registry, session_id=session.session_id)
         _require_upload_commit(put_response, "Chunked")
-        progress.emit(TransferPhase.VERIFYING)
         confirmed = put_response.headers.get("Docker-Content-Digest", "")
+        if (report.scope is not None and (not confirmed or confirmed == digest)
+                and put_response.request is not None and put_response.request.method == "PUT"):
+            report.acknowledge(digest, session.offset)
+        progress.emit(TransferPhase.VERIFYING)
         if confirmed and confirmed != digest:
             raise BlobError(
                 f"Digest mismatch: expected {digest}, registry confirmed {confirmed}",
                 f"registry={registry} repo={repo}",
             )
         confirmed = confirmed or digest
-        if (report.scope is not None and put_response.request is not None
-                and put_response.request.method == "PUT"):
-            report.acknowledge(digest, session.offset)
         result = BlobUploadResult(
             confirmed, session.offset, _blob_location(put_response, repo, confirmed),
         )

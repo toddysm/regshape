@@ -344,16 +344,17 @@ keep both operations inside one explicit `reports.operation(..., "push")` scope
 and catch the existing mount rejection there.
 
 `summary.assets_uploaded` and `summary.acknowledged_upload_bytes` count unique
-content addresses after the existing acknowledgement/digest checks, only for a
+content addresses with valid acknowledgement/digest evidence, only for a
 201 PUT retaining the upload method/payload. Transport retries remain in physical
 sent bytes, not unique logical asset bytes. `assets_already_present` counts
 unique checked/mounted addresses; an address subsequently uploaded is promoted
-from present to uploaded. An acknowledgement survives a later callback/cleanup
-failure, without converting that operation failure to success. Failed collection
+from present to uploaded. An acknowledgement survives a later verification or
+completion callback/cleanup failure, without converting that operation failure
+to success or changing callback/error precedence. Failed collection
 makes these totals unknown (`null`), not apparently complete partial totals.
 Existing `PushResult`, blob result and manifest return schemas are unchanged.
 
-A lost final publication response retains the failed dispatch and
+A lost or cancelled final publication response retains the failed dispatch and
 `publication_uncertain: true` on the request/failed operation. The unacknowledged
 asset does not count as uploaded, even if the registry committed it. Existing
 root-publication exceptions and retry policy remain unchanged; verify the
