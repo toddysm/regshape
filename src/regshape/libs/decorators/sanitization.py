@@ -123,8 +123,11 @@ def sanitize_report_url(value: str, *, registry_path: bool = False) -> str:
     ``registry_path`` may only be set by an observer with validated registry
     operation metadata. Even then upload identifiers are replaced. This is not
     a signed-path recognizer; foreign paths are always redacted by default.
+    Raw URL length is not restricted: discarded query/path data must not prevent
+    observation of a transport-accepted request. Retained metadata uses the
+    collector's existing spool budget.
     """
-    if not isinstance(value, str) or len(value) > 16384:
+    if not isinstance(value, str):
         raise ValueError("Invalid request-report endpoint")
     try:
         parsed = urlsplit(value)

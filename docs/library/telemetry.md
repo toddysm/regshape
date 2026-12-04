@@ -88,9 +88,12 @@ to the command configuration after the owned log closes.
 
 `TelemetryConfig.request_report_collector` defaults to `None`. The opt-in
 `RequestReportCollector` owns sanitized metadata storage, not clients or output
-streams. This foundation does **not** automatically observe existing transfers
-or enable command-line reports; transport and operation integration are separate
-delivery items in [the approved design](../../specs/request-reporting.md).
+streams. Inside an explicit report scope, the shared HTTP path observes actual
+ordinary, legacy and pooled adapter dispatches, including token GET/POST calls,
+authentication probes, retries and every automatic redirect hop. This does **not**
+automatically create operation scopes or enable command-line reports; asset
+attribution and command activation remain separate delivery items in
+[the approved design](../../specs/request-reporting.md).
 
 ```python
 import sys
@@ -115,6 +118,69 @@ their parent; `collector.operation(..., independent=True)` starts an independent
 report. Worker threads explicitly enter `scope.bind()` rather than relying on
 implicit context inheritance. Drain workers before their owning scope exits;
 an exited child rejects further observation/binding even while its parent is active.
+The pooled coordinator explicitly carries the invocation's scope into its fresh
+worker contexts; the existing pooled dispatch counters are not counted twice.
+
+Within a scope, `RegistryClient` requests retain physical method, status/failure,
+inclusive byte range, retry/authentication reason and redirect relationships.
+Token requests and authentication probes use **Authentication**; an asset 401
+remains an asset. Unknown asset names/kinds stay unknown until operation metadata
+is supplied; the observer does not guess Layer or Config from a URL.
+Requests' adapter-level authentication resends, including Digest, start a new
+authentication attempt rather than a redirect hop.
+Custom HTTP method tokens are retained verbatim without a reporting-only length
+cap. Invalid byte-range annotations are omitted with a credential-safe warning;
+the original header and server response remain unchanged. Both text and
+Requests-supported byte-valued Range headers are parsed without rewriting them.
+Transport-accepted status codes outside the report's 100-599 range remain
+unchanged on the response; their report status is null with a credential-safe
+warning, while header and body timing are still recorded. Raw URL length does
+not add a reporting-only rejection: long queries and unproven paths are redacted
+normally, and exact endpoint equality still uses the real query-independent path.
+
+Timing starts at actual adapter dispatch, after the pooled slot wait.
+`headers_s` ends before response hooks run; `full_response_s` ends at body EOF,
+including caller backpressure. HEAD, 204, 304 and explicitly empty framed bodies
+complete at headers. Early close/read errors retain elapsed time and an incomplete
+body with null full-response duration. Redirect responses retain their own
+timings; blocked targets never become dispatched rows or successful final
+endpoints. Readers preserve Requests/urllib3 decoding and framing, count encoded
+response bytes via the underlying reader, and never eagerly read or copy payloads.
+Encoded-byte totals for chunked bodies remain conservatively unknown rather than
+trusting urllib3 versions whose chunked readers do not update `tell()`. Native raw
+cached-data access and connection draining retain their caching/error policies.
+Version-optional raw JSON parsing also observes its reads; a parsing error after
+EOF does not retroactively fail the completed transfer.
+Empty framing uses urllib3's validated length, including equivalent zero-length
+header spellings, without reading the stream.
+An empty decoded prefix that still consumes encoded bytes is not treated as EOF.
+Native reader progress is tracked independently of nullable totals, so legacy
+chunked gzip header-only reads retain later consumption timing even when encoded
+counts stay unknown; early close remains incomplete. Genuine empty chunked EOF
+still completes normally.
+Captured dispatch, header and terminal timestamps precede report-store locking
+and persistence. Unproven paths, including same-origin `/v2/` authentication and
+redirect paths, remain redacted; an origin or path prefix is not operation metadata.
+Upload counters count consumed source bytes where measurable, not acknowledged
+remote storage; unknown counts remain null. Buffer-protocol upload bodies retain
+their original zero-copy transport interface. Source replay and callback failures
+remain owned by the existing upload path. Text streams keep native transport
+encoding and an unknown byte count. Failed bodyless requests retain a known zero.
+Closing an unfinished response while its owning consumer propagates an error or
+cancellation retains that failure without modifying it. A later verification
+error after response EOF does not turn a completed response into a failed read.
+Authentication diagnostics omit response reason phrases as untrusted prose, in
+addition to suppressing token payloads and challenge/redirect headers.
+Unrepresentable redirect targets are omitted with a credential-safe warning;
+the existing transport and response hooks still own redirect validation.
+
+Instrumentation is installed only on fresh owned sessions/adapters. An explicit
+reporting call with an unsupported borrowed adapter fails with
+`RequestReportError("report_coverage")` before dispatch rather than mutating it
+or claiming complete coverage. With reporting disabled, ordinary request behavior
+is unchanged, except that ordinary authentication now also uses the shared debug/
+metrics HTTP wrapper. Drain and close all streamed responses before scope exit.
+
 Concurrent graph observers should consistently supply group `order` ordinals.
 Shared digests use the earliest ordinal/label/kind, including for previously retained
 calls and requests. Updating a previously unknown digest to an existing identity

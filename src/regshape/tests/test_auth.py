@@ -155,7 +155,7 @@ class TestGetAuthToken:
         return h
 
     def test_makes_authenticated_request_when_credentials_supplied(self):
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = _token_response('tok')
             registryauth._get_auth_token(
                 self._header(scope='repository:myrepo:pull'), 'user', 'pass'
@@ -164,14 +164,14 @@ class TestGetAuthToken:
         assert kwargs['auth'] == ('user', 'pass')
 
     def test_makes_anonymous_request_without_credentials(self):
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = _token_response('tok')
             registryauth._get_auth_token(self._header())
         _, kwargs = mock_get.call_args
         assert 'auth' not in kwargs
 
     def test_realm_used_as_request_url(self):
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = _token_response()
             registryauth._get_auth_token(
                 self._header(realm='https://auth.custom.io/token'), 'u', 'p'
@@ -180,7 +180,7 @@ class TestGetAuthToken:
         assert url == 'https://auth.custom.io/token'
 
     def test_service_and_scope_sent_as_query_params(self):
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = _token_response()
             registryauth._get_auth_token(
                 self._header(scope='repository:myrepo:pull,push'), 'u', 'p'
@@ -190,7 +190,7 @@ class TestGetAuthToken:
         assert params['scope'] == 'repository:myrepo:pull,push'
 
     def test_scope_omitted_from_params_when_absent(self):
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = _token_response()
             registryauth._get_auth_token(self._header(), 'u', 'p')
         params = mock_get.call_args[1]['params']
@@ -207,32 +207,33 @@ class TestGetAuthToken:
             registryauth._get_auth_token(header)
 
     def test_raises_auth_error_on_non_200_status(self):
+        """A rejected ordinary token GET never starts a refresh grant."""
         header = self._header()
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get, \
-             patch('regshape.libs.auth.registryauth.requests.post') as mock_post:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = MagicMock(status_code=401, text='{"errors":[]}')
-            mock_post.return_value = MagicMock(status_code=401, text='{"errors":[]}')
             with pytest.raises(AuthError):
                 registryauth._get_auth_token(header, 'user', 'wrongpass')
+        assert mock_get.call_count == 1
 
     def test_falls_back_to_refresh_token_post_on_401(self):
         """Only ACR sentinel credentials enable an identified refresh-token grant."""
         header = self._header(scope='repository:myrepo:pull')
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get, \
-             patch('regshape.libs.auth.registryauth.requests.post') as mock_post:
-            mock_get.return_value = MagicMock(status_code=401, text='{}')
-            mock_post.return_value = _token_response('refreshed-tok')
+        original = MagicMock(status_code=401, text='{}')
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_http:
+            mock_http.side_effect = [original, _token_response('refreshed-tok')]
             token = registryauth._get_auth_token(
                 header, '00000000-0000-0000-0000-000000000000', 'eyJhbGci...',
             )
         assert token == 'refreshed-tok'
-        post_data = mock_post.call_args[1]['data']
+        assert mock_http.call_count == 2
+        assert mock_http.call_args[1]['method'] == "POST"
+        post_data = mock_http.call_args[1]['data']
         assert post_data['grant_type'] == 'refresh_token'
         assert post_data['refresh_token'] == 'eyJhbGci...'
         assert post_data['service'] == 'registry.example.com'
         assert post_data['scope'] == 'repository:myrepo:pull'
         assert post_data['client_id'] == 'regshape'
-        mock_get.return_value.close.assert_called_once()
+        original.close.assert_called_once()
 
     @pytest.mark.parametrize("username,password", [
         (None, None), ("test-user", "wrong-password"),
@@ -242,12 +243,11 @@ class TestGetAuthToken:
     def test_no_refresh_fallback_without_acr_credentials(self, username, password):
         """Missing, ordinary or empty credentials retain the GET 401 without a refresh POST."""
         header = self._header()
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get, \
-             patch('regshape.libs.auth.registryauth.requests.post') as mock_post:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = MagicMock(status_code=401, text='{}')
             with pytest.raises(AuthError):
                 registryauth._get_auth_token(header, username, password)
-        mock_post.assert_not_called()
+        assert mock_get.call_count == 1
 
     @pytest.mark.parametrize("failure", [401, 403, 503, requests.exceptions.Timeout()])
     def test_failed_refresh_retains_original_get_rejection(self, failure, caplog):
@@ -255,14 +255,13 @@ class TestGetAuthToken:
         original = MagicMock(status_code=401, text='{}')
         refreshed = MagicMock(status_code=failure, text='{}')
         with (
-            patch('regshape.libs.auth.registryauth.requests.get', return_value=original),
-            patch('regshape.libs.auth.registryauth.requests.post') as post,
+            patch('regshape.libs.auth.registryauth.http_request') as http,
             pytest.raises(AuthError, match="Status code: 401"),
         ):
             if isinstance(failure, Exception):
-                post.side_effect = failure
+                http.side_effect = [original, failure]
             else:
-                post.return_value = refreshed
+                http.side_effect = [original, refreshed]
             registryauth._get_auth_token(
                 self._header(), '00000000-0000-0000-0000-000000000000', 'synthetic-refresh',
             )
@@ -273,21 +272,21 @@ class TestGetAuthToken:
 
     def test_raises_auth_error_on_connection_error(self):
         header = self._header()
-        with patch('regshape.libs.auth.registryauth.requests.get',
+        with patch('regshape.libs.auth.registryauth.http_request',
                    side_effect=requests.exceptions.ConnectionError):
             with pytest.raises(AuthError):
                 registryauth._get_auth_token(header)
 
     def test_raises_auth_error_on_timeout(self):
         header = self._header()
-        with patch('regshape.libs.auth.registryauth.requests.get',
+        with patch('regshape.libs.auth.registryauth.http_request',
                    side_effect=requests.exceptions.Timeout):
             with pytest.raises(AuthError):
                 registryauth._get_auth_token(header)
 
     def test_raises_auth_error_on_generic_request_exception(self):
         header = self._header()
-        with patch('regshape.libs.auth.registryauth.requests.get',
+        with patch('regshape.libs.auth.registryauth.http_request',
                    side_effect=requests.exceptions.RequestException):
             with pytest.raises(AuthError):
                 registryauth._get_auth_token(header)
@@ -306,7 +305,7 @@ class TestAuthenticate:
 
     def test_bearer_scheme_returns_token_string(self):
         header = _bearer_header(scope='repository:library/ubuntu:pull')
-        with patch('regshape.libs.auth.registryauth.requests.get') as mock_get:
+        with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
             mock_get.return_value = _token_response('bearer-token')
             result = registryauth.authenticate(header, 'user', 'pass')
 
@@ -322,7 +321,7 @@ class TestAuthenticate:
         """Scheme comparison is case-insensitive per RFC 7235."""
         for scheme in ('bearer', 'BEARER', 'Bearer', 'bEaReR'):
             header = f'{scheme} realm="https://auth.example.com/token",service="registry.example.com"'
-            with patch('regshape.libs.auth.registryauth.requests.get') as mock_get:
+            with patch('regshape.libs.auth.registryauth.http_request') as mock_get:
                 mock_get.return_value = _token_response('tok')
                 result = registryauth.authenticate(header, 'u', 'p')
             assert result == 'tok', f"Failed for scheme: {scheme}"

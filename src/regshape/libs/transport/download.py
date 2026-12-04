@@ -34,6 +34,9 @@ from regshape.libs.transport.middleware import (
     RetryMiddleware,
 )
 from regshape.libs.transport.models import RegistryRequest, RegistryResponse
+from regshape.libs.transport.observation import (
+    ObservedHTTPAdapter, authentication_retry, send_observed,
+)
 from regshape.libs.transport.urls import _url_origin, require_authentication_origin
 
 if TYPE_CHECKING:
@@ -153,6 +156,7 @@ class _DownloadAuth:
             raise AuthError("Registry returned no download authentication challenge")
         state.challenge = challenge
         self._refresh(state, request, session)
+        authentication_retry()
         retried = next_handler(self._authorized(request, state.token))
         if retried.status_code == 401:
             require_authentication_origin(retried.raw_response, self.base_url)
@@ -210,6 +214,7 @@ class _DownloadAuth:
             )
             if state.generation == generation or not same_challenge:
                 return self._challenge(state, request, challenge, next_handler, session)
+            authentication_retry()
             retried = next_handler(self._authorized(request, state.token))
             if retried.status_code == 401:
                 require_authentication_origin(retried.raw_response, self.base_url)
@@ -238,8 +243,8 @@ class _ResponseLease:
                 self.context._release()
 
 
-class _DownloadAdapter(requests.adapters.HTTPAdapter):
-    """Share thread-safe origin pools and serialize bounded proxy-manager creation."""
+class _DownloadAdapter(ObservedHTTPAdapter):
+    """Share bounded origin pools and observe physical dispatches only inside a report scope."""
 
     def __init__(self, concurrency: int) -> None:
         """Bound each origin cache/pool to C and allow at least the two environment proxies."""
@@ -279,18 +284,20 @@ class _DownloadSession(requests.Session):
         Buffered responses release the slot once Requests has consumed the body.
         Recursive redirect sends borrow the outer slot. Sessions are worker-local,
         not concurrently shared. Exceptions retain their exact identity.
+        Report dispatch clocks start only after slot acquisition; independent
+        existing pooled request observers keep their original count ownership.
         """
         if self.closed:
             raise RuntimeError("Download session is closed")
         if self._send_depth:
             self.context._record_dispatch()
-            return super().send(request, **kwargs)
+            return send_observed(self, request, kwargs, super().send)
         self.context._acquire()
         self.context._record_dispatch()
         self._send_depth += 1
         started = time.perf_counter()
         try:
-            response = super().send(request, **kwargs)
+            response = send_observed(self, request, kwargs, super().send)
         except BaseException:
             self.context._release()
             observer = request_observer.get()

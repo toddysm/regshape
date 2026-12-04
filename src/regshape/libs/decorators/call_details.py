@@ -244,6 +244,8 @@ def debug_call(func):
 
     An acquired streamed HTTP response is closed if post-response diagnostics
     fail before handoff. Cleanup failures never replace the diagnostic exception.
+    Explicit authentication traffic emits sanitized endpoint/status/timing only;
+    token payloads, reason phrases and challenge/redirect headers never reach debug sinks.
 
     :param func: The function to wrap.
     :type func: callable
@@ -255,6 +257,8 @@ def debug_call(func):
         """Run the request and retain stream ownership until diagnostics complete."""
         # Import here to avoid circular import at module load time
         from regshape.libs.decorators import get_telemetry_config
+        from regshape.libs.decorators.sanitization import sanitize_report_url
+        from regshape.libs.transport.observation import is_authentication_request
         config = get_telemetry_config()
 
         if not config.debug_calls_enabled and not config.metrics_enabled:
@@ -337,28 +341,34 @@ def debug_call(func):
                     )
 
                 if config.debug_calls_enabled:
+                    authentication = is_authentication_request()
+                    debug_url = sanitize_report_url(url) if authentication else url
+                    debug_request_headers = {} if authentication else req_headers
+                    debug_response_headers = {} if authentication else dict(result.headers)
+                    debug_body = None if authentication else resp_body
+                    debug_reason = "" if authentication else getattr(result, 'reason', '')
                     if config.output_format == "json":
                         format_curl_debug_json(
-                            method, url, req_headers,
+                            method, debug_url, debug_request_headers,
                             result.status_code,
-                            getattr(result, 'reason', ''),
-                            dict(result.headers),
+                            debug_reason,
+                            debug_response_headers,
                             config.output,
                             elapsed=elapsed,
-                            resp_body=resp_body,
+                            resp_body=debug_body,
                             req_content_length=req_content_length,
                             verbosity=config.verbosity,
                             log_file=config.log_file,
                         )
                     else:
                         format_curl_debug(
-                            method, url, req_headers,
+                            method, debug_url, debug_request_headers,
                             result.status_code,
-                            getattr(result, 'reason', ''),
-                            dict(result.headers),
+                            debug_reason,
+                            debug_response_headers,
                             config.output,
                             elapsed=elapsed,
-                            resp_body=resp_body,
+                            resp_body=debug_body,
                             req_content_length=req_content_length,
                             verbosity=config.verbosity,
                             log_file=config.log_file,
@@ -374,8 +384,7 @@ def debug_call(func):
 
 @debug_call
 def http_request(url: str, method: str = "GET", headers: dict | None = None, **kwargs) -> requests.Response:
-    """Thin wrapper around Requests, optionally using an owned session, decorated with
-    ``@debug_call``.
+    """Shared Requests path for diagnostics and opt-in physical lifecycle observation.
 
     Use this instead of calling ``requests.get`` / ``requests.request``
     directly whenever ``--debug-calls`` output is desired for that call site.
@@ -392,11 +401,13 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None, **k
         if Requests raises a parsing/argument ValueError with automatic redirects
         disabled. This occurs before telemetry or middleware can log the error.
     """
+    from regshape.libs.transport.observation import observed_http_request
+
     session = kwargs.pop("session", None)
     try:
-        if session is not None:
-            return session.request(method, url, headers=headers or {}, **kwargs)
-        return requests.request(method, url, headers=headers or {}, **kwargs)
+        return observed_http_request(
+            method, url, session=session, headers=headers or {}, **kwargs,
+        )
     except ValueError:
         if kwargs.get("allow_redirects", True):
             raise

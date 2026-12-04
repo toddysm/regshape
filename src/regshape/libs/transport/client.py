@@ -48,6 +48,9 @@ from regshape.libs.transport.middleware import (
     _normalize_www_authenticate,
 )
 from regshape.libs.transport.models import RegistryRequest, RegistryResponse
+from regshape.libs.transport.observation import (
+    authentication_retry, observe_authentication, observe_registry_call,
+)
 from regshape.libs.transport.urls import require_authentication_origin
 
 if TYPE_CHECKING:
@@ -408,7 +411,7 @@ class RegistryClient:
             # the /v2/ endpoint.  Fall back to a /v2/ probe.
             if kwargs.get("allow_redirects", True) and kwargs.get("response_hook") is None:
                 v2_url = f"{self.base_url}/v2/"
-                v2_resp = http_request(v2_url, "GET", headers={}, timeout=timeout)
+                v2_resp = observe_authentication(http_request)(v2_url, "GET", headers={}, timeout=timeout)
                 if v2_resp.status_code == 401:
                     require_authentication_origin(v2_resp, self.base_url)
                 with ClosingResponse(v2_resp):
@@ -448,6 +451,7 @@ class RegistryClient:
         )
         req_headers["Authorization"] = f"{normalized_scheme} {auth_value}"
 
+        authentication_retry()
         response = _send_http_request(url, method, headers=req_headers, timeout=timeout, **kwargs)
         self.last_response = response
         if response.status_code == 401:
@@ -458,6 +462,7 @@ class RegistryClient:
     # Core request method
     # ------------------------------------------------------------------
 
+    @observe_registry_call
     def request(
         self,
         method: str,
@@ -476,6 +481,9 @@ class RegistryClient:
 
         --debug-calls output is emitted automatically for every call
         because the terminal handler uses http_request from decorators.
+        Within an explicit report scope, actual dispatches share one logical
+        call across authentication and transport retries; cached results do not
+        fabricate a request. Streamed responses must settle before scope exit.
 
         :param method: HTTP method (GET, HEAD, PUT, etc.).
         :param path: Path component of the URL, starting with /

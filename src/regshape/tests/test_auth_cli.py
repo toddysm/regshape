@@ -39,6 +39,7 @@ from regshape.libs.auth.credentials import (
     store_credentials,
 )
 from regshape.libs.errors import AuthError, CredentialNotFoundError
+from regshape.libs.decorators import TelemetryConfig, telemetry_session
 
 
 # ---------------------------------------------------------------------------
@@ -46,6 +47,13 @@ from regshape.libs.errors import AuthError, CredentialNotFoundError
 # ---------------------------------------------------------------------------
 
 REGISTRY = "registry.example.com"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_telemetry():
+    """Restore CLI telemetry per test so debug output never escapes into a closed runner stream."""
+    with telemetry_session(TelemetryConfig()):
+        yield
 
 
 def _b64(username: str, password: str) -> str:
@@ -636,7 +644,7 @@ class TestAuthLoginCommand:
              patch("regshape.libs.auth.credentials.dockerconfig.DOCKER_CONFIG_FILENAME",
                    os.path.join(".docker", "config.json")), \
              patch("requests.request", side_effect=fake_registry_request), \
-             patch("requests.get", side_effect=fake_token_get), \
+             patch("regshape.libs.auth.registryauth.http_request", side_effect=fake_token_get), \
              patch("regshape.libs.auth.credentials.store_credentials"):
             result = self._runner().invoke(
                 regshape,
@@ -662,7 +670,7 @@ class TestAuthLoginCommand:
         with patch("regshape.libs.auth.credentials.dockerconfig.load_config",
                    return_value=None), \
              patch("requests.request", side_effect=fake_registry_request), \
-             patch("requests.get", side_effect=fake_token_get):
+             patch("regshape.libs.auth.registryauth.http_request", side_effect=fake_token_get):
             result = self._runner().invoke(
                 regshape,
                 ["auth", "login", "-r", REGISTRY, "-u", "alice", "-p", "wrong"],
@@ -1087,7 +1095,7 @@ class TestAuthLoginTelemetry:
              patch("regshape.libs.auth.credentials.dockerconfig.DOCKER_CONFIG_FILENAME",
                    os.path.join(".docker", "config.json")), \
              patch("requests.request", side_effect=fake_registry_request), \
-             patch("requests.get", side_effect=fake_token_get), \
+             patch("regshape.libs.auth.registryauth.http_request", side_effect=fake_token_get), \
              patch("regshape.libs.auth.credentials.store_credentials"):
             result = self._runner().invoke(
                 regshape,

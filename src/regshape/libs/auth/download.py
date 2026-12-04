@@ -26,6 +26,7 @@ from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError, ManifestError
 from regshape.libs.manifests._stream import entity_chunks
 from regshape.libs.transport.urls import REDIRECT_STATUSES, _url_origin
+from regshape.libs.transport.observation import observe_authentication
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ def _reject_token_redirect(response: requests.Response, **kwargs: object) -> req
     return response
 
 
+@observe_authentication
 def negotiate_download_token(
     challenge: str,
     username: str | None,

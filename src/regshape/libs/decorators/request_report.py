@@ -45,6 +45,13 @@ BodyState = Literal["complete", "incomplete", "not_received", "unknown"]
 ChainState = Literal["complete", "blocked", "failed", "cancelled", "incomplete"]
 _T = TypeVar("_T", bound="_Record")
 _active_scope: ContextVar[ReportScope | None] = ContextVar("request_report_scope", default=None)
+
+
+def current_report_scope() -> ReportScope | None:
+    """Return the active observer capability for explicit transport/worker propagation."""
+    return _active_scope.get()
+
+
 _ENUM_VALUES: dict[str, set[str | None]] = {
     "direction": {"pull", "push"},
     "outcome": {"succeeded", "failed", "cancelled"},
@@ -71,6 +78,13 @@ def _seconds(value: float) -> float:
     if not math.isfinite(value) or value < 0:
         raise ValueError("Invalid request-report duration")
     return round(value, 6)
+
+
+def _timestamp(value: float | None) -> float:
+    """Sample or validate a captured perf_counter timestamp without rounding its precision."""
+    now = time.perf_counter() if value is None else value
+    _seconds(now)
+    return now
 
 
 @dataclass(frozen=True, slots=True)
@@ -747,15 +761,19 @@ class ReportScope:
 
     def start_request(
         self, call_id: str, url: str, method: str, *, attempt: int = 1, hop: int = 0,
-        registry_path: bool = False,
+        registry_path: bool = False, observed_at: float | None = None,
     ) -> int:
         """Number dispatches under lock, counting failed/interrupted recording as missing detail.
 
         Raw URLs are discarded after keyed endpoint equality is computed.
+        HTTP method tokens are retained verbatim without an arbitrary length cap.
+        ``observed_at`` is a captured perf_counter timestamp; omitted timestamps
+        are sampled at entry, before metadata locking/persistence.
         """
+        now = _timestamp(observed_at)
         _count(attempt, minimum=1)
         _count(hop)
-        if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}", method):
+        if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", method):
             raise ValueError("Invalid request-report method")
         endpoint = sanitize_report_url(url, registry_path=registry_path)
         parsed = urlsplit(url)
@@ -767,7 +785,6 @@ class ReportScope:
                                port, parsed.path or "/"), separators=(",", ":")).encode()
         with self._inv.collector._store.lock:
             self._check()
-            now = time.perf_counter()
             invocation = self._inv
             call = invocation.get("call", f"{call_id}:{attempt}") if invocation.failure is None else None
             if call is None and invocation.failure is None:
@@ -783,9 +800,10 @@ class ReportScope:
                 invocation.auth_requests += 1
             if hop:
                 invocation.redirects += 1
-            if invocation.first_remote is None:
+            if invocation.first_remote is None or now < invocation.first_remote:
                 invocation.first_remote = now
-            invocation.last_remote = now
+            if invocation.last_remote is None or now > invocation.last_remote:
+                invocation.last_remote = now
             sequence = invocation.requests
             request = Request(sequence, call_id, attempt, hop, method, endpoint, None, None,
                               _seconds(now - invocation.started))
@@ -805,9 +823,15 @@ class ReportScope:
                     invocation.missing += 1
             return sequence
 
-    def record_headers(self, sequence: int, status: int) -> None:
-        """Record headers before response hooks; no header values are accepted or retained."""
-        if type(status) is not int or not 100 <= status <= 599:
+    def record_headers(self, sequence: int, status: int | None, *, observed_at: float | None = None) -> None:
+        """Record header arrival using a captured perf_counter timestamp, or sample at entry.
+
+        No header values are accepted or retained; metadata persistence cannot
+        move the observed arrival boundary. An explicit ``None`` status retains
+        arrival timing when the transport's status cannot fit the report schema.
+        """
+        now = _timestamp(observed_at)
+        if status is not None and (type(status) is not int or not 100 <= status <= 599):
             raise ValueError("Invalid request-report response status")
         with self._inv.collector._store.lock:
             self._check()
@@ -823,7 +847,7 @@ class ReportScope:
             self._inv.put("request", str(sequence), ordering, replace(
                 record, status=status,
                 headers_s=_seconds(max(
-                    0.0, time.perf_counter() - self._inv.started - record.started_offset_s)),
+                    0.0, now - self._inv.started - record.started_offset_s)),
             ))
 
     def finish_request(
@@ -831,9 +855,14 @@ class ReportScope:
         sent_body_bytes: int | None = None, received_body_bytes: int | None = None,
         error: BaseException | None = None, stage: Stage = "body",
         redirect_to_sequence: int | None = None, redirect_target: str | None = None,
-        registry_path: bool = False,
+        registry_path: bool = False, observed_at: float | None = None,
     ) -> None:
-        """Observe completion once; reject invalid metadata before mutating dispatch accounting."""
+        """Observe completion once, rejecting invalid metadata before mutating accounting.
+
+        ``observed_at`` is the captured perf_counter terminal boundary, sampled
+        at entry when omitted; later locking/persistence does not inflate it.
+        """
+        now = _timestamp(observed_at)
         _count(sequence, minimum=1)
         if body_state not in {"complete", "incomplete", "not_received", "unknown"}:
             raise ValueError("Invalid request-report body state")
@@ -848,7 +877,6 @@ class ReportScope:
         with self._inv.collector._store.lock:
             self._check()
             invocation = self._inv
-            now = time.perf_counter()
             retained = None
             if invocation.failure is None:
                 retained = self._required("request", str(sequence))
@@ -857,7 +885,8 @@ class ReportScope:
             if invocation.active_requests <= 0:
                 raise ValueError("Request-report dispatch already completed")
             invocation.active_requests -= 1
-            invocation.last_remote = now
+            if invocation.last_remote is None or now > invocation.last_remote:
+                invocation.last_remote = now
             invocation.sent = _total(invocation.sent, sent_body_bytes)
             invocation.received = _total(invocation.received, received_body_bytes)
             if invocation.failure is not None or retained is None:
@@ -869,9 +898,52 @@ class ReportScope:
                 record, failure=failure,
                 elapsed_s=elapsed, full_response_s=elapsed if body_state == "complete" else None,
                 body_state=body_state, sent_body_bytes=sent_body_bytes,
-                received_body_bytes=received_body_bytes, redirect_to_sequence=redirect_to_sequence,
-                redirect_target=target,
+                received_body_bytes=received_body_bytes,
+                redirect_to_sequence=(
+                    record.redirect_to_sequence if redirect_to_sequence is None else redirect_to_sequence
+                ),
+                redirect_target=record.redirect_target if target is None else target,
             ))
+
+    def record_redirect(
+        self, sequence: int, target: str, *, next_sequence: int | None = None,
+        registry_path: bool = False,
+    ) -> None:
+        """Attach a sanitized target and, only after dispatch, the actual next hop.
+
+        Redirect bodies may have reached EOF before the next dispatch; linking
+        them must not move their already measured terminal time.
+        """
+        target = sanitize_report_url(target, registry_path=registry_path)
+        if next_sequence is not None:
+            _count(next_sequence, minimum=1)
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                return
+            retained = self._required("request", str(_count(sequence, minimum=1)))
+            if retained is not None:
+                ordering, raw = retained
+                self._inv.put("request", str(sequence), ordering, replace(
+                    _decode(Request, raw), redirect_target=target,
+                    redirect_to_sequence=next_sequence,
+                ))
+
+    def record_request_failure(
+        self, sequence: int, error: BaseException, *, stage: Stage,
+    ) -> None:
+        """Retain a hook/cleanup failure even when EOF or explicit close preceded it."""
+        failure = Failure.from_exception(error, stage)
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                return
+            retained = self._required("request", str(_count(sequence, minimum=1)))
+            if retained is not None:
+                ordering, raw = retained
+                self._inv.put("request", str(sequence), ordering, replace(
+                    _decode(Request, raw), failure=failure,
+                ))
 
     def record_asset_totals(
         self, *, assets_uploaded: int | None = None, assets_already_present: int | None = None,
