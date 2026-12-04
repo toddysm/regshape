@@ -534,8 +534,12 @@ class _ResponseReader:
             self._count()
             self._hop.finish(error=error)
             raise
+        progressed = (
+            received is not None and self._hop.received is not None
+            and self._hop.received > received
+        )
         if amt != 0 and (
-            not data and self._hop.received == received
+            not data and not progressed
             or read_all and (amt is None or amt < 0)
             or self._drained()
         ):
@@ -552,8 +556,12 @@ class _ResponseReader:
             self._count()
             self._hop.finish(error=error)
             raise
+        progressed = (
+            received is not None and self._hop.received is not None
+            and self._hop.received > received
+        )
         if len(buffer) and (
-            count == 0 and self._hop.received == received or self._drained()
+            count == 0 and not progressed or self._drained()
         ):
             self._hop.finish(complete=True)
         return count

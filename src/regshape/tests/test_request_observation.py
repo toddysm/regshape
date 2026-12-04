@@ -1037,6 +1037,27 @@ def test_native_drain_after_decoded_prefix_records_eof(reports, network, compres
     assert row.failure is None
 
 
+@pytest.mark.parametrize("reader", ["read", "readinto"])
+def test_empty_eof_with_unknown_counter_still_completes(reports, network, reader):
+    """Unsupported encoded counters remain unknown without hiding a reader's empty EOF."""
+    network.routes = [(200, {}, b"")]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            def unavailable():
+                """Emulate an owned raw reader without a usable encoded-byte position."""
+                raise io.UnsupportedOperation
+
+            network.raw[0].tell = unavailable
+            if reader == "read":
+                assert response.raw.read(1) == b""
+            else:
+                assert response.raw.readinto(bytearray(1)) == 0
+    _, [row], [call] = _result(reports, network)
+    assert row.received_body_bytes is None
+    assert row.body_state == call.chain_state == "complete"
+    assert row.full_response_s is not None
+
+
 @pytest.fixture
 def chunked_server():
     """Serve real plain/compressed chunk framing without altering the installed HTTP parser."""
@@ -1052,7 +1073,8 @@ def chunked_server():
 
         def do_GET(self):
             """Encode payloads only on the explicit gzip route, then terminate chunk framing."""
-            encoded = gzip.compress(payload) if self.path == "/gzip" else payload
+            body = b"" if self.path == "/empty" else payload
+            encoded = gzip.compress(body) if self.path == "/gzip" else body
             self.send_response(200)
             self.send_header("Transfer-Encoding", "chunked")
             if self.path == "/gzip":
@@ -1089,3 +1111,23 @@ def test_chunked_encoded_bytes_are_unknown_not_fabricated_zero(reports, chunked_
     assert row.body_state == "complete" and row.full_response_s is not None
     assert row.received_body_bytes is None and report.summary.received_body_bytes is None
     assert report.collection.complete
+
+
+@pytest.mark.parametrize("reader", ["read", "read1", "readline", "readinto"])
+def test_empty_chunked_eof_is_independent_of_unknown_bytes(reports, chunked_server, reader):
+    """Finite raw consumers recognize actual chunked EOF even though encoded counts become unknown."""
+    origin, _ = chunked_server
+    with reports.operation("download", "pull"):
+        with http_request(origin + "/empty", stream=True) as response:
+            if not hasattr(response.raw, reader):
+                pytest.skip("Native raw reader API is version-optional")
+            if reader == "readinto":
+                assert response.raw.readinto(bytearray(1)) == 0
+            else:
+                assert getattr(response.raw, reader)(1) == b""
+    [report] = reports.iter_reports()
+    [row] = report.iter_requests()
+    [call] = report.iter_calls()
+    assert row.received_body_bytes is None
+    assert row.body_state == call.chain_state == "complete"
+    assert row.full_response_s is not None
