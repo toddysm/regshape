@@ -654,7 +654,11 @@ class ReportScope:
                 self._put_digest(digest, group_id)
 
     def add_reference(self, group_id: str, reference: Reference) -> None:
-        """Append every descriptor occurrence in source order, including repeated uses."""
+        """Append every descriptor occurrence in source order, including repeated uses.
+
+        Unrepresentable observed platform metadata freezes detail with an
+        explicit coverage failure, without rejecting the underlying transfer.
+        """
         with self._inv.collector._store.lock:
             self._check()
             if reference.role not in {"root", "manifest", "subject", "config", "layer", "content", "blob"}:
@@ -669,10 +673,14 @@ class ReportScope:
                 parent = self._inv.resolve_group(reference.parent_group_id)
                 self._required("group", parent)
                 reference = replace(reference, parent_group_id=parent)
+            try:
+                platform = None if reference.platform is None else sanitize_report_text(reference.platform)
+            except ValueError:
+                self._inv.freeze(RequestReportError("report_coverage"))
+                return
             identity = self._inv.identity("reference")
             self._inv.put("reference:" + group_id, identity, f"{self._inv.next_id:020}",
-                          replace(reference, platform=None if reference.platform is None
-                                  else sanitize_report_text(reference.platform)))
+                          replace(reference, platform=platform))
 
     def describe_group(self, group_id: str, *, kind: GroupKind, name: str | None = None) -> None:
         """Resolve an asset's interpretation from operation metadata, without inventing a digest."""

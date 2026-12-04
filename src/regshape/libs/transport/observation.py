@@ -39,15 +39,25 @@ _logical: ContextVar[_LogicalCall | None] = ContextVar("report_logical_call", de
 _attempt: ContextVar[_Attempt | None] = ContextVar("report_http_attempt", default=None)
 _redirect_chain: ContextVar[ObservedRedirectChain | None] = ContextVar("report_redirect_chain", default=None)
 _authentication: ContextVar[bool] = ContextVar("authentication_http_traffic", default=False)
-_asset: ContextVar[tuple[ReportScope, str] | None] = ContextVar("report_asset", default=None)
+_asset: ContextVar[tuple[ReportScope, str, tuple[str, str, str] | None] | None] = ContextVar(
+    "report_asset", default=None,
+)
 
 
 class AssetBinding(AbstractContextManager[None]):
     """Borrow one operation-declared asset identity; never classify requests from their URLs."""
 
-    def __init__(self, scope: ReportScope | None, group_id: str | None) -> None:
-        """Retain a scope/group pair; a disabled report acquires no metadata."""
-        self.value = None if scope is None or group_id is None else (scope, group_id)
+    def __init__(
+        self, scope: ReportScope | None, group_id: str | None, *,
+        reference: tuple[str, str, str] | None = None,
+    ) -> None:
+        """Retain an identity and optional explicit registry/repository/manifest selector.
+
+        A selector permits same-asset inheritance by an internal manifest
+        receiver, not by an unrelated reentrant call. Disabled reports acquire
+        no metadata; ordinary transport bindings need no selector.
+        """
+        self.value = None if scope is None or group_id is None else (scope, group_id, reference)
 
     def __enter__(self) -> None:
         """Bind this asset for logical calls in the current thread only."""
@@ -59,10 +69,15 @@ class AssetBinding(AbstractContextManager[None]):
         return False
 
 
-def current_report_asset(scope: ReportScope) -> str | None:
-    """Return a bound identity only for the same invocation, including its nested scopes."""
+def current_report_asset(
+    scope: ReportScope, *, reference: tuple[str, str, str] | None = None,
+) -> str | None:
+    """Return a same-invocation identity, requiring a matching selector when supplied."""
     bound = _asset.get()
-    return bound[1] if bound is not None and bound[0]._inv is scope._inv else None
+    return bound[1] if (
+        bound is not None and bound[0]._inv is scope._inv
+        and (reference is None or bound[2] == reference)
+    ) else None
 
 
 def is_authentication_request() -> bool:

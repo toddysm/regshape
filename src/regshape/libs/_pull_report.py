@@ -58,19 +58,21 @@ class PullReport(AbstractContextManager["PullReport"]):
     """Own one nested pull interval and its optional root/blob asset binding.
 
     The outer operation includes preparation, worker draining and publication.
-    Manifest helpers inherit graph-declared assets; raw blobs never invent a
-    config/layer role. Existing exceptions and public results remain untouched.
+    Manifest helpers inherit only explicitly matching source selectors; unrelated
+    nested calls get their own identities. Raw blobs never invent a config/layer
+    role. Existing exceptions and public results remain untouched.
     """
 
     def __init__(
         self, name: str, client: "RegistryClient", repo: str,
         reference: str | None = None, destination: str | None = None, *,
-        blob: bool = False, expected_digest: str | None = None,
+        blob: bool = False, expected_digest: str | None = None, bind_manifest: bool = False,
     ) -> None:
-        """Retain source labels and selector facts without acquiring resources."""
+        """Retain source facts; bind_manifest explicitly declares an internal same-source receiver."""
         self.name, self.client, self.repo = name, client, repo
         self.reference, self.destination, self.blob = reference, destination, blob
         self.expected_digest = expected_digest
+        self.bind_manifest = bind_manifest
         self.scope: ReportScope | None = None
         self.group: str | None = None
         self.root = False
@@ -100,7 +102,13 @@ class PullReport(AbstractContextManager["PullReport"]):
                 if self.scope.record.parent_id is None:
                     self.scope.record_asset_totals(verified_download_bytes=0)
                 if self.reference is not None:
-                    self.group = blob_group(self.reference) if self.blob else current_report_asset(self.scope)
+                    selector = (
+                        None if self.blob else
+                        (self.client.config.registry, self.repo, self.reference)
+                    )
+                    self.group = blob_group(self.reference) if self.blob else current_report_asset(
+                        self.scope, reference=selector,
+                    )
                     if self.group is None:
                         self.root = True
                         digest = self.requested
@@ -111,7 +119,10 @@ class PullReport(AbstractContextManager["PullReport"]):
                         self.scope.add_reference(self.group, Reference(None, None, "root", None))
                     elif self.blob and self.scope.record.parent_id is None:
                         self.scope.add_reference(self.group, Reference(None, None, "blob", None))
-                    self.stack.enter_context(AssetBinding(self.scope, self.group))
+                    self.stack.enter_context(AssetBinding(
+                        self.scope, self.group,
+                        reference=selector if self.bind_manifest else None,
+                    ))
             return self
         except BaseException:
             self.stack.__exit__(*sys.exc_info())
@@ -124,7 +135,7 @@ class PullReport(AbstractContextManager["PullReport"]):
 
     def manifest(self, media_type: str, digest: str | None, *, verified: bool = False,
                  size: int | None = None) -> None:
-        """Reconcile received media type/digest; absent headers remain explicitly unknown."""
+        """Reconcile received facts without weakening a previously resolved kind or verification."""
         if self.scope is None or self.group is None:
             return
         media_type = media_type.partition(";")[0].strip().lower()
@@ -132,7 +143,7 @@ class PullReport(AbstractContextManager["PullReport"]):
             "index" if media_type in INDEX_MEDIA_TYPES else
             "manifest" if media_type in MANIFEST_MEDIA_TYPES else "unknown"
         )
-        if self.root or kind != "unknown":
+        if kind != "unknown":
             self.scope.describe_group(
                 self.group, name=f"Root {kind} ({self.reference})" if self.root else None, kind=kind,
             )

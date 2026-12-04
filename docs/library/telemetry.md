@@ -287,6 +287,9 @@ only validated registry references retain repository/tag/digest metadata.
 Endpoint equality uses invocation-keyed fingerprints, not sanitized display
 strings. Labels escape terminal control/bidirectional characters; oversized
 metadata is rejected, never silently truncated.
+Unrepresentable observed platform labels do not abort a pull or publication.
+They freeze detail collection with an explicit `report_coverage` failure; inspect
+the incomplete report before collector exit, which raises `RequestReportError`.
 
 Normal/error exit removes owned files. Abrupt process termination may leave a
 private `.regshape-private-*` directory under the selected parent. After verifying

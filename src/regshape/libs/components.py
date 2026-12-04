@@ -286,7 +286,10 @@ def _download(
     output, budget = _inputs(
         client.config.registry, repo, reference, output_path, component, layer_index, limits,
     )
-    with PullReport(f"{component} get", client, repo, reference, str(output)) as report, ExitStack() as owned:
+    with (
+        PullReport(f"{component} get", client, repo, reference, str(output), bind_manifest=True) as report,
+        ExitStack() as owned,
+    ):
         parent = owned.enter_context(_owned_io(
             lambda: SafeDirectory.open(output.parent), "Cannot open component output parent",
         ))

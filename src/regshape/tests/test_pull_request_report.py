@@ -5,6 +5,7 @@ native publication; a controlled clock makes sequential interval assertions exac
 """
 
 import base64
+from contextlib import nullcontext
 import sys
 import threading
 from urllib.parse import urlsplit
@@ -579,3 +580,117 @@ def test_pooled_hash_success_survives_later_cleanup_failure(
     assert report.summary.verified_download_bytes == len(payload)
     assert report.operation.outcome == "failed" and len(rows) == (4 if ranged else 1)
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_unrelated_manifest_from_blob_observer_keeps_its_own_identity(
+    tmp_path, monkeypatch, reports, network, raw,
+):
+    """A reentrant manifest receive must not resolve or overwrite its enclosing blob's identity."""
+    blob, manifest = b"blob", b"{}"
+    _registry(monkeypatch, network, b"", {address(blob): blob, address(manifest): manifest})
+    nested = False
+
+    def progress(event):
+        """Perform one unrelated public receive while the blob asset is bound."""
+        nonlocal nested
+        if nested:
+            return
+        nested = True
+        if raw:
+            download_manifest(_client(), "repo", address(manifest), OCI_INDEX, tmp_path / "manifest")
+        else:
+            get_manifest(_client(), "repo", address(manifest))
+
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        get_blob(_client(), "repo", address(blob), progress_callback=progress,
+                 download_options=DownloadOptions.legacy())
+    report, rows, calls = _result(reports, network)
+    groups = _assets(report)
+    assert nested and report.operation.outcome == "succeeded"
+    assert len(rows) == len(calls) == len(groups) == 2
+    assert groups[address(blob)].kind == "blob" and groups[address(blob)].verified
+    assert groups[address(manifest)].kind == "unknown" and groups[address(manifest)].verified is raw
+    assert {call.group_id for call in calls} == {group.id for group in groups.values()}
+    assert report.summary.verified_download_bytes == len(blob) + (len(manifest) if raw else 0)
+
+
+def test_repeated_manifest_without_media_type_preserves_resolved_kind(reports, network):
+    """A later header-unknown read of the same address cannot erase its earlier index classification."""
+    payload = b"{}"
+    network.routes = [
+        (200, {"Content-Length": "2", "Content-Type": OCI_INDEX}, payload),
+        (200, {"Content-Length": "2"}, payload),
+    ]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with reports.operation("repeated manifest pull", "pull"):
+            get_manifest(_client(), "repo", address(payload))
+            get_manifest(_client(), "repo", address(payload))
+    report, rows, calls = _result(reports, network)
+    [group] = _assets(report).values()
+    assert group.kind == "index" and group.name == f"Root index ({address(payload)})"
+    assert not group.verified and group.digest_source == "requested"
+    assert len(rows) == len(calls) == len(list(report.iter_references(group.id))) == 2
+    assert {call.group_id for call in calls} == {group.id}
+
+
+def test_reentrant_same_tag_manifest_does_not_inherit_public_receiver(tmp_path, reports, network):
+    """Public manifest callbacks cannot share provisional identities even when a mutable selector matches."""
+    inner, outer = b"inner", b"outer"
+    network.routes = [
+        (200, {"Content-Length": str(len(raw)), "Docker-Content-Digest": address(raw)}, raw)
+        for raw in (inner, outer)
+    ]
+    nested = False
+
+    def progress(event):
+        """Resolve the same tag to a different address before the outer dispatch."""
+        nonlocal nested
+        if not nested:
+            nested = True
+            get_manifest(_client(), "repo", "moving")
+
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        download_manifest(_client(), "repo", "moving", OCI_INDEX, tmp_path / "outer",
+                          progress_callback=progress)
+    report, rows, calls = _result(reports, network)
+    groups = _assets(report)
+    assert len(rows) == len(calls) == len(groups) == 2
+    assert groups[address(outer)].verified and not groups[address(inner)].verified
+    assert report.summary.verified_download_bytes == len(outer)
+    assert (tmp_path / "outer").read_bytes() == outer
+
+
+@pytest.mark.parametrize("platform_size", [4096, 4097])
+def test_platform_report_limit_does_not_change_successful_graph_publication(
+    tmp_path, monkeypatch, network, platform_size,
+):
+    """The exact label limit is accepted; larger display metadata yields explicit incomplete collection."""
+    child = document(children=[])
+    root = document(children=[edge(child, OCI_INDEX, platform={
+        "os": "x" * (platform_size - 6), "architecture": "amd64",
+    })])
+    _registry(monkeypatch, network, root, {address(child): child})
+    oversized = platform_size > 4096
+    with (
+        pytest.raises(RequestReportError, match="report_coverage") if oversized else nullcontext(),
+        RequestReportCollector(spool_dir=tmp_path) as collector,
+    ):
+        with telemetry_session(TelemetryConfig(request_report_collector=collector)):
+            result = pull_artifact(
+                _client(), "repo", "moving", tmp_path / "layout",
+                download_options=DownloadOptions(concurrency=2),
+            )
+        [report] = collector.iter_reports()
+        assert result.bytes_stored == len(root) + len(child)
+        assert (tmp_path / "layout" / "blobs" / "sha256" / address(child).split(":")[1]).read_bytes() == child
+        assert report.operation.outcome == "succeeded" and report.summary.request_attempt_count == 2
+        assert report.collection.complete is not oversized
+        if oversized:
+            assert report.collection.failure.code == "report_coverage"
+            assert report.collection.missing_request_count == 1
+            assert report.summary.verified_download_bytes is None
+        else:
+            [reference] = report.iter_references(_assets(report)[address(child)].id)
+            assert len(reference.platform) == platform_size
+            assert report.summary.verified_download_bytes == result.bytes_stored

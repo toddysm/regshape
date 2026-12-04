@@ -332,7 +332,7 @@ def pull_artifact(
         if callback is not None and not callable(callback):
             raise TypeError("Artifact observers must be callable")
     _pull_inputs(client.config.registry, repo, reference, output_path, output_format, limits)
-    with PullReport("artifact pull", client, repo, reference, str(output_path)) as report:
+    with PullReport("artifact pull", client, repo, reference, str(output_path), bind_manifest=True) as report:
         if policy.transport == "legacy":
             return _pull_artifact(
                 client, repo, reference, output_path, output_format=output_format,
@@ -411,7 +411,10 @@ def _pull_artifact(
                     filename = "receive-" + uuid4().hex
                     header = ""
                     if edge.document:
-                        with AssetBinding(current_report_scope(), blob_group(edge.digest)):
+                        with AssetBinding(
+                            current_report_scope(), blob_group(edge.digest),
+                            reference=(client.config.registry, repo, edge.digest),
+                        ):
                             result = download_manifest(
                                 client, repo, edge.digest, ACCEPT, filename,
                                 expected_digest=edge.digest, expected_size=edge.size,
