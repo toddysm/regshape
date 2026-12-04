@@ -15,7 +15,9 @@ import json
 import logging
 import requests
 
+from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError
+from regshape.libs.transport.observation import observe_authentication
 from typing import Optional
 
 log = logging.getLogger(__name__)
@@ -85,8 +87,9 @@ def _get_basic_auth(username: str, password: str) -> str:
     auth_string = f"{username}:{password}"
     return base64.b64encode(auth_string.encode("utf-8")).decode("utf-8")
 
+@observe_authentication
 def _get_auth_token(
-        auth_header: str, 
+        auth_header: dict[str, str],
         username: Optional[str] = None, 
         password: Optional[str] = None
         ) -> str:
@@ -105,6 +108,8 @@ def _get_auth_token(
 
     Only the ACR sentinel username with a nonempty password enables the
     refresh-token POST fallback. A failed fallback retains the GET rejection.
+    Both exchanges use the shared HTTP path; report grouping is explicit and
+    does not change ordinary Requests redirect or credential negotiation policy.
     """
 
     # Ensure realm is present
@@ -145,9 +150,9 @@ def _get_auth_token(
     # Make a request to the `realm` with `service` and `scope` endpoint to get the token
     try:
         if username and password:
-            response = requests.get(realm, params=query_params, auth=(username, password))
+            response = http_request(realm, params=query_params, auth=(username, password))
         else:
-            response = requests.get(realm, params=query_params)
+            response = http_request(realm, params=query_params)
     except requests.exceptions.ConnectionError as e:
         log.error(e)
         raise AuthError("Token request failed", f"Unable to connect to {realm}")
@@ -207,6 +212,8 @@ def _try_refresh_token_exchange(
     :param refresh_token: The refresh token (password value from the
         credential store).
     :returns: The :class:`requests.Response` from the POST.
+        The shared HTTP wrapper observes the exchange in the enclosing
+        Authentication context without changing redirect policy.
     :raises AuthError: On connection or transport errors.
     """
     post_data = {
@@ -218,7 +225,7 @@ def _try_refresh_token_exchange(
 
     log.debug("Attempting OAuth2 refresh-token exchange at %s", realm)
     try:
-        return requests.post(realm, data=post_data)
+        return http_request(realm, method="POST", data=post_data)
     except requests.exceptions.ConnectionError as e:
         log.error(e)
         raise AuthError("Token request failed", f"Unable to connect to {realm}")

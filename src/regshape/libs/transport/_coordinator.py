@@ -14,6 +14,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import Context
 from dataclasses import dataclass, replace
 from queue import Empty, Full, Queue
@@ -29,6 +30,7 @@ from regshape.libs.decorators import (
     get_telemetry_config,
 )
 from regshape.libs.decorators.metrics import PerformanceMetrics, metrics_collector
+from regshape.libs.decorators.request_report import current_report_scope
 from regshape.libs.progress import TransferDirection, TransferPhase, TransferProgress
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.download import (
@@ -37,6 +39,7 @@ from regshape.libs.transport.download import (
     request_observer,
 )
 from regshape.libs.transport.middleware import RetryMiddleware
+from regshape.libs.transport.observation import observe_transfer
 
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
@@ -428,7 +431,7 @@ class _Coordinator:
         ) = None,
         status_callback: Callable[[_Observation], None] | None = None,
     ) -> None:
-        """Validate observers without starting threads or allocating scratch."""
+        """Validate observers and capture the active report scope without starting threads or I/O."""
         for callback in (progress_callback, status_callback):
             if callback is not None and not callable(callback):
                 raise ValueError("Download observers must be callable")
@@ -436,6 +439,7 @@ class _Coordinator:
         self.progress_callback = progress_callback
         self.status_callback = status_callback
         self.parent = get_telemetry_config()
+        self.report_scope = current_report_scope()
         self.queue: Queue[_Record | None] = Queue(
             maxsize=4 * transport.options.concurrency
         )
@@ -649,7 +653,12 @@ class _Coordinator:
         self._call(self.progress_callback, progress)
 
     def _task(self, number: int, job: _Job[T]) -> _Outcome[T]:
-        """Run in a fresh Context with isolated metrics, timing and queued diagnostics."""
+        """Bind the invocation's explicit report capability in the otherwise fresh worker context."""
+        with self.report_scope.bind() if self.report_scope is not None else nullcontext():
+            return self._bound_task(number, job)
+
+    def _bound_task(self, number: int, job: _Job[T]) -> _Outcome[T]:
+        """Run with isolated metrics/timing and queued diagnostics, sharing only report storage."""
         worker = _Worker(self, number, job)
         timings = _Timings()
         collector = PerformanceMetrics()
@@ -683,7 +692,7 @@ class _Coordinator:
                     for item in worker.client._pipeline._middleware
                     if not isinstance(item, RetryMiddleware)
                 ]
-            value = job.run(worker)
+            value = observe_transfer(job.run, restart=job.attempt > 1)(worker)
         except BaseException as primary:
             error = primary
         finally:

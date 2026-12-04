@@ -24,6 +24,7 @@ from regshape.libs.auth import registryauth
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.body import _UploadBody
 from regshape.libs.transport.models import RegistryRequest, RegistryResponse
+from regshape.libs.transport.observation import authentication_retry, observe_authentication
 from regshape.libs.transport.urls import (
     MAX_REDIRECTS,
     REDIRECT_STATUSES,
@@ -465,6 +466,7 @@ class AuthMiddleware(BaseMiddleware):
             response_hook=processed_request.response_hook,
         )
 
+        authentication_retry()
         retried = next_handler(retry_request)
         if retried.status_code == 401:
             require_authentication_origin(retried.raw_response, origin)
@@ -493,6 +495,7 @@ class AuthMiddleware(BaseMiddleware):
             return ""
 
     @staticmethod
+    @observe_authentication
     def _probe_v2_response(
         next_handler: Callable[[RegistryRequest], RegistryResponse],
         original_request: RegistryRequest,

@@ -88,9 +88,12 @@ to the command configuration after the owned log closes.
 
 `TelemetryConfig.request_report_collector` defaults to `None`. The opt-in
 `RequestReportCollector` owns sanitized metadata storage, not clients or output
-streams. This foundation does **not** automatically observe existing transfers
-or enable command-line reports; transport and operation integration are separate
-delivery items in [the approved design](../../specs/request-reporting.md).
+streams. Inside an explicit report scope, the shared HTTP path observes actual
+ordinary, legacy and pooled adapter dispatches, including token GET/POST calls,
+authentication probes, retries and every automatic redirect hop. This does **not**
+automatically create operation scopes or enable command-line reports; asset
+attribution and command activation remain separate delivery items in
+[the approved design](../../specs/request-reporting.md).
 
 ```python
 import sys
@@ -115,6 +118,34 @@ their parent; `collector.operation(..., independent=True)` starts an independent
 report. Worker threads explicitly enter `scope.bind()` rather than relying on
 implicit context inheritance. Drain workers before their owning scope exits;
 an exited child rejects further observation/binding even while its parent is active.
+The pooled coordinator explicitly carries the invocation's scope into its fresh
+worker contexts; the existing pooled dispatch counters are not counted twice.
+
+Within a scope, `RegistryClient` requests retain physical method, status/failure,
+inclusive byte range, retry/authentication reason and redirect relationships.
+Token requests and authentication probes use **Authentication**; an asset 401
+remains an asset. Unknown asset names/kinds stay unknown until operation metadata
+is supplied; the observer does not guess Layer or Config from a URL.
+
+Timing starts at actual adapter dispatch, after the pooled slot wait.
+`headers_s` ends before response hooks run; `full_response_s` ends at body EOF,
+including caller backpressure. HEAD, 204, 304 and explicitly empty framed bodies
+complete at headers. Early close/read errors retain elapsed time and an incomplete
+body with null full-response duration. Redirect responses retain their own
+timings; blocked targets never become dispatched rows or successful final
+endpoints. Readers preserve Requests/urllib3 decoding and framing, count encoded
+response bytes via the underlying reader, and never eagerly read or copy payloads.
+Upload counters count consumed source bytes where measurable, not acknowledged
+remote storage; unknown counts remain null. Source replay and callback failures
+remain owned by the existing upload path.
+
+Instrumentation is installed only on fresh owned sessions/adapters. An explicit
+reporting call with an unsupported borrowed adapter fails with
+`RequestReportError("report_coverage")` before dispatch rather than mutating it
+or claiming complete coverage. With reporting disabled, ordinary request behavior
+is unchanged, except that ordinary authentication now also uses the shared debug/
+metrics HTTP wrapper. Drain and close all streamed responses before scope exit.
+
 Concurrent graph observers should consistently supply group `order` ordinals.
 Shared digests use the earliest ordinal/label/kind, including for previously retained
 calls and requests. Updating a previously unknown digest to an existing identity

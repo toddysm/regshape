@@ -1,0 +1,520 @@
+"""Physical adapter, auth and nonbuffering lifecycle contracts with a synthetic dispatch ledger.
+
+The adapter stub replaces only network I/O; real Requests redirect, buffering,
+hook and upload orchestration remains in use on current and minimum urllib3.
+"""
+
+import gzip
+import io
+import sys
+from contextlib import nullcontext
+
+import pytest
+import requests
+from urllib3.response import HTTPResponse
+
+from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
+from regshape.libs.decorators.call_details import http_request
+from regshape.libs.errors import AuthError, RequestReportError
+from regshape.libs.transport import RegistryClient, RetryConfig, TransportConfig
+from regshape.libs.transport.download import DownloadTransport
+from regshape.libs.blobs import DownloadOptions
+
+pytestmark = pytest.mark.skipif(sys.platform not in {"darwin", "linux"},
+                                reason="Report spooling requires native private namespaces")
+BASE = "https://registry.example"
+PATH = "/v2/repo/blobs/sha256:" + "a" * 64
+
+
+class _ImmutableError(RuntimeError):
+    """Reject attribute mutation to expose exception-ownership regressions in context wrappers."""
+
+    def __setattr__(self, name, value):
+        """Disallow helpers assigning traceback or attaching diagnostics to the primary error."""
+        raise AssertionError("Primary exception was mutated")
+
+
+class _Network:
+    """A deterministic clock and ordered physical dispatch/consumption ledger."""
+
+    def __init__(self) -> None:
+        """Start synthetic operation time with no network calls or route responses."""
+        self.now = 100.0
+        self.routes = []
+        self.ledger = []
+        self.raw = []
+        self.reads = 0
+        self.read_error = None
+
+    def clock(self) -> float:
+        """Expose monotonic seconds advanced only at explicit transport/consumer boundaries."""
+        return self.now
+
+    def send(self, request, **kwargs):
+        """Consume the actual prepared upload once, then return headers or raise the supplied error."""
+        self.ledger.append((request.method, request.url))
+        uploaded = bytearray()
+        body = request.body
+        if hasattr(body, "read"):
+            while chunk := body.read(3):
+                uploaded.extend(chunk)
+        elif isinstance(body, bytes):
+            uploaded.extend(body)
+        elif body is not None and not isinstance(body, str):
+            for chunk in body:
+                uploaded.extend(chunk)
+        self.now += 2
+        result = self.routes.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        status, headers, payload = result
+        network = self
+
+        class Reader(io.BytesIO):
+            """Record when payload bytes are consumed; header observation cannot advance reads."""
+
+            def read(self, size=-1):
+                """Advance the clock for each real read, retaining original I/O behavior."""
+                network.reads += 1
+                network.now += 3
+                if network.read_error is not None and network.reads > 1:
+                    raise network.read_error
+                return super().read(size)
+
+        raw = HTTPResponse(
+            body=Reader(payload), headers=headers, status=status,
+            preload_content=False, request_method=request.method,
+        )
+        self.raw.append(raw)
+        response = requests.Response()
+        response.status_code, response.headers = status, requests.structures.CaseInsensitiveDict(headers)
+        response.raw, response.request, response.url = raw, request, request.url
+        response.uploaded = bytes(uploaded)
+        return response
+
+
+@pytest.fixture
+def network(monkeypatch):
+    """Replace network dispatch and the monotonic clock, not Sessions or response readers."""
+    network = _Network()
+
+    def send(adapter, request, **kwargs):
+        """Bind the network stub below the observed adapter implementation."""
+        return network.send(request, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    monkeypatch.setattr("time.perf_counter", network.clock)
+    return network
+
+
+@pytest.fixture
+def reports(tmp_path):
+    """Keep report views alive until all assertions and streamed responses have settled."""
+    with RequestReportCollector(spool_dir=tmp_path) as collector:
+        yield collector
+
+
+def _client(**kwargs):
+    """Build a credential-isolated registry client without accessing the host credential store."""
+    return RegistryClient(TransportConfig(
+        "registry.example", username="synthetic-user", password="synthetic-password", **kwargs,
+    ))
+
+
+def _result(reports, network):
+    """Compare every dispatched method with stored physical rows and require complete collection."""
+    [report] = reports.iter_reports()
+    requests_ = list(report.iter_requests())
+    assert report.collection.complete
+    assert report.summary.request_attempt_count == len(network.ledger) == len(requests_)
+    assert sorted(row.sequence for row in requests_) == list(range(1, len(requests_) + 1))
+    for row in requests_:
+        assert row.method == network.ledger[row.sequence - 1][0]
+    return report, requests_, list(report.iter_calls())
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CUSTOM"])
+@pytest.mark.parametrize("middleware", [False, True])
+def test_every_method_and_no_body_completes_at_headers(reports, network, method, middleware):
+    """Ordinary and legacy requests count adapter dispatch once, including protocol-defined no-body replies."""
+    network.routes = [(204, {}, b"")]
+    with reports.operation("upload", "push"):
+        response = _client(enable_middleware=middleware).request(method, PATH, stream=True)
+        assert network.reads == 0
+        network.now += 10
+        response.close()
+    _, rows, calls = _result(reports, network)
+    assert rows[0].status == 204 and rows[0].body_state == "complete"
+    assert rows[0].headers_s == rows[0].full_response_s == rows[0].elapsed_s == 2
+    assert calls[0].chain_state == "complete"
+
+
+def test_stream_eof_includes_backpressure_without_eager_reads(reports, network):
+    """Headers arrive before any payload read; full response includes caller pauses through iterator EOF."""
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with reports.operation("download", "pull"):
+        response = _client().get(PATH, stream=True)
+        assert network.reads == 0
+        chunks = response.iter_content(3)
+        network.now += 7
+        assert next(chunks) == b"abc"
+        network.now += 11
+        assert list(chunks) == [b"def"]
+        response.close()
+    _, rows, calls = _result(reports, network)
+    assert rows[0].headers_s == 2
+    expected = 2 + 7 + 11 + 3 * network.reads
+    assert rows[0].full_response_s == rows[0].elapsed_s == expected
+    assert rows[0].received_body_bytes == 6 and rows[0].sent_body_bytes == 0
+    assert calls[0].chain_elapsed_s == expected and calls[0].chain_headers_s == 2
+
+
+@pytest.mark.parametrize("consume", ["none", "prefix", "zero", "readinto"])
+def test_close_before_eof_is_incomplete(reports, network, consume):
+    """Closing or zero-byte reads never fabricate EOF or a complete body duration."""
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with reports.operation("download", "pull"):
+        response = _client().get(PATH, stream=True)
+        if consume == "prefix":
+            assert response.raw.read(2) == b"ab"
+        elif consume == "zero":
+            assert response.raw.read(0) == b""
+        elif consume == "readinto":
+            assert response.raw.readinto(bytearray(2)) == 2
+        network.now += 5
+        response.close()
+        response.close()
+    _, rows, calls = _result(reports, network)
+    assert rows[0].headers_s == 2 and rows[0].full_response_s is None
+    assert rows[0].body_state == "incomplete" and rows[0].elapsed_s >= 7
+    assert calls[0].chain_state == "incomplete"
+
+
+def test_buffered_compressed_body_counts_encoded_bytes(reports, network):
+    """Requests retains decoding behavior while the report counts only encoded payload bytes."""
+    encoded = gzip.compress(b"payload" * 100)
+    network.routes = [(200, {"Content-Length": str(len(encoded)), "Content-Encoding": "gzip"}, encoded)]
+    with reports.operation("download", "pull"):
+        response = _client().get(PATH)
+        assert response.content == b"payload" * 100
+    _, rows, _ = _result(reports, network)
+    assert rows[0].body_state == "complete" and rows[0].received_body_bytes == len(encoded)
+    assert rows[0].full_response_s > rows[0].headers_s
+
+
+def test_multihop_post_transform_records_each_real_dispatch(reports, network):
+    """Redirects retain transformed methods, per-hop clocks and links without duplicating payloads."""
+    network.routes = [
+        (302, {"Location": "/middle", "Content-Length": "1"}, b"x"),
+        (307, {"Location": "https://storage.example/final?sig=secret", "Content-Length": "1"}, b"y"),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    with reports.operation("upload", "push"):
+        assert _client().post(PATH, data=b"body").content == b"ok"
+    _, rows, calls = _result(reports, network)
+    assert [r.hop for r in rows] == [0, 1, 2]
+    assert [r.method for r in rows] == ["POST", "GET", "GET"]
+    assert [r.redirect_to_sequence for r in rows] == [2, 3, None]
+    assert all(r.body_state == "complete" for r in rows)
+    assert calls[0].redirect_response_s == sum(r.full_response_s for r in rows[:2])
+    assert calls[0].chain_headers_s < calls[0].chain_elapsed_s
+    assert "secret" not in repr(rows) + repr(calls)
+    assert len(calls) == 1 and calls[0].chain_state == "complete"
+
+
+@pytest.mark.parametrize("error", [
+    requests.ConnectionError("private-url"), KeyboardInterrupt(), _ImmutableError("immutable"),
+])
+def test_failed_intermediate_redirect_preserves_exception_and_chain(reports, network, error):
+    """Failures before headers retain the real earlier hop without a fabricated final endpoint."""
+    network.routes = [(302, {"Location": "/next", "Content-Length": "0"}, b""), error]
+    with reports.operation("download", "pull"):
+        with pytest.raises(type(error)) as caught:
+            _client().get(PATH)
+        assert caught.value is error
+    _, rows, calls = _result(reports, network)
+    assert rows[0].redirect_to_sequence == 2
+    assert rows[1].status is rows[1].headers_s is rows[1].full_response_s is None
+    assert rows[1].body_state == "not_received" and rows[1].failure.stage == "dispatch"
+    assert calls[0].final_endpoint is None
+    assert calls[0].chain_state == ("cancelled" if isinstance(error, KeyboardInterrupt) else "failed")
+
+
+@pytest.mark.parametrize("close_in_hook", [False, True])
+def test_blocked_redirect_hook_never_dispatches_target(reports, network, close_in_hook):
+    """A rejecting hook sees headers and can close before raising without losing its failure."""
+    error = AuthError("Redirect blocked")
+    network.routes = [(302, {"Location": "https://storage.example/secret", "Content-Length": "4"}, b"body")]
+
+    def reject(response, **kwargs):
+        """Exercise existing hook-owned close-before-raise semantics."""
+        if close_in_hook:
+            response.close()
+        raise error
+
+    with reports.operation("download", "pull"):
+        with pytest.raises(AuthError) as caught:
+            _client().get(PATH, stream=True, response_hook=reject)
+        assert caught.value is error
+        assert network.reads == 0
+    _, rows, calls = _result(reports, network)
+    assert len(rows) == 1 and rows[0].redirect_to_sequence is None
+    assert rows[0].redirect_target is not None and rows[0].failure.stage == "headers"
+    assert calls[0].chain_state == "blocked" and calls[0].final_endpoint is None
+    assert network.raw[0].closed
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+def test_ordinary_auth_get_post_and_asset_retry_have_explicit_causes(reports, network, middleware):
+    """Token GET/refresh POST belong to Authentication; the challenged asset remains an asset."""
+    challenge = f'Bearer realm="{BASE}/token",service="registry",scope="repository:repo:pull"'
+    network.routes = [
+        (401, {"WWW-Authenticate": challenge, "Content-Length": "0"}, b""),
+        (401, {"Content-Length": "0"}, b""),
+        (200, {"Content-Length": "15"}, b'{"token":"new"}'),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    client = RegistryClient(TransportConfig(
+        "registry.example", enable_middleware=middleware,
+        username="00000000-0000-0000-0000-000000000000", password="synthetic-refresh",
+    ))
+    with reports.operation("download", "pull"):
+        assert client.get(PATH).content == b"ok"
+    report, rows, calls = _result(reports, network)
+    asset = [call for call in calls if call.group_id != "authentication"]
+    auth = [call for call in calls if call.group_id == "authentication"]
+    assert [call.attempt for call in asset] == [1, 2]
+    assert [call.reason for call in asset] == ["initial", "authentication"]
+    assert len({call.id for call in asset}) == 1
+    assert [call.attempt for call in auth] == [1, 2]
+    assert all((call.related_call_id, call.related_call_attempt) == (asset[0].id, 1) for call in auth)
+    assert report.summary.authentication_request_count == 2
+    assert [network.ledger[r.sequence - 1][0] for r in rows if r.call_id == auth[0].id] == ["GET", "POST"]
+
+
+def test_status_and_connect_retries_keep_id_reason_and_ranges(reports, network):
+    """Configured retries retain failed attempts and original inclusive range metadata."""
+    network.routes = [
+        requests.ConnectionError("synthetic"), (503, {"Content-Length": "0"}, b""),
+        (206, {"Content-Length": "2"}, b"ok"),
+    ]
+    with reports.operation("download", "pull"):
+        response = _client(enable_retries=True, retry_config=RetryConfig(
+            max_retries=2, backoff_factor=0,
+        )).get(PATH, headers={"Range": "bytes=3-4"})
+        assert response.content == b"ok"
+    _, rows, calls = _result(reports, network)
+    assert len(calls) == 3 and len({call.id for call in calls}) == 1
+    assert [call.reason for call in calls] == ["initial", "retry", "retry"]
+    assert [(call.range.start, call.range.end) for call in calls] == [(3, 4)] * 3
+    assert rows[0].failure.code == "ConnectionError"
+
+
+def test_pooled_slots_excluded_and_existing_dispatch_count_not_duplicated(reports, network):
+    """Pool/scheduler waits precede the adapter clock; original pooled counters remain independent."""
+    network.routes = [(200, {"Content-Length": "2"}, b"ok")]
+    with reports.operation("download", "pull"):
+        transport = DownloadTransport(_client(), DownloadOptions.sequential())
+        acquire = transport._acquire
+
+        def delayed_acquire():
+            """Insert a deterministic queue wait before the existing slot owner acquires."""
+            network.now += 17
+            acquire()
+
+        transport._acquire = delayed_acquire
+        with transport as root:
+            with root.get(PATH, stream=True) as response:
+                assert response.content == b"ok"
+        assert transport.request_count == 1 and transport.active == 0
+    report, rows, _ = _result(reports, network)
+    assert rows[0].started_offset_s == 17
+    assert rows[0].headers_s == 2
+    assert report.summary.remote_elapsed_s < report.summary.operation_elapsed_s
+
+
+@pytest.mark.parametrize("kind", ["file", "iterator"])
+def test_nonseekable_upload_consumed_once(reports, network, kind):
+    """Observation neither reads ahead nor adds seek/replay support to an upload."""
+    network.routes = [(204, {}, b"")]
+    reads = []
+
+    class Source:
+        """Expose a nonseekable read API whose exact consumption is independently measurable."""
+
+        def __init__(self):
+            """Retain a tiny synthetic source; production observation never copies this payload."""
+            self.remaining = [b"abc", b"def", b""]
+
+        def read(self, size=-1):
+            """Return one chunk and record every transport-requested read."""
+            reads.append(size)
+            return self.remaining.pop(0)
+
+    body = Source() if kind == "file" else iter([b"abc", b"def"])
+    with reports.operation("upload", "push"):
+        response = _client().put(PATH, data=body)
+        assert response.uploaded == b"abcdef"
+    _, rows, _ = _result(reports, network)
+    assert rows[0].sent_body_bytes == 6
+    if kind == "file":
+        assert reads == [3, 3, 3]
+
+
+@pytest.mark.parametrize("observed_adapter", [False, True])
+def test_unsupported_borrowed_adapter_fails_before_dispatch(reports, network, observed_adapter):
+    """Coverage errors are explicit, not success-shaped empty reports or global monkey patches."""
+    with reports.operation("download", "pull"):
+        with requests.Session() as session:
+            if observed_adapter:
+                from regshape.libs.transport.observation import ObservedHTTPAdapter
+
+                session.mount("https://", ObservedHTTPAdapter())
+            with pytest.raises(RequestReportError, match="report_coverage"):
+                http_request(BASE + PATH, session=session)
+    assert network.ledger == []
+
+
+def test_finite_read_at_framed_eof_is_complete(reports, network):
+    """A read that consumes the entire framed entity need not read again to prove completion."""
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            assert response.raw.read(6) == b"abcdef"
+    _, rows, _ = _result(reports, network)
+    assert rows[0].body_state == "complete" and rows[0].full_response_s == 5
+
+
+def test_body_failure_after_prefix_retains_exact_error_and_consumed_bytes(reports, network):
+    """A failed reader retains headers, partial encoded bytes and incomplete duration without retry."""
+    error = RuntimeError("private-error-canary")
+    network.read_error = error
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            chunks = response.iter_content(3)
+            assert next(chunks) == b"abc"
+            with pytest.raises(RuntimeError) as caught:
+                next(chunks)
+            assert caught.value is error
+    _, rows, calls = _result(reports, network)
+    assert rows[0].received_body_bytes == 3 and rows[0].failure.stage == "body"
+    assert rows[0].full_response_s is None and rows[0].elapsed_s == 8
+    assert calls[0].chain_state == "failed"
+    assert "private-error-canary" not in repr(rows) + repr(calls)
+
+
+def test_http_call_from_hook_is_not_a_redirect_hop(reports, network):
+    """Nested HTTP orchestration is a separate logical call while the outer response remains owned."""
+    network.routes = [
+        (200, {"Content-Length": "2"}, b"ok"),
+        (204, {}, b""),
+    ]
+
+    def nested(response, **kwargs):
+        """Perform one synthetic extra call as an existing consumer hook might do."""
+        assert http_request(BASE + "/nested").status_code == 204
+        return response
+
+    with reports.operation("download", "pull"):
+        assert _client().get(PATH, response_hook=nested).content == b"ok"
+    report, rows, calls = _result(reports, network)
+    assert len(calls) == 2 and report.summary.redirect_hop_count == 0
+    assert all(row.hop == 0 for row in rows)
+
+
+@pytest.mark.parametrize("format", ["text", "json"])
+@pytest.mark.parametrize("scoped", [False, True])
+def test_auth_debug_output_never_exposes_tokens_payloads_or_redirect_headers(reports, network, format, scoped):
+    """Shared auth instrumentation must not turn token response bodies into diagnostic secrets."""
+    from regshape.libs.auth import registryauth
+
+    token = "private-token-canary"
+    payload = ('{"token":"' + token + '"}').encode()
+    network.routes = [(200, {
+        "Content-Length": str(len(payload)), "Location": BASE + "/secret-path-canary?sig=private-query-canary",
+    }, payload)]
+    output, log = io.StringIO(), io.StringIO()
+    with telemetry_session(TelemetryConfig(
+        debug_calls_enabled=True, output_format=format, output=output, log_file=log,
+    )):
+        with reports.operation("authentication", "pull") if scoped else nullcontext():
+            assert registryauth._get_auth_token({
+                "realm": BASE + "/token?secret=private-realm-canary", "service": "registry",
+            }) == token
+    exported = io.StringIO()
+    if scoped:
+        report, _, _ = _result(reports, network)
+        report.write_json(exported)
+        assert report.summary.authentication_request_count == 1
+    else:
+        assert list(reports.iter_reports()) == []
+    combined = output.getvalue() + log.getvalue() + exported.getvalue()
+    assert "private-" not in combined and "secret-path-canary" not in combined
+    assert "200" in output.getvalue()
+
+
+def test_pooled_redirect_counts_match_physical_adapter_dispatches(reports, network):
+    """Pooled recursive Session.send calls reuse the chain and existing slot, not extra report attempts."""
+    network.routes = [
+        (302, {"Location": "/middle", "Content-Length": "0"}, b""),
+        (307, {"Location": "https://storage.example/final", "Content-Length": "1"}, b"x"),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    with reports.operation("download", "pull"):
+        transport = DownloadTransport(_client(), DownloadOptions.sequential())
+        with transport as root:
+            with root.get(PATH, stream=True) as response:
+                assert response.content == b"ok"
+        assert transport.request_count == 3 and transport.active == 0
+    report, rows, calls = _result(reports, network)
+    assert len(calls) == 1 and [r.hop for r in rows] == [0, 1, 2]
+    assert report.summary.redirect_hop_count == 2
+
+
+def test_dispatch_failure_remains_primary_when_terminal_observer_also_fails(reports, network, monkeypatch, caplog):
+    """Secondary observation failure is surfaced without replacing the exact transport failure."""
+    primary = requests.ConnectionError("primary-canary")
+    secondary = RequestReportError("spool_write")
+    network.routes = [primary]
+    with reports.operation("download", "pull") as scope:
+        original = scope.finish_request
+
+        def finish(*args, **kwargs):
+            """Record the real terminal facts, then simulate a secondary observer failure."""
+            original(*args, **kwargs)
+            raise secondary
+
+        monkeypatch.setattr(scope, "finish_request", finish)
+        with pytest.raises(requests.ConnectionError) as caught:
+            _client().get(PATH)
+        assert caught.value is primary
+    _, rows, _ = _result(reports, network)
+    assert rows[0].failure.stage == "dispatch"
+    assert "preserving the original error" in caplog.text
+
+
+def test_upload_source_failure_identity_and_consumed_prefix(reports, network):
+    """Upload observation leaves callback/source errors with their existing owner, without replay."""
+    primary = RuntimeError("source-canary")
+
+    class Source:
+        """Expose a nonseekable source that fails after one consumed chunk."""
+
+        def __init__(self):
+            """Start with exactly one chunk available."""
+            self.first = True
+
+        def read(self, size=-1):
+            """Return the prefix once, then raise the same source failure."""
+            if self.first:
+                self.first = False
+                return b"abc"
+            raise primary
+
+    with reports.operation("upload", "push"):
+        with pytest.raises(RuntimeError) as caught:
+            _client().put(PATH, data=Source())
+        assert caught.value is primary
+    _, rows, _ = _result(reports, network)
+    assert rows[0].sent_body_bytes == 3 and rows[0].status is None

@@ -45,6 +45,13 @@ BodyState = Literal["complete", "incomplete", "not_received", "unknown"]
 ChainState = Literal["complete", "blocked", "failed", "cancelled", "incomplete"]
 _T = TypeVar("_T", bound="_Record")
 _active_scope: ContextVar[ReportScope | None] = ContextVar("request_report_scope", default=None)
+
+
+def current_report_scope() -> ReportScope | None:
+    """Return the active observer capability for explicit transport/worker propagation."""
+    return _active_scope.get()
+
+
 _ENUM_VALUES: dict[str, set[str | None]] = {
     "direction": {"pull", "push"},
     "outcome": {"succeeded", "failed", "cancelled"},
@@ -869,9 +876,52 @@ class ReportScope:
                 record, failure=failure,
                 elapsed_s=elapsed, full_response_s=elapsed if body_state == "complete" else None,
                 body_state=body_state, sent_body_bytes=sent_body_bytes,
-                received_body_bytes=received_body_bytes, redirect_to_sequence=redirect_to_sequence,
-                redirect_target=target,
+                received_body_bytes=received_body_bytes,
+                redirect_to_sequence=(
+                    record.redirect_to_sequence if redirect_to_sequence is None else redirect_to_sequence
+                ),
+                redirect_target=record.redirect_target if target is None else target,
             ))
+
+    def record_redirect(
+        self, sequence: int, target: str, *, next_sequence: int | None = None,
+        registry_path: bool = False,
+    ) -> None:
+        """Attach a sanitized target and, only after dispatch, the actual next hop.
+
+        Redirect bodies may have reached EOF before the next dispatch; linking
+        them must not move their already measured terminal time.
+        """
+        target = sanitize_report_url(target, registry_path=registry_path)
+        if next_sequence is not None:
+            _count(next_sequence, minimum=1)
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                return
+            retained = self._required("request", str(_count(sequence, minimum=1)))
+            if retained is not None:
+                ordering, raw = retained
+                self._inv.put("request", str(sequence), ordering, replace(
+                    _decode(Request, raw), redirect_target=target,
+                    redirect_to_sequence=next_sequence,
+                ))
+
+    def record_request_failure(
+        self, sequence: int, error: BaseException, *, stage: Stage,
+    ) -> None:
+        """Retain a hook/cleanup failure even when EOF or explicit close preceded it."""
+        failure = Failure.from_exception(error, stage)
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                return
+            retained = self._required("request", str(_count(sequence, minimum=1)))
+            if retained is not None:
+                ordering, raw = retained
+                self._inv.put("request", str(sequence), ordering, replace(
+                    _decode(Request, raw), failure=failure,
+                ))
 
     def record_asset_totals(
         self, *, assets_uploaded: int | None = None, assets_already_present: int | None = None,

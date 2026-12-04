@@ -125,6 +125,7 @@ jobs:
       - name: Test bounded receives and transport compatibility
         run: >-
           python -m pytest -q
+          src/regshape/tests/test_request_observation.py
           src/regshape/tests/test_request_report.py
           src/regshape/tests/test_telemetry_log_file.py
           src/regshape/tests/test_download_validation.py

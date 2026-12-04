@@ -6,6 +6,7 @@ request accounting, scoped authentication and cancellation without false deadlin
 
 import os
 import threading
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ import requests
 from regshape.libs.blobs import DownloadOptions
 from regshape.libs.blobs._download_worker import _FullBlob
 from regshape.libs.errors import AuthError, BlobError
+from regshape.libs.decorators import RequestReportCollector
 from regshape.libs.progress import TransferPhase
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.transport._coordinator import (
@@ -26,8 +28,8 @@ from regshape.libs.transport.download import DownloadTransport
 from regshape.libs.transport.middleware import RetryConfig
 from regshape.tests.artifact_fixtures import StreamResponse, address
 from regshape.tests.test_download_transport import (
-    server,
-)  # noqa: F401 - shared loopback fixture
+    server as server,
+)
 
 
 @pytest.fixture
@@ -65,6 +67,33 @@ def _fault_response(prefix, error):
 
     response.raw.stream = stream
     return response
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Native report spool required")
+@pytest.mark.parametrize("failures", [0, 1])
+def test_worker_report_propagates_scope_and_counts_real_auth_and_retries(server, tmp_path, failures):
+    """A fresh worker Context explicitly inherits reporting without duplicating pooled dispatches."""
+    authority, state = server
+    state.failures = failures
+    client = RegistryClient(TransportConfig(
+        authority, insecure=True, username="test-user", password="test-password",
+    ))
+    blob = _FullBlob("repo", address(state.payload))
+    with RequestReportCollector(spool_dir=tmp_path) as reports:
+        with reports.operation("worker receive", "pull"):
+            info, stats = _receive(client, blob)
+        [report] = reports.iter_reports()
+        rows, calls = list(report.iter_requests()), list(report.iter_calls())
+        assert info.size == len(state.payload)
+        actual = state.requests + len(state.token_calls) + state.token_posts
+        assert report.summary.request_attempt_count == actual == len(rows) == stats.request_count
+        assert report.collection.complete
+        assert report.summary.authentication_request_count == len(state.token_calls) == 1
+        asset = [call for call in calls if call.group_id != "authentication"]
+        assert len({call.id for call in asset}) == 1
+        assert [call.reason for call in asset] == ["initial", "authentication"] + ["retry"] * failures
+        assert rows[-1].body_state == "complete" and rows[-1].received_body_bytes == len(state.payload)
+        assert all(row.elapsed_s is not None for row in rows)
 
 
 @pytest.mark.parametrize("saved", [False, True])
