@@ -25,7 +25,7 @@ import requests
 
 from regshape.libs._http import close_response, report_secondary_failure
 from regshape.libs.decorators.request_report import (
-    ChainState, Failure, Range, Reason, ReportScope, Stage, current_report_scope,
+    CallAnnotation, ChainState, Failure, Range, Reason, ReportScope, Stage, current_report_scope,
 )
 from regshape.libs.decorators.sanitization import sanitize_report_url
 from regshape.libs.errors import RequestReportError
@@ -42,6 +42,7 @@ _authentication: ContextVar[bool] = ContextVar("authentication_http_traffic", de
 _asset: ContextVar[tuple[ReportScope, str, tuple[str, str, str] | None] | None] = ContextVar(
     "report_asset", default=None,
 )
+_attribution: ContextVar[AssetBinding | None] = ContextVar("report_call_attribution", default=None)
 
 
 class AssetBinding(AbstractContextManager[None]):
@@ -50,23 +51,48 @@ class AssetBinding(AbstractContextManager[None]):
     def __init__(
         self, scope: ReportScope | None, group_id: str | None, *,
         reference: tuple[str, str, str] | None = None,
+        upload_id: str | None = None, chunk_index: int | None = None,
+        byte_range: Range | None = None,
+        purpose: Literal["check", "mount"] | None = None,
+        publication: bool = False,
     ) -> None:
         """Retain an identity and optional explicit registry/repository/manifest selector.
 
         A selector permits same-asset inheritance by an internal manifest
         receiver, not by an unrelated reentrant call. Disabled reports acquire
-        no metadata; ordinary transport bindings need no selector.
+        no metadata; ordinary transport bindings need no selector. Upload IDs
+        come from an operation scope, never a secret-bearing Location. Optional
+        chunk ranges are caller-known inclusive payload offsets.
         """
         self.value = None if scope is None or group_id is None else (scope, group_id, reference)
+        self.upload_id, self.chunk_index = upload_id, chunk_index
+        self.byte_range, self.purpose = byte_range, purpose
+        self.publication = publication
+        self.uncertain_sequence: int | None = None
 
     def __enter__(self) -> None:
         """Bind this asset for logical calls in the current thread only."""
         self.token = _asset.set(self.value)
+        self.attribution_token = _attribution.set(self if self.value is not None else None)
 
     def __exit__(self, exc_type, exc, traceback) -> Literal[False]:
         """Restore the prior identity without modifying an active primary exception."""
-        _asset.reset(self.token)
+        try:
+            if (isinstance(exc, requests.exceptions.RequestException)
+                    and self.uncertain_sequence is not None and self.value is not None):
+                try:
+                    self.value[0].mark_publication_uncertain(sequence=self.uncertain_sequence)
+                except BaseException as secondary:
+                    report_secondary_failure(exc, secondary, "Publication observation")
+        finally:
+            _asset.reset(self.token)
+            _attribution.reset(self.attribution_token)
         return False
+
+    def send(self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+        """Bind only the actual call, leaving later progress/verification/cleanup unbound."""
+        with self:
+            return function(*args, **kwargs)
 
 
 def current_report_asset(
@@ -89,10 +115,11 @@ class _LogicalCall:
     """Bounded identity shared by actual retry/auth resends of one logical call."""
 
     def __init__(self, scope: ReportScope, *, authentication: bool = False) -> None:
-        """Borrow a scope and capture an optional causal call without retaining credentials."""
+        """Capture causal/asset/upload context without retaining credentials or session URLs."""
         self.scope = scope
         self.authentication = authentication
         self.group: str | None = None if authentication else current_report_asset(scope)
+        self.attribution = _attribution.get() if self.group is not None else None
         self.identity: str | None = None
         self.attempt = 0
         self.reason: Reason = "initial"
@@ -130,7 +157,13 @@ class _LogicalCall:
         self.identity = self.scope.start_call(
             self.group, url, call_id=self.identity, attempt=self.attempt,
             reason=self.reason, related_call_id=self.related[0],
-            related_call_attempt=self.related[1], byte_range=byte_range,
+            related_call_attempt=self.related[1],
+            byte_range=(
+                self.attribution.byte_range
+                if self.attribution is not None and self.attribution.byte_range is not None else byte_range
+            ),
+            upload_id=None if self.attribution is None else self.attribution.upload_id,
+            chunk_index=None if self.attribution is None else self.attribution.chunk_index,
         )
         self.reason = "retry"
         return _Attempt(self, self.identity, self.attempt)
@@ -267,7 +300,7 @@ class _Attempt:
                 self.redirect_seconds += previous.elapsed
             else:
                 self.redirect_seconds = None
-        hop = _Hop(self, sequence, url, started)
+        hop = _Hop(self, sequence, url, started, method)
         self.current = hop
         self.hop += 1
         original_body = request.body
@@ -307,6 +340,16 @@ class _Attempt:
             )
             status = None
         self.scope.record_headers(sequence, status, observed_at=hop.headers_at)
+        attribution = self.logical.attribution
+        if attribution is not None:
+            annotation: CallAnnotation | None = (
+                "missing_blob" if attribution.purpose == "check" and status == 404 else
+                "already_present" if attribution.purpose == "check" and status == 200 else
+                "mounted" if attribution.purpose == "mount" and method == "POST" and status == 201 else
+                "mount_not_accepted" if attribution.purpose == "mount" and method == "POST" and status == 202 else None
+            )
+            if annotation is not None:
+                self.scope.annotate_call(self.identity, self.number, annotation)
         hop.redirect = response.is_redirect
         if hop.redirect:
             try:
@@ -379,8 +422,8 @@ class _Attempt:
 class _Hop:
     """A physical dispatch whose finish method is idempotent across EOF, close and failures."""
 
-    def __init__(self, chain: _Attempt, sequence: int, url: str, started: float) -> None:
-        """Retain sanitized endpoints and counters only; payloads/credentials are never stored."""
+    def __init__(self, chain: _Attempt, sequence: int, url: str, started: float, method: str) -> None:
+        """Retain the physical method, sanitized endpoint and counters, never payloads/credentials."""
         self.chain, self.sequence, self.started = chain, sequence, started
         self.endpoint = sanitize_report_url(url)
         self.status: int | None = None
@@ -392,12 +435,16 @@ class _Hop:
         self.elapsed = 0.0
         self.ended = started
         self.failure: Failure | None = None
+        self.method = method
 
     def finish(
         self, *, complete: bool = False, error: BaseException | None = None,
         stage: Stage = "body", observed_at: float | None = None,
     ) -> None:
         """Record one terminal instant; later hook/cleanup errors may annotate but never retime it."""
+        attribution = self.chain.logical.attribution
+        if error is not None and attribution is not None and attribution.publication and self.method == "PUT":
+            attribution.uncertain_sequence = self.sequence
         if self.finished:
             if error is not None and self.failure is None:
                 self.failure = Failure.from_exception(error, stage)
