@@ -525,7 +525,8 @@ class _ResponseReader:
         self, read: Callable[..., T], amt: int | None, args: tuple[Any, ...], kwargs: dict[str, Any],
         *, read_all: bool = True,
     ) -> T:
-        """Measure one raw read; finite reads prove completion only with exhausted framing/decoder."""
+        """Measure one read; empty decoded output with encoded progress does not prove EOF."""
+        received = self._hop.received
         try:
             data = read(amt, *args, **kwargs)
             self._count()
@@ -533,12 +534,17 @@ class _ResponseReader:
             self._count()
             self._hop.finish(error=error)
             raise
-        if amt != 0 and (not data or read_all and (amt is None or amt < 0) or self._drained()):
+        if amt != 0 and (
+            not data and self._hop.received == received
+            or read_all and (amt is None or amt < 0)
+            or self._drained()
+        ):
             self._hop.finish(complete=True)
         return data
 
     def readinto(self, buffer: Any) -> int:
-        """Observe the original zero-copy readinto without a second payload read."""
+        """Observe zero-copy readinto, distinguishing decoder progress from an empty EOF."""
+        received = self._hop.received
         try:
             count = self._raw.readinto(buffer)
             self._count()
@@ -546,7 +552,9 @@ class _ResponseReader:
             self._count()
             self._hop.finish(error=error)
             raise
-        if len(buffer) and (count == 0 or self._drained()):
+        if len(buffer) and (
+            count == 0 and self._hop.received == received or self._drained()
+        ):
             self._hop.finish(complete=True)
         return count
 

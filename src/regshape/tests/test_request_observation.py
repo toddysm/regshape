@@ -1009,8 +1009,9 @@ def test_long_redirect_paths_keep_exact_equality_and_safe_metadata(reports, netw
 
 
 @pytest.mark.parametrize("compressed", [False, True])
-def test_native_drain_after_decoded_prefix_records_eof(reports, network, compressed):
-    """Native draining after a partial decode settles EOF and restores the original raw methods."""
+@pytest.mark.parametrize("reader", ["read", "readinto"])
+def test_native_drain_after_decoded_prefix_records_eof(reports, network, compressed, reader):
+    """Native draining settles EOF even when a legacy decoder initially consumes only gzip headers."""
     payload = b"decoded body\n" * 10000
     encoded = gzip.compress(payload) if compressed else payload
     headers = {"Content-Length": str(len(encoded))}
@@ -1020,7 +1021,12 @@ def test_native_drain_after_decoded_prefix_records_eof(reports, network, compres
     with reports.operation("download", "pull"):
         with _client().get(PATH, stream=True) as response:
             response.raw.decode_content = True
-            assert response.raw.read(1) == payload[:1]
+            if reader == "read":
+                prefix = response.raw.read(1)
+            else:
+                buffer = bytearray(1)
+                prefix = bytes(buffer[:response.raw.readinto(buffer)])
+            assert prefix == payload[:len(prefix)]
             raw = network.raw[0]
             local = {name: vars(raw).get(name) for name in ("read", "_raw_read")}
             assert response.raw.drain_conn() is None
