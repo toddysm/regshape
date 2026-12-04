@@ -766,13 +766,14 @@ class ReportScope:
         """Number dispatches under lock, counting failed/interrupted recording as missing detail.
 
         Raw URLs are discarded after keyed endpoint equality is computed.
+        HTTP method tokens are retained verbatim without an arbitrary length cap.
         ``observed_at`` is a captured perf_counter timestamp; omitted timestamps
         are sampled at entry, before metadata locking/persistence.
         """
         now = _timestamp(observed_at)
         _count(attempt, minimum=1)
         _count(hop)
-        if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}", method):
+        if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", method):
             raise ValueError("Invalid request-report method")
         endpoint = sanitize_report_url(url, registry_path=registry_path)
         parsed = urlsplit(url)

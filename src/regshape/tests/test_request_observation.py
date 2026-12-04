@@ -141,7 +141,7 @@ def _result(reports, network):
     return report, requests_, list(report.iter_calls())
 
 
-@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CUSTOM"])
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CUSTOM", "A" * 129])
 @pytest.mark.parametrize("middleware", [False, True])
 def test_every_method_and_no_body_completes_at_headers(reports, network, method, middleware):
     """Ordinary and legacy requests count adapter dispatch once, including protocol-defined no-body replies."""
@@ -155,6 +155,33 @@ def test_every_method_and_no_body_completes_at_headers(reports, network, method,
     assert rows[0].status == 204 and rows[0].body_state == "complete"
     assert rows[0].headers_s == rows[0].full_response_s == rows[0].elapsed_s == 2
     assert calls[0].chain_state == "complete"
+
+
+@pytest.mark.parametrize("length", ["00", "0, 0", " 0 "])
+def test_native_empty_framing_completes_without_reading(reports, network, length):
+    """Use urllib3's validated empty framing, not a literal Content-Length spelling."""
+    network.routes = [(200, {"Content-Length": length}, b"")]
+    with reports.operation("download", "pull"):
+        response = _client().get(PATH, stream=True)
+        assert network.reads == 0
+        network.now += 10
+        response.close()
+    _, [row], [call] = _result(reports, network)
+    assert row.body_state == call.chain_state == "complete"
+    assert row.full_response_s == row.headers_s == row.elapsed_s == 2
+    assert row.received_body_bytes == 0
+
+
+def test_invalid_range_metadata_does_not_reject_transport_request(reports, network, caplog):
+    """A reversed range still reaches the server; only its invalid report annotation is omitted."""
+    network.routes = [(416, {"Content-Length": "0"}, b"")]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, headers={"Range": "bytes=9-3"}, stream=True) as response:
+            assert response.request.headers["Range"] == "bytes=9-3"
+            assert response.status_code == 416
+    _, [row], [call] = _result(reports, network)
+    assert row.status == 416 and call.range is None
+    assert "Unrepresentable byte range omitted from HTTP report" in caplog.text
 
 
 def test_stream_eof_includes_backpressure_without_eager_reads(reports, network):

@@ -126,6 +126,9 @@ inclusive byte range, retry/authentication reason and redirect relationships.
 Token requests and authentication probes use **Authentication**; an asset 401
 remains an asset. Unknown asset names/kinds stay unknown until operation metadata
 is supplied; the observer does not guess Layer or Config from a URL.
+Custom HTTP method tokens are retained verbatim without a reporting-only length
+cap. Invalid byte-range annotations are omitted with a credential-safe warning;
+the original header and server response remain unchanged.
 
 Timing starts at actual adapter dispatch, after the pooled slot wait.
 `headers_s` ends before response hooks run; `full_response_s` ends at body EOF,
@@ -138,6 +141,8 @@ response bytes via the underlying reader, and never eagerly read or copy payload
 Encoded-byte totals for chunked bodies remain conservatively unknown rather than
 trusting urllib3 versions whose chunked readers do not update `tell()`. Native raw
 cached-data access and connection draining retain their caching/error policies.
+Empty framing uses urllib3's validated length, including equivalent zero-length
+header spellings, without reading the stream.
 Captured dispatch, header and terminal timestamps precede report-store locking
 and persistence. Unproven paths, including same-origin `/v2/` authentication and
 redirect paths, remain redacted; an origin or path prefix is not operation metadata.

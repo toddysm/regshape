@@ -77,9 +77,14 @@ class _LogicalCall:
             )
         self.attempt += 1
         match = re.fullmatch(r"bytes=([0-9]+)-([0-9]*)", request.headers.get("Range", ""))
-        byte_range = None if match is None else Range(
-            int(match[1]), int(match[2]) if match[2] else None,
-        )
+        byte_range = None
+        if match is not None:
+            try:
+                byte_range = Range(int(match[1]), int(match[2]) if match[2] else None)
+            except ValueError:
+                logging.getLogger(__name__).warning(
+                    "Unrepresentable byte range omitted from HTTP report"
+                )
         self.identity = self.scope.start_call(
             self.group, url, call_id=self.identity, attempt=self.attempt,
             reason=self.reason, related_call_id=self.related[0],
@@ -283,7 +288,10 @@ class _Attempt:
 
         response.close = close
         if method.upper() == "HEAD" or response.status_code in (204, 304) or (
-            response.headers.get("Content-Length") == "0"
+            (
+                getattr(response.raw, "length_remaining", None) == 0
+                or response.headers.get("Content-Length") == "0"
+            )
             and not response.headers.get("Transfer-Encoding")
         ):
             hop.received = 0
@@ -429,24 +437,40 @@ class _ResponseReader:
     def drain_conn(self) -> None:
         """Delegate native version-specific drain suppression while observing its reads.
 
-        Only this response's read entry is temporarily routed through observation;
-        restore its exact instance/descriptor state even when native disposal fails.
+        Only this response's public/raw read entries are temporarily observed.
+        Nested reads count once; restore exact instance/descriptor state on exit.
         """
-        read = self._raw.read
-        local_read = "read" in vars(self._raw)
+        active = False
+        bindings: list[tuple[str, Callable[..., bytes], bool]] = []
 
-        def observed_read(amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
-            """Keep the original reader and drain's own error policy while observing consumption."""
-            return self._read(read, amt, args, kwargs)
+        def observe(read: Callable[..., bytes], read_all: bool) -> Callable[..., bytes]:
+            """Keep native drain policy and let the outermost reader own completion."""
+            def observed_read(amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
+                """Observe one native read without completing nested decoder/framing work early."""
+                nonlocal active
+                if active:
+                    return read(amt, *args, **kwargs)
+                active = True
+                try:
+                    return self._read(read, amt, args, kwargs, read_all=read_all)
+                finally:
+                    active = False
+            return observed_read
 
-        self._raw.read = observed_read
         try:
+            for name in ("read", "_raw_read"):
+                read = getattr(self._raw, name, None)
+                if read is not None:
+                    local = name in vars(self._raw)
+                    setattr(self._raw, name, observe(read, name == "read"))
+                    bindings.append((name, read, local))
             self._raw.drain_conn()
         finally:
-            if local_read:
-                self._raw.read = read
-            else:
-                del self._raw.read
+            for name, read, local in reversed(bindings):
+                if local:
+                    setattr(self._raw, name, read)
+                else:
+                    delattr(self._raw, name)
 
     def _read1(self, amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
         """Observe partial reads only where the underlying urllib3 version supports read1."""
