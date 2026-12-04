@@ -30,7 +30,7 @@ from regshape.libs.decorators import (
     get_telemetry_config,
 )
 from regshape.libs.decorators.metrics import PerformanceMetrics, metrics_collector
-from regshape.libs.decorators.request_report import current_report_scope
+from regshape.libs.decorators.request_report import ReportScope, current_report_scope
 from regshape.libs.progress import TransferDirection, TransferPhase, TransferProgress
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.download import (
@@ -266,6 +266,8 @@ class _Job(Generic[T_co]):
         jobs stop and their spools are removed. A second fallback is not permitted.
     :param finalize: Optional source cleanup before terminal observations.
     :param scratch_root: Trusted effective temporary root, or None without scratch.
+    :param report_scope: Explicit declaring scope for worker/range-window attribution.
+    :param report_group: Operation-declared content identity, not a URL-derived role.
     """
 
     transfer_id: str
@@ -283,6 +285,8 @@ class _Job(Generic[T_co]):
     fallback: Callable[[str], Iterable["_Job[T_co]"]] | None = None
     finalize: Callable[[bool], None] | None = None
     scratch_root: str | None = None
+    report_scope: ReportScope | None = None
+    report_group: str | None = None
 
     def __post_init__(self) -> None:
         """Validate identity/attempt using the existing immutable progress contract."""
@@ -653,8 +657,14 @@ class _Coordinator:
         self._call(self.progress_callback, progress)
 
     def _task(self, number: int, job: _Job[T]) -> _Outcome[T]:
-        """Bind the invocation's explicit report capability in the otherwise fresh worker context."""
-        with self.report_scope.bind() if self.report_scope is not None else nullcontext():
+        """Bind the job's declaring scope/asset, including lazily scheduled range windows."""
+        from regshape.libs.transport.observation import AssetBinding
+
+        scope = job.report_scope if job.report_scope is not None else self.report_scope
+        with (
+            scope.bind() if scope is not None else nullcontext(),
+            AssetBinding(scope, job.report_group),
+        ):
             return self._bound_task(number, job)
 
     def _bound_task(self, number: int, job: _Job[T]) -> _Outcome[T]:

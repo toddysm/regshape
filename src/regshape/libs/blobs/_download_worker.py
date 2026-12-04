@@ -25,6 +25,8 @@ from regshape.libs._http import (
     report_secondary_failure,
 )
 from regshape.libs.errors import AuthError, BlobError
+from regshape.libs._pull_report import blob_group, verified_download
+from regshape.libs.decorators.request_report import current_report_scope
 from regshape.libs.manifests._stream import entity_chunks
 from regshape.libs.manifests.download import (
     _DownloadFile,
@@ -207,7 +209,7 @@ class _FullBlob:
         attempt: int = 1,
         reason: str | None = None,
     ) -> None:
-        """Validate all receive inputs before network/filesystem effects.
+        """Validate receive inputs without declaring assets or acquiring network/filesystem resources.
 
         :param total_size: Trusted entity size, including zero, or None.
         :param max_bytes: Optional positive pre-write entity cap.
@@ -246,7 +248,18 @@ class _FullBlob:
         self.output = _BlobOutput(output_path, max_bytes is not None, output_dir_fd)
         self.committed = False
         self.started = False
+        self.report_scope = current_report_scope()
+        self.report_group: str | None = None
         self.job()
+
+    def bind_report(self) -> None:
+        """Capture a live scope/content identity before jobs cross the worker boundary.
+
+        Receivers bind after all entries/sinks validate and their operation starts.
+        No payload, client, or mutable context is copied into report storage.
+        """
+        self.report_scope = current_report_scope()
+        self.report_group = blob_group(self.digest)
 
     def job(self) -> _Job[BlobInfo]:
         """Describe zero-spool work with invoking-thread identity validation and cleanup."""
@@ -259,6 +272,8 @@ class _FullBlob:
             reason=self.reason,
             terminal=True,
             validate_result=self.output.verify_identity,
+            report_scope=self.report_scope,
+            report_group=self.report_group,
         )
 
     def _progress(
@@ -291,6 +306,8 @@ class _FullBlob:
         ownership and consumes that response instead of issuing a redundant GET.
         Its range owner already emitted PREPARING, so do not repeat that phase.
         Retries already consumed by that owner retain their budget/backoff position.
+        Request-report verification is retained at hash success, before response,
+        output or worker-session cleanup can reject the completed receive.
         """
         if self.started or worker.client is None:
             raise RuntimeError("Full blob jobs require one isolated worker execution")
@@ -458,6 +475,7 @@ class _FullBlob:
                             if f"{self.algorithm}:{hasher.hexdigest()}" != self.digest:
                                 self.output.invalid_digest = True
                                 raise BlobError("Blob digest verification failed")
+                            verified_download(self.digest, worker.stats.bytes_accepted)
                             body_finished = True
                             closing = True
                     if body_finished:

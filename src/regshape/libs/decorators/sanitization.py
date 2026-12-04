@@ -164,6 +164,7 @@ def sanitize_report_location(value: str | None) -> str | None:
 
     Local/unrecognized paths retain no segments. Import the shared metadata-only
     component validator lazily to avoid decorator initialization cycles.
+    Apply the retained-label limit after discarding query and fragment data.
     """
     if value is None:
         return None
@@ -171,9 +172,9 @@ def sanitize_report_location(value: str | None) -> str | None:
         raise ValueError("Invalid request-report location")
     if re.match(r"https?://", value, re.IGNORECASE):
         return sanitize_report_url(value)
-    if len(value) > 4096:
-        raise ValueError("Invalid request-report location")
     label = value.split("#", 1)[0].split("?", 1)[0]
+    if len(label) > 4096:
+        raise ValueError("Invalid request-report location")
     try:
         if label.startswith((".", "~")):
             raise ValueError("Local path")

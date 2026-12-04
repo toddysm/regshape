@@ -417,7 +417,7 @@ class _Invocation:
         return None
 
     def put(
-        self, kind: str, key: str, ordering: str, record: _Record,
+        self, kind: str, key: str, ordering: str, record: _Record | int,
         *, group_id: str | None = None, extra: tuple[tuple[str, tuple], ...] = (),
     ) -> bool:
         """Freeze detail on failed writes; propagate interruption only after recording incompleteness."""
@@ -598,7 +598,12 @@ class ReportScope:
     def update_group(
         self, group_id: str, *, digest: str, digest_source: DigestSource, verified: bool = False,
     ) -> None:
-        """Merge actual shared identities without weakening verification or invalidating handles."""
+        """Merge shared identities without weakening known classification or verification.
+
+        Earliest metadata wins unless its kind is an unknown placeholder and
+        the other identity has a known kind/name. Existing observer handles
+        remain valid aliases of the canonical content address.
+        """
         _digest(digest)
         if digest_source not in {"requested", "descriptor", "response_header", "verified"}:
             raise ValueError("Invalid request-report digest source")
@@ -621,8 +626,13 @@ class ReportScope:
                     return
                 known = _decode(Group, target[1])
                 first = group if current[0] < target[0] else known
+                other = known if first is group else group
+                classification = (
+                    other if first.kind in {None, "unknown"} and other.kind not in {None, "unknown"}
+                    else first
+                )
                 record = replace(
-                    first, id=canonical, digest=digest,
+                    first, id=canonical, digest=digest, name=classification.name, kind=classification.kind,
                     digest_source=known.digest_source if known.verified else digest_source,
                     verified=known.verified or verified,
                 )
@@ -654,7 +664,11 @@ class ReportScope:
                 self._put_digest(digest, group_id)
 
     def add_reference(self, group_id: str, reference: Reference) -> None:
-        """Append every descriptor occurrence in source order, including repeated uses."""
+        """Append every descriptor occurrence in source order, including repeated uses.
+
+        Unrepresentable observed platform metadata freezes detail with an
+        explicit coverage failure, without rejecting the underlying transfer.
+        """
         with self._inv.collector._store.lock:
             self._check()
             if reference.role not in {"root", "manifest", "subject", "config", "layer", "content", "blob"}:
@@ -669,10 +683,59 @@ class ReportScope:
                 parent = self._inv.resolve_group(reference.parent_group_id)
                 self._required("group", parent)
                 reference = replace(reference, parent_group_id=parent)
+            try:
+                platform = None if reference.platform is None else sanitize_report_text(reference.platform)
+            except ValueError:
+                self._inv.freeze(RequestReportError("report_coverage"))
+                return
             identity = self._inv.identity("reference")
             self._inv.put("reference:" + group_id, identity, f"{self._inv.next_id:020}",
-                          replace(reference, platform=None if reference.platform is None
-                                  else sanitize_report_text(reference.platform)))
+                          replace(reference, platform=platform))
+
+    def describe_group(self, group_id: str, *, kind: GroupKind, name: str | None = None) -> None:
+        """Resolve an asset's interpretation from operation metadata, without inventing a digest."""
+        if kind not in {"unknown", "index", "manifest", "config", "layer", "content", "blob"}:
+            raise ValueError("Invalid request-report group kind")
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                return
+            group_id = self._inv.resolve_group(group_id)
+            current = self._required("group", group_id)
+            if current is not None:
+                ordering, raw = current
+                record = _decode(Group, raw)
+                self._inv.put("group", group_id, ordering, replace(
+                    record, name=record.name if name is None else sanitize_report_text(name), kind=kind,
+                ))
+
+    def record_verified_download(self, digest: str, size: int) -> None:
+        """Count verified entity bytes once per address, independently of requests/publication.
+
+        Nested receipts contribute to the same disk-backed set. Repeated reads,
+        graph verification and range restarts cannot inflate the total. Call only
+        after hashing succeeds; HTTP lengths alone are not verification.
+        """
+        _digest(digest)
+        _count(size)
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                self._inv.verified_bytes = None
+                return
+            identity = self._inv.get("digest", digest)
+            if identity is None:
+                if self._inv.failure is not None:
+                    self._inv.verified_bytes = None
+                    return
+                raise ValueError("Unresolved request-report download identity")
+            group_id = json.loads(identity[1])
+            self.update_group(group_id, digest=digest, digest_source="verified", verified=True)
+            if self._inv.get("verified_download", digest) is None:
+                if self._inv.put("verified_download", digest, digest, size):
+                    self._inv.verified_bytes = (self._inv.verified_bytes or 0) + size
+            if self._inv.failure is not None:
+                self._inv.verified_bytes = None
 
     def _required(self, kind: str, key: str) -> tuple[str, str] | None:
         """Reject invalid foreign keys; return None only after explicit collection failure."""
@@ -1308,6 +1371,9 @@ def request_report_scope(
     from regshape.libs.decorators import get_telemetry_config
 
     collector = get_telemetry_config().request_report_collector
+    if collector is None:
+        parent = current_report_scope()
+        collector = parent._inv.collector if parent is not None else None
     if collector is None:
         return nullcontext(None)
     return collector.operation(name, direction, source=source, destination=destination)

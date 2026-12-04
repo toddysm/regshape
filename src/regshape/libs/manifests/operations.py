@@ -25,6 +25,7 @@ import json
 import requests
 
 from regshape.libs._http import ClosingResponse, download_total
+from regshape.libs._pull_report import PullReport
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ManifestError, ReferenceValidationError
 from regshape.libs.models.error import OciErrorResponse
@@ -111,16 +112,19 @@ def get_manifest(
     Observer and cleanup exceptions propagate unchanged. The owned response is
     closed on every path; secondary cleanup/notification failures never replace
     an active error. Length metadata is advisory, not an integrity guarantee.
+    Opt-in request reporting resolves advertised kind/digest without claiming
+    verification or making an additional registry request.
     """
     if accept is None:
         accept = DEFAULT_MANIFEST_ACCEPT
     path = f"/v2/{repo}/manifests/{reference}"
-    with _ManifestProgress(progress_callback) as progress:
+    with PullReport("manifest get", client, repo, reference) as report, _ManifestProgress(progress_callback) as progress:
         stream_options = {"stream": True} if progress_callback is not None else {}
         with ClosingResponse(client.get(path, headers={"Accept": accept}, **stream_options)) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
             content_type = response.headers.get("Content-Type", "")
             digest = response.headers.get("Docker-Content-Digest", "")
+            report.manifest(content_type, digest)
             if progress_callback is None:
                 body = response.text
             else:

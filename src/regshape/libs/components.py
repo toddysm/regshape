@@ -16,6 +16,7 @@ from regshape.libs.artifacts.graph import (
     INDEX_TYPES,
     MANIFEST_TYPES,
     Edge,
+    ParsedDocument,
     parse_document,
     strict_json,
 )
@@ -34,6 +35,7 @@ from regshape.libs.blobs.download import (
 )
 from regshape.libs.blobs.operations import _get_blob_with_context
 from regshape.libs.errors import ComponentError, ReferenceValidationError
+from regshape.libs._pull_report import PullReport
 from regshape.libs.manifests import DEFAULT_MANIFEST_ACCEPT
 from regshape.libs.manifests.download import (
     _download_manifest_with_context,
@@ -47,6 +49,7 @@ from regshape.libs.progress import (
 )
 from regshape.libs.refs import format_ref, reject_unsafe_reference
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import AssetBinding
 
 T = TypeVar("T")
 Component = Literal["config", "layer"]
@@ -215,11 +218,15 @@ class _Observers:
                 self.status(event)
 
 
-def _select(raw: bytes, policy: ArtifactLimits, header: str, component: Component, index: int | None) -> Edge:
+def _select(
+    raw: bytes, policy: ArtifactLimits, header: str, component: Component, index: int | None,
+) -> tuple[Edge, ParsedDocument]:
     """Strictly validate one simple manifest and select ordered role edges, excluding subjects.
 
     Missing config is a component selection error; other strict document and
     descriptor failures keep ArtifactError. Embedded/URL fields never supply bytes.
+    Return original document metadata with selection so reporting can distinguish
+    image layers from opaque content without parsing the payload a second time.
     """
     document = strict_json(raw, policy, policy.max_manifest_bytes)
     declared = document.get("mediaType", header.partition(";")[0].strip().lower())
@@ -231,7 +238,7 @@ def _select(raw: bytes, policy: ArtifactLimits, header: str, component: Componen
             "Component selection requires a simple manifest; target an explicit child-manifest digest."
         )
     if component == "config":
-        return next(edge for edge in parsed.children if edge.role == "config")
+        return next(edge for edge in parsed.children if edge.role == "config"), parsed
     layers = tuple(edge for edge in parsed.children if edge.role == "layer")
     if index is None or index >= len(layers):
         if not layers:
@@ -239,7 +246,7 @@ def _select(raw: bytes, policy: ArtifactLimits, header: str, component: Componen
         valid = "valid index: 0" if len(layers) == 1 else f"valid indexes: 0-{len(layers) - 1}"
         noun = "layer" if len(layers) == 1 else "layers"
         raise ComponentError(f"Layer index {index} is out of range for {len(layers)} {noun}; {valid}.")
-    return layers[index]
+    return layers[index], parsed
 
 
 def _publish(staging: SafeDirectory, name: str, parent: SafeDirectory, output: str) -> None:
@@ -266,6 +273,8 @@ def _download(
     Budget reservation precedes blob receipt; transport teardown precedes public
     publication, so its failure still cleans staging. Only native publication
     transfers complete output to the caller. Receiver/callback errors are not wrapped.
+    Reporting spans publication, deferred observers and cleanup; only the selected
+    descriptor occurrence is attributed to the manifest.
     """
     observers = _Observers(
         progress_callback, manifest_progress_callback, phase_callback, download_status_callback,
@@ -278,7 +287,10 @@ def _download(
     output, budget = _inputs(
         client.config.registry, repo, reference, output_path, component, layer_index, limits,
     )
-    with ExitStack() as owned:
+    with (
+        PullReport(f"{component} get", client, repo, reference, str(output)) as report,
+        ExitStack() as owned,
+    ):
         parent = owned.enter_context(_owned_io(
             lambda: SafeDirectory.open(output.parent), "Cannot open component output parent",
         ))
@@ -297,19 +309,28 @@ def _download(
             )
         )
         with acquisition as (worker, _):
-            received = _download_manifest_with_context(
-                worker, repo, reference, DEFAULT_MANIFEST_ACCEPT, manifest_name,
-                max_bytes=min(budget.max_manifest_bytes, budget.max_total_bytes),
-                progress_callback=observers.manifest, output_dir_fd=staging.fd,
-                on_received=lambda receiver: _owned_io(
-                    lambda: receiver.handoff(staging), "Cannot register received manifest",
-                ),
-            )
+            with AssetBinding(
+                report.scope, report.group,
+                reference=(worker.config.registry, repo, reference),
+            ):
+                received = _download_manifest_with_context(
+                    worker, repo, reference, DEFAULT_MANIFEST_ACCEPT, manifest_name,
+                    max_bytes=min(budget.max_manifest_bytes, budget.max_total_bytes),
+                    progress_callback=observers.manifest, output_dir_fd=staging.fd,
+                    on_received=lambda receiver: _owned_io(
+                        lambda: receiver.handoff(staging), "Cannot register received manifest",
+                    ),
+                )
             raw = _owned_io(
                 lambda: staging.read_bytes(manifest_name, budget.max_manifest_bytes),
                 "Cannot read received manifest",
             )
-            selected = _select(raw, budget, received.media_type, component, layer_index)
+            selected, parsed = _select(raw, budget, received.media_type, component, layer_index)
+            report.manifest(parsed.media_type, received.digest, verified=True, size=received.size)
+            report.document(
+                Edge(received.digest, received.size, parsed.media_type, True),
+                parsed, selected=selected,
+            )
             reserved = 0 if selected.digest == received.digest else selected.size
             if reserved > budget.max_total_bytes - received.size:
                 raise ComponentError("Selected component exceeds manifest-plus-blob max_total_bytes")
@@ -328,8 +349,9 @@ def _download(
             format_ref(client.config.registry, repo, received.digest),
             component, layer_index, selected.digest, selected.size, selected.media_type, str(output),
         )
-    observers.finish()
-    return result
+        owned.close()
+        observers.finish()
+        return result
 
 
 def download_config(

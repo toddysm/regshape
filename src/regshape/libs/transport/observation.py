@@ -9,6 +9,7 @@ Completed metadata lives in the report store, not an in-memory dispatch list.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from functools import wraps
 import io
@@ -17,7 +18,7 @@ import re
 import sys
 import time
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Concatenate, Literal, ParamSpec, TypeVar
 from urllib.parse import urljoin
 
 import requests
@@ -38,6 +39,45 @@ _logical: ContextVar[_LogicalCall | None] = ContextVar("report_logical_call", de
 _attempt: ContextVar[_Attempt | None] = ContextVar("report_http_attempt", default=None)
 _redirect_chain: ContextVar[ObservedRedirectChain | None] = ContextVar("report_redirect_chain", default=None)
 _authentication: ContextVar[bool] = ContextVar("authentication_http_traffic", default=False)
+_asset: ContextVar[tuple[ReportScope, str, tuple[str, str, str] | None] | None] = ContextVar(
+    "report_asset", default=None,
+)
+
+
+class AssetBinding(AbstractContextManager[None]):
+    """Borrow one operation-declared asset identity; never classify requests from their URLs."""
+
+    def __init__(
+        self, scope: ReportScope | None, group_id: str | None, *,
+        reference: tuple[str, str, str] | None = None,
+    ) -> None:
+        """Retain an identity and optional explicit registry/repository/manifest selector.
+
+        A selector permits same-asset inheritance by an internal manifest
+        receiver, not by an unrelated reentrant call. Disabled reports acquire
+        no metadata; ordinary transport bindings need no selector.
+        """
+        self.value = None if scope is None or group_id is None else (scope, group_id, reference)
+
+    def __enter__(self) -> None:
+        """Bind this asset for logical calls in the current thread only."""
+        self.token = _asset.set(self.value)
+
+    def __exit__(self, exc_type, exc, traceback) -> Literal[False]:
+        """Restore the prior identity without modifying an active primary exception."""
+        _asset.reset(self.token)
+        return False
+
+
+def current_report_asset(
+    scope: ReportScope, *, reference: tuple[str, str, str] | None = None,
+) -> str | None:
+    """Return a same-invocation identity, requiring a matching selector when supplied."""
+    bound = _asset.get()
+    return bound[1] if (
+        bound is not None and bound[0]._inv is scope._inv
+        and (reference is None or bound[2] == reference)
+    ) else None
 
 
 def is_authentication_request() -> bool:
@@ -52,7 +92,7 @@ class _LogicalCall:
         """Borrow a scope and capture an optional causal call without retaining credentials."""
         self.scope = scope
         self.authentication = authentication
-        self.group: str | None = None
+        self.group: str | None = None if authentication else current_report_asset(scope)
         self.identity: str | None = None
         self.attempt = 0
         self.reason: Reason = "initial"

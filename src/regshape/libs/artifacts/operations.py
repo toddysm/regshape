@@ -19,6 +19,9 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from regshape.libs._http import report_secondary_failure
+from regshape.libs._pull_report import PullReport, blob_group, verified_download
+from regshape.libs.decorators.request_report import current_report_scope
+from regshape.libs.transport.observation import AssetBinding
 from regshape.libs.artifacts.archive import ArchiveSnapshot, write_archive
 from regshape.libs.artifacts.graph import (
     ACCEPT,
@@ -239,13 +242,17 @@ class _Observers:
         return self.rows[edge.digest]
 
     def observe(self, edge: Edge, source: str, phase: str) -> None:
-        """Emit local verification/storage after receipt with a truthful known total."""
+        """Emit graph/storage progress without delaying hash-proof accounting."""
         row = self.row(edge, source)
         row.source = source
         row.kind = ("index" if edge.media_type in INDEX_TYPES else "manifest") if edge.document else "blob"
         row.count = edge.size
         row.total = edge.size
         row.emit(phase)
+
+    def verified(self, edge: Edge) -> None:
+        """Retain successful hash proof before later graph/storage progress or parsing can fail."""
+        verified_download(edge.digest, edge.size)
 
     def failure(self, primary: BaseException) -> None:
         """Notify failure once without mutating/replacing immutable caller exceptions."""
@@ -317,6 +324,8 @@ def pull_artifact(
     :param download_status_callback: Optional caller-thread blob status/metrics
         observer, plus one final operation summary. Requires pooled transport;
         the raised domain/observer exception remains the failure authority.
+    Opt-in request reporting spans preparation through publication/transport
+    teardown and retains every graph occurrence, including local embedded assets.
     """
     policy = resolve_download_options(
         client, download_options, requires_pooled=download_status_callback is not None,
@@ -325,25 +334,26 @@ def pull_artifact(
         if callback is not None and not callable(callback):
             raise TypeError("Artifact observers must be callable")
     _pull_inputs(client.config.registry, repo, reference, output_path, output_format, limits)
-    if policy.transport == "legacy":
-        return _pull_artifact(
-            client, repo, reference, output_path, output_format=output_format,
-            limits=limits, progress_callback=progress_callback, phase_callback=phase_callback,
-            blob_options=policy,
-        )
-    from regshape.libs.blobs.batch import _coordinated, _guard_observer
+    with PullReport("artifact pull", client, repo, reference, str(output_path)) as report:
+        if policy.transport == "legacy":
+            return _pull_artifact(
+                client, repo, reference, output_path, output_format=output_format,
+                limits=limits, progress_callback=progress_callback, phase_callback=phase_callback,
+                blob_options=policy, report=report,
+            )
+        from regshape.libs.blobs.batch import _coordinated, _guard_observer
 
-    with _coordinated(
-        client, policy, download_status_callback=download_status_callback,
-    ) as (worker, coordinator):
-        failures = coordinator.transport.observer_failures
-        return _pull_artifact(
-            worker, repo, reference, output_path, output_format=output_format,
-            limits=limits,
-            progress_callback=_guard_observer(progress_callback, failures),
-            phase_callback=_guard_observer(phase_callback, failures),
-            blob_options=None,
-        )
+        with _coordinated(
+            client, policy, download_status_callback=download_status_callback,
+        ) as (worker, coordinator):
+            failures = coordinator.transport.observer_failures
+            return _pull_artifact(
+                worker, repo, reference, output_path, output_format=output_format,
+                limits=limits,
+                progress_callback=_guard_observer(progress_callback, failures),
+                phase_callback=_guard_observer(phase_callback, failures),
+                blob_options=None, report=report,
+            )
 
 
 def _pull_artifact(
@@ -351,6 +361,7 @@ def _pull_artifact(
     output_format: ArtifactFormat, limits: ArtifactLimits | None,
     progress_callback: ArtifactProgressCallback | None,
     phase_callback: ArtifactPhaseCallback | None, blob_options: DownloadOptions | None,
+    report: PullReport,
 ) -> ArtifactPullResult:
     """Acquire and publish a graph under the already selected borrowed transport.
 
@@ -362,6 +373,10 @@ def _pull_artifact(
 
     Pooled C>1 separates discovery/reservation from coordinated blob receipt;
     serial policies keep the original incremental acquisition order.
+    ``report`` borrows the outer publication/transport lifetime; its document
+    hook runs only during discovery, never during the second local verification.
+    Explicit manifest inheritance surrounds only internal receiver calls, not
+    outer publication callbacks that may resolve a mutable selector again.
     """
     observers = _Observers(progress_callback)
     if phase_callback is not None and not callable(phase_callback):
@@ -376,17 +391,22 @@ def _pull_artifact(
             with SafeDirectory.private_namespace(parent) as namespace, namespace.temporary() as staging:
                 store = ContentStore(staging, writable=True)
                 root_file = "root-" + uuid4().hex
-                received = download_manifest(
-                    client, repo, reference, ACCEPT, root_file,
-                    max_bytes=min(policy.max_manifest_bytes, policy.max_total_bytes),
-                    progress_callback=observers.root.manifest, output_dir_fd=staging.fd,
-                )
+                with AssetBinding(
+                    report.scope, report.group,
+                    reference=(client.config.registry, repo, reference),
+                ):
+                    received = download_manifest(
+                        client, repo, reference, ACCEPT, root_file,
+                        max_bytes=min(policy.max_manifest_bytes, policy.max_total_bytes),
+                        progress_callback=observers.root.manifest, output_dir_fd=staging.fd,
+                    )
                 staging.register(root_file)
                 parsed_root = parse_document(
                     staging.read_bytes(root_file, policy.max_manifest_bytes), policy,
                     header=received.media_type,
                 )
                 root = Edge(received.digest, received.size, parsed_root.media_type, True)
+                report.manifest(parsed_root.media_type, root.digest, verified=True, size=root.size)
                 observers.root.digest = root.digest
                 observers.rows[root.digest] = observers.root
                 store.promote(root_file, root.digest)
@@ -399,12 +419,16 @@ def _pull_artifact(
                     filename = "receive-" + uuid4().hex
                     header = ""
                     if edge.document:
-                        result = download_manifest(
-                            client, repo, edge.digest, ACCEPT, filename,
-                            expected_digest=edge.digest, expected_size=edge.size,
-                            max_bytes=min(policy.max_manifest_bytes, remaining),
-                            progress_callback=row.manifest, output_dir_fd=staging.fd,
-                        )
+                        with AssetBinding(
+                            current_report_scope(), blob_group(edge.digest),
+                            reference=(client.config.registry, repo, edge.digest),
+                        ):
+                            result = download_manifest(
+                                client, repo, edge.digest, ACCEPT, filename,
+                                expected_digest=edge.digest, expected_size=edge.size,
+                                max_bytes=min(policy.max_manifest_bytes, remaining),
+                                progress_callback=row.manifest, output_dir_fd=staging.fd,
+                            )
                         header = result.media_type
                         staging.register(filename)
                     else:
@@ -429,6 +453,7 @@ def _pull_artifact(
 
                     plan = plan_graph(
                         (root,), store, policy, acquire=acquire, observe=observers.observe,
+                        describe=report.document, verified=observers.verified,
                     )
 
                     def blob_progress(event: TransferProgress) -> None:
@@ -448,7 +473,9 @@ def _pull_artifact(
                         if phase == "verifying":
                             observers.observe(edge, sources[edge.digest], phase)
 
-                    verified = verify_graph((root,), store, policy, observe=verify_progress)
+                    verified = verify_graph(
+                        (root,), store, policy, observe=verify_progress, verified=observers.verified,
+                    )
                     for item in verified.objects:
                         observers.rows[item.digest].emit("stored")
                     graph = replace(verified, objects=tuple(
@@ -457,7 +484,8 @@ def _pull_artifact(
                 else:
                     graph = verify_graph(
                         (root,), store, policy, acquire=acquire,
-                        observe=observers.observe, embedded_missing=True,
+                        observe=observers.observe, embedded_missing=True, describe=report.document,
+                        verified=observers.verified,
                     )
                 root_descriptor = Descriptor(
                     root.media_type, root.digest, root.size,
