@@ -616,8 +616,8 @@ def test_http_call_from_hook_is_not_a_redirect_hop(reports, network, pooled):
 
 @pytest.mark.parametrize("format", ["text", "json"])
 @pytest.mark.parametrize("scoped", [False, True])
-def test_auth_debug_output_never_exposes_tokens_payloads_or_redirect_headers(reports, network, format, scoped):
-    """Shared auth instrumentation must not turn token response bodies into diagnostic secrets."""
+def test_auth_debug_output_never_exposes_tokens_payloads_or_redirect_headers(reports, network, monkeypatch, format, scoped):
+    """Auth output omits untrusted response prose as well as token bodies and headers."""
     from regshape.libs.auth import registryauth
 
     token = "private-token-canary"
@@ -625,6 +625,15 @@ def test_auth_debug_output_never_exposes_tokens_payloads_or_redirect_headers(rep
     network.routes = [(200, {
         "Content-Length": str(len(payload)), "Location": BASE + "/secret-path-canary?sig=private-query-canary",
     }, payload)]
+    send = network.send
+
+    def send_with_private_reason(*args, **kwargs):
+        """Emulate an authentication endpoint reflecting private data in its status reason."""
+        response = send(*args, **kwargs)
+        response.reason = "private-reason-canary"
+        return response
+
+    monkeypatch.setattr(network, "send", send_with_private_reason)
     output, log = io.StringIO(), io.StringIO()
     with telemetry_session(TelemetryConfig(
         debug_calls_enabled=True, output_format=format, output=output, log_file=log,

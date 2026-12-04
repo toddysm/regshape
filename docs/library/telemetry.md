@@ -169,6 +169,8 @@ encoding and an unknown byte count. Failed bodyless requests retain a known zero
 Closing an unfinished response while its owning consumer propagates an error or
 cancellation retains that failure without modifying it. A later verification
 error after response EOF does not turn a completed response into a failed read.
+Authentication diagnostics omit response reason phrases as untrusted prose, in
+addition to suppressing token payloads and challenge/redirect headers.
 Unrepresentable redirect targets are omitted with a credential-safe warning;
 the existing transport and response hooks still own redirect validation.
 

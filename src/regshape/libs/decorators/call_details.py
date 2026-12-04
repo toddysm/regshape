@@ -245,7 +245,7 @@ def debug_call(func):
     An acquired streamed HTTP response is closed if post-response diagnostics
     fail before handoff. Cleanup failures never replace the diagnostic exception.
     Explicit authentication traffic emits sanitized endpoint/status/timing only;
-    token payloads and challenge/redirect headers are never sent to debug sinks.
+    token payloads, reason phrases and challenge/redirect headers never reach debug sinks.
 
     :param func: The function to wrap.
     :type func: callable
@@ -346,11 +346,12 @@ def debug_call(func):
                     debug_request_headers = {} if authentication else req_headers
                     debug_response_headers = {} if authentication else dict(result.headers)
                     debug_body = None if authentication else resp_body
+                    debug_reason = "" if authentication else getattr(result, 'reason', '')
                     if config.output_format == "json":
                         format_curl_debug_json(
                             method, debug_url, debug_request_headers,
                             result.status_code,
-                            getattr(result, 'reason', ''),
+                            debug_reason,
                             debug_response_headers,
                             config.output,
                             elapsed=elapsed,
@@ -363,7 +364,7 @@ def debug_call(func):
                         format_curl_debug(
                             method, debug_url, debug_request_headers,
                             result.status_code,
-                            getattr(result, 'reason', ''),
+                            debug_reason,
                             debug_response_headers,
                             config.output,
                             elapsed=elapsed,
