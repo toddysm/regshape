@@ -141,10 +141,13 @@ redirect paths, remain redacted; an origin or path prefix is not operation metad
 Upload counters count consumed source bytes where measurable, not acknowledged
 remote storage; unknown counts remain null. Buffer-protocol upload bodies retain
 their original zero-copy transport interface. Source replay and callback failures
-remain owned by the existing upload path.
+remain owned by the existing upload path. Text streams keep native transport
+encoding and an unknown byte count. Failed bodyless requests retain a known zero.
 Closing an unfinished response while its owning consumer propagates an error or
 cancellation retains that failure without modifying it. A later verification
 error after response EOF does not turn a completed response into a failed read.
+Unrepresentable redirect targets are omitted with a credential-safe warning;
+the existing transport and response hooks still own redirect validation.
 
 Instrumentation is installed only on fresh owned sessions/adapters. An explicit
 reporting call with an unsupported borrowed adapter fails with

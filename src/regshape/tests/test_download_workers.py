@@ -888,3 +888,39 @@ def test_slow_trickle_cancel_does_not_clean_before_read_returns(
             assert cancelled_before_release.is_set()
             assert cleanup_calls == [False]
             assert not path.exists()
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Native report spool required")
+def test_report_marks_cooperative_worker_cancellation_after_partial_body(server, tmp_path):
+    """A cancelled real pooled worker retains partial response bytes and cancellation, not generic failure."""
+    from regshape.libs.blobs import _download_worker
+
+    authority, state = server
+    state.mode = "anonymous"
+    client = RegistryClient(TransportConfig(
+        authority, insecure=True, username="test-user", password="test-password",
+    ))
+    original_chunks = _download_worker.entity_chunks
+
+    def cancel_after_prefix(response, chunk_size):
+        """Cancel cooperatively after the worker accepts a real prefix, leaving unread entity bytes."""
+        for chunk in original_chunks(response, chunk_size):
+            yield chunk
+            coordinator.cancel()
+
+    with RequestReportCollector(spool_dir=tmp_path) as reports:
+        with pytest.raises(_DownloadCancelled):
+            with reports.operation("download", "pull"):
+                with DownloadTransport(client, DownloadOptions.sequential()) as root:
+                    with _Coordinator(root._download_context) as coordinator:
+                        with patch.object(_download_worker, "entity_chunks", cancel_after_prefix):
+                            blob = _FullBlob("repo", address(state.payload), chunk_size=2)
+                            coordinator.run([[blob.job()]], on_result=lambda value: None)
+        [report] = reports.iter_reports()
+        [row] = report.iter_requests()
+        [call] = report.iter_calls()
+        assert report.collection.complete
+        assert 0 < row.received_body_bytes < len(state.payload)
+        assert row.body_state == "incomplete" and row.full_response_s is None
+        assert row.failure.code == "CancelledError" and call.chain_state == "cancelled"
+        assert report.operation.outcome == "cancelled"

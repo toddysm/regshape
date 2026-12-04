@@ -13,7 +13,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import Context
 from dataclasses import dataclass, replace
@@ -66,8 +66,8 @@ _EVENTS = frozenset(
 )
 
 
-class _DownloadCancelled(Exception):
-    """Internal cooperative cancellation; never a successful partial result."""
+class _DownloadCancelled(CancelledError):
+    """Internal cooperative cancellation with standard classification; never a successful partial result."""
 
 
 class _StrategyFallback(Exception):

@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from functools import wraps
 import io
+import logging
 import re
 import sys
 import time
@@ -191,7 +192,11 @@ class _Attempt:
         self.failure: Failure | None = None
 
     def dispatch(self, request: requests.PreparedRequest, send: Callable[[], requests.Response]) -> requests.Response:
-        """Observe exactly one adapter call, with headers recorded before Requests hooks."""
+        """Observe one adapter call, recording headers before Requests hooks.
+
+        Text streams retain the transport's native encoding interface and an
+        unknown byte count rather than changing legacy http.client behavior.
+        """
         url, method = request.url, request.method
         if url is None or method is None:
             raise ValueError("Incomplete prepared request")
@@ -217,11 +222,12 @@ class _Attempt:
         original_body = request.body
         buffer_size: int | None = None
         upload: _UploadReader | _UploadIterator | None = (
-            _UploadReader(original_body) if hasattr(original_body, "read") else None
+            _UploadReader(original_body)
+            if hasattr(original_body, "read") and not isinstance(original_body, io.TextIOBase) else None
         )
         if upload is not None:
             request.body = upload
-        elif original_body is not None and not isinstance(original_body, str):
+        elif original_body is not None and not isinstance(original_body, (str, io.TextIOBase)):
             try:
                 with memoryview(original_body) as buffer:
                     buffer_size = buffer.nbytes
@@ -231,7 +237,7 @@ class _Attempt:
         try:
             response = send()
         except BaseException as error:
-            hop.sent = None if upload is None else upload.count
+            hop.sent = upload.count if upload is not None else 0 if original_body is None else None
             hop.finish(error=error, stage="dispatch")
             raise
         finally:
@@ -246,8 +252,14 @@ class _Attempt:
         self.scope.record_headers(sequence, response.status_code, observed_at=hop.headers_at)
         hop.redirect = response.is_redirect
         if hop.redirect:
-            target = urljoin(url, response.headers["Location"])
-            self.scope.record_redirect(sequence, target)
+            try:
+                target = sanitize_report_url(urljoin(url, response.headers["Location"]))
+            except ValueError:
+                logging.getLogger(__name__).warning(
+                    "Unrepresentable redirect target omitted from HTTP report"
+                )
+            else:
+                self.scope.record_redirect(sequence, target)
         response.raw = _ResponseReader(response.raw, hop)
         original_close = response.close
 
@@ -414,9 +426,11 @@ class _ResponseReader:
 
     def _drained(self) -> bool:
         """Check exhausted framing without mistaking urllib3's pending decoded output for EOF."""
+        decoder = getattr(self._raw, "_decoder", None)
         return (
             getattr(self._raw, "length_remaining", None) == 0
             and not getattr(self._raw, "_decoded_buffer", b"")
+            and not getattr(decoder, "has_unconsumed_tail", False)
         )
 
     def _read(

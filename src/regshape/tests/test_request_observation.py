@@ -219,6 +219,29 @@ def test_raw_iteration_preserves_urllib3_decoding_and_encoded_counts(reports, ne
     assert row.body_state == "complete" and row.received_body_bytes == len(encoded)
 
 
+@pytest.mark.parametrize("complete", [False, True])
+def test_finite_decoded_read_waits_for_pending_decoder_output(reports, network, complete):
+    """Encoded EOF cannot complete a finite read while modern urllib3 still holds unconsumed decoder input."""
+    payload = b"a" * 100_000
+    encoded = gzip.compress(payload)
+    network.routes = [(200, {"Content-Length": str(len(encoded)), "Content-Encoding": "gzip"}, encoded)]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            assert response.raw.read(200, decode_content=True) == payload[:200]
+            network.now += 7
+            if complete:
+                remaining = bytearray()
+                while chunk := response.raw.read(65_536, decode_content=True):
+                    remaining.extend(chunk)
+                assert remaining == payload[200:]
+    _, [row], [call] = _result(reports, network)
+    assert row.body_state == ("complete" if complete else "incomplete")
+    assert (row.full_response_s is not None) is complete
+    if complete:
+        assert row.full_response_s == call.chain_elapsed_s
+        assert row.full_response_s >= row.headers_s + 7
+
+
 def test_multihop_post_transform_records_each_real_dispatch(reports, network):
     """Redirects retain transformed methods, per-hop clocks and links without duplicating payloads."""
     network.routes = [
@@ -320,11 +343,38 @@ def test_status_and_connect_retries_keep_id_reason_and_ranges(reports, network):
             max_retries=2, backoff_factor=0,
         )).get(PATH, headers={"Range": "bytes=3-4"})
         assert response.content == b"ok"
-    _, rows, calls = _result(reports, network)
+    report, rows, calls = _result(reports, network)
     assert len(calls) == 3 and len({call.id for call in calls}) == 1
     assert [call.reason for call in calls] == ["initial", "retry", "retry"]
     assert [(call.range.start, call.range.end) for call in calls] == [(3, 4)] * 3
     assert rows[0].failure.code == "ConnectionError"
+    assert all(row.sent_body_bytes == 0 for row in rows)
+    assert report.summary.sent_body_bytes == 0
+
+
+@pytest.mark.parametrize("target", [
+    "https://storage.example:bad/private-target-canary",
+    "https://[malformed/private-target-canary",
+])
+def test_invalid_redirect_metadata_does_not_replace_rejecting_hook(reports, network, caplog, target):
+    """Unrepresentable targets remain unknown, with safe diagnostics, rather than preempting transport policy."""
+    error = _ImmutableError("hook-primary")
+    network.routes = [(302, {"Location": target, "Content-Length": "0"}, b"")]
+    hooks = []
+
+    def reject(response, **kwargs):
+        """Retain the existing redirect guard's exception and ownership."""
+        hooks.append(response)
+        raise error
+
+    with reports.operation("download", "pull"):
+        with pytest.raises(_ImmutableError) as caught:
+            _client().get(PATH, stream=True, response_hook=reject)
+    assert caught.value is error and len(hooks) == 1 and network.raw[0].closed
+    _, [row], [call] = _result(reports, network)
+    assert row.redirect_target is None and call.chain_state == "blocked"
+    assert "Unrepresentable redirect target" in caplog.text
+    assert "private-target-canary" not in caplog.text
 
 
 def test_pooled_slots_excluded_and_existing_dispatch_count_not_duplicated(reports, network):
@@ -615,6 +665,22 @@ def test_buffer_protocol_upload_remains_unchanged_on_real_transport(reports, ser
     assert state.token_posts == 1 and bytes(body) == b"abc"
     assert request.sent_body_bytes == 3 and request.body_state == "complete"
     assert report.summary.request_attempt_count == 1 and report.collection.complete
+
+
+def test_text_upload_keeps_native_transport_encoding_on_real_transport(reports, server):
+    """TextIOBase uploads retain http.client's legacy text encoding path and unknown byte counts."""
+    authority, state = server
+    client = RegistryClient(TransportConfig(
+        authority, insecure=True, username="test-user", password="test-password",
+    ))
+    with io.StringIO("abc") as body:
+        with reports.operation("upload", "push"):
+            assert client.post("/token", data=body).status_code == 200
+        assert not body.closed and body.getvalue() == "abc"
+    [report] = reports.iter_reports()
+    [request] = report.iter_requests()
+    assert state.token_posts == 1 and request.sent_body_bytes is None
+    assert request.body_state == "complete" and report.collection.complete
 
 
 def test_unproven_same_origin_auth_and_redirect_paths_never_reach_storage(reports, network):
