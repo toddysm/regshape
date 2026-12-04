@@ -6,6 +6,7 @@ native publication; a controlled clock makes sequential interval assertions exac
 
 import base64
 from contextlib import nullcontext
+import io
 import sys
 import threading
 from urllib.parse import urlsplit
@@ -694,3 +695,28 @@ def test_platform_report_limit_does_not_change_successful_graph_publication(
             [reference] = report.iter_references(_assets(report)[address(child)].id)
             assert len(reference.platform) == platform_size
             assert report.summary.verified_download_bytes == result.bytes_stored
+
+
+@pytest.mark.parametrize("known_media_type", [False, True])
+def test_legacy_manifest_query_selector_is_redacted_in_initial_and_resolved_names(
+    reports, network, known_media_type,
+):
+    """Permissive legacy selectors reach transport unchanged without leaking queries/fragments into labels."""
+    query_secret, fragment_secret = "synthetic-query-canary", "synthetic-fragment-canary"
+    selector = f"moving?access_token={query_secret}#{fragment_secret}"
+    headers = {"Content-Length": "2"}
+    if known_media_type:
+        headers["Content-Type"] = OCI_INDEX
+    network.routes = [(200, headers, b"{}")]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        get_manifest(_client(), "repo", selector)
+    report, _, _ = _result(reports, network)
+    assert f"access_token={query_secret}" in network.ledger[0][1]
+    [group] = _assets(report).values()
+    assert "moving?<redacted>" in group.name
+    exported = io.StringIO()
+    report.write_json(exported)
+    stored = reports._store.path.read_bytes()
+    for secret in (query_secret, fragment_secret):
+        assert secret not in exported.getvalue()
+        assert secret.encode() not in stored

@@ -14,6 +14,7 @@ from regshape.libs.decorators.request_report import (
     DigestSource, GroupKind, Reference, ReportScope, current_report_scope, request_report_scope,
 )
 from regshape.libs.decorators import get_telemetry_config
+from regshape.libs.decorators.sanitization import sanitize_report_location
 from regshape.libs.refs import format_ref
 from regshape.libs.models.mediatype import INDEX_MEDIA_TYPES, MANIFEST_MEDIA_TYPES, OCI_IMAGE_CONFIG
 from regshape.libs.transport.observation import AssetBinding, current_report_asset
@@ -75,12 +76,13 @@ class PullReport(AbstractContextManager["PullReport"]):
         self.bind_manifest = bind_manifest
         self.scope: ReportScope | None = None
         self.group: str | None = None
+        self.display_reference: str | None = None
         self.root = False
         self.requested: str | None = None
         self.provenance: DigestSource = "requested"
 
     def __enter__(self) -> "PullReport":
-        """Enable a nested scope and bind an asset before any actual dispatch."""
+        """Bind a nested asset with redacted labels without changing the transport selector."""
         self.stack = ExitStack()
         try:
             if (get_telemetry_config().request_report_collector is None
@@ -94,6 +96,11 @@ class PullReport(AbstractContextManager["PullReport"]):
                 f"{self.client.config.registry}/{self.repo}" if self.reference is None
                 else format_ref(self.client.config.registry, self.repo, self.reference)
             )
+            # Location validation needs a qualified source, not a bare tag/digest.
+            self.display_reference = sanitize_report_location(source)
+            if self.display_reference is not None and self.reference is not None:
+                prefix = source[:len(source) - len(self.reference)]
+                self.display_reference = self.display_reference.removeprefix(prefix)
             self.scope = self.stack.enter_context(request_report_scope(
                 self.name, "pull", source=source,
                 destination=None if self.destination is None else str(self.destination),
@@ -113,7 +120,7 @@ class PullReport(AbstractContextManager["PullReport"]):
                         self.root = True
                         digest = self.requested
                         self.group = self.scope.add_group(
-                            f"Root manifest ({self.reference})", kind="unknown", digest=digest,
+                            f"Root manifest ({self.display_reference})", kind="unknown", digest=digest,
                             digest_source=self.provenance if digest is not None else None,
                         )
                         self.scope.add_reference(self.group, Reference(None, None, "root", None))
@@ -145,7 +152,7 @@ class PullReport(AbstractContextManager["PullReport"]):
         )
         if kind != "unknown":
             self.scope.describe_group(
-                self.group, name=f"Root {kind} ({self.reference})" if self.root else None, kind=kind,
+                self.group, name=f"Root {kind} ({self.display_reference})" if self.root else None, kind=kind,
             )
         identity = self.requested or known_digest(digest)
         if identity is not None:
