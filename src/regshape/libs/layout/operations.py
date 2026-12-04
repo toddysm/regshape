@@ -31,7 +31,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
-from typing import BinaryIO, Literal, Union, cast, final
+from typing import TYPE_CHECKING, BinaryIO, Literal, Union, cast, final
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -69,6 +69,9 @@ from regshape.libs.progress import (
 )
 from regshape.libs.refs import parse_image_ref
 from regshape.libs.transport import RegistryClient
+
+if TYPE_CHECKING:
+    from regshape.libs._push_report import PushReport
 
 # ===========================================================================
 # Internal constants
@@ -1202,9 +1205,10 @@ def execute_layout_push(
     Observer errors propagate unchanged. Remote partial state is never removed;
     a transport failure during a final root PUT raises chained ManifestError
     explicitly reporting outcome uncertainty.
+    Opt-in request reports retain graph references, expected existence outcomes
+    and unique acknowledged assets without changing the PushResult schema.
     """
-    from regshape.libs.blobs import head_blob, upload_blob_chunked, upload_blob_stream
-    from regshape.libs.manifests import push_manifest
+    from regshape.libs._push_report import PushReport
 
     snapshot = plan.snapshot
     if snapshot is None:
@@ -1220,19 +1224,47 @@ def execute_layout_push(
             repo, publication.reference, publication.document.media_type,
             publication.document.digest, None, plan.limits.max_manifest_bytes,
         )
+    with PushReport(
+        "layout push execution", destination=lambda: f"{client.config.registry}/{repo}", source=plan.layout_path,
+    ) as report:
+        report.layout(plan)
+        return _execute_layout_push(
+            plan, client, repo, force=force, chunked=chunked, chunk_size=chunk_size,
+            progress_callback=progress_callback, transfer_callback=transfer_callback, request_report=report,
+        )
+
+
+def _execute_layout_push(
+    plan: LayoutPushPlan, client: RegistryClient, repo: str, *,
+    force: bool, chunked: bool, chunk_size: int, progress_callback,
+    transfer_callback: ProgressCallback | None, request_report: "PushReport",
+) -> PushResult:
+    """Run the validated publication plan, reporting only actual checks/acknowledgements.
+
+    Asset bindings end before callbacks. Unique content counts and accepted bytes
+    are independent of legacy per-reference result accounting. The active plan
+    owns local files and the caller retains client/callback ownership.
+    """
+    from regshape.libs.blobs import head_blob, upload_blob_chunked, upload_blob_stream
+    from regshape.libs.manifests import push_manifest
+
+    snapshot = plan.snapshot
+    if snapshot is None:
+        raise RuntimeError("Push plan must be used inside its context")
     result = PushResult(plan.layout_path, f"{client.config.registry}/{repo}")
     actions = {}
     for blob in plan.blobs:
         exists = False
         if not force:
             try:
-                head_blob(client, repo, blob.digest)
+                request_report.blob(blob.digest, purpose="check").send(head_blob, client, repo, blob.digest)
                 exists = True
             except BlobError as error:
                 if error.status_code != 404:
                     raise
         if exists:
             actions[blob.digest] = "skipped"
+            request_report.acknowledge(blob.digest, present=True)
             if progress_callback is not None:
                 progress_callback("blob_skip", digest=blob.digest, size=blob.size)
             if transfer_callback is not None:
@@ -1271,12 +1303,16 @@ def execute_layout_push(
         obj = publication.document
         raw = cast(bytes, snapshot.store.verify(obj.digest, obj.size, cap=plan.limits.max_manifest_bytes))
         try:
-            push_manifest(
-                client, repo, publication.reference, raw, obj.media_type,
+            request_report.document_binding(
+                obj.digest, client.config.registry, repo, publication.reference,
+            ).send(
+                push_manifest, client, repo, publication.reference, raw, obj.media_type,
                 expected_digest=obj.digest,
             )
         except requests.exceptions.RequestException as error:
             if publication.root_reference:
+                if request_report.scope is not None:
+                    request_report.scope.mark_publication_uncertain()
                 raise ManifestError(
                     "Root publication outcome uncertain; verify the destination before retrying",
                     "the registry may have committed the exact payload; no rollback was attempted",
@@ -1348,10 +1384,18 @@ def push_layout(
     :raises regshape.libs.errors.BlobError: On blob upload failure.
     :raises regshape.libs.errors.ManifestError: On manifest push failure.
     :raises TypeError: If the typed observer is not callable.
+
+    Opt-in reporting includes snapshot verification/cleanup in operation time,
+    while only actual registry dispatches contribute to remote counts.
     """
     if transfer_callback is not None and not callable(transfer_callback):
         raise TypeError("Transfer callback must be callable")
-    with LayoutPushPlan(layout_path, tag_override, limits=limits) as plan:
+    from regshape.libs._push_report import PushReport
+
+    with (
+        PushReport("layout push", destination=lambda: f"{client.config.registry}/{repo}", source=str(layout_path)),
+        LayoutPushPlan(layout_path, tag_override, limits=limits) as plan,
+    ):
         return execute_layout_push(
             plan, client, repo, force=force, chunked=chunked, chunk_size=chunk_size,
             progress_callback=progress_callback, transfer_callback=transfer_callback,

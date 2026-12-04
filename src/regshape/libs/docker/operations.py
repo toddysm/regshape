@@ -30,6 +30,7 @@ import docker as docker_sdk
 from docker.errors import APIError, DockerException, ImageNotFound
 
 from regshape.libs.errors import DockerError, LayoutError
+from regshape.libs._push_report import PushReport
 from regshape.libs.layout.operations import (
     LayoutPushPlan,
     PushResult,
@@ -531,6 +532,10 @@ def push_image(
     :raises ValueError: On invalid destination or chunk size before daemon/client work.
         Also on a client/destination registry mismatch after local verification.
     :raises TypeError: If the transfer observer is not callable.
+
+    Opt-in request reporting starts before export and ends after temporary
+    cleanup. Local Docker traffic is not instrumented as registry traffic;
+    conversion/verification time affects only whole-operation elapsed time.
     """
     from regshape.libs.transport.client import RegistryClient, TransportConfig
 
@@ -539,28 +544,27 @@ def push_image(
     if type(chunk_size) is not int or chunk_size <= 0:
         raise ValueError("chunk_size must be a positive integer")
     registry, repo, tag = parse_push_destination(dest)
-    # Resolve the system-selected temporary parent before creating our directory;
-    # Darwin's /var alias is not a permissible symlink in a strict source path.
-    tmp_dir = tempfile.mkdtemp(prefix="regshape-docker-", dir=Path(tempfile.gettempdir()).resolve())
-    tmp_layout = Path(tmp_dir) / "layout"
+    with PushReport("docker push", source=image_ref, destination=dest):
+        # Darwin's /var alias is not permissible in a strict source path.
+        tmp_dir = tempfile.mkdtemp(prefix="regshape-docker-", dir=Path(tempfile.gettempdir()).resolve())
+        tmp_layout = Path(tmp_dir) / "layout"
 
-    try:
-        export_image(image_ref, tmp_layout, platform=platform)
+        try:
+            export_image(image_ref, tmp_layout, platform=platform)
 
-        with LayoutPushPlan(tmp_layout, tag or "latest") as plan:
-            if client is None:
-                config = TransportConfig(registry=registry, insecure=insecure)
-                client = RegistryClient(config)
-            elif client.config.registry.lower() != registry.lower():
-                raise ValueError(
-                    "Registry client does not match push destination: "
-                    f"expected registry {registry!r}, got {client.config.registry!r}"
+            with LayoutPushPlan(tmp_layout, tag or "latest") as plan:
+                if client is None:
+                    config = TransportConfig(registry=registry, insecure=insecure)
+                    client = RegistryClient(config)
+                elif client.config.registry.lower() != registry.lower():
+                    raise ValueError(
+                        "Registry client does not match push destination: "
+                        f"expected registry {registry!r}, got {client.config.registry!r}"
+                    )
+                return execute_layout_push(
+                    plan=plan, client=client, repo=repo, force=force, chunked=chunked,
+                    chunk_size=chunk_size, transfer_callback=transfer_callback,
                 )
-            return execute_layout_push(
-                plan=plan, client=client, repo=repo, force=force, chunked=chunked,
-                chunk_size=chunk_size, transfer_callback=transfer_callback,
-            )
-    finally:
-        # Clean up temp directory
-        import shutil
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        finally:
+            import shutil
+            shutil.rmtree(tmp_dir, ignore_errors=True)

@@ -308,3 +308,69 @@ and cleanup. Remote elapsed time spans the first actual dispatch through the las
 response completion, close or failure; overlapping request durations are not
 summed. A failed or cancelled pull retains its report without changing its
 exception, output cleanup rules or existing result schema.
+
+### Push-side upload and publication correlation
+
+Opt-in reports cover `push_layout`, `execute_layout_push`, `push_image`,
+`push_manifest`, all buffered/streamed/chunked blob upload facades and both mount
+facades. They use the existing physical observer: authentication challenges,
+configured retries and redirect hops remain actual individual requests with
+their dispatched methods. Reporting never introduces an existence probe,
+fallback upload, retry, write or rollback action.
+
+Verified layout graphs supply nested index/manifest, subject, configuration,
+image-layer and non-image content identities. Every incoming descriptor/root
+occurrence is retained. Shared content has one asset group; root aliases remain
+separate publication calls and endpoints, not duplicate unique assets. Standalone
+blob uploads know a digest but not its config/layer role, so use **Blob**.
+Standalone manifest reports identify the submitted bytes by the strictly verified
+expected digest or, for legacy callers, their computed SHA-256 digest; this does
+not add strict acceptance checks to the legacy operation.
+
+Calls include three additive schema-version-1 fields:
+
+| Field | Contract |
+| --- | --- |
+| `upload_id` | Invocation-local upload scope ID, or `null` outside uploads. It is not a registry session token and stays stable across Location rotation, authentication, retries and redirects. |
+| `chunk_index` | Zero-based PATCH chunk ordinal, or `null` for initiation, commit and nonchunk calls. `range` retains that chunk's inclusive payload offsets. |
+| `annotation` | `missing_blob`, `already_present`, `mounted`, `mount_not_accepted`, or `null`, derived only from actual existence/mount responses. |
+
+An existence HEAD returning 404 remains a 404 with `missing_blob`; it is not a
+failed whole push. A successful existence check skips the upload unless force
+was requested. Mount 201 records existing content with no invented payload size;
+mount 202 retains its existing `BlobError`. Only a fallback actually performed
+by the caller appears. To aggregate a caller-managed mount/fallback sequence,
+keep both operations inside one explicit `reports.operation(..., "push")` scope
+and catch the existing mount rejection there.
+
+`summary.assets_uploaded` and `summary.acknowledged_upload_bytes` count unique
+content addresses with valid acknowledgement/digest evidence, only for a
+201 PUT retaining the upload method/payload. Transport retries remain in physical
+sent bytes, not unique logical asset bytes. `assets_already_present` counts
+unique checked/mounted addresses; an address subsequently uploaded is promoted
+from present to uploaded. An acknowledgement survives a later verification or
+completion callback/cleanup failure, without converting that operation failure
+to success or changing callback/error precedence. Failed collection
+makes these totals unknown (`null`), not apparently complete partial totals.
+Existing `PushResult`, blob result and manifest return schemas are unchanged.
+Reported manifest digests must match submitted bytes, including when a different
+supported algorithm is used. Invalid, empty or contradictory headers do not add
+uploaded assets/bytes. A contradictory mount confirmation does not prove the
+requested content already present. Legacy return values and exceptions remain
+unchanged.
+
+A lost or cancelled final publication response retains the failed dispatch and
+`publication_uncertain: true` on the request/failed operation. The unacknowledged
+asset does not count as uploaded, even if the registry committed it. Existing
+root-publication exceptions and retry policy remain unchanged; verify the
+destination before deciding to repeat the operation.
+Each lost PUT is marked when it fails, even if a configured retry later returns
+an ordinary HTTP error. Earlier lost attempts remain visible when a retry
+succeeds; the acknowledged content still counts once and the operation remains
+successful unless later operation work fails.
+
+Whole-operation time includes layout verification, Docker export/conversion and
+owned cleanup. Docker's local daemon sessions are not instrumented as remote
+registry requests; only registry client dispatches affect remote request and
+endpoint counts. This library integration is opt-in; automatic command-line
+reporting is a separate delivery item.

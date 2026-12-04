@@ -34,6 +34,7 @@ import requests
 from regshape.libs._http import ClosingResponse
 from regshape.libs._http import download_total as _download_total
 from regshape.libs._pull_report import PullReport, verified_download
+from regshape.libs._push_report import PushReport
 from regshape.libs.blobs.download import (
     BlobDownload,
     DownloadOptions,
@@ -471,38 +472,38 @@ def upload_blob(
     :raises BlobError: On a non-2xx response at any step, or a confirmed
         digest mismatch.
     :raises requests.exceptions.RequestException: On transport errors.
+
+    Opt-in reports bind both calls to one opaque upload ID. Only a 201 PUT
+    retaining these bytes contributes acknowledged bytes; legacy return and
+    acceptance behavior is unchanged.
     """
     registry = client.config.registry
+    with PushReport("blob upload", destination=lambda: f"{registry}/{repo}") as report:
+        init_path = f"/v2/{repo}/blobs/uploads/"
+        init_response = report.blob(digest, upload=True).send(client.post, init_path)
+        _raise_for_upload_error(init_response, registry, session_id=None)
+        location = init_response.headers.get("Location", "")
+        session = BlobUploadSession.from_location(location)
 
-    # --- Step 1: initiate upload session ---
-    init_path = f"/v2/{repo}/blobs/uploads/"
-    init_response = client.post(init_path)
-    _raise_for_upload_error(init_response, registry, session_id=None)
-
-    location = init_response.headers.get("Location", "")
-    session = BlobUploadSession.from_location(location)
-
-    # --- Step 2: PUT the full content ---
-    _put_base, _put_params = _split_upload_path(session.upload_path)
-    _put_params.append(("digest", digest))
-    put_response = client.put(
-        _put_base,
-        data=data,
-        params=_put_params,
-        headers={
-            "Content-Type": content_type,
-            "Content-Length": str(len(data)),
-        },
-    )
-    _raise_for_upload_error(put_response, registry, session_id=session.session_id)
-
-    confirmed = put_response.headers.get("Docker-Content-Digest", "")
-    if confirmed and confirmed != digest:
-        raise BlobError(
-            f"Digest mismatch: expected {digest}, registry confirmed {confirmed}",
-            f"registry={registry} repo={repo}",
+        _put_base, _put_params = _split_upload_path(session.upload_path)
+        _put_params.append(("digest", digest))
+        put_response = report.blob(digest, upload=True, publication=True).send(
+            client.put, _put_base, data=data, params=_put_params,
+            headers={"Content-Type": content_type, "Content-Length": str(len(data))},
         )
-    return confirmed or digest
+        _raise_for_upload_error(put_response, registry, session_id=session.session_id)
+        confirmed = put_response.headers.get("Docker-Content-Digest", "")
+        if confirmed and confirmed != digest:
+            raise BlobError(
+                f"Digest mismatch: expected {digest}, registry confirmed {confirmed}",
+                f"registry={registry} repo={repo}",
+            )
+        if report.scope is not None and put_response.status_code == 201 and (
+            put_response.request is not None and put_response.request.method == "PUT"
+            and (put_response.request.body == data or (not data and put_response.request.body is None))
+        ):
+            report.acknowledge(digest, len(data))
+        return confirmed or digest
 
 
 def upload_blob_stream(
@@ -521,6 +522,7 @@ def upload_blob_stream(
     with the same arguments, replay/size checks, progress and exceptions. The
     caller owns *source*; it is never closed. Use the result API for actual sent
     payload size and the registry's final Location header.
+    Opt-in request reporting is owned by the shared result implementation.
     """
     return upload_blob_stream_result(
         client, repo, source, digest, content_type,
@@ -565,18 +567,25 @@ def upload_blob_stream_result(
 
     Owns each POST/PUT response, closing before success is reported and preserving
     primary transfer/observer failures if response cleanup also fails.
+    Opt-in reporting retains valid commit/digest acknowledgements before
+    verification/completion observers can fail; replays are physical requests,
+    not duplicate logical asset bytes. Callback and digest-error precedence is
+    unchanged.
     """
-    with _TransferProgress(
-        digest, TransferDirection.UPLOAD, progress_callback, total_size,
-    ) as progress:
+    with (
+        PushReport("blob upload streamed", destination=lambda: f"{client.config.registry}/{repo}") as report,
+        _TransferProgress(digest, TransferDirection.UPLOAD, progress_callback, total_size) as progress,
+    ):
         with _UploadBody(source, progress) as body:
-            with ClosingResponse(client.post(f"/v2/{repo}/blobs/uploads/")) as response:
+            with ClosingResponse(report.blob(digest, upload=True).send(
+                client.post, f"/v2/{repo}/blobs/uploads/",
+            )) as response:
                 _raise_for_upload_error(response, client.config.registry, session_id=None)
                 session = BlobUploadSession.from_location(response.headers.get("Location", ""))
             path, params = _split_upload_path(session.upload_path)
             params.append(("digest", digest))
-            with ClosingResponse(client.put(
-                path, data=body, params=params,
+            with ClosingResponse(report.blob(digest, upload=True, publication=True).send(
+                client.put, path, data=body, params=params,
                 headers={"Content-Type": content_type, "Content-Length": str(len(body))},
             )) as response:
                 body.raise_if_failed()
@@ -585,8 +594,11 @@ def upload_blob_stream_result(
                 if response.request is not None and len(body) and response.request.body is not body:
                     raise BlobError("Streamed upload redirect removed the counted request body")
                 progress.check_complete()
-                progress.emit(TransferPhase.VERIFYING)
                 confirmed = response.headers.get("Docker-Content-Digest", "")
+                if (report.scope is not None and (not confirmed or confirmed == digest)
+                        and response.request is not None and response.request.method == "PUT"):
+                    report.acknowledge(digest, body.position)
+                progress.emit(TransferPhase.VERIFYING)
                 if confirmed and confirmed != digest:
                     raise BlobError("Registry confirmed a different digest for the streamed upload")
                 confirmed = confirmed or digest
@@ -615,6 +627,7 @@ def upload_blob_chunked(
     but preserves the legacy no-probe contract: no seeking or pre-reading is
     performed, and omitted *total_size* remains unknown. Explicit trusted totals
     are still enforced. The source remains caller-owned and is never closed.
+    Opt-in reporting uses the shared implementation's opaque upload identity.
     """
     return _upload_blob_chunked_result(
         client, repo, source, digest, content_type, chunk_size,
@@ -671,6 +684,9 @@ def upload_blob_chunked_result(
         a confirmed digest mismatch.
     :raises requests.exceptions.RequestException: On transport errors.
     :raises OSError: On source/probe I/O errors or inability to restore position.
+
+    Opt-in reporting retains a local upload ID across Location rotation,
+    zero-based PATCH chunk indices and inclusive accepted payload ranges.
     """
     return _upload_blob_chunked_result(
         client, repo, source, digest, content_type, chunk_size,
@@ -696,17 +712,18 @@ def _upload_blob_chunked_result(
     legacy facade never probes; both enforce supplied totals and borrow source.
     Chunk-size, probe, transfer and observer failures propagate to the caller.
     """
-    _validate_chunk_size(chunk_size)
-    if infer_size and total_size is None:
-        total_size = _trusted_file_size(source)
-    with _TransferProgress(
-        digest, TransferDirection.UPLOAD, progress_callback, total_size,
-    ) as progress:
-        result = _upload_blob_chunks(
-            client, repo, source, digest, content_type, chunk_size, progress,
-        )
-        progress.complete()
-        return result
+    with PushReport("blob upload chunked", destination=lambda: f"{client.config.registry}/{repo}") as report:
+        _validate_chunk_size(chunk_size)
+        if infer_size and total_size is None:
+            total_size = _trusted_file_size(source)
+        with _TransferProgress(
+            digest, TransferDirection.UPLOAD, progress_callback, total_size,
+        ) as progress:
+            result = _upload_blob_chunks(
+                client, repo, source, digest, content_type, chunk_size, progress, report,
+            )
+            progress.complete()
+            return result
 
 
 def _upload_blob_chunks(
@@ -717,6 +734,7 @@ def _upload_blob_chunks(
     content_type: str,
     chunk_size: int,
     progress: _TransferProgress,
+    report: PushReport,
 ) -> BlobUploadResult:
     """Upload buffered chunks, advancing progress only after accepted responses.
 
@@ -724,18 +742,22 @@ def _upload_blob_chunks(
     upload-session query values and returns final digest, location and accepted
     payload size after confirmation. Each response is closed before advancing
     success, without masking primary errors.
+    The borrowed report binds only actual client calls; progress and source
+    callbacks remain outside request attribution. A valid final acknowledgement
+    is retained before verification callbacks without changing error precedence.
     """
     registry = client.config.registry
 
     # --- Step 1: initiate upload session ---
     init_path = f"/v2/{repo}/blobs/uploads/"
-    with ClosingResponse(client.post(init_path)) as init_response:
+    with ClosingResponse(report.blob(digest, upload=True).send(client.post, init_path)) as init_response:
         _raise_for_upload_error(init_response, registry, session_id=None)
         location = init_response.headers.get("Location", "")
         session = BlobUploadSession.from_location(location)
     progress.emit(TransferPhase.TRANSFERRING)
 
     # --- Step 2: PATCH loop ---
+    chunk_index = 0
     while True:
         chunk = source.read(chunk_size)
         if not chunk:
@@ -743,8 +765,10 @@ def _upload_blob_chunks(
         progress.check_increment(len(chunk))
         start = session.offset
         end = start + len(chunk) - 1
-        with ClosingResponse(client.patch(
-            session.upload_path,
+        with ClosingResponse(report.blob(
+            digest, upload=True, chunk_index=chunk_index, start=start, end=end,
+        ).send(
+            client.patch, session.upload_path,
             data=chunk,
             headers={
                 "Content-Range": f"{start}-{end}/*",
@@ -762,6 +786,7 @@ def _upload_blob_chunks(
                 session.upload_path = updated.upload_path
                 session.session_id = updated.session_id
         session.offset += len(chunk)
+        chunk_index += 1
         progress.advance(len(chunk))
 
     progress.check_complete()
@@ -769,8 +794,8 @@ def _upload_blob_chunks(
     # --- Step 3: completing PUT ---
     _put_base, _put_params = _split_upload_path(session.upload_path)
     _put_params.append(("digest", digest))
-    with ClosingResponse(client.put(
-        _put_base,
+    with ClosingResponse(report.blob(digest, upload=True, publication=True).send(
+        client.put, _put_base,
         data=b"",
         params=_put_params,
         headers={
@@ -780,8 +805,11 @@ def _upload_blob_chunks(
     )) as put_response:
         _raise_for_upload_error(put_response, registry, session_id=session.session_id)
         _require_upload_commit(put_response, "Chunked")
-        progress.emit(TransferPhase.VERIFYING)
         confirmed = put_response.headers.get("Docker-Content-Digest", "")
+        if (report.scope is not None and (not confirmed or confirmed == digest)
+                and put_response.request is not None and put_response.request.method == "PUT"):
+            report.acknowledge(digest, session.offset)
+        progress.emit(TransferPhase.VERIFYING)
         if confirmed and confirmed != digest:
             raise BlobError(
                 f"Digest mismatch: expected {digest}, registry confirmed {confirmed}",
@@ -807,6 +835,7 @@ def mount_blob(
     the ``mount_blob`` method-timing label, without double-counting an inner
     result API call. No upload fallback or size query is performed. Registry,
     authentication and transport errors propagate unchanged.
+    Opt-in reporting records the actual mount outcome without inventing a fallback.
     """
     return _mount_blob_result(client, repo, digest, from_repo).digest
 
@@ -842,6 +871,9 @@ def mount_blob_result(
 
     Method timings use ``mount_blob_result``, including CLI callers. The legacy
     :func:`mount_blob` facade retains its original ``mount_blob`` timing label.
+    Opt-in reports annotate 201/202 outcomes; successful mounts count as
+    already-present content only with a matching digest confirmation, with no
+    invented payload size or upload bytes. Legacy header returns are unchanged.
     """
     return _mount_blob_result(client, repo, digest, from_repo)
 
@@ -857,22 +889,28 @@ def _mount_blob_result(
     Return registry metadata after response cleanup, or propagate registry/auth/
     transport/cleanup errors. Missing or empty digest/Location headers use the
     requested digest/canonical blob path. No payload or size request is sent.
+    Report attribution ends before response cleanup and preserves the 202 error.
+    A contradictory digest return does not prove the requested asset present.
     """
     registry = client.config.registry
     path = f"/v2/{repo}/blobs/uploads/"
-    with ClosingResponse(client.post(
-        path, params={"from": from_repo, "mount": digest},
-    )) as response:
-        if response.status_code == 202:
-            raise BlobError(
-                f"Blob mount not accepted for {registry}/{repo}@{digest}"
-                f": registry returned 202 — retry with upload_blob or upload_blob_chunked",
-                f"from_repo={from_repo}",
-            )
+    with PushReport("blob mount", destination=lambda: f"{registry}/{repo}") as report:
+        with ClosingResponse(report.blob(digest, purpose="mount").send(
+            client.post, path, params={"from": from_repo, "mount": digest},
+        )) as response:
+            if response.status_code == 202:
+                raise BlobError(
+                    f"Blob mount not accepted for {registry}/{repo}@{digest}"
+                    f": registry returned 202 — retry with upload_blob or upload_blob_chunked",
+                    f"from_repo={from_repo}",
+                )
 
-        _raise_for_blob_error(response, registry, repo, digest)
-        confirmed = response.headers.get("Docker-Content-Digest") or digest
-        return BlobMountResult(confirmed, _blob_location(response, repo, confirmed))
+            _raise_for_blob_error(response, registry, repo, digest)
+            confirmed = response.headers.get("Docker-Content-Digest") or digest
+            if (report.scope is not None and response.status_code == 201 and confirmed == digest
+                    and response.request is not None and response.request.method == "POST"):
+                report.acknowledge(digest, present=True)
+            return BlobMountResult(confirmed, _blob_location(response, repo, confirmed))
 
 
 # ===========================================================================

@@ -25,7 +25,8 @@ import json
 import requests
 
 from regshape.libs._http import ClosingResponse, download_total
-from regshape.libs._pull_report import PullReport
+from regshape.libs._pull_report import PullReport, known_digest
+from regshape.libs._push_report import PushReport
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ManifestError, ReferenceValidationError
 from regshape.libs.models.error import OciErrorResponse
@@ -254,52 +255,72 @@ def push_manifest(
 
     Owns/closes every acquired response. A secondary close failure never replaces
     an active error. Omitting expected_digest retains legacy 2xx/header behavior.
+    Opt-in reporting identifies submitted bytes, preserves separate alias PUTs,
+    and counts only a 201 PUT carrying that payload with consistent digest
+    evidence as acknowledged. Report-only header verification never tightens
+    legacy returns/errors. It never probes or rolls back a lost publication.
     """
     from regshape.libs.manifests.download import _digest_algorithm, _validate_inputs
 
-    if content_type is None:
-        try:
-            obj = json.loads(body)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            content_type = OCI_IMAGE_MANIFEST
-        else:
-            content_type = (
-                obj.get("mediaType", OCI_IMAGE_MANIFEST)
-                if isinstance(obj, dict) else OCI_IMAGE_MANIFEST
-            )
-
-    if expected_digest is not None:
-        requested = _validate_inputs(repo, reference, content_type, expected_digest, None, max(1, len(body)))
-        for digest in (expected_digest, requested):
-            if digest is not None:
-                algorithm = _digest_algorithm(digest)
-                if f"{algorithm}:{hashlib.new(algorithm, body).hexdigest()}" != digest:
-                    raise ManifestError("Submitted manifest does not match expected/requested digest")
-    path = f"/v2/{repo}/manifests/{reference}"
-    with ClosingResponse(client.put(path, headers={"Content-Type": content_type}, data=body)) as response:
-        _raise_for_manifest_error(response, client.config.registry, repo, reference)
-        reported = response.headers.get("Docker-Content-Digest", "")
-        if expected_digest is None:
-            return reported
-        if response.status_code != 201:
-            raise ManifestError("Manifest publication requires HTTP 201 Created")
-        prepared = response.request
-        if (
-            prepared is None or prepared.method != "PUT"
-            or prepared.body != body
-        ):
-            raise ManifestError(
-                "Manifest acknowledgement does not identify a PUT with the verified payload",
-                "a redirect may have changed the method or removed the body",
-            )
-        if "Docker-Content-Digest" in response.headers:
+    with PushReport(
+        "manifest put", destination=lambda: format_ref(client.config.registry, repo, reference),
+    ) as report:
+        if content_type is None:
             try:
-                algorithm = _digest_algorithm(reported)
-            except ValueError as error:
-                raise ManifestError("Registry reported an invalid manifest digest") from error
-            if f"{algorithm}:{hashlib.new(algorithm, body).hexdigest()}" != reported:
-                raise ManifestError("Registry reported a digest different from the submitted manifest")
-        return expected_digest
+                obj = json.loads(body)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                content_type = OCI_IMAGE_MANIFEST
+            else:
+                content_type = (
+                    obj.get("mediaType", OCI_IMAGE_MANIFEST)
+                    if isinstance(obj, dict) else OCI_IMAGE_MANIFEST
+                )
+
+        if expected_digest is not None:
+            requested = _validate_inputs(repo, reference, content_type, expected_digest, None, max(1, len(body)))
+            for digest in (expected_digest, requested):
+                if digest is not None:
+                    algorithm = _digest_algorithm(digest)
+                    if f"{algorithm}:{hashlib.new(algorithm, body).hexdigest()}" != digest:
+                        raise ManifestError("Submitted manifest does not match expected/requested digest")
+        path = f"/v2/{repo}/manifests/{reference}"
+        identity, binding = report.manifest(
+            body, reference, content_type, registry=client.config.registry,
+            repo=repo, expected_digest=expected_digest,
+        )
+        with ClosingResponse(binding.send(
+            client.put, path, headers={"Content-Type": content_type}, data=body,
+        )) as response:
+            _raise_for_manifest_error(response, client.config.registry, repo, reference)
+            reported = response.headers.get("Docker-Content-Digest", "")
+            prepared = response.request if expected_digest is not None or report.scope is not None else None
+            exact = prepared is not None and prepared.method == "PUT" and prepared.body == body
+            if expected_digest is not None:
+                if response.status_code != 201:
+                    raise ManifestError("Manifest publication requires HTTP 201 Created")
+                if not exact:
+                    raise ManifestError(
+                        "Manifest acknowledgement does not identify a PUT with the verified payload",
+                        "a redirect may have changed the method or removed the body",
+                    )
+                if "Docker-Content-Digest" in response.headers:
+                    try:
+                        algorithm = _digest_algorithm(reported)
+                    except ValueError as error:
+                        raise ManifestError("Registry reported an invalid manifest digest") from error
+                    if f"{algorithm}:{hashlib.new(algorithm, body).hexdigest()}" != reported:
+                        raise ManifestError("Registry reported a digest different from the submitted manifest")
+            if response.status_code == 201 and exact and identity is not None:
+                acknowledged = (
+                    expected_digest is not None or reported == identity
+                    or "Docker-Content-Digest" not in response.headers
+                )
+                if not acknowledged and known_digest(reported) is not None:
+                    algorithm = _digest_algorithm(reported)
+                    acknowledged = f"{algorithm}:{hashlib.new(algorithm, body).hexdigest()}" == reported
+                if acknowledged:
+                    report.acknowledge(identity, len(body))
+            return reported if expected_digest is None else expected_digest
 
 
 @track_time

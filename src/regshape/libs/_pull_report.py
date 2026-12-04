@@ -1,7 +1,8 @@
 """Attach pull-operation and graph facts to the existing bounded request ledger.
 
 No payloads, graph copies or transport decisions live here. Reporting is opt-in;
-receivers supply verified byte counts, while descriptor occurrences supply roles.
+receivers supply verified byte counts. Shared document attribution also serves
+pushes, using descriptor occurrences rather than endpoint guesses for roles.
 """
 
 from contextlib import AbstractContextManager, ExitStack
@@ -31,7 +32,7 @@ def known_digest(value: str | None) -> str | None:
     if value and _DIGEST.fullmatch(value):
         return value
     if value and ":" in value:
-        logging.getLogger(__name__).warning("Unrepresentable pull digest omitted from request report")
+        logging.getLogger(__name__).warning("Unrepresentable content digest omitted from request report")
     return None
 
 
@@ -176,36 +177,47 @@ class PullReport(AbstractContextManager["PullReport"]):
         Component operations supply ``selected`` to retain only the downloaded
         occurrence, while classification still uses the original manifest.
         """
-        if self.scope is None:
-            return
-        parent = self.scope.add_group(
-            "Index" if parsed.media_type in INDEX_MEDIA_TYPES else "Manifest",
-            kind="index" if parsed.media_type in INDEX_MEDIA_TYPES else "manifest",
-            digest=edge.digest, digest_source="descriptor",
+        declare_document(self.scope, edge.digest, parsed, selected=selected)
+
+
+def declare_document(
+    scope: ReportScope | None, digest: str, parsed: "ParsedDocument", *, selected: "Edge | None" = None,
+) -> None:
+    """Retain source-ordered descriptor occurrences and truthful image/non-image roles.
+
+    Shared by verified push graphs and pull receivers. Invoke once per unique
+    document, not once per publication alias or later local reverification.
+    """
+    if scope is None:
+        return
+    parent = scope.add_group(
+        "Index" if parsed.media_type in INDEX_MEDIA_TYPES else "Manifest",
+        kind="index" if parsed.media_type in INDEX_MEDIA_TYPES else "manifest",
+        digest=digest, digest_source="descriptor",
+    )
+    image = parsed.artifact_type is None and any(
+        child.role == "config" and child.media_type in {
+            OCI_IMAGE_CONFIG,
+            "application/vnd.docker.container.image.v1+json",
+        } for child in parsed.children
+    )
+    for child in (parsed.children if selected is None else (selected,)):
+        role = child.role
+        kind: GroupKind
+        if child.document:
+            kind = "index" if child.media_type in INDEX_MEDIA_TYPES else "manifest"
+        elif role == "config":
+            kind = "config"
+        else:
+            kind = "layer" if image else "content"
+        group = scope.add_group(
+            kind.capitalize() + (f" {child.ordinal}" if child.ordinal is not None else ""),
+            kind=kind, digest=child.digest, digest_source="descriptor",
         )
-        image = parsed.artifact_type is None and any(
-            child.role == "config" and child.media_type in {
-                OCI_IMAGE_CONFIG,
-                "application/vnd.docker.container.image.v1+json",
-            } for child in parsed.children
-        )
-        for child in (parsed.children if selected is None else (selected,)):
-            role = child.role
-            kind: GroupKind
-            if child.document:
-                kind = "index" if child.media_type in INDEX_MEDIA_TYPES else "manifest"
-            elif role == "config":
-                kind = "config"
-            else:
-                kind = "layer" if image else "content"
-            group = self.scope.add_group(
-                kind.capitalize() + (f" {child.ordinal}" if child.ordinal is not None else ""),
-                kind=kind, digest=child.digest, digest_source="descriptor",
-            )
-            self.scope.add_reference(group, Reference(
-                parent, child.ordinal,
-                "subject" if child.document and child.ordinal is None else
-                "manifest" if child.document else "config" if role == "config" else
-                "layer" if kind == "layer" else "content",
-                child.platform,
-            ))
+        scope.add_reference(group, Reference(
+            parent, child.ordinal,
+            "subject" if child.document and child.ordinal is None else
+            "manifest" if child.document else "config" if role == "config" else
+            "layer" if kind == "layer" else "content",
+            child.platform,
+        ))

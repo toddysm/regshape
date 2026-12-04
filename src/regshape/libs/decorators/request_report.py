@@ -41,6 +41,7 @@ GroupKind = Literal["unknown", "index", "manifest", "config", "layer", "content"
 DigestSource = Literal["requested", "descriptor", "response_header", "verified"]
 Stage = Literal["dispatch", "headers", "body", "operation", "collection", "export", "cleanup"]
 Reason = Literal["initial", "authentication", "retry", "range_restart"]
+CallAnnotation = Literal["missing_blob", "already_present", "mounted", "mount_not_accepted"]
 BodyState = Literal["complete", "incomplete", "not_received", "unknown"]
 ChainState = Literal["complete", "blocked", "failed", "cancelled", "incomplete"]
 _T = TypeVar("_T", bound="_Record")
@@ -61,6 +62,7 @@ _ENUM_VALUES: dict[str, set[str | None]] = {
     "reason": {"initial", "authentication", "retry", "range_restart"},
     "body_state": {"complete", "incomplete", "not_received", "unknown"},
     "chain_state": {"complete", "blocked", "failed", "cancelled", "incomplete"},
+    "annotation": {None, "missing_blob", "already_present", "mounted", "mount_not_accepted"},
 }
 
 
@@ -105,7 +107,7 @@ class _Record:
                 _seconds(value)
             if value is not None and (
                 field.name.endswith("_bytes") or field.name.endswith("_count")
-                or field.name in {"ordinal", "sequence", "hop", "attempt", "related_call_attempt",
+                or field.name in {"ordinal", "sequence", "hop", "attempt", "related_call_attempt", "chunk_index",
                                   "assets_uploaded", "assets_already_present"}
             ):
                 _count(value, minimum=1 if field.name in {"sequence", "attempt", "related_call_attempt"} else 0)
@@ -223,7 +225,11 @@ class Range(_Record):
 
 @dataclass(frozen=True, slots=True)
 class Call(_Record):
-    """One attempt of a logical call; repeated attempts retain the same id."""
+    """One logical-call attempt, optionally linked to an opaque upload and zero-based chunk.
+
+    Upload IDs are invocation-local scope IDs, never registry session tokens.
+    Annotations describe actual existence/mount responses, not operation failure.
+    """
 
     id: str
     scope_id: str
@@ -240,6 +246,9 @@ class Call(_Record):
     redirect_response_s: float | None = None
     chain_headers_s: float | None = None
     chain_elapsed_s: float | None = None
+    upload_id: str | None = None
+    chunk_index: int | None = None
+    annotation: CallAnnotation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,7 +318,7 @@ def _decode(kind: type[_T], raw: str) -> _T:
         data["failure"] = Failure(**data["failure"])
     if data.get("range") is not None:
         data["range"] = Range(**data["range"])
-    return kind(**{field.name: data[field.name] for field in fields(kind)})
+    return kind(**{field.name: data[field.name] for field in fields(kind) if field.name in data})
 
 
 @dataclass(frozen=True)
@@ -749,15 +758,20 @@ class ReportScope:
         reason: Reason = "initial", related_call_id: str | None = None,
         related_call_attempt: int | None = None, byte_range: Range | None = None,
         registry_path: bool = False,
+        upload_id: str | None = None, chunk_index: int | None = None,
     ) -> str:
         """Allocate an attempt before dispatch; retry ids and causal attempt pairs are explicit."""
         _count(attempt, minimum=1)
+        if chunk_index is not None:
+            _count(chunk_index)
         if reason not in {"initial", "authentication", "retry", "range_restart"}:
             raise ValueError("Invalid request-report retry reason")
         endpoint = sanitize_report_url(url, registry_path=registry_path)
         with self._inv.collector._store.lock:
             self._check()
             group_id = self._inv.resolve_group(group_id)
+            if upload_id is not None:
+                self._required("scope", upload_id)
             if (related_call_id is None) != (related_call_attempt is None):
                 raise ValueError("Incomplete request-report causal identity")
             if related_call_attempt is not None:
@@ -788,10 +802,27 @@ class ReportScope:
             else:
                 logical_order = "0" * 20
             record = Call(call_id, self.record.id, group_id, attempt, reason,
-                          related_call_id, related_call_attempt, byte_range, endpoint)
+                          related_call_id, related_call_attempt, byte_range, endpoint,
+                          upload_id=upload_id, chunk_index=chunk_index)
             self._inv.put("call", f"{call_id}:{attempt}",
                           f"{logical_order}:{attempt:020}", record)
             return call_id
+
+    def annotate_call(self, call_id: str, attempt: int, annotation: CallAnnotation) -> None:
+        """Attach a known existence/mount outcome to this actual attempt, retaining its status."""
+        if annotation not in {"missing_blob", "already_present", "mounted", "mount_not_accepted"}:
+            raise ValueError("Invalid request-report call annotation")
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                return
+            key = f"{call_id}:{_count(attempt, minimum=1)}"
+            retained = self._required("call", key)
+            if retained is not None:
+                ordering, raw = retained
+                self._inv.put("call", key, ordering, replace(
+                    _decode(Call, raw), annotation=annotation,
+                ))
 
     def finish_call(
         self, call_id: str, attempt: int, *, state: ChainState,
@@ -1028,11 +1059,57 @@ class ReportScope:
                     _count(value)
             self._inv.uploaded, self._inv.present, self._inv.verified_bytes, self._inv.acknowledged_bytes = values
 
-    def mark_publication_uncertain(self) -> None:
-        """Record an operation-owned uncertainty decision; never infer it from HTTP failure."""
+    def record_uploaded_asset(
+        self, digest: str, size: int | None = None, *, already_present: bool = False,
+    ) -> None:
+        """Aggregate acknowledged uploads or existing/mounted assets once per content address.
+
+        Call only after the operation's existing acknowledgement checks succeed.
+        Sizes are accepted logical payload bytes, never transport/body estimates.
+        Unknown uploaded sizes keep the byte total unknown. Uploading an address
+        previously skipped promotes it from present to uploaded; root aliases
+        remain separate calls but cannot inflate unique asset/byte totals.
+        """
+        _digest(digest)
+        if size is not None:
+            _count(size)
+        with self._inv.collector._store.lock:
+            self._check()
+            if self._inv.failure is not None:
+                return
+            self._required("digest", digest)
+            if self._inv.uploaded is None and self._inv.present is None:
+                self._inv.uploaded = self._inv.present = self._inv.acknowledged_bytes = 0
+            previous = self._inv.get("uploaded_asset", digest)
+            if previous is not None and (already_present or json.loads(previous[1]) == 1):
+                return
+            if self._inv.put("uploaded_asset", digest, digest, 0 if already_present else 1):
+                if already_present:
+                    self._inv.present = (self._inv.present or 0) + 1
+                else:
+                    self._inv.uploaded = (self._inv.uploaded or 0) + 1
+                    if previous is not None:
+                        self._inv.present = (self._inv.present or 0) - 1
+                    self._inv.acknowledged_bytes = _total(self._inv.acknowledged_bytes, size)
+
+    def mark_publication_uncertain(self, *, sequence: int | None = None) -> None:
+        """Record publication uncertainty and optionally annotate its actual failed dispatch.
+
+        A publisher supplies this decision only for a dispatched mutation with
+        no acknowledgement. Never issue a probe to resolve uncertainty.
+        """
         with self._inv.collector._store.lock:
             self._check()
             self._inv.publication_uncertain = True
+            if sequence is not None and self._inv.failure is None:
+                retained = self._required("request", str(_count(sequence, minimum=1)))
+                if retained is not None:
+                    ordering, raw = retained
+                    record = _decode(Request, raw)
+                    if record.failure is not None:
+                        self._inv.put("request", str(sequence), ordering, replace(
+                            record, failure=replace(record.failure, publication_uncertain=True),
+                        ))
 
 
 def _digest(value: str | None) -> None:
