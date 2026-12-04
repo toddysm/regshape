@@ -89,7 +89,7 @@ class _Network:
 
         raw = HTTPResponse(
             body=Reader(payload), headers=headers, status=status,
-            preload_content=False, request_method=request.method,
+            preload_content=False, decode_content=False, request_method=request.method,
         )
         self.raw.append(raw)
         response = requests.Response()
@@ -206,6 +206,17 @@ def test_buffered_compressed_body_counts_encoded_bytes(reports, network):
     _, rows, _ = _result(reports, network)
     assert rows[0].body_state == "complete" and rows[0].received_body_bytes == len(encoded)
     assert rows[0].full_response_s > rows[0].headers_s
+
+
+def test_raw_iteration_preserves_urllib3_decoding_and_encoded_counts(reports, network):
+    """Raw iteration delegates urllib3's decoder rather than substituting undecoded readline calls."""
+    encoded = gzip.compress(b"first\nsecond\nlast")
+    network.routes = [(200, {"Content-Length": str(len(encoded)), "Content-Encoding": "gzip"}, encoded)]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            assert list(response.raw) == [b"first\n", b"second\n", b"last"]
+    _, [row], _ = _result(reports, network)
+    assert row.body_state == "complete" and row.received_body_bytes == len(encoded)
 
 
 def test_multihop_post_transform_records_each_real_dispatch(reports, network):

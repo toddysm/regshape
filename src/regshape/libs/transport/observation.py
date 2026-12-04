@@ -401,9 +401,9 @@ class _ResponseReader:
         """Preserve caller-requested line buffering and optional size hints without a second copy."""
         return self._read(self._raw.readlines, hint or -1, (), {})
 
-    def __iter__(self) -> _ResponseReader:
-        """Retain the raw file-like iteration protocol."""
-        return self
+    def __iter__(self) -> Iterator[bytes]:
+        """Preserve urllib3's own line splitting and decoding while observing iteration through EOF."""
+        return self._iterate(iter(self._raw))
 
     def __next__(self) -> bytes:
         """Yield one original line, letting readline account for actual EOF or read failure."""
