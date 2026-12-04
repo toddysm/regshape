@@ -169,7 +169,10 @@ class ObservedRedirectChain:
         self.attempt: _Attempt | None = None
 
     def send(self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
-        """Run one validated next hop, restoring the capability even on an immutable primary error."""
+        """Run a validated next hop; downstream transport retries allocate separate attempts.
+
+        Restore the capability even when an immutable primary error propagates.
+        """
         token = _redirect_chain.set(self)
         try:
             return function(*args, **kwargs)
@@ -292,13 +295,14 @@ class _Attempt:
         hop = self.current
         if not self.settled or hop is None or not hop.finished:
             return
-        failure = self.failure or hop.failure
+        failure = hop.failure or self.failure
         cancelled = failure is not None and failure.code in {
             "KeyboardInterrupt", "CancelledError",
         }
         state: ChainState = (
-            "blocked" if hop.redirect else
             "cancelled" if cancelled else
+            "failed" if failure is not None and failure.stage in {"dispatch", "body", "cleanup"} else
+            "blocked" if hop.redirect else
             "failed" if failure is not None else
             "complete" if hop.complete else "incomplete"
         )
@@ -402,7 +406,10 @@ class _ResponseReader:
         return self._dispose(lambda: self._raw.__exit__(kind, error, traceback), error)
 
     def _count(self) -> None:
-        """Use actual encoded bytes, or explicit unknown when a custom reader lacks tell."""
+        """Retain encoded counts only when the reader's framing exposes trustworthy tell values."""
+        if getattr(self._raw, "chunked", False):
+            self._hop.received = None
+            return
         try:
             count = self._raw.tell()
         except (AttributeError, io.UnsupportedOperation):
@@ -413,6 +420,33 @@ class _ResponseReader:
     def read(self, amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
         """Preserve raw read arguments/results/errors; zero-length reads do not prove EOF."""
         return self._read(self._raw.read, amt, args, kwargs)
+
+    @property
+    def data(self) -> bytes:
+        """Retain native cached-data semantics without bypassing encoded-byte/EOF observation."""
+        return self._read(lambda _: self._raw.data, None, (), {})
+
+    def drain_conn(self) -> None:
+        """Delegate native version-specific drain suppression while observing its reads.
+
+        Only this response's read entry is temporarily routed through observation;
+        restore its exact instance/descriptor state even when native disposal fails.
+        """
+        read = self._raw.read
+        local_read = "read" in vars(self._raw)
+
+        def observed_read(amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
+            """Keep the original reader and drain's own error policy while observing consumption."""
+            return self._read(read, amt, args, kwargs)
+
+        self._raw.read = observed_read
+        try:
+            self._raw.drain_conn()
+        finally:
+            if local_read:
+                self._raw.read = read
+            else:
+                del self._raw.read
 
     def _read1(self, amt: int | None = None, *args: Any, **kwargs: Any) -> bytes:
         """Observe partial reads only where the underlying urllib3 version supports read1."""
@@ -591,6 +625,7 @@ def send_observed(
 
     Pooled sessions call this only after acquiring their existing global slot.
     Recursive redirect sends reuse the current chain, never creating extra calls.
+    Explicit manual continuations reuse only redirects, not downstream retry attempts.
     """
     scope = current_report_scope()
     if scope is None:
@@ -605,10 +640,8 @@ def send_observed(
     continuation = _redirect_chain.get()
     if continuation is not None and continuation.scope is scope:
         chain = continuation.attempt
-        if chain is None:
+        if chain is None or chain.current is None or not chain.current.redirect:
             chain = continuation.attempt = logical.begin(request)
-        elif chain.current is None or not chain.current.redirect:
-            raise ValueError("Request-report continuation requires a redirect response")
         chain.settled = False
     else:
         chain = logical.begin(request)

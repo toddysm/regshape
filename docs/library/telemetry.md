@@ -135,6 +135,9 @@ body with null full-response duration. Redirect responses retain their own
 timings; blocked targets never become dispatched rows or successful final
 endpoints. Readers preserve Requests/urllib3 decoding and framing, count encoded
 response bytes via the underlying reader, and never eagerly read or copy payloads.
+Encoded-byte totals for chunked bodies remain conservatively unknown rather than
+trusting urllib3 versions whose chunked readers do not update `tell()`. Native raw
+cached-data access and connection draining retain their caching/error policies.
 Captured dispatch, header and terminal timestamps precede report-store locking
 and persistence. Unproven paths, including same-origin `/v2/` authentication and
 redirect paths, remain redacted; an origin or path prefix is not operation metadata.

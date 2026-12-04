@@ -7,7 +7,9 @@ hook and upload orchestration remains in use on current and minimum urllib3.
 import gzip
 import io
 import sys
+import threading
 from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
@@ -787,3 +789,123 @@ def test_manually_validated_probe_redirects_continue_one_chain(reports, network)
     assert [row.redirect_to_sequence for row in rows] == [2, 3, None]
     assert report.summary.redirect_hop_count == 2
     assert report.summary.authentication_request_count == 3
+
+
+@pytest.mark.parametrize("first", [503, requests.ConnectionError("probe-connect")])
+def test_manual_probe_transport_retries_start_new_attempts_before_continuation(reports, network, first):
+    """A manual-hop capability must not turn downstream retries into invalid redirect continuations."""
+    network.routes = [
+        (401, {"Content-Length": "0"}, b""),
+        (503, {"Content-Length": "0"}, b"") if first == 503 else first,
+        (302, {"Location": "/v2/probe-next", "Content-Length": "0"}, b""),
+        (401, {"WWW-Authenticate": "Basic", "Content-Length": "0"}, b""),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    with reports.operation("download", "pull"):
+        assert _client(enable_retries=True, retry_config=RetryConfig(
+            max_retries=1, backoff_factor=0,
+        )).get(PATH, allow_redirects=False).content == b"ok"
+    report, rows, calls = _result(reports, network)
+    auth = [call for call in calls if call.group_id == "authentication"]
+    assert [call.attempt for call in auth] == [1, 2]
+    assert [call.reason for call in auth] == ["initial", "retry"]
+    assert len({call.id for call in auth}) == 1
+    assert [row.hop for row in rows if row.call_id == auth[0].id] == [0, 0, 1]
+    assert report.summary.redirect_hop_count == 1
+
+
+@pytest.mark.parametrize("error", [RuntimeError("redirect-body"), KeyboardInterrupt()])
+def test_redirect_body_failure_is_not_policy_blocking(reports, network, error):
+    """A redirect interrupted while reading its body retains failure/cancellation rather than policy blocking."""
+    network.routes = [(302, {"Location": "/next", "Content-Length": "4"}, b"body")]
+    network.read_error = error
+    with reports.operation("download", "pull"):
+        with pytest.raises(type(error)) as caught:
+            _client().get(PATH)
+        assert caught.value is error
+    _, [row], [call] = _result(reports, network)
+    assert row.failure.stage == "body" and row.full_response_s is None
+    assert call.chain_state == ("cancelled" if isinstance(error, KeyboardInterrupt) else "failed")
+
+
+@pytest.mark.parametrize("api", ["data", "drain_conn"])
+def test_raw_consuming_apis_observe_cached_data_and_native_drain(reports, network, api):
+    """Native cached-data/drain APIs consume once and retain their original return values."""
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            if api == "data":
+                assert response.raw.data == b"abcdef"
+                reads = network.reads
+                assert response.raw.data == b"abcdef" and network.reads == reads
+            else:
+                assert response.raw.drain_conn() is None
+    _, [row], [call] = _result(reports, network)
+    assert row.received_body_bytes == 6 and row.body_state == call.chain_state == "complete"
+
+
+def test_native_drain_suppression_keeps_observed_partial_read_failure(reports, network):
+    """Native drain may suppress an I/O failure, but the observer must still retain its incomplete body."""
+    network.routes = [(200, {"Content-Length": "6"}, b"abcdef")]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            assert response.raw.read(2) == b"ab"
+            network.read_error = OSError("private-drain-canary")
+            assert response.raw.drain_conn() is None
+    _, [row], [call] = _result(reports, network)
+    assert row.received_body_bytes == 2 and row.body_state == "incomplete"
+    assert row.failure.stage == "body" and call.chain_state == "failed"
+
+
+@pytest.fixture
+def chunked_server():
+    """Serve real plain/compressed chunk framing without altering the installed HTTP parser."""
+    payload = b"chunked body\n" * 100
+
+    class Handler(BaseHTTPRequestHandler):
+        """Return a short original entity using multiple framed network chunks."""
+
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            """Keep synthetic transport details out of diagnostics."""
+
+        def do_GET(self):
+            """Encode payloads only on the explicit gzip route, then terminate chunk framing."""
+            encoded = gzip.compress(payload) if self.path == "/gzip" else payload
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            if self.path == "/gzip":
+                self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            for offset in range(0, len(encoded), 7):
+                chunk = encoded[offset:offset + 7]
+                self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_port}", payload
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("encoding", ["plain", "gzip"])
+@pytest.mark.parametrize("stream", [False, True])
+def test_chunked_encoded_bytes_are_unknown_not_fabricated_zero(reports, chunked_server, encoding, stream):
+    """Chunked transport consumption completes normally without trusting unsupported encoded tell counters."""
+    origin, payload = chunked_server
+    with reports.operation("download", "pull"):
+        with http_request(origin + "/" + encoding, stream=stream) as response:
+            assert response.content == payload
+    [report] = reports.iter_reports()
+    [row] = report.iter_requests()
+    assert row.body_state == "complete" and row.full_response_s is not None
+    assert row.received_body_bytes is None and report.summary.received_body_bytes is None
+    assert report.collection.complete
