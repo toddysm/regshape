@@ -598,7 +598,12 @@ class ReportScope:
     def update_group(
         self, group_id: str, *, digest: str, digest_source: DigestSource, verified: bool = False,
     ) -> None:
-        """Merge actual shared identities without weakening verification or invalidating handles."""
+        """Merge shared identities without weakening known classification or verification.
+
+        Earliest metadata wins unless its kind is an unknown placeholder and
+        the other identity has a known kind/name. Existing observer handles
+        remain valid aliases of the canonical content address.
+        """
         _digest(digest)
         if digest_source not in {"requested", "descriptor", "response_header", "verified"}:
             raise ValueError("Invalid request-report digest source")
@@ -621,8 +626,13 @@ class ReportScope:
                     return
                 known = _decode(Group, target[1])
                 first = group if current[0] < target[0] else known
+                other = known if first is group else group
+                classification = (
+                    other if first.kind in {None, "unknown"} and other.kind not in {None, "unknown"}
+                    else first
+                )
                 record = replace(
-                    first, id=canonical, digest=digest,
+                    first, id=canonical, digest=digest, name=classification.name, kind=classification.kind,
                     digest_source=known.digest_source if known.verified else digest_source,
                     verified=known.verified or verified,
                 )

@@ -134,6 +134,8 @@ Only internal manifest receivers inherit a declared asset. Callback-initiated
 fetches have independent identities until actual digests reconcile, even when
 they reuse a mutable tag. Received media types refine the canonical shared
 identity; absent media types do not erase a known classification.
+Reconciliation also preserves a known kind/name over an older unknown
+placeholder, including when a reentrant receive resolves the address first.
 
 `get_manifest` reports advertised media type and digest without claiming hash
 verification. Missing headers remain unknown; it does not calculate an extra

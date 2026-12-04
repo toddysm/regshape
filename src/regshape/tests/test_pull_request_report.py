@@ -789,3 +789,38 @@ def test_classification_survives_new_selector_reconciliation(reports, network, f
     assert group.verified is first_blob
     assert group.digest_source == ("verified" if first_blob else "response_header")
     assert len(rows) == len(calls) == 2 and {call.group_id for call in calls} == {group.id}
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_older_unknown_outer_group_cannot_erase_reentrant_known_classification(
+    tmp_path, reports, network, raw,
+):
+    """Alias merging preserves a nested receive's known kind when an older outer placeholder resolves later."""
+    payload = document(children=[])
+    network.routes = [
+        (200, {"Content-Length": str(len(payload)), "Content-Type": OCI_INDEX}, payload),
+        (200, {
+            "Content-Length": str(len(payload)), "Docker-Content-Digest": address(payload),
+        }, payload),
+    ]
+    nested = False
+
+    def progress(event):
+        """Resolve the eventual outer address with a known kind before the outer unknown header arrives."""
+        nonlocal nested
+        if not nested:
+            nested = True
+            get_manifest(_client(), "repo", address(payload))
+
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        if raw:
+            download_manifest(_client(), "repo", "moving", OCI_INDEX, tmp_path / "outer",
+                              progress_callback=progress)
+        else:
+            get_manifest(_client(), "repo", "moving", progress_callback=progress)
+    report, rows, calls = _result(reports, network)
+    [group] = _assets(report).values()
+    assert group.kind == "index" and group.name.startswith("Root index")
+    assert group.verified is raw
+    assert report.summary.verified_download_bytes == (len(payload) if raw else 0)
+    assert len(rows) == len(calls) == 2 and {call.group_id for call in calls} == {group.id}
