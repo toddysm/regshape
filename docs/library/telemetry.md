@@ -120,44 +120,6 @@ report. Worker threads explicitly enter `scope.bind()` rather than relying on
 implicit context inheritance. Drain workers before their owning scope exits;
 an exited child rejects further observation/binding even while its parent is active.
 
-### Pull-side asset correlation
-
-Pull reports retain one asset group per content address and every actual request,
-including repeated reads, retries, redirects, discarded ranges and full-entity
-restarts. Graph metadata supplies root/descendant index and manifest identities,
-subjects, configuration references, zero-based layer/content ordinals and available
-platform labels. Shared objects keep all incoming references. Image configuration
-metadata distinguishes **Layer** from non-image **Content**; raw blob APIs use
-**Blob** when no descriptor role is known. Component operations attribute only
-the selected descriptor, not unrequested siblings or subjects.
-Only internal manifest receivers inherit a declared asset. Callback-initiated
-fetches have independent identities until actual digests reconcile, even when
-they reuse a mutable tag. Received media types refine the canonical shared
-identity; absent media types do not erase a known classification.
-Reconciliation also preserves a known kind/name over an older unknown
-placeholder, including when a reentrant receive resolves the address first.
-
-`get_manifest` reports advertised media type and digest without claiming hash
-verification. Missing headers remain unknown; it does not calculate an extra
-digest or issue a report-only probe. `download_manifest` verifies entity bytes and
-therefore can resolve a computed identity even without a digest header.
-Embedded graph objects are verified and referenced without inventing requests.
-
-`summary.verified_download_bytes` counts actual verified entity bytes once per
-address, including verified embedded content. It is not a network-byte or
-published-output counter: repeated attempts contribute to received-body bytes,
-and verification can succeed before a later publication/observer failure.
-Verified asset counts can be obtained from the groups whose `verified` flag is
-true. All verification bookkeeping is disk-backed and shares the collector's
-existing budget and incomplete-collection policy.
-If that bookkeeping fails, verified bytes are unknown (`null`), not a seemingly
-complete subtotal; the collection failure remains explicit.
-
-Operation elapsed time includes local preparation, verification, publication
-and cleanup. Remote elapsed time spans the first actual dispatch through the last
-response completion, close or failure; overlapping request durations are not
-summed. A failed or cancelled pull retains its report without changing its
-exception, output cleanup rules or existing result schema.
 The pooled coordinator explicitly carries the invocation's scope into its fresh
 worker contexts; the existing pooled dispatch counters are not counted twice.
 
@@ -304,3 +266,42 @@ that its owning process has stopped and identifying that exact owned directory,
 the owner can remove its request-report database/journal and empty directory;
 do not remove unrelated private namespaces. Exports/log retention remains the
 caller's responsibility.
+
+### Pull-side asset correlation
+
+Pull reports retain one asset group per content address and every actual request,
+including repeated reads, retries, redirects, discarded ranges and full-entity
+restarts. Graph metadata supplies root/descendant index and manifest identities,
+subjects, configuration references, zero-based layer/content ordinals and available
+platform labels. Shared objects keep all incoming references. Image configuration
+metadata distinguishes **Layer** from non-image **Content**; raw blob APIs use
+**Blob** when no descriptor role is known. Component operations attribute only
+the selected descriptor, not unrequested siblings or subjects.
+Only internal manifest receivers inherit a declared asset. Callback-initiated
+fetches have independent identities until actual digests reconcile, even when
+they reuse a mutable tag. Received media types refine the canonical shared
+identity; absent media types do not erase a known classification.
+Reconciliation also preserves a known kind/name over an older unknown
+placeholder, including when a reentrant receive resolves the address first.
+
+`get_manifest` reports advertised media type and digest without claiming hash
+verification. Missing headers remain unknown; it does not calculate an extra
+digest or issue a report-only probe. `download_manifest` verifies entity bytes and
+therefore can resolve a computed identity even without a digest header.
+Embedded graph objects are verified and referenced without inventing requests.
+
+`summary.verified_download_bytes` counts actual verified entity bytes once per
+address, including verified embedded content. It is not a network-byte or
+published-output counter: repeated attempts contribute to received-body bytes,
+and verification can succeed before a later publication/observer failure.
+Verified asset counts can be obtained from the groups whose `verified` flag is
+true. All verification bookkeeping is disk-backed and shares the collector's
+existing budget and incomplete-collection policy.
+If that bookkeeping fails, verified bytes are unknown (`null`), not a seemingly
+complete subtotal; the collection failure remains explicit.
+
+Operation elapsed time includes local preparation, verification, publication
+and cleanup. Remote elapsed time spans the first actual dispatch through the last
+response completion, close or failure; overlapping request durations are not
+summed. A failed or cancelled pull retains its report without changing its
+exception, output cleanup rules or existing result schema.

@@ -407,6 +407,26 @@ def test_overlapping_bodies_use_remote_interval_not_sum(tmp_path, monkeypatch, r
     assert report.summary.verified_download_bytes == report.summary.received_body_bytes == 6
 
 
+@pytest.mark.parametrize("collision", ["digest", "sink"])
+def test_rejected_batch_does_not_declare_assets_in_outer_report(
+    tmp_path, reports, network, collision,
+):
+    """Batch preflight failures leave the caller's report and existing output untouched."""
+    path = tmp_path / "blob"
+    path.write_bytes(b"caller output")
+    first = BlobDownload(address(b"first"), output_path=path)
+    second = BlobDownload(
+        first.digest if collision == "digest" else address(b"second"),
+        output_path=tmp_path / "other" if collision == "digest" else path,
+    )
+    with reports.operation("outer", "pull"):
+        with pytest.raises(ValueError, match="distinct digests|distinct output paths"):
+            get_blobs(_client(), "repo", [first, second])
+    report, rows, calls = _result(reports, network)
+    assert not _assets(report) and not rows and not calls
+    assert path.read_bytes() == b"caller output" and not (tmp_path / "other").exists()
+
+
 def test_repeated_blob_access_with_redirects_shares_one_verified_identity(reports, network):
     """An explicit outer scope keeps both real accesses/hops without counting verified bytes twice."""
     payload = b"blob"

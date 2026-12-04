@@ -235,7 +235,8 @@ def _source(
     blob: _FullBlob, policy: DownloadOptions, *,
     staging: tuple[SafeDirectory, Path] | None = None,
 ) -> Iterable[_Job[BlobInfo | _RangePart]]:
-    """Choose receipt strategy, borrowing artifact staging for default range scratch."""
+    """Bind validated receipt and choose its strategy, borrowing artifact range scratch."""
+    blob.bind_report()
     if policy.ranges_per_blob > 1 and (
         blob.total_size is None or blob.total_size >= 4 * policy.range_size
     ):
@@ -266,7 +267,8 @@ def _receive_blob(
 ) -> BlobInfo:
     """Share singular receipt with artifact rows without changing either public schema.
 
-    Validate before acquisition, inherit an enclosing coordinator/status observer,
+    Validate before report-asset declaration or acquisition, inherit an enclosing
+    coordinator/status observer,
     and return only after the verified sink and its caller-side cleanup finish.
     Borrowed staging supplies handle-relative default scratch and its diagnostic
     location; an explicit policy scratch_dir still takes precedence.
@@ -404,9 +406,6 @@ def get_blobs(
             download_status_callback=download_status_callback, summary=summary,
         ) as (_, coordinator),
     ):
-        for blob in blobs:
-            blob.bind_report()
-
         def receive(result: BlobInfo | _RangePart) -> None:
             """Index verified final results while allowing range parts to commit in source order."""
             info = _consume(result, coordinator)

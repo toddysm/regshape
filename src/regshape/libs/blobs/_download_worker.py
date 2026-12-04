@@ -209,7 +209,7 @@ class _FullBlob:
         attempt: int = 1,
         reason: str | None = None,
     ) -> None:
-        """Validate all receive inputs before network/filesystem effects.
+        """Validate receive inputs without declaring assets or acquiring network/filesystem resources.
 
         :param total_size: Trusted entity size, including zero, or None.
         :param max_bytes: Optional positive pre-write entity cap.
@@ -248,13 +248,14 @@ class _FullBlob:
         self.output = _BlobOutput(output_path, max_bytes is not None, output_dir_fd)
         self.committed = False
         self.started = False
-        self.bind_report()
+        self.report_scope = current_report_scope()
+        self.report_group: str | None = None
         self.job()
 
     def bind_report(self) -> None:
         """Capture a live scope/content identity before jobs cross the worker boundary.
 
-        Batches rebind after all entries/sinks validate and their operation starts.
+        Receivers bind after all entries/sinks validate and their operation starts.
         No payload, client, or mutable context is copied into report storage.
         """
         self.report_scope = current_report_scope()
