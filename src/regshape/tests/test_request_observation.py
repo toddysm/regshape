@@ -946,6 +946,91 @@ def test_native_drain_suppression_keeps_observed_partial_read_failure(reports, n
     assert row.failure.stage == "body" and call.chain_state == "failed"
 
 
+@pytest.mark.parametrize("status", [600, 999])
+def test_unrepresentable_status_retains_response_and_header_timing(reports, server, status, caplog):
+    """Transport-accepted status codes remain usable; reports omit only the out-of-schema status."""
+    authority, state = server
+    state.mode = "anonymous"
+    state.failure_status = status
+    state.pre_auth_failures = 1
+    with http_request("http://" + authority + PATH, stream=True) as response:
+        assert response.status_code == status
+    state.pre_auth_failures = 1
+    with reports.operation("download", "pull"):
+        with http_request("http://" + authority + PATH, stream=True) as response:
+            assert response.status_code == status and response.content == b""
+    [report] = reports.iter_reports()
+    [row] = report.iter_requests()
+    [call] = report.iter_calls()
+    assert row.status is None and row.failure is None
+    assert row.headers_s is not None and row.full_response_s is not None
+    assert row.body_state == call.chain_state == "complete"
+    assert call.final_endpoint is not None
+    assert "Unrepresentable response status omitted from HTTP report" in caplog.text
+
+
+def test_long_query_does_not_change_real_dispatch_or_endpoint_identity(reports, server):
+    """Discarded query length cannot prevent dispatch or split the query-independent endpoint count."""
+    authority, state = server
+    state.mode = "anonymous"
+    url = "http://" + authority + PATH
+    query = "private-query-canary" + "x" * 17000
+    with reports.operation("download", "pull"):
+        for target in (url, url + "?sig=" + query):
+            with http_request(target) as response:
+                assert response.content == state.payload
+    [report] = reports.iter_reports()
+    rows = list(report.iter_requests())
+    assert state.requests == report.summary.request_attempt_count == len(rows) == 2
+    assert report.summary.unique_endpoint_count == 1
+    assert all(row.body_state == "complete" for row in rows)
+    assert rows[1].endpoint == rows[0].endpoint + "?<redacted>"
+    assert "private-query-canary" not in repr(rows) + repr(list(report.iter_calls()))
+
+
+def test_long_redirect_paths_keep_exact_equality_and_safe_metadata(reports, network):
+    """Long actual redirect targets remain dispatchable, redacted and distinct by their real paths."""
+    target = "/private-path-canary/" + "x" * 17000 + "?sig=private-query-canary"
+    network.routes = [
+        (302, {"Location": target, "Content-Length": "0"}, b""),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH) as response:
+            assert response.content == b"ok"
+    report, rows, [call] = _result(reports, network)
+    assert network.ledger[1][1] == BASE + target
+    assert report.summary.unique_endpoint_count == 2
+    assert report.summary.redirect_hop_count == 1
+    assert rows[0].redirect_to_sequence == rows[1].sequence
+    assert rows[1].body_state == call.chain_state == "complete"
+    assert "private-path-canary" not in repr(rows) + repr(call)
+    assert "private-query-canary" not in repr(rows) + repr(call)
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_native_drain_after_decoded_prefix_records_eof(reports, network, compressed):
+    """Native draining after a partial decode settles EOF and restores the original raw methods."""
+    payload = b"decoded body\n" * 10000
+    encoded = gzip.compress(payload) if compressed else payload
+    headers = {"Content-Length": str(len(encoded))}
+    if compressed:
+        headers["Content-Encoding"] = "gzip"
+    network.routes = [(200, headers, encoded)]
+    with reports.operation("download", "pull"):
+        with _client().get(PATH, stream=True) as response:
+            response.raw.decode_content = True
+            assert response.raw.read(1) == payload[:1]
+            raw = network.raw[0]
+            local = {name: vars(raw).get(name) for name in ("read", "_raw_read")}
+            assert response.raw.drain_conn() is None
+            assert {name: vars(raw).get(name) for name in local} == local
+    _, [row], [call] = _result(reports, network)
+    assert row.body_state == call.chain_state == "complete"
+    assert row.full_response_s is not None and row.received_body_bytes == len(encoded)
+    assert row.failure is None
+
+
 @pytest.fixture
 def chunked_server():
     """Serve real plain/compressed chunk framing without altering the installed HTTP parser."""

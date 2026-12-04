@@ -823,14 +823,15 @@ class ReportScope:
                     invocation.missing += 1
             return sequence
 
-    def record_headers(self, sequence: int, status: int, *, observed_at: float | None = None) -> None:
+    def record_headers(self, sequence: int, status: int | None, *, observed_at: float | None = None) -> None:
         """Record header arrival using a captured perf_counter timestamp, or sample at entry.
 
         No header values are accepted or retained; metadata persistence cannot
-        move the observed arrival boundary.
+        move the observed arrival boundary. An explicit ``None`` status retains
+        arrival timing when the transport's status cannot fit the report schema.
         """
         now = _timestamp(observed_at)
-        if type(status) is not int or not 100 <= status <= 599:
+        if status is not None and (type(status) is not int or not 100 <= status <= 599):
             raise ValueError("Invalid request-report response status")
         with self._inv.collector._store.lock:
             self._check()

@@ -258,7 +258,13 @@ class _Attempt:
         hop.status = response.status_code
         hop.headers_at = time.perf_counter()
         self.response = response
-        self.scope.record_headers(sequence, response.status_code, observed_at=hop.headers_at)
+        status: int | None = response.status_code
+        if type(status) is not int or not 100 <= status <= 599:
+            logging.getLogger(__name__).warning(
+                "Unrepresentable response status omitted from HTTP report"
+            )
+            status = None
+        self.scope.record_headers(sequence, status, observed_at=hop.headers_at)
         hop.redirect = response.is_redirect
         if hop.redirect:
             try:
