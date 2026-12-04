@@ -292,6 +292,7 @@ def verify_graph(
     acquire: Acquire | None = None, observe: Observe | None = None,
     embedded_missing: bool = False,
     describe: Describe | None = None,
+    verified: Callable[[Edge], None] | None = None,
 ) -> VerifiedGraph:
     """Iteratively verify the full closure, with unique reservations and per-edge checks.
 
@@ -301,10 +302,13 @@ def verify_graph(
     In local validation inline data does not excuse a missing digest file.
     ``describe`` receives each unique parsed document once, before its children;
     it can retain all descriptor occurrences without observing local reverification.
+    ``verified`` receives hash proof before later storage, progress or parsing
+    can fail; inline data is verified independently of stored-file verification.
     """
     graph = _walk_graph(
         roots, store, limits, acquire=acquire, observe=observe,
         embedded_missing=embedded_missing, defer_blobs=False, describe=describe,
+        verified=verified,
     )
     return VerifiedGraph(graph.roots, graph.objects, graph.reused_references, graph.bytes_reserved)
 
@@ -312,19 +316,21 @@ def verify_graph(
 def plan_graph(
     roots: tuple[Edge, ...], store: ContentStore, limits: ArtifactLimits, *,
     acquire: Acquire, observe: Observe | None = None, describe: Describe | None = None,
+    verified: Callable[[Edge], None] | None = None,
 ) -> GraphPlan:
     """Discover documents and reserve the complete closure before network blob receipt.
 
     :param acquire: Caller-thread document receiver, given remaining unique bytes.
     :param observe: Observer for verified documents/embedded objects only.
     :param describe: Caller-thread unique document/descriptor metadata observer.
+    :param verified: Caller-thread hash-proof observer, before later parsing or progress.
     :returns: An unverified plan; never suitable for publication without verify_graph.
     :raises ArtifactError: For the same structural, per-edge and budget violations
         as local verification. Acquisition and observer errors propagate unchanged.
     """
     return _walk_graph(
         roots, store, limits, acquire=acquire, observe=observe,
-        embedded_missing=True, defer_blobs=True, describe=describe,
+        embedded_missing=True, defer_blobs=True, describe=describe, verified=verified,
     )
 
 
@@ -332,11 +338,13 @@ def _walk_graph(
     roots: tuple[Edge, ...], store: ContentStore, limits: ArtifactLimits, *,
     acquire: Acquire | None, observe: Observe | None,
     embedded_missing: bool, defer_blobs: bool, describe: Describe | None,
+    verified: Callable[[Edge], None] | None,
 ) -> GraphPlan:
     """Share iterative parsing, reservations, cycles, reuse heights and inline checks.
 
     :param defer_blobs: Reserve network-only blob edges without acquisition,
         verification or success observations; all documents still verify.
+    :param verified: Retain successful inline/file hash proof before later graph work.
     :returns: Traversal records, not a claim that deferred content exists.
     """
     objects: dict[str, GraphObject] = {}
@@ -380,6 +388,8 @@ def _walk_graph(
         if edge.document and edge.size > limits.max_manifest_bytes:
             raise ArtifactError("Document exceeds max_manifest_bytes")
         inline = embedded_bytes(edge, limits)
+        if inline is not None and verified is not None:
+            verified(edge)
         source, header = "local", ""
         deferred = defer_blobs and not edge.document and inline is None
         if deferred:
@@ -394,6 +404,8 @@ def _walk_graph(
         raw = None if deferred else store.verify(
             edge.digest, edge.size, cap=limits.max_manifest_bytes if edge.document else None,
         )
+        if not deferred and inline is None and verified is not None:
+            verified(edge)
         children: tuple[Edge, ...] = ()
         media_type = edge.media_type
         if raw is not None:

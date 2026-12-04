@@ -242,15 +242,17 @@ class _Observers:
         return self.rows[edge.digest]
 
     def observe(self, edge: Edge, source: str, phase: str) -> None:
-        """Emit local storage and retain verified embedded/network bytes once per address."""
-        if phase == "stored":
-            verified_download(edge.digest, edge.size)
+        """Emit graph/storage progress without delaying hash-proof accounting."""
         row = self.row(edge, source)
         row.source = source
         row.kind = ("index" if edge.media_type in INDEX_TYPES else "manifest") if edge.document else "blob"
         row.count = edge.size
         row.total = edge.size
         row.emit(phase)
+
+    def verified(self, edge: Edge) -> None:
+        """Retain successful hash proof before later graph/storage progress or parsing can fail."""
+        verified_download(edge.digest, edge.size)
 
     def failure(self, primary: BaseException) -> None:
         """Notify failure once without mutating/replacing immutable caller exceptions."""
@@ -451,7 +453,7 @@ def _pull_artifact(
 
                     plan = plan_graph(
                         (root,), store, policy, acquire=acquire, observe=observers.observe,
-                        describe=report.document,
+                        describe=report.document, verified=observers.verified,
                     )
 
                     def blob_progress(event: TransferProgress) -> None:
@@ -471,7 +473,9 @@ def _pull_artifact(
                         if phase == "verifying":
                             observers.observe(edge, sources[edge.digest], phase)
 
-                    verified = verify_graph((root,), store, policy, observe=verify_progress)
+                    verified = verify_graph(
+                        (root,), store, policy, observe=verify_progress, verified=observers.verified,
+                    )
                     for item in verified.objects:
                         observers.rows[item.digest].emit("stored")
                     graph = replace(verified, objects=tuple(
@@ -481,6 +485,7 @@ def _pull_artifact(
                     graph = verify_graph(
                         (root,), store, policy, acquire=acquire,
                         observe=observers.observe, embedded_missing=True, describe=report.document,
+                        verified=observers.verified,
                     )
                 root_descriptor = Descriptor(
                     root.media_type, root.digest, root.size,

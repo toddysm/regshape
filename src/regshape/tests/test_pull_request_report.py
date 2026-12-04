@@ -21,7 +21,7 @@ from regshape.libs.blobs._download_worker import _BlobOutput
 from regshape.libs.components import download_config, download_layer
 from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
 from regshape.libs.decorators.request_report import current_report_scope
-from regshape.libs.errors import RequestReportError
+from regshape.libs.errors import ArtifactError, RequestReportError
 from regshape.libs.manifests import download_manifest, get_manifest
 from regshape.libs.models.mediatype import OCI_IMAGE_CONFIG
 from regshape.libs.progress import TransferPhase
@@ -237,6 +237,45 @@ def test_embedded_objects_have_verified_groups_but_no_fabricated_requests(
     assert groups[address(payload)].id not in {call.group_id for call in calls}
     assert result.embedded_objects == 1
     assert report.summary.verified_download_bytes == len(root) + len(payload)
+
+
+@pytest.mark.parametrize("concurrency", [0, 3])
+@pytest.mark.parametrize("failure", ["parse", "observer"])
+def test_embedded_hash_success_survives_later_graph_failure(
+    tmp_path, monkeypatch, reports, network, concurrency, failure,
+):
+    """Verified inline bytes survive later parsing/observer failure without fabricated requests."""
+    payload = b"{" if failure == "parse" else document(children=[])
+    root = document(children=[
+        edge(payload, OCI_INDEX, data=base64.b64encode(payload).decode()),
+    ])
+    _registry(monkeypatch, network, root, {})
+    interruption = RuntimeError("after inline verification")
+
+    def progress(event):
+        """Interrupt inline verification progress after the descriptor data has been hashed."""
+        if failure == "observer" and event.digest == address(payload) and event.phase == "verifying":
+            raise interruption
+
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with pytest.raises(ArtifactError if failure == "parse" else RuntimeError) as caught:
+            pull_artifact(
+                _client(), "repo", "moving", tmp_path / "out",
+                progress_callback=progress,
+                download_options=(
+                    DownloadOptions(concurrency=concurrency) if concurrency else DownloadOptions.legacy()
+                ),
+            )
+    if failure == "observer":
+        assert caught.value is interruption
+    report, rows, calls = _result(reports, network)
+    groups = _assets(report)
+    assert report.operation.outcome == "failed" and not (tmp_path / "out").exists()
+    assert len(rows) == len(calls) == 1 and len(groups) == 2
+    assert groups[address(payload)].verified and groups[address(payload)].digest_source == "verified"
+    assert groups[address(payload)].id not in {call.group_id for call in calls}
+    assert report.summary.verified_download_bytes == len(root) + len(payload)
+    assert report.summary.received_body_bytes == len(root)
 
 
 def test_retry_retains_attempts_but_counts_verified_entity_once(
