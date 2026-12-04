@@ -1,8 +1,9 @@
 """Attribute push facts to the bounded request ledger without changing publication policy.
 
-Bindings cover actual registry calls, not progress callbacks or local Docker
-traffic. Upload identities are local scope IDs; raw session URLs never enter
-this module. Content-addressed accounting survives later callback/cleanup errors.
+Bindings originate at registry call sites, not progress events or local Docker
+traffic. Body-reader callbacks run within their actual client call; nested
+supported operations install their own attribution. Upload IDs are local scope
+IDs, never raw session URLs. Acknowledgements survive later callback/cleanup errors.
 """
 
 from contextlib import AbstractContextManager, ExitStack
