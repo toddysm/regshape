@@ -19,6 +19,7 @@ from uuid import uuid4
 import requests
 
 from regshape.libs._http import ClosingResponse, close_response, report_secondary_failure
+from regshape.libs._pull_report import verified_download
 from regshape.libs.artifacts.storage import SafeDirectory
 from regshape.libs.blobs._download_worker import (
     _FullBlob, _content_length, _decimal, _retry_delay,
@@ -485,6 +486,8 @@ class _RangePart:
         :raises BlobError: For changed part bounds or failed digest verification.
         :raises OSError: For an unproven spool/output identity or failed sink I/O.
         Observer exceptions retain their identity and stop assembly immediately.
+        Record successful final hashing before output cleanup, even when that
+        cleanup later fails and no successful receive result is returned.
         """
         if self.info is not None:
             return self.info
@@ -526,6 +529,7 @@ class _RangePart:
         if f"{blob.full.algorithm}:{blob.hasher.hexdigest()}" != blob.full.digest:
             blob.full.output.invalid_digest = True
             raise BlobError("Blob digest verification failed")
+        verified_download(blob.full.digest, blob.accepted)
         blob.full.output.close()
         blob.full.output.verify_identity()
         return BlobInfo(blob.full.digest, blob.content_type, blob.accepted)

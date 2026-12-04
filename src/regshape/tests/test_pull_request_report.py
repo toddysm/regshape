@@ -10,10 +10,12 @@ import threading
 from urllib.parse import urlsplit
 
 import pytest
+import requests
 
 from regshape.libs.artifacts import pull_artifact
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blob, get_blobs
+from regshape.libs.blobs._download_worker import _BlobOutput
 from regshape.libs.components import download_config, download_layer
 from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
 from regshape.libs.decorators.request_report import current_report_scope
@@ -22,6 +24,7 @@ from regshape.libs.manifests import download_manifest, get_manifest
 from regshape.libs.models.mediatype import OCI_IMAGE_CONFIG
 from regshape.libs.progress import TransferPhase
 from regshape.libs.transport import RetryConfig
+from regshape.libs.transport.download import _DownloadSession
 from regshape.tests.artifact_fixtures import address, document, edge, nested_registry
 from regshape.tests.test_request_observation import (
     _ImmutableError, _client, _result,
@@ -515,3 +518,64 @@ def test_publication_interruption_does_not_mislabel_verified_bytes_as_published(
     assert report.operation.outcome == "cancelled"
     assert report.summary.verified_download_bytes == len(root) + len(payload)
     assert report.summary.remote_elapsed_s == 16 and report.summary.operation_elapsed_s == 27
+
+
+@pytest.mark.parametrize("stage", ["response", "output", "session", "range-output"])
+def test_pooled_hash_success_survives_later_cleanup_failure(
+    tmp_path, monkeypatch, reports, network, stage,
+):
+    """Hash proof precedes cleanup: a failed result still retains exact verified bytes and safe output removal."""
+    ranged = stage == "range-output"
+    payload = b"x" * (4 * R) if ranged else b"verified blob"
+    _registry(monkeypatch, network, b"", {address(payload): payload})
+    primary = RuntimeError("synthetic cleanup failure")
+    failed = False
+    caller = threading.get_ident()
+    if stage == "response":
+        close = requests.Response.close
+
+        def close_response(response):
+            """Release the actual response first, then fail its one cleanup attempt."""
+            close(response)
+            raise primary
+
+        monkeypatch.setattr(requests.Response, "close", close_response)
+    elif stage == "session":
+        close = _DownloadSession.close
+
+        def close_session(session):
+            """Fail only the worker's close, not the outer borrowed transport cleanup."""
+            nonlocal failed
+            close(session)
+            if threading.get_ident() != caller and not failed:
+                failed = True
+                raise primary
+
+        monkeypatch.setattr(_DownloadSession, "close", close_session)
+    else:
+        close = _BlobOutput.close
+
+        def close_output(output):
+            """Finalize the verified output once, retaining its original primary failure."""
+            was_open = output.file is not None and not output.closed
+            close(output)
+            if was_open:
+                raise primary
+
+        monkeypatch.setattr(_BlobOutput, "close", close_output)
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with pytest.raises(RuntimeError) as caught:
+            get_blob(
+                _client(), "repo", address(payload), str(tmp_path / "out"), max_bytes=len(payload),
+                total_size=len(payload),
+                download_options=DownloadOptions(
+                    concurrency=2, ranges_per_blob=2 if ranged else 1, range_size=R,
+                ),
+            )
+        assert caught.value is primary
+    report, rows, _ = _result(reports, network)
+    [group] = _assets(report).values()
+    assert group.verified and group.digest_source == "verified"
+    assert report.summary.verified_download_bytes == len(payload)
+    assert report.operation.outcome == "failed" and len(rows) == (4 if ranged else 1)
+    assert not (tmp_path / "out").exists()

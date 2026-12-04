@@ -25,7 +25,7 @@ from regshape.libs._http import (
     report_secondary_failure,
 )
 from regshape.libs.errors import AuthError, BlobError
-from regshape.libs._pull_report import blob_group
+from regshape.libs._pull_report import blob_group, verified_download
 from regshape.libs.decorators.request_report import current_report_scope
 from regshape.libs.manifests._stream import entity_chunks
 from regshape.libs.manifests.download import (
@@ -305,6 +305,8 @@ class _FullBlob:
         ownership and consumes that response instead of issuing a redundant GET.
         Its range owner already emitted PREPARING, so do not repeat that phase.
         Retries already consumed by that owner retain their budget/backoff position.
+        Request-report verification is retained at hash success, before response,
+        output or worker-session cleanup can reject the completed receive.
         """
         if self.started or worker.client is None:
             raise RuntimeError("Full blob jobs require one isolated worker execution")
@@ -472,6 +474,7 @@ class _FullBlob:
                             if f"{self.algorithm}:{hasher.hexdigest()}" != self.digest:
                                 self.output.invalid_digest = True
                                 raise BlobError("Blob digest verification failed")
+                            verified_download(self.digest, worker.stats.bytes_accepted)
                             body_finished = True
                             closing = True
                     if body_finished:
