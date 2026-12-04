@@ -698,11 +698,13 @@ def test_platform_report_limit_does_not_change_successful_graph_publication(
 
 
 @pytest.mark.parametrize("known_media_type", [False, True])
+@pytest.mark.parametrize("secret_size", [0, 5000])
 def test_legacy_manifest_query_selector_is_redacted_in_initial_and_resolved_names(
-    reports, network, known_media_type,
+    reports, network, known_media_type, secret_size,
 ):
-    """Permissive legacy selectors reach transport unchanged without leaking queries/fragments into labels."""
-    query_secret, fragment_secret = "synthetic-query-canary", "synthetic-fragment-canary"
+    """Redacted query/fragment lengths do not reject permissive selectors or leak into persisted labels."""
+    query_secret = "synthetic-query-canary" + "x" * secret_size
+    fragment_secret = "synthetic-fragment-canary" + "y" * secret_size
     selector = f"moving?access_token={query_secret}#{fragment_secret}"
     headers = {"Content-Length": "2"}
     if known_media_type:

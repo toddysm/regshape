@@ -286,7 +286,8 @@ Local/unrecognized source and destination locations are wholly redacted;
 only validated registry references retain repository/tag/digest metadata.
 Endpoint equality uses invocation-keyed fingerprints, not sanitized display
 strings. Labels escape terminal control/bidirectional characters; oversized
-metadata is rejected, never silently truncated.
+retained metadata is rejected, never silently truncated. Discarded location
+queries/fragments do not count toward the retained-label limit.
 Unrepresentable observed platform labels do not abort a pull or publication.
 They freeze detail collection with an explicit `report_coverage` failure; inspect
 the incomplete report before collector exit, which raises `RequestReportError`.
