@@ -353,6 +353,11 @@ completion callback/cleanup failure, without converting that operation failure
 to success or changing callback/error precedence. Failed collection
 makes these totals unknown (`null`), not apparently complete partial totals.
 Existing `PushResult`, blob result and manifest return schemas are unchanged.
+Reported manifest digests must match submitted bytes, including when a different
+supported algorithm is used. Invalid, empty or contradictory headers do not add
+uploaded assets/bytes. A contradictory mount confirmation does not prove the
+requested content already present. Legacy return values and exceptions remain
+unchanged.
 
 A lost or cancelled final publication response retains the failed dispatch and
 `publication_uncertain: true` on the request/failed operation. The unacknowledged

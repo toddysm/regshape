@@ -25,7 +25,7 @@ import json
 import requests
 
 from regshape.libs._http import ClosingResponse, download_total
-from regshape.libs._pull_report import PullReport
+from regshape.libs._pull_report import PullReport, known_digest
 from regshape.libs._push_report import PushReport
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ManifestError, ReferenceValidationError
@@ -256,8 +256,9 @@ def push_manifest(
     Owns/closes every acquired response. A secondary close failure never replaces
     an active error. Omitting expected_digest retains legacy 2xx/header behavior.
     Opt-in reporting identifies submitted bytes, preserves separate alias PUTs,
-    and counts only a 201 PUT carrying that payload as acknowledged. It never
-    probes or rolls back a publication with a lost final response.
+    and counts only a 201 PUT carrying that payload with consistent digest
+    evidence as acknowledged. Report-only header verification never tightens
+    legacy returns/errors. It never probes or rolls back a lost publication.
     """
     from regshape.libs.manifests.download import _digest_algorithm, _validate_inputs
 
@@ -310,7 +311,15 @@ def push_manifest(
                     if f"{algorithm}:{hashlib.new(algorithm, body).hexdigest()}" != reported:
                         raise ManifestError("Registry reported a digest different from the submitted manifest")
             if response.status_code == 201 and exact and identity is not None:
-                report.acknowledge(identity, len(body))
+                acknowledged = (
+                    expected_digest is not None or reported == identity
+                    or "Docker-Content-Digest" not in response.headers
+                )
+                if not acknowledged and known_digest(reported) is not None:
+                    algorithm = _digest_algorithm(reported)
+                    acknowledged = f"{algorithm}:{hashlib.new(algorithm, body).hexdigest()}" == reported
+                if acknowledged:
+                    report.acknowledge(identity, len(body))
             return reported if expected_digest is None else expected_digest
 
 

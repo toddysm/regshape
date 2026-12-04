@@ -8,6 +8,7 @@ from asyncio import CancelledError as AsyncCancelledError
 from concurrent.futures import CancelledError
 from contextlib import nullcontext
 from dataclasses import asdict
+import hashlib
 import io
 import json
 import sys
@@ -256,6 +257,30 @@ def test_standalone_manifest_keeps_alias_request_methods_and_acknowledgement(
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("confirmation", ["different", "invalid", "empty", "sha512", "missing"])
+def test_legacy_manifest_acknowledgement_requires_consistent_digest_evidence(reports, network, confirmation):
+    """Keep legacy header returns but count only absent or payload-verified confirmation digests."""
+    raw = document(children=[])
+    reported = {
+        "different": address(b"other"),
+        "invalid": "sha256:invalid",
+        "empty": "",
+        "sha512": "sha512:" + hashlib.sha512(raw).hexdigest(),
+        "missing": None,
+    }[confirmation]
+    headers = {"Content-Length": "0"}
+    if reported is not None:
+        headers["Docker-Content-Digest"] = reported
+    network.routes = [(201, headers, b"")]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        assert push_manifest(_client(), "repo", "release", raw) == (reported or "")
+    report, [row], _ = _result(reports, network)
+    acknowledged = int(confirmation in {"sha512", "missing"})
+    assert row.method == "PUT" and row.status == 201 and report.operation.outcome == "succeeded"
+    assert report.summary.assets_uploaded == acknowledged
+    assert report.summary.acknowledged_upload_bytes == acknowledged * len(raw)
+
+
 @pytest.mark.parametrize("image", [False, True])
 def test_image_layers_and_non_image_content_keep_source_ordinals(
     tmp_path, monkeypatch, reports, network, image,
@@ -297,6 +322,20 @@ def test_mount_outcome_never_invents_fallback(monkeypatch, reports, network, fac
     assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0
     assert report.summary.assets_already_present == int(accepted)
     assert report.operation.outcome == ("succeeded" if accepted else "failed")
+
+
+@pytest.mark.parametrize("facade", [mount_blob, mount_blob_result])
+def test_mount_disagreement_preserves_result_without_false_presence(reports, network, facade):
+    """A contradictory 201 digest keeps the legacy result without proving the requested asset present."""
+    confirmed = address(b"other")
+    network.routes = [(201, {"Content-Length": "0", "Docker-Content-Digest": confirmed}, b"")]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        result = facade(_client(), "repo", address(b"blob"), "source")
+    assert (result if isinstance(result, str) else result.digest) == confirmed
+    report, [row], _ = _result(reports, network)
+    assert row.method == "POST" and row.status == 201 and report.operation.outcome == "succeeded"
+    assert report.summary.assets_already_present == 0
+    assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0
 
 
 def test_caller_executed_mount_fallback_aggregates_only_actual_calls(monkeypatch, reports, network):

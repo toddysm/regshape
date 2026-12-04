@@ -872,7 +872,8 @@ def mount_blob_result(
     Method timings use ``mount_blob_result``, including CLI callers. The legacy
     :func:`mount_blob` facade retains its original ``mount_blob`` timing label.
     Opt-in reports annotate 201/202 outcomes; successful mounts count as
-    already-present content with no invented payload size or upload bytes.
+    already-present content only with a matching digest confirmation, with no
+    invented payload size or upload bytes. Legacy header returns are unchanged.
     """
     return _mount_blob_result(client, repo, digest, from_repo)
 
@@ -889,6 +890,7 @@ def _mount_blob_result(
     transport/cleanup errors. Missing or empty digest/Location headers use the
     requested digest/canonical blob path. No payload or size request is sent.
     Report attribution ends before response cleanup and preserves the 202 error.
+    A contradictory digest return does not prove the requested asset present.
     """
     registry = client.config.registry
     path = f"/v2/{repo}/blobs/uploads/"
@@ -905,7 +907,7 @@ def _mount_blob_result(
 
             _raise_for_blob_error(response, registry, repo, digest)
             confirmed = response.headers.get("Docker-Content-Digest") or digest
-            if (report.scope is not None and response.status_code == 201
+            if (report.scope is not None and response.status_code == 201 and confirmed == digest
                     and response.request is not None and response.request.method == "POST"):
                 report.acknowledge(digest, present=True)
             return BlobMountResult(confirmed, _blob_location(response, repo, confirmed))
