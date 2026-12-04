@@ -1,6 +1,5 @@
 """Production artifact-option parity through real command/library paths and mocked HTTP."""
 
-import io
 import json
 from collections.abc import Iterator
 from itertools import product
@@ -105,7 +104,7 @@ def _response(method: str, url: str, **kwargs: object) -> requests.Response:
 
 @pytest.fixture
 def network() -> Iterator[tuple[MagicMock, MagicMock]]:
-    """Mock only credential lookup and the HTTP boundary, keeping production operations real."""
+    """Mock credentials and both plain/report-owned HTTP boundaries, keeping operations real."""
     with (
         patch(
             "regshape.libs.transport.client.resolve_credentials",
@@ -115,6 +114,7 @@ def network() -> Iterator[tuple[MagicMock, MagicMock]]:
             "regshape.libs.decorators.call_details.requests.request",
             side_effect=_response,
         ) as http,
+        patch("requests.Session.request", side_effect=http),
     ):
         yield credentials, http
 
@@ -146,7 +146,12 @@ def test_command_aliases_preserve_results_and_requests(
     )
     assert result.exit_code == 0, result.output
     assert result.stdout == baseline.stdout
-    assert result.stderr == baseline.stderr == ""
+    if command in (("manifest", "get"), ("manifest", "put")):
+        direction = "Pull" if command[1] == "get" else "Push"
+        assert result.stderr.startswith(f"{direction} request report\n")
+        assert baseline.stderr.startswith(f"{direction} request report\n")
+    else:
+        assert result.stderr == baseline.stderr == ""
     assert http.call_args_list == original_requests
     assert credentials.call_args_list == original_credentials
     method, url = http.call_args.args
@@ -204,7 +209,10 @@ def test_identical_mixed_aliases_execute_once(
         input=ARTIFACT,
     )
     assert result.exit_code == 0, result.output
-    assert result.stderr == ""
+    if command in (("manifest", "get"), ("manifest", "put")):
+        assert "request report\n" in result.stderr
+    else:
+        assert result.stderr == ""
     assert credentials.call_count == http.call_count == 1
 
 
@@ -351,34 +359,25 @@ def test_manifest_file_and_structured_telemetry_stay_separate(
     _, http = network
     output, log = tmp_path / "manifest.json", tmp_path / "telemetry.log"
 
-    def configure_capture(config: TelemetryConfig) -> None:
-        """Avoid Click 8.1's unflushed stderr capture while retaining real telemetry writes."""
-        assert isinstance(config.output, io.TextIOWrapper)
-        config.output.reconfigure(write_through=True)
-        configure_telemetry(config)
-
-    with patch(
-        "regshape.libs.decorators.configure_telemetry", side_effect=configure_capture
-    ):
-        result = runner.invoke(
-            regshape,
-            [
-                "--log-file",
-                str(log),
-                "manifest",
-                "get",
-                alias,
-                BASE + ":v1",
-                "--output",
-                str(output),
-                "--accept",
-                OCI_IMAGE_MANIFEST,
-                "--time-scenarios",
-                "--telemetry-format",
-                "json",
-                *extra,
-            ],
-        )
+    result = runner.invoke(
+        regshape,
+        [
+            "--log-file",
+            str(log),
+            "manifest",
+            "get",
+            alias,
+            BASE + ":v1",
+            "--output",
+            str(output),
+            "--accept",
+            OCI_IMAGE_MANIFEST,
+            "--time-scenarios",
+            "--telemetry-format",
+            "json",
+            *extra,
+        ],
+    )
     assert result.exit_code == 0, result.output
     assert result.stdout == "" and http.call_count == 1
     document = json.loads(output.read_text())
@@ -470,7 +469,8 @@ def test_operational_errors_are_identical_for_new_and_legacy_aliases(
     new = runner.invoke(regshape, _arguments(command, "-a"), input=ARTIFACT)
     assert old.exit_code == new.exit_code == 1
     assert old.stdout == new.stdout == ""
-    assert old.stderr == new.stderr and "Error" in new.stderr
+    assert old.stderr.splitlines()[0] == new.stderr.splitlines()[0]
+    assert new.stderr.startswith("Error")
     assert http.call_count == 1
 
 

@@ -499,20 +499,21 @@ def test_actual_etag_fallback_warns_once_after_artifact_result_or_error(
         )
     assert result.exit_code == int(fail), result.exception
     warning = f"Warning: ETag changed for {affected} blobs;"
+    before_report = result.stderr.split("Pull request report", 1)[0]
     assert (
         result.stderr.count("Warning:") == 1
-        and warning in result.stderr.splitlines()[-1]
+        and warning in before_report.splitlines()[-1]
     )
     if fail:
         assert not result.stdout
-        assert "did not complete" in result.stderr.splitlines()[-1]
+        assert "did not complete" in before_report.splitlines()[-1]
         assert not list(tmp_path.iterdir())
     else:
         if suppressed == "--json":
             assert json.loads(result.stdout)["blobs"] == affected
         else:
             assert result.stdout.startswith("Downloaded complete artifact.")
-        assert "verified their digests" in result.stderr.splitlines()[-1]
+        assert "verified their digests" in before_report.splitlines()[-1]
         assert set(tmp_path.iterdir()) == {tmp_path / "out"}
     for _, _, responses in receivers.values():
         assert all(response.close_calls == 1 for response in responses)

@@ -24,6 +24,7 @@ from regshape.cli.formatting import emit_error, emit_json, emit_text
 from regshape.cli.options import artifact_option
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
+from regshape.cli.request_report import request_reporting
 from regshape.libs.artifacts import ArtifactLimits
 from regshape.libs.blobs import DownloadOptions, DownloadStatus
 from regshape.libs.components import (
@@ -236,6 +237,7 @@ def _operation(
 def _get_command(component: Component) -> click.Command:
     """Declare identical resource policy/lifetimes; only layer has a required zero-based index."""
     @click.command("get", help=_HELP)
+    @request_reporting
     @partial(_after_telemetry, component=component)
     @telemetry_options
     @artifact_option(

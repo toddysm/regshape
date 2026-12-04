@@ -31,6 +31,7 @@ from regshape.cli.formatting import (
 from regshape.cli.options import artifact_option
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
+from regshape.cli.request_report import request_reporting
 from regshape.libs.decorators.output import flush_telemetry
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import (
@@ -79,6 +80,7 @@ def manifest():
 # ===========================================================================
 
 @manifest.command("get")
+@request_reporting
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @artifact_option(
@@ -316,6 +318,7 @@ def descriptor(ctx, image_ref, accept):
 # ===========================================================================
 
 @manifest.command("put")
+@request_reporting
 @telemetry_options
 @artifact_option(
     help_text="Artifact reference — registry must be embedded (registry/repo:tag or registry/repo@sha256:...).",

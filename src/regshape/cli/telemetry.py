@@ -6,6 +6,11 @@ from typing import Any, TypeVar
 
 import click
 
+from regshape.cli.request_report import (
+    activate_reporting,
+    bind_reporting_log,
+    reporting_telemetry_failed,
+)
 from regshape.libs.decorators import TelemetryConfig, telemetry_session
 
 _R = TypeVar("_R")
@@ -18,6 +23,8 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
     execute the callback in a library-owned telemetry session. Verbosity zero
     disables all four feature flags without forwarding them to the callback.
     Keep the command configuration active for outer result/warning cleanup.
+    Marked request-report commands retain a collector outside result/warning
+    cleanup; telemetry log ownership and pre-result finalization are unchanged.
 
     :param func: Command callback, which need not accept telemetry options.
     :returns: Callback with the unchanged option names, defaults and help text.
@@ -82,7 +89,19 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
             output_format=telemetry_format,
             log_file_path=ctx.obj.get("log_file") if ctx.obj else None,
         )
-        with telemetry_session(config, restore_config=False):
-            return func(*args, **kwargs)
+        activate_reporting(config)
+        callback_error: BaseException | None = None
+        try:
+            with telemetry_session(config, restore_config=False):
+                bind_reporting_log(config)
+                try:
+                    return func(*args, **kwargs)
+                except BaseException as error:
+                    callback_error = error
+                    raise
+        except BaseException as error:
+            if error is not callback_error:
+                reporting_telemetry_failed()
+            raise
 
     return wrapper

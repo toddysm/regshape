@@ -32,6 +32,8 @@ from regshape.cli.layout_inspect import (
 )
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
+from regshape.cli.request_report import request_reporting
+from regshape.libs.decorators import request_report_scope
 from regshape.libs.artifacts.models import ArtifactLimits
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import (
@@ -769,6 +771,7 @@ def _format_size(size: int) -> str:
 
 
 @layout.command("push")
+@request_reporting
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @click.option("--max-manifest-bytes", type=click.IntRange(min=1), default=None)
@@ -821,6 +824,8 @@ def push_cmd(
     Dry-run uses that same snapshot/plan and constructs no client. Interactive
     progress retains one row per unique blob; JSON/--no-progress suppress it.
     Native safe snapshots require Linux/Darwin; Windows fails closed.
+    A library scope includes local planning and dry runs; only actual registry
+    calls enter its remote history. The automatic report follows final output.
     """
     try:
         registry, repo, tag_override = parse_push_destination(dest)
@@ -837,7 +842,8 @@ def push_cmd(
     if tag_override:
         dest_display += f":{tag_override}"
     try:
-        with LayoutPushPlan(layout_path, tag_override, limits=limits) as plan:
+        with request_report_scope("layout push", "push", destination=dest_display), \
+                LayoutPushPlan(layout_path, tag_override, limits=limits) as plan:
             if dry_run:
                 _push_dry_run(plan, registry, repo, as_json)
                 return

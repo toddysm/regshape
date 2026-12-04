@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 from types import TracebackType
-from typing import Literal, TextIO, TypeVar
+from typing import Literal, TypeVar
 from urllib.parse import urlsplit
 
 import requests
@@ -33,6 +33,7 @@ from regshape.libs.decorators._request_report_store import ReportStore
 from regshape.libs.decorators.sanitization import (
     sanitize_report_location, sanitize_report_text, sanitize_report_url,
 )
+from regshape.libs.decorators.streams import TextOutput
 from regshape.libs.errors import ArtifactError, RegShapeError, RequestReportError
 
 Direction = Literal["pull", "push"]
@@ -328,7 +329,7 @@ class _Array:
     items: Iterator[object]
 
 
-def _write_json(output: TextIO, value: object, indent: int | None, depth: int = 0) -> None:
+def _write_json(output: TextOutput, value: object, indent: int | None, depth: int = 0) -> None:
     """Write bounded primitives or lazy arrays; propagate the original sink exception."""
     if is_dataclass(value) and not isinstance(value, (type, _Array)):
         value = _plain(value)
@@ -358,7 +359,7 @@ def _write_json(output: TextIO, value: object, indent: int | None, depth: int = 
     _emit(output, closing)
 
 
-def _emit(output: TextIO, text: str) -> None:
+def _emit(output: TextOutput, text: str) -> None:
     """Detect short writes without flushing, closing or retrying a borrowed sink."""
     if output.write(text) != len(text):
         raise RequestReportError("report_export", "export")
@@ -1325,9 +1326,10 @@ class RequestReport:
                 "references": _Array(self.iter_references(group.id)),
             }
 
-    def write_json(self, output: TextIO, *, indent: int | None = None) -> None:
+    def write_json(self, output: TextOutput, *, indent: int | None = None) -> None:
         """Stream a complete schema-v1 document, borrowing the output without flush/close.
 
+        Accept the shared writable-text protocol, including coordinating proxies.
         Export can be repeated until collector close. Sink exceptions propagate
         unchanged; short writes raise RequestReportError. Failed sinks are never
         retried. ``indent`` must be None or an integer in [0, 8].

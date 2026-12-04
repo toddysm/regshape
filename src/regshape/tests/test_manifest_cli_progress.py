@@ -204,13 +204,14 @@ def invoke(
     *,
     reference: str = REFERENCE,
 ) -> tuple[Result, MagicMock]:
-    """Execute the actual command, library and transport with only HTTP/credentials mocked."""
+    """Execute real command/SDK with both ordinary and report-owned Session I/O mocked."""
     with (
         patch(
             "regshape.libs.transport.client.resolve_credentials",
             return_value=(None, None),
         ),
         patch("requests.request", return_value=response) as send,
+        patch("requests.Session.request", side_effect=send),
         patch("regshape.cli.manifest.ProgressDisplay", side_effect=console.display),
     ):
         result = runner.invoke(
@@ -771,7 +772,8 @@ def test_logging_and_log_file_never_receive_progress_controls(
                 "regshape.libs.transport.client.resolve_credentials",
                 return_value=(None, None),
             ),
-            patch("requests.request", return_value=response),
+            patch("requests.request", return_value=response) as send,
+            patch("requests.Session.request", side_effect=send),
             patch.object(response, "iter_content", side_effect=chunks),
             patch("regshape.cli.manifest.ProgressDisplay", side_effect=console.display),
         ):
@@ -892,7 +894,8 @@ def test_log_file_closes_even_when_flush_and_command_fail(runner: CliRunner) -> 
             "regshape.libs.transport.client.resolve_credentials",
             return_value=(None, None),
         ),
-        patch("requests.request", return_value=StreamResponse(b"payload")),
+        patch("requests.request", return_value=StreamResponse(b"payload")) as send,
+        patch("requests.Session.request", side_effect=send),
         patch("regshape.cli.manifest.ProgressDisplay", side_effect=console.display),
     ):
         result = runner.invoke(

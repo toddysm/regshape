@@ -23,6 +23,7 @@ from regshape.cli.downloads import DownloadWarnings, download_options, download_
 from regshape.cli.formatting import emit_error, emit_json, reference_error_context
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
+from regshape.cli.request_report import request_reporting
 from regshape.libs.blobs import (
     delete_blob,
     get_blob,
@@ -116,6 +117,7 @@ def _after_blob_telemetry(func: Callable[..., BlobInfo]) -> Callable[..., None]:
 
 
 @blob.command("get")
+@request_reporting
 @_after_blob_telemetry
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
@@ -277,6 +279,7 @@ def blob_delete(ctx, repo, digest):
 
 
 @blob.command("upload")
+@request_reporting
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @click.option(
@@ -370,6 +373,7 @@ def blob_upload(ctx, repo, source_file, digest, media_type, chunked, chunk_size,
 
 
 @blob.command("mount")
+@request_reporting
 @telemetry_options
 @click.option(
     "--repo",
