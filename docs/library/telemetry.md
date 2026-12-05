@@ -106,6 +106,10 @@ diagnostics by default, including noninteractive invocations.
   that owned handle. A failed telemetry log is not reopened.
   Manifest and blob transfers reject logs that alias download outputs or upload
   source files (including hard links and symlinks) before opening either file.
+  Layout pushes (including dry runs) require logs outside the source directory;
+  existing outside log files must have exactly one hard link. Ambiguous
+  multiply-linked logs fail closed rather than scanning the entire source graph.
+  Archive sources use the same file-alias guard as other uploads.
 - `--time-methods`, `--time-scenarios`, `--debug-calls`, and `--metrics` remain
   independently opt-in. All six common telemetry controls are also available
   on `docker push`.

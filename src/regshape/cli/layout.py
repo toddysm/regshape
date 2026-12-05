@@ -24,6 +24,7 @@ import json
 import click
 import requests
 
+from regshape.cli.downloads import separate_file_log
 from regshape.cli.formatting import emit_error, emit_json, progress_status
 from regshape.cli.layout_inspect import (
     bind_inspection_telemetry,
@@ -772,6 +773,7 @@ def _format_size(size: int) -> str:
 
 @layout.command("push")
 @request_reporting
+@separate_file_log("layout_path", source=True)
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @click.option("--max-manifest-bytes", type=click.IntRange(min=1), default=None)
@@ -826,6 +828,8 @@ def push_cmd(
     Native safe snapshots require Linux/Darwin; Windows fails closed.
     A library scope includes local planning and dry runs; only actual registry
     calls enter its remote history. The automatic report follows final output.
+    Logs must be outside directory sources with a unique link; archive/log aliases
+    are rejected before telemetry acquisition, including in dry-run mode.
     """
     try:
         registry, repo, tag_override = parse_push_destination(dest)

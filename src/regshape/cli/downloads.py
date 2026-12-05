@@ -44,7 +44,10 @@ def separate_log_output(output: str, *, source: bool = False) -> None:
     names fail closed, including canonical Unicode spelling differences.
     Missing parents are left to SDK output preflight, before telemetry opens.
     This is a usage check, not a reservation against concurrent namespace changes.
-    ``source`` selects upload-source wording; path validation is identical.
+    ``source`` identifies an upload input (file or directory), not a download output.
+    Directory sources reject logs within the source namespace by ancestor
+    identity. Existing outside logs must have one link: ambiguous hard-linked
+    logs fail closed without an unbounded walk of the source graph.
     """
     ctx = click.get_current_context()
     log_path = ctx.obj.get("log_file") if ctx.obj else None
@@ -53,6 +56,16 @@ def separate_log_output(output: str, *, source: bool = False) -> None:
     target, log = Path(output).resolve(), Path(log_path).resolve()
     target_exists, log_exists = target.exists(), log.exists()
     aliases = target == log or (target_exists and log_exists and target.samefile(log))
+    if source and target.is_dir():
+        if any(parent.exists() and parent.samefile(target) for parent in (log, *log.parents)):
+            raise click.BadParameter(
+                "Telemetry log must be outside the source layout.", param_hint="--log-file",
+            )
+        if log_exists and log.stat().st_nlink != 1:
+            raise click.BadParameter(
+                "Cannot prove source/log separation for a non-unique log file; "
+                "choose a new log path outside the source layout.", param_hint="--log-file",
+            )
     target_name, log_name = normalize("NFD", target.name), normalize("NFD", log.name)
     if (
         not aliases and not (target_exists or log_exists)
@@ -80,7 +93,7 @@ def separate_log_output(output: str, *, source: bool = False) -> None:
 def separate_file_log(
     parameter: str, *, source: bool = False,
 ) -> Callable[[Callable[..., _R]], Callable[..., _R]]:
-    """Guard an optional parsed file argument before telemetry or command acquisition."""
+    """Guard an optional parsed transfer path before telemetry or command acquisition."""
     def decorate(function: Callable[..., _R]) -> Callable[..., _R]:
         """Retain Click option metadata and the command's original return contract."""
         @wraps(function)

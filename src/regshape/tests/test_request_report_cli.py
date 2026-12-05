@@ -489,6 +489,46 @@ def test_transfer_files_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_pat
     assert output.read_text() == log.read_text() == '{"keep":"unchanged"}'
 
 
+@pytest.mark.parametrize("kind", ["index", "blob", "archive"])
+@pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
+def test_layout_source_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path, kind, alias):
+    """Reject directory content and archive aliases before dry-run telemetry or source acquisition."""
+    root, objects, _, layer = _payloads()
+    layout = tmp_path / "layout"
+    write_layout(layout, root, objects, root_type=OCI_IMAGE_MANIFEST)
+    if kind == "archive":
+        source = tmp_path / "source.tar.gz"
+        source.write_bytes(b"must-not-be-opened")
+        layout = source
+    elif kind == "index":
+        source = layout / "index.json"
+    else:
+        source = layout / "blobs" / "sha256" / address(layer).split(":")[1]
+    original = source.read_bytes()
+    log = tmp_path / "report.log"
+    if alias == "same":
+        log = source
+    elif alias == "symlink":
+        log.symlink_to(source)
+    else:
+        log.hardlink_to(source)
+
+    def forbidden(*args, **kwargs):
+        """Prohibit telemetry log, report storage and credential acquisition before separation."""
+        raise AssertionError("source alias preflight acquired a resource")
+
+    monkeypatch.setattr("regshape.libs.decorators.open", forbidden, raising=False)
+    monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", forbidden)
+    monkeypatch.setattr("regshape.libs.transport.client.resolve_credentials", forbidden)
+    result = runner.invoke(regshape, [
+        "--log-file", str(log), "layout", "push", "--path", str(layout),
+        "--dest", SOURCE, "--dry-run", "--json",
+    ])
+    assert result.exit_code == 2 and not result.stdout
+    assert "--log-file" in result.stderr
+    assert source.read_bytes() == log.read_bytes() == original
+
+
 @pytest.mark.parametrize("format_", ["text", "json"])
 def test_late_collection_failure_changes_diagnostic_exit(monkeypatch, runner, format_):
     """Endpoint-summary storage failure during export cannot acknowledge complete reporting."""
