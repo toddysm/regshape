@@ -60,3 +60,29 @@ The owner must review the measured workload and select maximum elapsed/CPU and
 peak-memory deltas before default-on/release readiness is accepted. Existing
 owner-approved layout benchmark inputs are neither modified nor rerun by this
 driver.
+
+## Recorded macOS evidence
+
+The [raw paired evidence](request-report-validation-macos.json) was measured on
+2026-12-05 with the driver committed at `78e70d39bc7bb95540cdc8eaebcc0794ef4018e9`.
+Its digest is recorded in the JSON. The machine was macOS 27.2.1 ARM64,
+Python 3.12.4, Requests 2.31.0, urllib3 2.2.2 and Click 8.3.1. Three pairs per
+envelope ran sequentially with concurrency four, without concurrent validation
+workloads launched by this session. This shared Mac was not an isolated
+performance runner.
+
+| Metadata events | Mean elapsed delta (population standard deviation) | CPU delta range | Operation peak-RSS delta range | Database bytes at operation end | Collection |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 1.912 s (0.036 s) | 1.812-1.891 s | 3.484-4.172 MiB | 1,830,912-1,847,296 | Complete in all three samples |
+| 100,000 | 148.164 s (0.904 s) | 143.708-145.653 s | 3.969-5.453 MiB | 134,021,120 | Incomplete: `spool_limit` in all three samples |
+
+At 100k, attempted counts remained exactly 100,000; missing records were
+22,434 / 22,777 / 22,449 and unique counts were null. Disabled samples acquired
+no spool. Every sample cleaned its owned storage. JSON rendering took
+23.629-24.714 s and text rendering 18.022-20.318 s at 100k, separately from
+operation timing. The partial retained report, not a complete 100k report, was
+rendered in those samples.
+
+These are measured metadata costs and explicit overflow results, not accepted
+performance limits. Owner acceptance of workload-specific elapsed/CPU and
+peak-memory budgets is still required.
