@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -352,12 +353,42 @@ def test_cancellation_report_waits_for_blocked_worker_draining(
         collector.close()
 
 
+def _run_benchmark(
+    command: list[str], env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run a benchmark in an owned session, killing its descendants on timeout/interruption.
+
+    Follow the native Homebrew validation process-group pattern. Communicate
+    borrows no terminal; failures propagate only after the driver is reaped.
+    """
+    with subprocess.Popen(
+        command,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as process:
+        settled = False
+        try:
+            stdout, stderr = process.communicate(timeout=60)
+            settled = True
+        finally:
+            if not settled:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    print("Benchmark group exited before termination.", file=sys.stderr)
+                process.wait(timeout=30)
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def test_benchmark_persists_paired_evidence_without_performance_acceptance(tmp_path):
     """The executable harness retains real on/off metrics, streamed output and cleanup outcomes."""
     output = tmp_path / "evidence.json"
     source = Path(__file__).resolve().parents[2]
     env = {**os.environ, "PYTHONPATH": str(source)}
-    result = subprocess.run(
+    result = _run_benchmark(
         [
             sys.executable,
             "-m",
@@ -371,10 +402,7 @@ def test_benchmark_persists_paired_evidence_without_performance_acceptance(tmp_p
             "--output",
             str(output),
         ],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
+        env,
     )
     assert result.returncode == 0, result.stderr
     evidence = json.loads(output.read_text())
@@ -406,7 +434,7 @@ def test_benchmark_persists_paired_evidence_without_performance_acceptance(tmp_p
     )
 
 
-def test_default_256_mib_boundary_reserves_growth_before_writes(tmp_path):
+def test_default_256_mib_boundary_reserves_growth_before_writes(tmp_path, monkeypatch):
     """Fill the real default store with bounded metadata transactions until its reservation rejects growth.
 
     Large scalar metadata avoids hundreds of thousands of setup transactions.
@@ -419,17 +447,37 @@ def test_default_256_mib_boundary_reserves_growth_before_writes(tmp_path):
     assert store.budget == budget
     path = store.path
     reservation = 0
+    required_reservation = 0
     largest = 0
 
-    def trace(sql):
-        """Observe native growth at statement boundaries, accounting for memory-journal reservation."""
-        nonlocal reservation, largest
-        if sql.startswith("PRAGMA max_page_count="):
-            reservation = budget - int(sql.partition("=")[2]) * 4096
+    def measure():
+        """Measure owned file allocation plus the independent active rollback reservation."""
+        nonlocal largest
         allocated = sum(entry.stat().st_size for entry in path.parent.iterdir())
         largest = max(largest, allocated + reservation)
 
+    def trace(sql):
+        """Observe native growth at statement boundaries, accounting for memory-journal reservation."""
+        nonlocal reservation
+        if sql == "BEGIN IMMEDIATE":
+            reservation = required_reservation
+        measure()
+
     store.db.set_trace_callback(trace)
+    write = store.write
+
+    def measured_write(statements):
+        """Reserve independently from pre-transaction pages, then measure every completed/failed write."""
+        nonlocal required_reservation, reservation
+        pages = store.db.execute("PRAGMA page_count").fetchone()[0]
+        required_reservation = pages * (4096 + 8) + 2 * 65536
+        try:
+            write(statements)
+        finally:
+            measure()
+            reservation = 0
+
+    monkeypatch.setattr(store, "write", measured_write)
     scalar = json.dumps("x" * (256 * 1024))
     with pytest.raises(RequestReportError, match="spool_limit"):
         with collector:
