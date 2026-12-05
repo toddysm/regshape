@@ -181,7 +181,7 @@ class _CommandReport:
     """Keep reports alive through command output, appending after the telemetry log closes."""
 
     def __init__(self) -> None:
-        """Defer acquisition until telemetry setup, after command-specific preflight."""
+        """Defer acquisition until the first library scope, after command-specific preflight."""
         self.collector: RequestReportCollector | None = None
         self.config: TelemetryConfig | None = None
         self.token: Token[_CommandReport | None]
@@ -245,6 +245,7 @@ class _CommandReport:
         once here, before the report, and retain their exit status with a silent
         Exit. Other operation exceptions retain identity, including cancellation
         types not translated by Click. Failed report sinks are never retried.
+        Collection failures discovered during rendering also make reporting fail.
         """
         primary = exc
         translated: click.exceptions.Exit | None = None
@@ -317,7 +318,11 @@ class _CommandReport:
                     except BaseException as error:  # noqa: BLE001 - retain sink/cancellation identity and try only healthy sinks.
                         if failure is None:
                             failure = error
-                        sink.failed = True
+                        if isinstance(error, RequestReportError) and error.code == "report_export":
+                            sink.failed = True
+                collection = report.collection
+                if collection.failure is not None and failure is None:
+                    failure = RequestReportError(collection.failure.code, collection.failure.stage)
             if failure is not None and not self.output.failed and not failure_diagnosed:
                 click.echo(
                     "Error: Request report export failed. "

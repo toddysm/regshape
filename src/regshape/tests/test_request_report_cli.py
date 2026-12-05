@@ -25,7 +25,9 @@ from regshape.libs.decorators import (
     request_report_scope,
     track_time,
 )
-from regshape.libs.decorators.request_report import Reference
+from regshape.libs.decorators._request_report_store import ReportStore
+from regshape.libs.decorators.request_report import Reference, RequestReport
+from regshape.libs.errors import RequestReportError
 from regshape.libs.models.blob import BlobInfo
 from regshape.libs.models.mediatype import OCI_IMAGE_CONFIG, OCI_IMAGE_MANIFEST
 from regshape.tests.artifact_fixtures import address, document, edge, write_layout
@@ -450,8 +452,9 @@ def test_invalid_destination_precedes_unavailable_report_storage(monkeypatch, ru
 
 
 @pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
-def test_manifest_output_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path, alias):
-    """Reject aliases before log acquisition, HTTP or any overwrite of the existing manifest."""
+@pytest.mark.parametrize("command", ["manifest", "blob"])
+def test_download_output_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path, alias, command):
+    """Reject aliases before log acquisition, HTTP or any overwrite of the existing payload."""
     output = tmp_path / "manifest.json"
     output.write_text('{"keep":"unchanged"}')
     log = tmp_path / "report.log"
@@ -468,13 +471,114 @@ def test_manifest_output_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_pa
 
     monkeypatch.setattr("regshape.libs.decorators.open", forbidden, raising=False)
     monkeypatch.setattr("regshape.libs.transport.client.resolve_credentials", forbidden)
+    args = ["manifest", "get", "-a", SOURCE] if command == "manifest" else [
+        "blob", "get", "--repo", "registry.example/repo", "-d", DIGEST,
+    ]
     result = runner.invoke(regshape, [
-        "--log-file", str(log), "manifest", "get", "-a", SOURCE,
+        "--log-file", str(log), *args,
         "--output", str(output), "--no-progress",
     ])
     assert result.exit_code == 2 and not result.stdout
     assert "must name different paths" in result.stderr
     assert output.read_text() == log.read_text() == '{"keep":"unchanged"}'
+
+
+@pytest.mark.parametrize("format_", ["text", "json"])
+def test_late_collection_failure_changes_diagnostic_exit(monkeypatch, runner, format_):
+    """Endpoint-summary storage failure during export cannot acknowledge complete reporting."""
+    def unavailable(*args):
+        """Fail only the late endpoint-count read, after the operation is complete."""
+        raise RequestReportError("spool_read")
+
+    monkeypatch.setattr(ReportStore, "count_endpoints", unavailable)
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Keep an acknowledged push independent of late reporting failure."""
+        with request_report_scope("test", "push"):
+            pass
+        click.echo("Acknowledged push")
+
+    result = runner.invoke(command, ["--telemetry-format", format_])
+    assert result.exit_code == 1 and result.stdout == "Acknowledged push\n"
+    assert "were not rolled back" in result.stderr
+    if format_ == "json":
+        report = json.loads(result.stderr.splitlines()[0])
+        assert not report["collection"]["complete"]
+        assert report["operation"]["outcome"] == "succeeded"
+    else:
+        assert "COLLECTION INCOMPLETE" in result.stderr and "Outcome: Succeeded" in result.stderr
+
+
+@pytest.mark.parametrize("format_", ["text", "json"])
+@pytest.mark.parametrize("primary", [None, RuntimeError("private-operation")])
+def test_spool_iterator_failure_keeps_stderr_healthy(monkeypatch, runner, format_, primary):
+    """A detail-read error must not suppress healthy diagnostics or replace the operation error."""
+    def unavailable(*args):
+        """Reject spool iteration without failing any output sink."""
+        raise RequestReportError("spool_read")
+
+    monkeypatch.setattr(RequestReport, "iter_groups", unavailable)
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Fail rendering only after the operation has settled."""
+        with request_report_scope("test", "pull"):
+            if primary is not None:
+                raise primary
+        click.echo("Downloaded")
+
+    result = runner.invoke(command, ["--telemetry-format", format_])
+    assert result.exit_code == 1
+    assert "Request report export failed" in result.stderr
+    assert "private-operation" not in result.stderr
+    if primary is not None:
+        assert result.exception is primary
+    else:
+        assert result.stdout == "Downloaded\n"
+
+
+def test_primary_error_does_not_reopen_failed_telemetry_log(monkeypatch, runner, tmp_path):
+    """An owned log's suppressed close error remains visible to outer report coordination."""
+    primary = RuntimeError("private-operation")
+    reopened = []
+
+    class Log(io.StringIO):
+        """Close the real owned handle before surfacing its cleanup failure."""
+
+        def close(self):
+            """Release storage even though the close boundary fails."""
+            super().close()
+            raise OSError("private-close")
+
+    def append(*args):
+        """Record any forbidden reacquisition of the already failed telemetry destination."""
+        reopened.append(args)
+        return io.StringIO()
+
+    log = Log()
+    monkeypatch.setattr("regshape.libs.decorators.open", lambda *args: log, raising=False)
+    monkeypatch.setattr("regshape.cli.request_report.open", append, raising=False)
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Retain the exact operation error while telemetry log cleanup also fails."""
+        with request_report_scope("test", "pull"):
+            raise primary
+
+    result = runner.invoke(
+        command, [], obj={"log_file": str(tmp_path / "report.log")},
+    )
+    assert result.exception is primary and log.closed
+    assert not reopened
+    assert "Pull request report - FAILED" in result.stderr
+    assert "private-operation" not in result.stderr and "private-close" not in result.stderr
 
 
 @pytest.mark.parametrize("boundary", ["open", "short_write", "flush", "close"])

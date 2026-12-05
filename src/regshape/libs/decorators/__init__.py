@@ -69,6 +69,9 @@ class TelemetryConfig:
         The first explicit operation scope installs its returned collector only
         when no collector is present. Preflight-only invocations acquire nothing.
         The caller retains cleanup ownership and acquisition errors propagate.
+    :ivar cleanup_failed: Session-owned flush/owned-log cleanup status, reset on
+        successful entry. True even when an operation error suppresses a cleanup
+        exception; outer coordinators must not retry a failed diagnostic log.
     """
     time_methods_enabled: bool = False
     time_scenarios_enabled: bool = False
@@ -83,6 +86,7 @@ class TelemetryConfig:
     metrics: PerformanceMetrics = field(default_factory=PerformanceMetrics)
     request_report_collector: RequestReportCollector | None = field(default=None, repr=False)
     request_report_factory: Callable[[], RequestReportCollector] | None = field(default=None, repr=False)
+    cleanup_failed: bool = field(default=False, init=False, repr=False)
 
 
 _telemetry_config: ContextVar[TelemetryConfig] = ContextVar(
@@ -125,7 +129,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
         self._owned_log_file: IO | None = None
 
     def __enter__(self) -> TelemetryConfig:
-        """Reject a closed log before opening files or activating the configuration."""
+        """Reject closed logs, acquire the owned log and reset this scope's cleanup status."""
         if self.config.log_file is not None and self.config.log_file.closed:
             raise ValueError(
                 "Telemetry log stream is closed; supply an open log_file or set "
@@ -135,6 +139,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
         if self.config.log_file_path and self.config.log_file is None:
             self._owned_log_file = open(self.config.log_file_path, "a")
             self.config.log_file = self._owned_log_file
+        self.config.cleanup_failed = False
         configure_telemetry(self.config)
         return self.config
 
@@ -144,7 +149,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]:
-        """Flush this scope's data and close its log, preserving errors and retained config."""
+        """Record flush/close failures independently of the preserved primary exception."""
         primary_error = exc
         token = _telemetry_config.set(self.config)
         try:
@@ -152,6 +157,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
             try:
                 flush_telemetry()
             except BaseException as diagnostic_error:
+                self.config.cleanup_failed = True
                 if primary_error is None:
                     primary_error = diagnostic_error
                     raise
@@ -161,6 +167,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
                     try:
                         self._owned_log_file.close()
                     except BaseException as close_error:
+                        self.config.cleanup_failed = True
                         if primary_error is None:
                             raise
                         report_secondary_failure(primary_error, close_error, "Telemetry log cleanup")
@@ -187,6 +194,8 @@ def telemetry_session(
     scope retained another active configuration.
     A closed ``log_file`` is rejected on entry, before the operation runs.
     Reset it to None to reopen ``log_file_path`` in a new session.
+    ``config.cleanup_failed`` records flush/owned-close errors even when a primary
+    exception takes precedence; each successful session entry resets that status.
 
     :param config: Configuration to activate; yielded unchanged on entry.
     :param restore_config: Restore the previous active configuration on exit.

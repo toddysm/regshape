@@ -77,7 +77,7 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
         telemetry_verbosity: int = 1,
         **kwargs: Any,
     ) -> _R:
-        """Map parsed flags into one managed library configuration and run the callback."""
+        """Map flags into a managed config and expose suppressed cleanup failures to reports."""
         ctx = click.get_current_context()
         enabled = telemetry_verbosity > 0
         config = TelemetryConfig(
@@ -103,5 +103,8 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
             if error is not callback_error:
                 reporting_telemetry_failed()
             raise
+        finally:
+            if config.cleanup_failed:
+                reporting_telemetry_failed()
 
     return wrapper
