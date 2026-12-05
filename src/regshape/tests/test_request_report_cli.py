@@ -29,6 +29,7 @@ from regshape.libs.decorators import (
 )
 from regshape.libs.decorators._request_report_store import ReportStore
 from regshape.libs.decorators.request_report import Reference, RequestReport
+from regshape.libs.decorators.sanitization import sanitize_report_location
 from regshape.libs.errors import RequestReportError
 from regshape.libs.models.blob import BlobInfo
 from regshape.libs.models.mediatype import OCI_IMAGE_CONFIG, OCI_IMAGE_MANIFEST
@@ -156,6 +157,8 @@ def test_push_leaves_log_equivalent_report_without_changing_results(
     assert report["summary"]["assets_uploaded"] == (0 if command == "mount" else
                                                   3 if command in {"layout", "docker"} else 1)
     assert report["collection"]["complete"]
+    if command == "layout":
+        assert report["operation"]["source"] == sanitize_report_location(str(layout))
     assert "private-session" not in result.stderr and "private-query" not in result.stderr
     if command == "manifest":
         assert result.stdout == f"Pushed: {address(root)}\n"
@@ -201,6 +204,7 @@ def test_dry_run_gets_library_owned_empty_report_without_a_client(tmp_path, monk
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["dry_run"]
     report = json.loads(result.stderr)
+    assert report["operation"]["source"] == sanitize_report_location(str(layout))
     assert report["requests"] == report["calls"] == []
     assert report["summary"]["request_attempt_count"] == report["summary"]["remote_elapsed_s"] == 0
     assert report["summary"]["assets_uploaded"] is None
@@ -776,6 +780,56 @@ def test_report_log_failure_preserves_result_and_healthy_stderr(
     assert closed == int(boundary != "open")
     if boundary == "open":
         log.close()
+    assert get_telemetry_config().request_report_collector is None
+
+
+@pytest.mark.parametrize("format_", ["text", "json"])
+def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, tmp_path, format_):
+    """Diagnose a failed result flush before healthy reports, preserving its exact cause."""
+    failure = BrokenPipeError("private-result-flush")
+    flushes = 0
+
+    class Result(io.StringIO):
+        """Borrow a result sink that accepts output but fails its final flush."""
+
+        def flush(self):
+            """Record the one failed result flush without closing the borrowed stream."""
+            nonlocal flushes
+            flushes += 1
+            raise failure
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Settle the operation and write result bytes without an intermediate flush."""
+        with request_report_scope("test", "push"):
+            pass
+        sys.stdout.write("Acknowledged push\n")
+
+    output, error = Result(), io.StringIO()
+    log = tmp_path / "report.log"
+    with monkeypatch.context() as streams:
+        streams.setattr(sys, "stdout", output)
+        streams.setattr(sys, "stderr", error)
+        with (
+            click.Context(command, obj={"log_file": str(log)}),
+            pytest.raises(click.exceptions.Exit) as caught,
+        ):
+            command.callback(telemetry_format=format_)
+        assert caught.value.exit_code == 1 and caught.value.__cause__ is failure
+    assert flushes == 1 and output.getvalue() == "Acknowledged push\n"
+    diagnostic, report = error.getvalue().split("\n", 1)
+    assert diagnostic.startswith("Error: Command result output flush failed.")
+    assert "were not rolled back" in diagnostic
+    assert "Request report export failed" not in error.getvalue()
+    assert "private-result-flush" not in error.getvalue()
+    assert report == log.read_text()
+    if format_ == "json":
+        assert json.loads(report)["operation"]["outcome"] == "succeeded"
+    else:
+        assert report.startswith("Push request report\n") and "Outcome: Succeeded" in report
+    assert not output.closed and not error.closed
     assert get_telemetry_config().request_report_collector is None
 
 

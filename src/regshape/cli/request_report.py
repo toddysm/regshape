@@ -246,6 +246,8 @@ class _CommandReport:
         Exit. Other operation exceptions retain identity, including cancellation
         types not translated by Click. Failed report sinks are never retried.
         Collection failures discovered during rendering also make reporting fail.
+        A failed final result flush is diagnosed separately before available
+        reports; its exception remains the cause of a sole-failure exit.
         """
         primary = exc
         translated: click.exceptions.Exit | None = None
@@ -273,9 +275,20 @@ class _CommandReport:
                     code = Failure.from_exception(exc, "operation").code
                     click.echo(f"Error: Operation did not complete ({code}).", err=True)
                 if exc is None:
-                    sys.stdout.flush()
+                    try:
+                        sys.stdout.flush()
+                    except BaseException as error:  # noqa: BLE001 - retain result failure while delivering healthy reports.
+                        failure = error
+                        if not self.output.failed:
+                            click.echo(
+                                "Error: Command result output flush failed. "
+                                "Published output or acknowledged pushes were not rolled back.",
+                                err=True,
+                            )
+                            failure_diagnosed = True
             except BaseException as error:  # noqa: BLE001 - retain cancellation while delivering available reports.
-                failure = error
+                if failure is None:
+                    failure = error
             if (
                 config.log_file_path and not self.telemetry_failed
                 and (self.log_output is None or not self.log_output.failed)

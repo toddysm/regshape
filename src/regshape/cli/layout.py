@@ -827,7 +827,8 @@ def push_cmd(
     progress retains one row per unique blob; JSON/--no-progress suppress it.
     Native safe snapshots require Linux/Darwin; Windows fails closed.
     A library scope includes local planning and dry runs; only actual registry
-    calls enter its remote history. The automatic report follows final output.
+    calls enter its remote history. Its source is the supplied layout path,
+    matching the library entry point. The automatic report follows final output.
     Logs must be outside directory sources with a unique link; archive/log aliases
     are rejected before telemetry acquisition, including in dry-run mode.
     """
@@ -846,7 +847,9 @@ def push_cmd(
     if tag_override:
         dest_display += f":{tag_override}"
     try:
-        with request_report_scope("layout push", "push", destination=dest_display), \
+        with request_report_scope(
+                "layout push", "push", source=str(layout_path), destination=dest_display,
+        ), \
                 LayoutPushPlan(layout_path, tag_override, limits=limits) as plan:
             if dry_run:
                 _push_dry_run(plan, registry, repo, as_json)

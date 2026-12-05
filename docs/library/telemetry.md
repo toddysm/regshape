@@ -99,7 +99,8 @@ diagnostics by default, including noninteractive invocations.
   change command-result JSON or raw payloads on stdout.
 - `--no-progress`, result `--json`, and nonterminal stderr suppress animation,
   **not** reporting. Local-only `layout push --dry-run` reports zero actual
-  requests without constructing a registry client.
+  requests without constructing a registry client. Layout push reports include
+  the library-sanitized supplied source path, matching the library entry point.
 - Root `--log-file PATH` appends the report in the selected format. Existing
   telemetry closes its log before result/warning delivery; the report adapter
   then opens the same path in append mode for report delivery and closes only
@@ -147,6 +148,9 @@ A sole collection, export or report-cleanup failure exits nonzero, even after a
 successful operation. Published downloads and acknowledged pushes are **not
 rolled back**: check the operation result and verify uncertain publication before
 retrying. A primary operation error or cancellation retains precedence.
+An otherwise successful command whose final stdout flush fails also exits
+nonzero, with a result-output diagnostic rather than a report-export diagnostic;
+available reports still reach healthy stderr and enabled logs.
 Broken report destinations are not retried. Reports contain sanitized diagnostic
 metadata, not payloads, headers or raw exception messages; log retention remains
 the caller's responsibility.
