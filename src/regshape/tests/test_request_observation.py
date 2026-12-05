@@ -10,6 +10,7 @@ import sys
 import threading
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -132,7 +133,12 @@ def _client(**kwargs):
 
 
 def _result(reports, network):
-    """Compare every dispatched method with stored physical rows and require complete collection."""
+    """Compare physical dispatches and exact query-free endpoint identities with complete records.
+
+    The independent ledger includes failed dispatches and every redirect/auth
+    attempt. Methods and queries do not distinguish unique endpoints; raw
+    opaque paths do, even when their rendered paths are identical.
+    """
     [report] = reports.iter_reports()
     requests_ = list(report.iter_requests())
     assert report.collection.complete
@@ -140,6 +146,15 @@ def _result(reports, network):
     assert sorted(row.sequence for row in requests_) == list(range(1, len(requests_) + 1))
     for row in requests_:
         assert row.method == network.ledger[row.sequence - 1][0]
+    endpoints = set()
+    for _, url in network.ledger:
+        parsed = urlsplit(url)
+        endpoints.add((
+            parsed.scheme.lower(), parsed.hostname.lower(),
+            parsed.port if parsed.port is not None else (443 if parsed.scheme.lower() == "https" else 80),
+            parsed.path or "/",
+        ))
+    assert report.summary.unique_endpoint_count == len(endpoints)
     return report, requests_, list(report.iter_calls())
 
 

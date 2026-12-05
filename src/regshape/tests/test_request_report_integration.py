@@ -1,0 +1,473 @@
+"""Integrated CLI dispatch, retention, storage-failure and default-budget validation.
+
+Only adapter I/O is synthetic. Existing library receivers, auth, redirect
+policy, observers, publication and CLI finalization remain active. Resource
+tests use pytest-owned private storage, never the layout benchmark fixtures.
+"""
+
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from urllib.parse import urlsplit
+
+import pytest
+
+from regshape.cli.main import regshape
+from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blobs
+from regshape.libs.decorators import (
+    RequestReportCollector,
+    TelemetryConfig,
+    telemetry_session,
+)
+from regshape.libs.errors import RequestReportError
+from regshape.libs.manifests import get_manifest
+from regshape.tests.artifact_fixtures import address
+from regshape.tests.test_artifact_options import runner as runner
+from regshape.tests.test_pull_request_report import _registry
+from regshape.tests.test_request_observation import (
+    _Network,
+    _client,
+    _result,
+    network as network,
+)
+from regshape.tests.test_request_report import _request
+from regshape.tests.test_request_report_cli import (
+    SOURCE,
+    _payloads,
+    isolated_telemetry as isolated_telemetry,
+)
+
+pytestmark = pytest.mark.skipif(
+    sys.platform not in {"darwin", "linux"},
+    reason="Native private report namespace required",
+)
+
+
+@pytest.mark.parametrize("command", ["artifact", "config", "layer", "blob", "manifest"])
+@pytest.mark.parametrize("format_", ["text", "json"])
+def test_cli_auth_refresh_multihop_matches_physical_dispatches(
+    tmp_path,
+    monkeypatch,
+    network,
+    runner,
+    command,
+    format_,
+):
+    """All pull leaves retain refresh auth and allowed hops without weakening raw-manifest policy."""
+    root, objects, _, layer = _payloads()
+    _registry(monkeypatch, network, root, objects)
+    registry_send = network.send
+    monkeypatch.setattr(
+        "regshape.libs.transport.client.resolve_credentials",
+        lambda *args: ("00000000-0000-0000-0000-000000000000", "refresh-canary"),
+    )
+    challenged = False
+    retained = []
+    secrets = (
+        "refresh-canary",
+        "token-canary",
+        "cookie-canary",
+        "query-canary",
+        "path-canary",
+    )
+    original_init = RequestReportCollector.__init__
+
+    def acquire(collector, **kwargs):
+        """Check every SQL parameter before retention and every committed private spool."""
+        original_init(collector, spool_dir=tmp_path)
+        write = collector._store.write
+
+        def safe_write(statements):
+            """Reject planted secrets before SQL execution, then inspect committed database bytes."""
+            assert all(secret not in repr(statements) for secret in secrets)
+            write(statements)
+            raw = collector._store.path.read_bytes()
+            assert all(secret.encode() not in raw for secret in secrets)
+
+        monkeypatch.setattr(collector._store, "write", safe_write)
+        retained.append(collector)
+
+    monkeypatch.setattr(RequestReportCollector, "__init__", acquire)
+
+    def dispatch(request, **kwargs):
+        """Challenge once, refresh via GET/POST, then follow two real hops per selected object."""
+        nonlocal challenged
+        parsed = urlsplit(request.url)
+        reference = parsed.path.rsplit("/", 1)[-1]
+        if parsed.hostname == "storage.example":
+            assert "Authorization" not in request.headers
+            assert "Cookie" not in request.headers
+            return registry_send(request, **kwargs)
+        if parsed.path == "/token":
+            status = 401 if request.method == "GET" else 200
+            payload = b"" if status == 401 else b'{"token":"token-canary"}'
+            result = status, {"Content-Length": str(len(payload))}, payload
+        elif not challenged:
+            challenged = True
+            result = (
+                401,
+                {
+                    "Content-Length": "0",
+                    "WWW-Authenticate": 'Bearer realm="https://registry.example/token",service="registry",scope="repository:repo:pull"',
+                    "Set-Cookie": "session=cookie-canary; Path=/",
+                },
+                b"",
+            )
+        elif parsed.path.startswith("/redirect/"):
+            result = (
+                307,
+                {
+                    "Content-Length": "0",
+                    "Location": f"https://storage.example/path-canary/{reference}?sig=query-canary",
+                },
+                b"",
+            )
+        elif "/manifests/" in parsed.path and command != "manifest":
+            return registry_send(request, **kwargs)
+        else:
+            result = (
+                302,
+                {
+                    "Content-Length": "0",
+                    "Location": f"/redirect/{reference}",
+                },
+                b"",
+            )
+        network.routes.append(result)
+        return _Network.send(network, request, **kwargs)
+
+    monkeypatch.setattr(network, "send", dispatch)
+    output = tmp_path / "payload"
+    if command == "artifact":
+        args = ["artifact", "pull", "-a", SOURCE, "-o", str(output), "--json"]
+    elif command in {"config", "layer"}:
+        args = [command, "get", "-a", SOURCE, "-o", str(output), "--json"]
+        if command == "layer":
+            args += ["--index", "0"]
+    elif command == "blob":
+        args = [
+            "blob",
+            "get",
+            "--repo",
+            "registry.example/repo",
+            "-d",
+            next(d for d, raw in objects.items() if raw == layer),
+            "-o",
+            str(output),
+        ]
+    else:
+        args = ["manifest", "get", "-a", SOURCE, "--raw"]
+    if command != "manifest":
+        args += ["--sequential"]
+    log = tmp_path / "report.log"
+    result = runner.invoke(
+        regshape,
+        [
+            "--log-file",
+            str(log),
+            *args,
+            "--no-progress",
+            "--telemetry-format",
+            format_,
+        ],
+    )
+    assert result.exit_code == 0, (result.exception, result.stderr)
+    assert len(retained) == 1 and retained[0]._store.closed
+    assert log.read_text() == result.stderr
+    assert all(secret not in result.stderr for secret in secrets)
+    assert "\x1b" not in result.stderr
+    expected_assets = (
+        3 if command == "artifact" else 2 if command in {"config", "layer"} else 1
+    )
+    redirected_assets = expected_assets - int(
+        command in {"artifact", "config", "layer"}
+    )
+    expected_dispatches = 3 + expected_assets + 2 * redirected_assets
+    expected_endpoints = 1 + expected_assets + 2 * redirected_assets
+    assert len(network.ledger) == expected_dispatches
+    if format_ == "json":
+        report = json.loads(result.stderr)
+        assert report["collection"]["complete"]
+        assert report["summary"]["request_attempt_count"] == expected_dispatches
+        assert report["summary"]["unique_endpoint_count"] == expected_endpoints
+        assert report["summary"]["authentication_request_count"] == 2
+        assert report["summary"]["redirect_hop_count"] == 2 * redirected_assets
+        rows = sorted(report["requests"], key=lambda row: row["sequence"])
+        assert [row["method"] for row in rows] == [
+            method for method, _ in network.ledger
+        ]
+        assert [row["status"] for row in rows[:3]] == [401, 401, 200]
+        auth_ids = {
+            call["id"]
+            for call in report["calls"]
+            if call["group_id"] == "authentication"
+        }
+        assert rows[0]["call_id"] not in auth_ids
+        assert {rows[1]["call_id"], rows[2]["call_id"]} == auth_ids
+        assert [row["headers_s"] for row in rows] == [2] * expected_dispatches
+        assert all(row["full_response_s"] is not None for row in rows)
+    else:
+        assert f"Requests attempted: {expected_dispatches}\n" in result.stderr
+        assert f"Unique endpoints: {expected_endpoints}\n" in result.stderr
+        assert "Authentication requests: 2\n" in result.stderr
+        assert f"Redirect hops followed: {2 * redirected_assets}\n" in result.stderr
+        assert result.stderr.count("Time to headers: 2.000000 s") == expected_dispatches
+    if command == "manifest":
+        assert result.stdout == root.decode() + "\n"
+    else:
+        assert "request_report" not in json.loads(result.stdout)
+
+
+def test_real_sqlite_lock_preserves_transfer_and_invalidates_exact_unique_count(
+    tmp_path, network
+):
+    """A native writer lock freezes detail but never turns a received payload into transfer failure."""
+    network.routes = [(200, {"Content-Length": "2"}, b"{}")]
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    with pytest.raises(RequestReportError, match="spool_write"):
+        with collector:
+            with collector.operation("locked manifest", "pull"):
+                with sqlite3.connect(collector._store.path, timeout=0) as blocker:
+                    blocker.execute("BEGIN IMMEDIATE")
+                    with telemetry_session(
+                        TelemetryConfig(request_report_collector=collector)
+                    ):
+                        assert get_manifest(_client(), "repo", "moving")[0] == "{}"
+                    blocker.rollback()
+            [report] = collector.iter_reports()
+            assert report.operation.outcome == "succeeded"
+            assert not report.collection.complete
+            assert report.collection.failure.code == "spool_write"
+            assert report.summary.unique_endpoint_count is None
+            assert (
+                report.summary.request_attempt_count
+                == report.collection.missing_request_count
+                == 1
+            )
+            assert list(report.iter_requests()) == []
+            assert len(network.ledger) == 1
+            output = io.StringIO()
+            report.write_json(output)
+            assert (
+                json.loads(output.getvalue())["summary"]["unique_endpoint_count"]
+                is None
+            )
+    assert not collector._store.path.parent.exists()
+
+
+def test_cancellation_report_waits_for_blocked_worker_draining(
+    tmp_path, monkeypatch, network
+):
+    """A primary cancellation cannot finalize reporting or remove worker outputs before drainage."""
+    first, second = b"first", b"second"
+    _registry(
+        monkeypatch, network, b"", {address(first): first, address(second): second}
+    )
+    send = network.send
+    blocked, release, cancelled = Event(), Event(), Event()
+    primary = KeyboardInterrupt()
+    collector = RequestReportCollector(spool_dir=tmp_path)
+
+    def dispatch(request, **kwargs):
+        """Gate the second body while allowing the first worker to reach its progress callback."""
+        response = send(request, **kwargs)
+        read = response.raw._fp.read
+        waiting = request.url.endswith(address(second))
+        entered = False
+
+        def read_body(size=-1):
+            """Wait only at the first read, retaining native reader and byte accounting."""
+            nonlocal entered
+            if not entered:
+                entered = True
+                if waiting:
+                    blocked.set()
+                    assert release.wait(10)
+                else:
+                    assert blocked.wait(10)
+            return read(size)
+
+        response.raw._fp.read = read_body
+        return response
+
+    monkeypatch.setattr(network, "send", dispatch)
+
+    def progress(event):
+        """Cancel on the caller after one body committed progress while its peer remains blocked."""
+        if event.bytes_completed and not cancelled.is_set():
+            cancelled.set()
+            raise primary
+
+    def operation():
+        """Drain the library operation before adding eleven seconds of local finalization."""
+        with collector.operation("cancelled batch", "pull"):
+            try:
+                get_blobs(
+                    _client(),
+                    "repo",
+                    [
+                        BlobDownload(
+                            address(raw),
+                            output_path=tmp_path / name,
+                            max_bytes=len(raw),
+                        )
+                        for name, raw in (("first", first), ("second", second))
+                    ],
+                    download_options=DownloadOptions(concurrency=2),
+                    progress_callback=progress,
+                )
+            finally:
+                network.now += 11
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(operation)
+            try:
+                assert blocked.wait(10)
+                assert cancelled.wait(10)
+                assert not future.done()
+                assert list(collector.iter_reports()) == []
+                assert collector._store.path.exists()
+            finally:
+                release.set()
+            with pytest.raises(KeyboardInterrupt) as caught:
+                future.result(timeout=10)
+            assert caught.value is primary
+        report, rows, _ = _result(collector, network)
+        assert report.operation.outcome == "cancelled"
+        assert len(rows) == 2 and all(row.elapsed_s is not None for row in rows)
+        assert (
+            report.summary.operation_elapsed_s == report.summary.remote_elapsed_s + 11
+        )
+        assert collector._invocations[1].active_requests == 0
+        assert not (tmp_path / "first").exists() and not (tmp_path / "second").exists()
+    finally:
+        release.set()
+        collector.close()
+
+
+def test_benchmark_persists_paired_evidence_without_performance_acceptance(tmp_path):
+    """The executable harness retains real on/off metrics, streamed output and cleanup outcomes."""
+    output = tmp_path / "evidence.json"
+    source = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "PYTHONPATH": str(source)}
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "regshape.tests.benchmark_request_report",
+            "--requests",
+            "1000",
+            "--concurrency",
+            "1",
+            "--samples",
+            "1",
+            "--output",
+            str(output),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    evidence = json.loads(output.read_text())
+    assert evidence["network_dispatches"] == 0
+    assert evidence["performance_acceptance"] == "not-approved"
+    off, on = evidence["records"]
+    assert off["enabled"] is False and on["enabled"] is True
+    assert off["spool_bytes_at_operation_end"] == 0 and off["render"] == {}
+    assert (
+        on["summary"]["request_attempt_count"]
+        == on["summary"]["unique_endpoint_count"]
+        == 1000
+    )
+    assert on["collection"]["complete"]
+    assert 0 < on["spool_bytes_at_operation_end"] <= on["spool_budget_bytes"]
+    assert on["sqlite_cache_kib"] == 2048
+    assert all(
+        record["cleanup_complete"] and record["operation_peak_rss_bytes"] > 0
+        for record in (off, on)
+    )
+    assert all(render["characters"] > 0 for render in on["render"].values())
+    [pair] = evidence["paired"]
+    assert (
+        pair["elapsed_delta_s"]
+        == on["operation_elapsed_s"] - off["operation_elapsed_s"]
+    )
+    assert pair["operation_peak_rss_delta_bytes"] == (
+        on["operation_peak_rss_bytes"] - off["operation_peak_rss_bytes"]
+    )
+
+
+def test_default_256_mib_boundary_reserves_growth_before_writes(tmp_path):
+    """Fill the real default store with bounded metadata transactions until its reservation rejects growth.
+
+    Large scalar metadata avoids hundreds of thousands of setup transactions.
+    Database bytes plus the memory rollback reservation must never exceed the
+    actual 256 MiB ceiling, including the transaction that first fails.
+    """
+    collector = RequestReportCollector(spool_dir=tmp_path)
+    store = collector._store
+    budget = 268_435_456
+    assert store.budget == budget
+    path = store.path
+    reservation = 0
+    largest = 0
+
+    def trace(sql):
+        """Observe native growth at statement boundaries, accounting for memory-journal reservation."""
+        nonlocal reservation, largest
+        if sql.startswith("PRAGMA max_page_count="):
+            reservation = budget - int(sql.partition("=")[2]) * 4096
+        allocated = sum(entry.stat().st_size for entry in path.parent.iterdir())
+        largest = max(largest, allocated + reservation)
+
+    store.db.set_trace_callback(trace)
+    scalar = json.dumps("x" * (256 * 1024))
+    with pytest.raises(RequestReportError, match="spool_limit"):
+        with collector:
+            with collector.operation("default budget", "pull") as scope:
+                group = scope.add_group("Blob", kind="blob")
+                _request(scope, group)
+                for index in range(1024):
+                    try:
+                        store.write(
+                            [
+                                (
+                                    "INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
+                                    (
+                                        1,
+                                        "boundary-fixture",
+                                        str(index),
+                                        str(index),
+                                        scalar,
+                                    ),
+                                )
+                            ]
+                        )
+                    except RequestReportError as error:
+                        assert error.code == "spool_limit"
+                        scope._inv.freeze(error)
+                        break
+                else:
+                    pytest.fail(
+                        "Default spool budget did not reject bounded metadata growth"
+                    )
+                for _ in range(3):
+                    _request(scope, group)
+            [report] = collector.iter_reports()
+            assert not report.collection.complete
+            assert report.summary.request_attempt_count == 4
+            assert report.collection.missing_request_count == 3
+            assert report.summary.unique_endpoint_count is None
+            assert len(list(report.iter_requests())) == 1
+            assert path.stat().st_size > budget // 3
+            assert largest <= budget
+    assert not path.parent.exists()

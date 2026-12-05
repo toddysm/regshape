@@ -126,6 +126,8 @@ jobs:
         run: >-
           python -m pytest -q
           src/regshape/tests/test_request_observation.py
+          src/regshape/tests/test_request_report_integration.py
+          src/regshape/tests/test_request_report_cli.py
           src/regshape/tests/test_pull_request_report.py
           src/regshape/tests/test_push_request_report.py
           src/regshape/tests/test_stream_upload.py
@@ -171,6 +173,7 @@ jobs:
         run: >-
           python -m pytest -q
           src/regshape/tests/test_request_report_cli.py
+          src/regshape/tests/test_request_report_integration.py
           src/regshape/tests/test_request_report.py
           src/regshape/tests/test_telemetry_log_file.py
           src/regshape/tests/test_version.py
@@ -220,6 +223,7 @@ jobs:
         run: >-
           python -m pytest -q
           src/regshape/tests/test_request_report.py
+          src/regshape/tests/test_request_report_integration.py
           src/regshape/tests/test_version.py
           src/regshape/tests/test_version_cli.py
           src/regshape/tests/test_download_validation.py
