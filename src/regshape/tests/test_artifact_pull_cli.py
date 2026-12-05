@@ -805,14 +805,18 @@ def test_command_forwards_each_budget_to_the_real_operation(
 def test_network_cancel_and_terminal_failures_preserve_error_and_cleanup(
     runner: CliRunner, tmp_path: Path, fault: str,
 ) -> None:
-    """Cancellation aborts, actual transport failures report nonzero, and terminal exceptions retain identity."""
+    """Healthy sinks show failed/cancelled rows; failed terminals retain errors without cleanup retries."""
     root, objects = _graph("simple", "sha256")
     console, registry = ArtifactConsole(), ObjectRegistry(root, objects)
     original = registry.respond
     primary = OSError("synthetic terminal sink fault")
+    failed_sink_calls: list[tuple[int, int]] = []
     if fault == "terminal":
         console.err.failure = primary
         console.err.failure_when = lambda text: "Downloading" in text
+        console.err.before_failure = lambda: failed_sink_calls.append(
+            (len(console.err.writes), terminal_flush.call_count)
+        )
 
     def respond(method: str, url: str, **kwargs: Any) -> StreamResponse:
         """Fail after a root was stored, so completed rows and an active blob exercise different states."""
@@ -824,16 +828,23 @@ def test_network_cancel_and_terminal_failures_preserve_error_and_cleanup(
             return registry.response(429)
         return original(method, url, **kwargs)
 
-    with patch.object(registry, "respond", side_effect=respond):
+    with (
+        patch.object(registry, "respond", side_effect=respond),
+        patch.object(console.err, "flush", wraps=console.err.flush) as terminal_flush,
+    ):
         result, _ = _invoke(runner, console, registry, tmp_path / "out")
     assert result.exit_code == 1
     if fault == "terminal":
         assert result.exception is primary
+        assert len(failed_sink_calls) == 1
+        assert (len(console.err.writes), terminal_flush.call_count) == failed_sink_calls[0]
+    else:
+        assert any(("Cancelled" if fault == "cancel" else "Failed") in row for row in _rows(console))
     if fault == "cancel":
         assert isinstance(result.exception, SystemExit)
         assert "Aborted!" in console.err.text
-    assert any(("Cancelled" if fault == "cancel" else "Failed") in row for row in _rows(console))
     assert console.out.text == "" and not list(tmp_path.iterdir())
+    assert not console.out.closed and not console.err.closed
     assert all(response.close_calls == 1 for response in registry.responses)
 
 

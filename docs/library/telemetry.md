@@ -137,6 +137,9 @@ distinct standard-output/error descriptors that alias the same pipe. The report
 coordinator also tracks result writes/flushes for commands without a warning
 coordinator. Aliased proxies share failure state immediately, so even scenario
 telemetry emitted before the outer command exits cannot retry a failed destination.
+Progress cleanup likewise cannot repaint a final failed row on a known failed
+terminal; its original exception and resource cleanup are preserved without
+further destination writes or flushes.
 
 Reports follow settled library operations, progress and telemetry finalization,
 then command results/errors and deferred download warnings. Authentication,
