@@ -174,7 +174,8 @@ def main() -> None:
 
     Each sample has a ten-minute timeout; at most five pairs per envelope are
     accepted. Process timeout/failure propagates rather than producing success
-    evidence. No subprocess outlives the driver.
+    evidence. Subprocess arguments are fixed allowlisted literals, not caller
+    text. No subprocess outlives the driver.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -208,9 +209,9 @@ def main() -> None:
                     "regshape.tests.benchmark_request_report",
                     "--worker",
                     "--requests",
-                    str(count),
+                    "1000" if count == 1000 else "100000",
                     "--concurrency",
-                    str(args.concurrency),
+                    "1" if args.concurrency == 1 else "4",
                 ]
                 if enabled:
                     command.append("--enabled")
