@@ -16,13 +16,12 @@
 import json
 import sys
 from collections.abc import Callable
-from functools import partial, wraps
-from typing import Any
+from functools import partial
 
 import click
 import requests
 
-from regshape.cli.downloads import separate_log_output
+from regshape.cli.downloads import separate_file_log
 from regshape.cli.formatting import (
     emit_error,
     emit_json,
@@ -81,24 +80,9 @@ def manifest():
 # manifest get
 # ===========================================================================
 
-def _separate_get_output(function: Callable[..., None]) -> Callable[..., None]:
-    """Reject manifest/log aliases before telemetry opens either destination."""
-    @wraps(function)
-    def wrapper(*args: Any, **kwargs: Any) -> None:
-        """Use shared path, symlink, hard-link and volume-case separation checks."""
-        output = kwargs.get("output")
-        if output is not None:
-            try:
-                separate_log_output(output)
-            except (OSError, RuntimeError) as error:
-                emit_error("--log-file", f"Cannot inspect log/output separation: {error}")
-        return function(*args, **kwargs)
-    return wrapper
-
-
 @manifest.command("get")
 @request_reporting
-@_separate_get_output
+@separate_file_log("output")
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @artifact_option(
@@ -337,6 +321,7 @@ def descriptor(ctx, image_ref, accept):
 
 @manifest.command("put")
 @request_reporting
+@separate_file_log("manifest_file", source=True)
 @telemetry_options
 @artifact_option(
     help_text="Artifact reference — registry must be embedded (registry/repo:tag or registry/repo@sha256:...).",

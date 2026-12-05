@@ -454,8 +454,8 @@ def test_invalid_destination_precedes_unavailable_report_storage(monkeypatch, ru
 
 
 @pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
-@pytest.mark.parametrize("command", ["manifest", "blob"])
-def test_download_output_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path, alias, command):
+@pytest.mark.parametrize("command", ["manifest", "blob", "manifest_put", "blob_upload"])
+def test_transfer_files_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path, alias, command):
     """Reject aliases before log acquisition, HTTP or any overwrite of the existing payload."""
     output = tmp_path / "manifest.json"
     output.write_text('{"keep":"unchanged"}')
@@ -473,13 +473,17 @@ def test_download_output_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_pa
 
     monkeypatch.setattr("regshape.libs.decorators.open", forbidden, raising=False)
     monkeypatch.setattr("regshape.libs.transport.client.resolve_credentials", forbidden)
-    args = ["manifest", "get", "-a", SOURCE] if command == "manifest" else [
-        "blob", "get", "--repo", "registry.example/repo", "-d", DIGEST,
-    ]
-    result = runner.invoke(regshape, [
-        "--log-file", str(log), *args,
-        "--output", str(output), "--no-progress",
-    ])
+    if command == "manifest_put":
+        args = ["manifest", "put", "-a", SOURCE, "--file", str(output)]
+    elif command == "blob_upload":
+        args = ["blob", "upload", "--repo", "registry.example/repo", "-d", DIGEST,
+                "--file", str(output)]
+    else:
+        args = ["manifest", "get", "-a", SOURCE] if command == "manifest" else [
+            "blob", "get", "--repo", "registry.example/repo", "-d", DIGEST,
+        ]
+        args += ["--output", str(output), "--no-progress"]
+    result = runner.invoke(regshape, ["--log-file", str(log), *args])
     assert result.exit_code == 2 and not result.stdout
     assert "must name different paths" in result.stderr
     assert output.read_text() == log.read_text() == '{"keep":"unchanged"}'

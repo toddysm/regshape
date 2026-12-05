@@ -19,7 +19,7 @@ from typing import Any
 import click
 import requests
 
-from regshape.cli.downloads import DownloadWarnings, download_options, download_policy, separate_log_output
+from regshape.cli.downloads import DownloadWarnings, download_options, download_policy, separate_file_log
 from regshape.cli.formatting import emit_error, emit_json, reference_error_context
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
@@ -102,16 +102,10 @@ def blob_head(ctx, repo, digest):
 
 
 def _after_blob_telemetry(func: Callable[..., BlobInfo]) -> Callable[..., None]:
-    """Reject log/output aliases before acquisition; emit blob JSON after telemetry cleanup."""
+    """Keep the original blob JSON outside cleanup, followed by any deferred warning."""
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> None:
         """Await all transfer/telemetry cleanup before output and warning delivery."""
-        output = kwargs.get("output")
-        if output is not None:
-            try:
-                separate_log_output(output)
-            except (OSError, RuntimeError) as error:
-                emit_error("--log-file", f"Cannot inspect log/output separation: {error}")
         with DownloadWarnings() as warnings:
             info = func(*args, **kwargs, download_warnings=warnings)
             try:
@@ -124,6 +118,7 @@ def _after_blob_telemetry(func: Callable[..., BlobInfo]) -> Callable[..., None]:
 
 @blob.command("get")
 @request_reporting
+@separate_file_log("output")
 @_after_blob_telemetry
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
@@ -286,6 +281,7 @@ def blob_delete(ctx, repo, digest):
 
 @blob.command("upload")
 @request_reporting
+@separate_file_log("source_file", source=True)
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @click.option(

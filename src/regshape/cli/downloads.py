@@ -1,4 +1,4 @@
-"""Validate download controls/log separation and defer safe warnings until cleanup.
+"""Validate transfer-file/log separation and defer safe download warnings until cleanup.
 
 The collector never prints from a status callback. Commands place this scope
 outside telemetry, progress and result output; it owns neither workers nor sinks.
@@ -9,14 +9,16 @@ import logging
 import os
 import sys
 from collections.abc import Callable
+from functools import wraps
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Any, Literal, final
+from typing import IO, Any, Literal, TypeVar, final
 from unicodedata import normalize
 
 import click
 from click.core import ParameterSource
 
+from regshape.cli.formatting import emit_error
 from regshape.cli.progress import (
     ProgressDisplay,
     _redirect_stderr_handlers,
@@ -30,10 +32,11 @@ if sys.platform == "win32":
     import msvcrt
 
 _DARWIN_PC_CASE_SENSITIVE = 11  # sys/unistd.h; not exposed in Python's pathconf_names.
+_R = TypeVar("_R")
 
 
-def separate_log_output(output: str) -> None:
-    """Reject equivalent log/output paths before telemetry can create or append to either.
+def separate_log_output(output: str, *, source: bool = False) -> None:
+    """Reject log aliases of transfer files before telemetry creates or appends to either.
 
     Resolve parent/symlink spellings and detect existing hard links. On Darwin,
     query the actual volume's case policy before comparing absent leaf names.
@@ -41,6 +44,7 @@ def separate_log_output(output: str) -> None:
     names fail closed, including canonical Unicode spelling differences.
     Missing parents are left to SDK output preflight, before telemetry opens.
     This is a usage check, not a reservation against concurrent namespace changes.
+    ``source`` selects upload-source wording; path validation is identical.
     """
     ctx = click.get_current_context()
     log_path = ctx.obj.get("log_file") if ctx.obj else None
@@ -67,9 +71,30 @@ def separate_log_output(output: str) -> None:
                 "choose names differing beyond case.", param_hint="--log-file",
             )
     if aliases:
+        role = "upload source" if source else "download output"
         raise click.BadParameter(
-            "Telemetry log and download output must name different paths.", param_hint="--log-file",
+            f"Telemetry log and {role} must name different paths.", param_hint="--log-file",
         )
+
+
+def separate_file_log(
+    parameter: str, *, source: bool = False,
+) -> Callable[[Callable[..., _R]], Callable[..., _R]]:
+    """Guard an optional parsed file argument before telemetry or command acquisition."""
+    def decorate(function: Callable[..., _R]) -> Callable[..., _R]:
+        """Retain Click option metadata and the command's original return contract."""
+        @wraps(function)
+        def wrapper(*args: Any, **kwargs: Any) -> _R:
+            """Use shared path, symlink, hard-link and volume-case usage checks."""
+            path = kwargs.get(parameter)
+            if path is not None:
+                try:
+                    separate_log_output(path, source=source)
+                except (OSError, RuntimeError) as error:
+                    emit_error("--log-file", f"Cannot inspect log/output separation: {error}")
+            return function(*args, **kwargs)
+        return wrapper
+    return decorate
 
 
 def download_options(function: Callable[..., Any]) -> Callable[..., Any]:

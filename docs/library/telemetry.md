@@ -104,8 +104,8 @@ diagnostics by default, including noninteractive invocations.
   telemetry closes its log before result/warning delivery; the report adapter
   then opens the same path in append mode for report delivery and closes only
   that owned handle. A failed telemetry log is not reopened.
-  Manifest and blob downloads reject log/output aliases (including hard links and
-  symlinks) before opening either destination.
+  Manifest and blob transfers reject logs that alias download outputs or upload
+  source files (including hard links and symlinks) before opening either file.
 - `--time-methods`, `--time-scenarios`, `--debug-calls`, and `--metrics` remain
   independently opt-in. All six common telemetry controls are also available
   on `docker push`.
