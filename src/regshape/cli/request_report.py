@@ -1,7 +1,8 @@
 """Render library request reports after command results, warnings and diagnostics.
 
-The invocation adapter owns only diagnostic resources. Library operations choose
-scope boundaries and supply every identity, count, timing and sanitized value.
+The invocation adapter owns diagnostic resources and borrows tracked output
+streams. Library operations choose scope boundaries and supply every identity,
+count, timing and sanitized value.
 Rendering streams grouped records without retaining the request history in RAM.
 """
 
@@ -16,7 +17,7 @@ from typing import IO, Any, Literal, TextIO, TypeVar
 
 import click
 
-from regshape.cli.downloads import _DownloadOutput
+from regshape.cli.downloads import _DownloadOutput, _same_output_sink
 from regshape.cli.layout_inspect import _FailedFlushStream
 from regshape.cli.progress import _redirect_stderr_handlers, _restore_stderr_handlers
 from regshape.libs._http import report_secondary_failure
@@ -186,21 +187,24 @@ class _CommandReport:
         self.config: TelemetryConfig | None = None
         self.token: Token[_CommandReport | None]
         self.stderr: TextIO
+        self.stdout: TextIO
         self.shared_stdout = False
         self.output: _DownloadOutput
+        self.result_output: _DownloadOutput
         self.log_output: _DownloadOutput | None = None
         self.report_log: TextIO | None = None
         self.telemetry_failed = False
         self.log_streams: list[tuple[logging.StreamHandler, IO[str]]] = []
 
     def __enter__(self) -> "_CommandReport":  # noqa: PYI034 - Python 3.10, no typing_extensions dependency.
-        """Make this invocation the only activation target in the current context."""
+        """Track borrowed result/diagnostic sinks and make this invocation the activation target."""
         self.token = _active.set(self)
         self.stderr = sys.stderr
+        self.stdout = sys.stdout
         self.output = _DownloadOutput(self.stderr)
-        self.shared_stdout = sys.stdout is self.stderr
-        if self.shared_stdout:
-            sys.stdout = self.output
+        self.shared_stdout = _same_output_sink(self.stdout, self.stderr)
+        self.result_output = self.output if self.stdout is self.stderr else _DownloadOutput(self.stdout)
+        sys.stdout = self.result_output
         sys.stderr = self.output
         try:
             _redirect_stderr_handlers(
@@ -208,8 +212,7 @@ class _CommandReport:
             )
         except BaseException:
             sys.stderr = self.stderr
-            if self.shared_stdout:
-                sys.stdout = self.stderr
+            sys.stdout = self.stdout
             _restore_stderr_handlers(self.output, self.log_streams)
             _active.reset(self.token)
             raise
@@ -248,12 +251,16 @@ class _CommandReport:
         Collection failures discovered during rendering also make reporting fail.
         A failed final result flush is diagnosed separately before available
         reports; its exception remains the cause of a sole-failure exit.
+        Result failures propagate across shared destinations before diagnostics;
+        failed stdout buffers are guarded against shutdown flush retries.
         """
         primary = exc
         translated: click.exceptions.Exit | None = None
         failure: BaseException | None = None
         failure_diagnosed = False
         try:
+            if self.shared_stdout and self.result_output.failed:
+                self.output.mark_failed(self.result_output.failure)
             if self.collector is None or self.config is None:
                 return False
             config = self.config
@@ -279,6 +286,8 @@ class _CommandReport:
                         sys.stdout.flush()
                     except BaseException as error:  # noqa: BLE001 - retain result failure while delivering healthy reports.
                         failure = error
+                        if self.shared_stdout:
+                            self.output.mark_failed(error)
                         if not self.output.failed:
                             click.echo(
                                 "Error: Command result output flush failed. "
@@ -386,8 +395,9 @@ class _CommandReport:
                 self.config.request_report_factory = None
             if sys.stderr is self.output:
                 sys.stderr = _FailedFlushStream(self.stderr) if self.output.failed else self.stderr
-            if self.shared_stdout and sys.stdout is self.output:
-                sys.stdout = _FailedFlushStream(self.stderr) if self.output.failed else self.stderr
+            if sys.stdout is self.result_output:
+                stdout_failed = self.result_output.failed or (self.shared_stdout and self.output.failed)
+                sys.stdout = _FailedFlushStream(self.stdout) if stdout_failed else self.stdout
             _active.reset(self.token)
         if failure is not None:
             if primary is not None:

@@ -9,7 +9,7 @@ import json
 import os
 import sys
 from concurrent.futures import CancelledError
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import click
 import pytest
@@ -631,8 +631,13 @@ def test_primary_error_does_not_reopen_failed_telemetry_log(monkeypatch, runner,
     assert "private-operation" not in result.stderr and "private-close" not in result.stderr
 
 
-@pytest.mark.parametrize("boundary", ["write", "flush", "deferred_flush"])
-def test_aliased_result_failure_reaches_outer_report_scope(monkeypatch, tmp_path, boundary):
+@pytest.mark.parametrize("boundary,warnings_enabled", [
+    ("write", True), ("flush", True), ("deferred_flush", True),
+    ("write", False), ("flush", False),
+])
+def test_aliased_result_failure_reaches_outer_report_scope(
+    monkeypatch, tmp_path, boundary, warnings_enabled,
+):
     """Distinct wrappers/descriptors for one pipe must not retry a failed result destination."""
     primary = BrokenPipeError("private-pipe")
     read_fd, output_fd = os.pipe()
@@ -678,8 +683,8 @@ def test_aliased_result_failure_reaches_outer_report_scope(monkeypatch, tmp_path
     @click.command()
     @request_reporting
     def command():
-        """Place result delivery outside telemetry, inside the ordinary warning coordinator."""
-        with DownloadWarnings() as warnings:
+        """Place result delivery outside telemetry, with or without a warning coordinator."""
+        with DownloadWarnings() if warnings_enabled else nullcontext() as warnings:
             @telemetry_options
             def operation():
                 """Complete a library scope before telemetry closes its owned log."""
@@ -689,6 +694,7 @@ def test_aliased_result_failure_reaches_outer_report_scope(monkeypatch, tmp_path
             operation()
             try:
                 if boundary == "deferred_flush":
+                    assert warnings is not None
                     warnings.observe(DownloadStatus(
                         "blob", DIGEST, "fallback", "full", "etag_changed", None, 2, DownloadStats(),
                     ))
@@ -696,7 +702,8 @@ def test_aliased_result_failure_reaches_outer_report_scope(monkeypatch, tmp_path
                 else:
                     click.echo("Published")
             except BaseException:
-                warnings.result_failed()
+                if warnings is not None:
+                    warnings.result_failed()
                 raise
 
     output, error = PipeSink(output_fd, result=True), PipeSink(error_fd)
@@ -711,6 +718,8 @@ def test_aliased_result_failure_reaches_outer_report_scope(monkeypatch, tmp_path
             ):
                 command.callback()
             assert caught.value is primary
+            sys.stdout.flush()
+            sys.stderr.flush()
         assert failed and retries == 0
         assert "Pull request report" in log.read_text()
         assert not output.closed and not error.closed
@@ -818,6 +827,7 @@ def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, t
         ):
             command.callback(telemetry_format=format_)
         assert caught.value.exit_code == 1 and caught.value.__cause__ is failure
+        sys.stdout.flush()
     assert flushes == 1 and output.getvalue() == "Acknowledged push\n"
     diagnostic, report = error.getvalue().split("\n", 1)
     assert diagnostic.startswith("Error: Command result output flush failed.")

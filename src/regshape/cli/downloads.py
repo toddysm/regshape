@@ -229,6 +229,32 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         """Never close or flush the borrowed sink, including during adapter destruction."""
 
 
+def _same_output_sink(output: IO[str], error: IO[str]) -> bool:
+    """Recognize borrowed stream aliases without I/O, including duplicated pipe descriptors.
+
+    Unavailable descriptor identities establish no sharing beyond object identity.
+    Windows pipes require kernel-handle comparison because their stat identity is zero.
+    """
+    if output is error:
+        return True
+    try:
+        output_fd, error_fd = output.fileno(), error.fileno()
+        if output_fd == error_fd:
+            return True
+        if sys.platform == "win32":
+            compare = getattr(ctypes.WinDLL("kernelbase"), "CompareObjectHandles", None)
+            if compare is not None:
+                compare.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                compare.restype = ctypes.c_int
+                return bool(compare(
+                    msvcrt.get_osfhandle(output_fd), msvcrt.get_osfhandle(error_fd),
+                ))
+        output_stat, error_stat = os.fstat(output_fd), os.fstat(error_fd)
+        return output_stat.st_ino != 0 and os.path.samestat(output_stat, error_stat)
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def _raise_silent_exit(exc: BaseException | None) -> None:
     """Convert Click-reportable errors to silent exits, leaving other primary errors alone."""
     if isinstance(exc, (KeyboardInterrupt, EOFError, click.Abort)):
@@ -282,32 +308,10 @@ class DownloadWarnings:
             self._output.mark_failed()
 
     def _shares_result_sink(self) -> bool:
-        """Recognize shared objects or OS destinations without writing to either stream.
-
-        If descriptors or destination identities are unavailable, only object
-        identity can establish sharing; unrelated healthy stderr remains usable.
-        """
-        if sys.stdout is self._stderr or sys.stdout is sys.stderr:
-            return True
-        if self._stderr is None:
-            return False
-        try:
-            output_fd, error_fd = sys.stdout.fileno(), self._stderr.fileno()
-            if output_fd == error_fd:
-                return True
-            if sys.platform == "win32":
-                # Windows pipes have zero stat identities; compare kernel handles instead.
-                compare = getattr(ctypes.WinDLL("kernelbase"), "CompareObjectHandles", None)
-                if compare is not None:
-                    compare.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-                    compare.restype = ctypes.c_int
-                    return bool(compare(
-                        msvcrt.get_osfhandle(output_fd), msvcrt.get_osfhandle(error_fd),
-                    ))
-            output_stat, error_stat = os.fstat(output_fd), os.fstat(error_fd)
-            return output_stat.st_ino != 0 and os.path.samestat(output_stat, error_stat)
-        except (AttributeError, OSError, ValueError):
-            return False
+        """Use shared destination detection while retaining current stderr object aliases."""
+        return sys.stdout is sys.stderr or (
+            self._stderr is not None and _same_output_sink(sys.stdout, self._stderr)
+        )
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None,

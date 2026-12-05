@@ -133,7 +133,9 @@ command adapter uses it to avoid reopening failed logs. Collection errors first
 discovered during export also make an otherwise successful command exit nonzero;
 spool-read failures do not mark healthy diagnostic sinks as failed.
 Nested warning/report coordinators share failed-destination state, including
-distinct standard-output/error descriptors that alias the same pipe.
+distinct standard-output/error descriptors that alias the same pipe. The report
+coordinator also tracks result writes/flushes for commands without a warning
+coordinator, so shared failed destinations receive no diagnostic retries.
 
 Reports follow settled library operations, progress and telemetry finalization,
 then command results/errors and deferred download warnings. Authentication,
@@ -151,6 +153,7 @@ retrying. A primary operation error or cancellation retains precedence.
 An otherwise successful command whose final stdout flush fails also exits
 nonzero, with a result-output diagnostic rather than a report-export diagnostic;
 available reports still reach healthy stderr and enabled logs.
+Failed stdout buffers are guarded against a second flush during process shutdown.
 Broken report destinations are not retried. Reports contain sanitized diagnostic
 metadata, not payloads, headers or raw exception messages; log retention remains
 the caller's responsibility.
