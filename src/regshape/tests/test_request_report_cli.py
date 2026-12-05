@@ -25,6 +25,7 @@ from regshape.libs.decorators import (
     configure_telemetry,
     get_telemetry_config,
     request_report_scope,
+    track_scenario,
     track_time,
 )
 from regshape.libs.decorators._request_report_store import ReportStore
@@ -631,12 +632,13 @@ def test_primary_error_does_not_reopen_failed_telemetry_log(monkeypatch, runner,
     assert "private-operation" not in result.stderr and "private-close" not in result.stderr
 
 
-@pytest.mark.parametrize("boundary,warnings_enabled", [
-    ("write", True), ("flush", True), ("deferred_flush", True),
-    ("write", False), ("flush", False),
+@pytest.mark.parametrize("boundary,warnings_enabled,timed_scenario", [
+    ("write", True, False), ("flush", True, False), ("deferred_flush", True, False),
+    ("write", False, False), ("flush", False, False),
+    ("write", False, True), ("flush", False, True),
 ])
 def test_aliased_result_failure_reaches_outer_report_scope(
-    monkeypatch, tmp_path, boundary, warnings_enabled,
+    monkeypatch, tmp_path, boundary, warnings_enabled, timed_scenario,
 ):
     """Distinct wrappers/descriptors for one pipe must not retry a failed result destination."""
     primary = BrokenPipeError("private-pipe")
@@ -685,26 +687,34 @@ def test_aliased_result_failure_reaches_outer_report_scope(
     def command():
         """Place result delivery outside telemetry, with or without a warning coordinator."""
         with DownloadWarnings() if warnings_enabled else nullcontext() as warnings:
+            def deliver_result():
+                """Fail result delivery while retaining warning coordination where present."""
+                try:
+                    if boundary == "deferred_flush":
+                        assert warnings is not None
+                        warnings.observe(DownloadStatus(
+                            "blob", DIGEST, "fallback", "full", "etag_changed", None, 2, DownloadStats(),
+                        ))
+                        sys.stdout.write("Published")
+                    else:
+                        click.echo("Published")
+                except BaseException:
+                    if warnings is not None:
+                        warnings.result_failed()
+                    raise
+
             @telemetry_options
+            @track_scenario("test")
             def operation():
-                """Complete a library scope before telemetry closes its owned log."""
+                """Optionally deliver inside a timed scenario before telemetry log finalization."""
                 with request_report_scope("test", "pull"):
                     pass
+                if timed_scenario:
+                    deliver_result()
 
-            operation()
-            try:
-                if boundary == "deferred_flush":
-                    assert warnings is not None
-                    warnings.observe(DownloadStatus(
-                        "blob", DIGEST, "fallback", "full", "etag_changed", None, 2, DownloadStats(),
-                    ))
-                    sys.stdout.write("Published")
-                else:
-                    click.echo("Published")
-            except BaseException:
-                if warnings is not None:
-                    warnings.result_failed()
-                raise
+            operation(time_scenarios=timed_scenario)
+            if not timed_scenario:
+                deliver_result()
 
     output, error = PipeSink(output_fd, result=True), PipeSink(error_fd)
     log = tmp_path / "report.log"

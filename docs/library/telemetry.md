@@ -135,7 +135,8 @@ spool-read failures do not mark healthy diagnostic sinks as failed.
 Nested warning/report coordinators share failed-destination state, including
 distinct standard-output/error descriptors that alias the same pipe. The report
 coordinator also tracks result writes/flushes for commands without a warning
-coordinator, so shared failed destinations receive no diagnostic retries.
+coordinator. Aliased proxies share failure state immediately, so even scenario
+telemetry emitted before the outer command exits cannot retry a failed destination.
 
 Reports follow settled library operations, progress and telemetry finalization,
 then command results/errors and deferred download warnings. Authentication,

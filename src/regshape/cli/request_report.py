@@ -203,7 +203,9 @@ class _CommandReport:
         self.stdout = sys.stdout
         self.output = _DownloadOutput(self.stderr)
         self.shared_stdout = _same_output_sink(self.stdout, self.stderr)
-        self.result_output = self.output if self.stdout is self.stderr else _DownloadOutput(self.stdout)
+        self.result_output = self.output if self.stdout is self.stderr else _DownloadOutput(
+            self.stdout, failure_owner=self.output if self.shared_stdout else None,
+        )
         sys.stdout = self.result_output
         sys.stderr = self.output
         try:

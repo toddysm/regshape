@@ -163,20 +163,41 @@ def download_policy(
 class _DownloadOutput(io.TextIOBase, IO[str]):
     """Track diagnostic failures throughout one command without owning its stderr.
 
-    Existing display cleanup keeps its repaint behavior; the outer warning
-    collector uses the persistent flag to avoid any additional diagnostics.
+    Failed destinations reject subsequent I/O, including display/telemetry cleanup.
+    Aliased proxies share their first failure immediately, before any outer exit.
     ``failure`` retains the first exact sink exception for operation boundaries
     that must distinguish diagnostic I/O from acquisition I/O.
     Known failures propagate through nested coordinating proxies without I/O.
     """
 
-    def __init__(self, stream: IO[str]) -> None:
-        """Borrow a text sink before telemetry setup or progress suppression is decided."""
+    def __init__(self, stream: IO[str], *, failure_owner: "_DownloadOutput | None" = None) -> None:
+        """Borrow a text sink, optionally sharing failure state with a known aliased proxy."""
         super().__init__()
         self.stream = stream
-        self.failed = False
-        self.failure: BaseException | None = None
+        self._failure_owner: _DownloadOutput = self if failure_owner is None else failure_owner._failure_owner
+        self._failed = False
+        self._failure: BaseException | None = None
         self._buffer: _DownloadBinaryOutput | None = None
+
+    @property
+    def failed(self) -> bool:
+        """Expose the immediate failure state shared by every known alias."""
+        return self._failure_owner._failed
+
+    @failed.setter
+    def failed(self, value: bool) -> None:
+        """Update the canonical failure state rather than one proxy's private copy."""
+        self._failure_owner._failed = value
+
+    @property
+    def failure(self) -> BaseException | None:
+        """Expose the exact first exception retained for the shared destination."""
+        return self._failure_owner._failure
+
+    @failure.setter
+    def failure(self, error: BaseException | None) -> None:
+        """Store the destination exception for all aliases; mark_failed retains the first."""
+        self._failure_owner._failure = error
 
     def mark_failed(self, error: BaseException | None = None) -> None:
         """Share a known failed destination with outer proxies, retaining the first exact error."""
@@ -186,10 +207,24 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         if isinstance(self.stream, _DownloadOutput):
             self.stream.mark_failed(error)
 
+    def _verify_healthy(self) -> None:
+        """Reject known failures without I/O, retaining ordinary exception identity.
+
+        Cancellation is not re-raised by an encoding-wrapper destructor; the
+        command boundary already retains it as the primary error or exit cause.
+        """
+        if self.failed:
+            if isinstance(self.failure, Exception):
+                raise self.failure
+            raise OSError("Output destination already failed") from self.failure
+
     def write(self, text: str) -> int:
-        """Record a real text-write failure, excluding Click's empty binary probes."""
+        """Record actual text writes; Click's empty probes perform no destination I/O."""
         if not isinstance(text, str):
             raise TypeError("Download diagnostics require text")
+        if not text:
+            return 0
+        self._verify_healthy()
         try:
             return self.stream.write(text)
         except BaseException as error:
@@ -198,6 +233,7 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
 
     def flush(self) -> None:
         """Record flush failures without changing their exception identity."""
+        self._verify_healthy()
         try:
             self.stream.flush()
         except BaseException as error:
@@ -248,14 +284,11 @@ class _DownloadBinaryOutput(io.BufferedIOBase):
         """Retain the underlying buffer only for Click's result encoding/binary writes."""
         self.stream, self.owner = stream, owner
 
-    def _verify_healthy(self) -> None:
-        """Reject known failures without I/O, including encoding-wrapper destructor flushes."""
-        if self.owner.failed:
-            raise OSError("Output destination already failed") from self.owner.failure
-
     def write(self, data) -> int:
-        """Track encoded/binary result writes without weakening the original buffer's contract."""
-        self._verify_healthy()
+        """Track encoded/binary writes without forwarding Click's empty buffer probes."""
+        if data == b"":
+            return 0
+        self.owner._verify_healthy()
         try:
             return self.stream.write(data)
         except BaseException as error:
@@ -264,7 +297,7 @@ class _DownloadBinaryOutput(io.BufferedIOBase):
 
     def flush(self) -> None:
         """Track encoding-wrapper flush failures and never retry a known failed buffer."""
-        self._verify_healthy()
+        self.owner._verify_healthy()
         try:
             self.stream.flush()
         except BaseException as error:
