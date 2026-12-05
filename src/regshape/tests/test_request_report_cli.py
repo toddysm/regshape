@@ -423,12 +423,58 @@ def test_collector_initialization_failure_is_sanitized(monkeypatch, runner):
     @telemetry_options
     def command():
         """Never acknowledge an operation when diagnostic initialization fails."""
+        with request_report_scope("test", "pull"):
+            pass
         click.echo("unexpected")
 
     result = runner.invoke(command, [])
     assert result.exit_code == 1 and not result.stdout
     assert "Request report initialization failed (OSError)" in result.stderr
     assert "private-canary" not in result.stderr
+
+
+@pytest.mark.parametrize("command", ["layout", "docker"])
+def test_invalid_destination_precedes_unavailable_report_storage(monkeypatch, runner, tmp_path, command):
+    """Portable semantic preflight retains its error even when secure storage is unavailable."""
+    def unavailable():
+        """Reject any collector acquisition before a valid library operation starts."""
+        raise AssertionError("invalid input acquired report storage")
+
+    monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", unavailable)
+    args = [command, "push", "--dest", "registry.example:/repo"]
+    args += ["--path", str(tmp_path)] if command == "layout" else ["--image", "unused"]
+    result = runner.invoke(regshape, args)
+    assert result.exit_code == (2 if command == "layout" else 1)
+    assert "Invalid push destination" in result.stderr
+    assert get_telemetry_config().request_report_factory is None
+
+
+@pytest.mark.parametrize("alias", ["same", "symlink", "hardlink"])
+def test_manifest_output_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path, alias):
+    """Reject aliases before log acquisition, HTTP or any overwrite of the existing manifest."""
+    output = tmp_path / "manifest.json"
+    output.write_text('{"keep":"unchanged"}')
+    log = tmp_path / "report.log"
+    if alias == "same":
+        log = output
+    elif alias == "symlink":
+        log.symlink_to(output)
+    else:
+        log.hardlink_to(output)
+
+    def forbidden(*args, **kwargs):
+        """Prohibit telemetry acquisition and credential access during alias preflight."""
+        raise AssertionError("alias preflight acquired a resource")
+
+    monkeypatch.setattr("regshape.libs.decorators.open", forbidden, raising=False)
+    monkeypatch.setattr("regshape.libs.transport.client.resolve_credentials", forbidden)
+    result = runner.invoke(regshape, [
+        "--log-file", str(log), "manifest", "get", "-a", SOURCE,
+        "--output", str(output), "--no-progress",
+    ])
+    assert result.exit_code == 2 and not result.stdout
+    assert "must name different paths" in result.stderr
+    assert output.read_text() == log.read_text() == '{"keep":"unchanged"}'
 
 
 @pytest.mark.parametrize("boundary", ["open", "short_write", "flush", "close"])

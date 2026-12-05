@@ -36,6 +36,31 @@ def reports(tmp_path):
         yield collector
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_lazy_factory_acquires_once_only_when_no_explicit_collector(reports, explicit):
+    """Caller-owned factories wait for a scope; a supplied collector always takes precedence."""
+    acquired = []
+
+    def acquire():
+        """Return the caller's live collector only when no explicit collector was configured."""
+        assert not explicit
+        acquired.append(reports)
+        return reports
+
+    config = TelemetryConfig(
+        request_report_collector=reports if explicit else None,
+        request_report_factory=acquire,
+    )
+    with telemetry_session(config):
+        assert not acquired
+        for _ in range(2):
+            with request_report_scope("test", "pull") as scope:
+                assert scope is not None
+                assert config.request_report_collector is reports
+    assert len(acquired) == int(not explicit)
+    assert len(list(reports.iter_reports())) == 2
+
+
 def _request(scope, group, url=URL, *, attempt=1, call_id=None, hop=0, size=7):
     """Observe one complete synthetic dispatch without performing network/body I/O."""
     call = scope.start_call(group, url, attempt=attempt, call_id=call_id,

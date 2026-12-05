@@ -104,9 +104,20 @@ diagnostics by default, including noninteractive invocations.
   telemetry closes its log before result/warning delivery; the report adapter
   then opens the same path in append mode for report delivery and closes only
   that owned handle. A failed telemetry log is not reopened.
+  Manifest downloads reject log/output aliases (including hard links and
+  symlinks) before opening either destination.
 - `--time-methods`, `--time-scenarios`, `--debug-calls`, and `--metrics` remain
   independently opt-in. All six common telemetry controls are also available
   on `docker push`.
+
+Storage is acquired lazily at the first explicit library operation scope, so
+preflight-only failures retain their command errors without allocating a
+collector. The SDK's `request_report_factory` supports the same caller-owned
+lazy acquisition; an explicit `request_report_collector` takes precedence.
+Secure report storage currently requires native Linux/macOS filesystem
+primitives. Other platforms fail explicitly instead of producing an unverified
+report; use `-tv 0` for commands otherwise supported there. This does not bypass
+separate native-filesystem requirements of artifact and layout operations.
 
 Reports follow settled library operations, progress and telemetry finalization,
 then command results/errors and deferred download warnings. Authentication,

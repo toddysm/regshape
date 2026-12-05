@@ -1445,11 +1445,17 @@ def request_report_scope(
     """Enable an operation from TelemetryConfig, acquiring nothing when reporting is disabled.
 
     Operations, not telemetry-session exit, choose their reporting boundaries.
+    If configured without an existing collector, a caller-owned factory acquires
+    one at the first scope, after command preflight; acquisition failures propagate.
     This helper does not automatically instrument legacy operations or emit text.
     """
     from regshape.libs.decorators import get_telemetry_config
 
-    collector = get_telemetry_config().request_report_collector
+    config = get_telemetry_config()
+    collector = config.request_report_collector
+    if collector is None and config.request_report_factory is not None:
+        collector = config.request_report_factory()
+        config.request_report_collector = collector
     if collector is None:
         parent = current_report_scope()
         collector = parent._inv.collector if parent is not None else None

@@ -17,6 +17,7 @@
 """
 
 import sys
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -64,6 +65,10 @@ class TelemetryConfig:
     :param request_report_collector: Optional caller-owned request-report store.
         Defaults to None. Operations explicitly establish reporting scopes;
         telemetry-session exit neither finalizes reports nor closes the collector.
+    :param request_report_factory: Optional caller-owned lazy acquisition callback.
+        The first explicit operation scope installs its returned collector only
+        when no collector is present. Preflight-only invocations acquire nothing.
+        The caller retains cleanup ownership and acquisition errors propagate.
     """
     time_methods_enabled: bool = False
     time_scenarios_enabled: bool = False
@@ -77,6 +82,7 @@ class TelemetryConfig:
     method_timings: list[tuple[str, float]] = field(default_factory=list)
     metrics: PerformanceMetrics = field(default_factory=PerformanceMetrics)
     request_report_collector: RequestReportCollector | None = field(default=None, repr=False)
+    request_report_factory: Callable[[], RequestReportCollector] | None = field(default=None, repr=False)
 
 
 _telemetry_config: ContextVar[TelemetryConfig] = ContextVar(

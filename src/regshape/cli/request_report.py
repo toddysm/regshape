@@ -216,16 +216,24 @@ class _CommandReport:
         return self
 
     def activate(self, config: TelemetryConfig) -> None:
-        """Acquire only the library collector; normal telemetry cleanup still precedes results."""
+        """Defer acquisition to the first library scope, preserving command preflight errors."""
         if self.config is not None:
             raise RuntimeError("Command request reporting is already active")
         self.config = config
+        config.request_report_factory = self.acquire
+
+    def acquire(self) -> RequestReportCollector:
+        """Acquire only the library collector, surfacing safe errors before remote side effects."""
         try:
             self.collector = RequestReportCollector()
         except (RequestReportError, OSError, ValueError) as error:
             code = Failure.from_exception(error, "collection").code
-            raise click.ClickException(f"Request report initialization failed ({code}).") from error
-        config.request_report_collector = self.collector
+            raise click.ClickException(
+                f"Request report initialization failed ({code}). "
+                "Secure report storage is unsupported or unavailable; "
+                "use --telemetry-verbosity 0 to disable request reporting."
+            ) from error
+        return self.collector
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None,
@@ -356,6 +364,8 @@ class _CommandReport:
                 self.config.output = self.stderr
             if self.config is not None and self.config.request_report_collector is self.collector:
                 self.config.request_report_collector = None
+            if self.config is not None and self.config.request_report_factory == self.acquire:
+                self.config.request_report_factory = None
             if sys.stderr is self.output:
                 sys.stderr = _FailedFlushStream(self.stderr) if self.output.failed else self.stderr
             if self.shared_stdout and sys.stdout is self.output:
@@ -386,7 +396,7 @@ def activate_reporting(config: TelemetryConfig) -> None:
 def bind_reporting_log(config: TelemetryConfig) -> None:
     """Track enabled-log failures without changing library session ownership or close timing."""
     reporting = _active.get()
-    if reporting is not None and reporting.collector is not None and config.log_file is not None:
+    if reporting is not None and reporting.config is config and config.log_file is not None:
         reporting.log_output = _DownloadOutput(config.log_file)
         config.log_file = reporting.log_output
 
