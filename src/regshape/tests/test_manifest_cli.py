@@ -82,14 +82,10 @@ def test_registry_constructor_auth_faults_use_command_boundaries(
     original_exit = ProgressDisplay.__exit__
 
     def fail_resolution(*args, **kwargs):
-        """Capture any command-owned log, then fail before registry I/O.
-
-        Docker push delegates without telemetry_options, so it has no owned log.
-        """
+        """Capture every command's owned log, then fail before registry I/O."""
         config = get_telemetry_config()
-        if arguments[0] != "docker":
-            assert config.log_file is not None and not config.log_file.closed
-            logs.append(config.log_file)
+        assert config.log_file is not None and not config.log_file.closed
+        logs.append(config.log_file)
         raise error
 
     def exit_display(self, *args):
@@ -119,7 +115,7 @@ def test_registry_constructor_auth_faults_use_command_boundaries(
         request.assert_not_called()
         session_request.assert_not_called()
         execute.assert_not_called()
-        assert bool(logs) is (arguments[0] != "docker")
+        assert logs
         assert all(log.closed for log in logs)
         assert bool(exits) is has_progress
         assert not output.exists()

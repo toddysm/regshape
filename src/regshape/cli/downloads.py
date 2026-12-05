@@ -1,4 +1,4 @@
-"""Validate download controls/log separation and defer safe warnings until cleanup.
+"""Validate transfer-file/log separation and defer safe download warnings until cleanup.
 
 The collector never prints from a status callback. Commands place this scope
 outside telemetry, progress and result output; it owns neither workers nor sinks.
@@ -9,14 +9,16 @@ import logging
 import os
 import sys
 from collections.abc import Callable
+from functools import wraps
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Any, Literal, final
+from typing import IO, Any, Literal, TypeVar, final
 from unicodedata import normalize
 
 import click
 from click.core import ParameterSource
 
+from regshape.cli.formatting import emit_error
 from regshape.cli.progress import (
     ProgressDisplay,
     _redirect_stderr_handlers,
@@ -30,10 +32,11 @@ if sys.platform == "win32":
     import msvcrt
 
 _DARWIN_PC_CASE_SENSITIVE = 11  # sys/unistd.h; not exposed in Python's pathconf_names.
+_R = TypeVar("_R")
 
 
-def separate_log_output(output: str) -> None:
-    """Reject equivalent log/output paths before telemetry can create or append to either.
+def separate_log_output(output: str, *, source: bool = False) -> None:
+    """Reject log aliases of transfer files before telemetry creates or appends to either.
 
     Resolve parent/symlink spellings and detect existing hard links. On Darwin,
     query the actual volume's case policy before comparing absent leaf names.
@@ -41,6 +44,10 @@ def separate_log_output(output: str) -> None:
     names fail closed, including canonical Unicode spelling differences.
     Missing parents are left to SDK output preflight, before telemetry opens.
     This is a usage check, not a reservation against concurrent namespace changes.
+    ``source`` identifies an upload input (file or directory), not a download output.
+    Directory sources reject logs within the source namespace by ancestor
+    identity. Existing outside logs must have one link: ambiguous hard-linked
+    logs fail closed without an unbounded walk of the source graph.
     """
     ctx = click.get_current_context()
     log_path = ctx.obj.get("log_file") if ctx.obj else None
@@ -49,6 +56,16 @@ def separate_log_output(output: str) -> None:
     target, log = Path(output).resolve(), Path(log_path).resolve()
     target_exists, log_exists = target.exists(), log.exists()
     aliases = target == log or (target_exists and log_exists and target.samefile(log))
+    if source and target.is_dir():
+        if any(parent.exists() and parent.samefile(target) for parent in (log, *log.parents)):
+            raise click.BadParameter(
+                "Telemetry log must be outside the source layout.", param_hint="--log-file",
+            )
+        if log_exists and log.stat().st_nlink != 1:
+            raise click.BadParameter(
+                "Cannot prove source/log separation for a non-unique log file; "
+                "choose a new log path outside the source layout.", param_hint="--log-file",
+            )
     target_name, log_name = normalize("NFD", target.name), normalize("NFD", log.name)
     if (
         not aliases and not (target_exists or log_exists)
@@ -67,9 +84,30 @@ def separate_log_output(output: str) -> None:
                 "choose names differing beyond case.", param_hint="--log-file",
             )
     if aliases:
+        role = "upload source" if source else "download output"
         raise click.BadParameter(
-            "Telemetry log and download output must name different paths.", param_hint="--log-file",
+            f"Telemetry log and {role} must name different paths.", param_hint="--log-file",
         )
+
+
+def separate_file_log(
+    parameter: str, *, source: bool = False,
+) -> Callable[[Callable[..., _R]], Callable[..., _R]]:
+    """Guard an optional parsed transfer path before telemetry or command acquisition."""
+    def decorate(function: Callable[..., _R]) -> Callable[..., _R]:
+        """Retain Click option metadata and the command's original return contract."""
+        @wraps(function)
+        def wrapper(*args: Any, **kwargs: Any) -> _R:
+            """Use shared path, symlink, hard-link and volume-case usage checks."""
+            path = kwargs.get(parameter)
+            if path is not None:
+                try:
+                    separate_log_output(path, source=source)
+                except (OSError, RuntimeError) as error:
+                    emit_error("--log-file", f"Cannot inspect log/output separation: {error}")
+            return function(*args, **kwargs)
+        return wrapper
+    return decorate
 
 
 def download_options(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -125,39 +163,81 @@ def download_policy(
 class _DownloadOutput(io.TextIOBase, IO[str]):
     """Track diagnostic failures throughout one command without owning its stderr.
 
-    Existing display cleanup keeps its repaint behavior; the outer warning
-    collector uses the persistent flag to avoid any additional diagnostics.
+    Failed destinations reject subsequent I/O, including display/telemetry cleanup.
+    Aliased proxies share their first failure immediately, before any outer exit.
     ``failure`` retains the first exact sink exception for operation boundaries
     that must distinguish diagnostic I/O from acquisition I/O.
+    Known failures propagate through nested coordinating proxies without I/O.
     """
 
-    def __init__(self, stream: IO[str]) -> None:
-        """Borrow a text sink before telemetry setup or progress suppression is decided."""
+    def __init__(self, stream: IO[str], *, failure_owner: "_DownloadOutput | None" = None) -> None:
+        """Borrow a text sink, optionally sharing failure state with a known aliased proxy."""
         super().__init__()
         self.stream = stream
-        self.failed = False
-        self.failure: BaseException | None = None
+        self._failure_owner: _DownloadOutput = self if failure_owner is None else failure_owner._failure_owner
+        self._failed = False
+        self._failure: BaseException | None = None
+        self._buffer: _DownloadBinaryOutput | None = None
+
+    @property
+    def failed(self) -> bool:
+        """Expose the immediate failure state shared by every known alias."""
+        return self._failure_owner._failed
+
+    @failed.setter
+    def failed(self, value: bool) -> None:
+        """Update the canonical failure state rather than one proxy's private copy."""
+        self._failure_owner._failed = value
+
+    @property
+    def failure(self) -> BaseException | None:
+        """Expose the exact first exception retained for the shared destination."""
+        return self._failure_owner._failure
+
+    @failure.setter
+    def failure(self, error: BaseException | None) -> None:
+        """Store the destination exception for all aliases; mark_failed retains the first."""
+        self._failure_owner._failure = error
+
+    def mark_failed(self, error: BaseException | None = None) -> None:
+        """Share a known failed destination with outer proxies, retaining the first exact error."""
+        self.failed = True
+        if self.failure is None:
+            self.failure = error
+        if isinstance(self.stream, _DownloadOutput):
+            self.stream.mark_failed(error)
+
+    def _verify_healthy(self) -> None:
+        """Reject known failures without I/O, retaining ordinary exception identity.
+
+        Cancellation is not re-raised by an encoding-wrapper destructor; the
+        command boundary already retains it as the primary error or exit cause.
+        """
+        if self.failed:
+            if isinstance(self.failure, Exception):
+                raise self.failure
+            raise OSError("Output destination already failed") from self.failure
 
     def write(self, text: str) -> int:
-        """Record a real text-write failure, excluding Click's empty binary probes."""
+        """Record actual text writes; Click's empty probes perform no destination I/O."""
         if not isinstance(text, str):
             raise TypeError("Download diagnostics require text")
+        if not text:
+            return 0
+        self._verify_healthy()
         try:
             return self.stream.write(text)
         except BaseException as error:
-            self.failed = True
-            if self.failure is None:
-                self.failure = error
+            self.mark_failed(error)
             raise
 
     def flush(self) -> None:
         """Record flush failures without changing their exception identity."""
+        self._verify_healthy()
         try:
             self.stream.flush()
         except BaseException as error:
-            self.failed = True
-            if self.failure is None:
-                self.failure = error
+            self.mark_failed(error)
             raise
 
     def writable(self) -> bool:
@@ -178,12 +258,97 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         return getattr(self.stream, "encoding", None)
 
     @property
+    def buffer(self) -> "_DownloadBinaryOutput":
+        """Expose a tracked binary buffer for Click's encoding adaptation and binary echo.
+
+        Streams without a binary buffer retain their usual AttributeError.
+        The borrowed buffer shares text failure state and is never closed.
+        """
+        if self._buffer is None:
+            self._buffer = _DownloadBinaryOutput(getattr(self.stream, "buffer"), self)
+        return self._buffer
+
+    @property
     def closed(self) -> bool:
         """Expose borrowed-sink closure so deferred telemetry never flushes a closed destination."""
         return self.stream.closed
 
     def close(self) -> None:
         """Never close or flush the borrowed sink, including during adapter destruction."""
+
+
+class _DownloadBinaryOutput(io.BufferedIOBase):
+    """Borrow a binary buffer while sharing text-proxy failure and ownership state."""
+
+    def __init__(self, stream: IO[bytes], owner: _DownloadOutput) -> None:
+        """Retain the underlying buffer only for Click's result encoding/binary writes."""
+        self.stream, self.owner = stream, owner
+
+    def write(self, data) -> int:
+        """Track encoded/binary writes without forwarding Click's empty buffer probes."""
+        if data == b"":
+            return 0
+        self.owner._verify_healthy()
+        try:
+            return self.stream.write(data)
+        except BaseException as error:
+            self.owner.mark_failed(error)
+            raise
+
+    def flush(self) -> None:
+        """Track encoding-wrapper flush failures and never retry a known failed buffer."""
+        self.owner._verify_healthy()
+        try:
+            self.stream.flush()
+        except BaseException as error:
+            self.owner.mark_failed(error)
+            raise
+
+    def writable(self) -> bool:
+        """Expose the borrowed destination's binary-output capability."""
+        return self.stream.writable()
+
+    def fileno(self) -> int:
+        """Preserve the actual process destination for Click's platform handling."""
+        return self.stream.fileno()
+
+    def isatty(self) -> bool:
+        """Keep terminal detection tied to the borrowed buffer."""
+        return self.stream.isatty()
+
+    @property
+    def closed(self) -> bool:
+        """Reflect borrowed-buffer closure without transferring ownership."""
+        return self.stream.closed
+
+    def close(self) -> None:
+        """Never close or flush the borrowed buffer during encoding-wrapper destruction."""
+
+
+def _same_output_sink(output: IO[str], error: IO[str]) -> bool:
+    """Recognize borrowed stream aliases without I/O, including duplicated pipe descriptors.
+
+    Unavailable descriptor identities establish no sharing beyond object identity.
+    Windows pipes require kernel-handle comparison because their stat identity is zero.
+    """
+    if output is error:
+        return True
+    try:
+        output_fd, error_fd = output.fileno(), error.fileno()
+        if output_fd == error_fd:
+            return True
+        if sys.platform == "win32":
+            compare = getattr(ctypes.WinDLL("kernelbase"), "CompareObjectHandles", None)
+            if compare is not None:
+                compare.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                compare.restype = ctypes.c_int
+                return bool(compare(
+                    msvcrt.get_osfhandle(output_fd), msvcrt.get_osfhandle(error_fd),
+                ))
+        output_stat, error_stat = os.fstat(output_fd), os.fstat(error_fd)
+        return output_stat.st_ino != 0 and os.path.samestat(output_stat, error_stat)
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 def _raise_silent_exit(exc: BaseException | None) -> None:
@@ -234,37 +399,15 @@ class DownloadWarnings:
             self._affected.add(event.digest)
 
     def result_failed(self) -> None:
-        """Do not diagnose through stderr when it aliases a failed final-result destination."""
+        """Share failed-result alias state with outer coordinators, without retrying any sink."""
         if self._output is not None and self._shares_result_sink():
-            self._output.failed = True
+            self._output.mark_failed()
 
     def _shares_result_sink(self) -> bool:
-        """Recognize shared objects or OS destinations without writing to either stream.
-
-        If descriptors or destination identities are unavailable, only object
-        identity can establish sharing; unrelated healthy stderr remains usable.
-        """
-        if sys.stdout is self._stderr or sys.stdout is sys.stderr:
-            return True
-        if self._stderr is None:
-            return False
-        try:
-            output_fd, error_fd = sys.stdout.fileno(), self._stderr.fileno()
-            if output_fd == error_fd:
-                return True
-            if sys.platform == "win32":
-                # Windows pipes have zero stat identities; compare kernel handles instead.
-                compare = getattr(ctypes.WinDLL("kernelbase"), "CompareObjectHandles", None)
-                if compare is not None:
-                    compare.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-                    compare.restype = ctypes.c_int
-                    return bool(compare(
-                        msvcrt.get_osfhandle(output_fd), msvcrt.get_osfhandle(error_fd),
-                    ))
-            output_stat, error_stat = os.fstat(output_fd), os.fstat(error_fd)
-            return output_stat.st_ino != 0 and os.path.samestat(output_stat, error_stat)
-        except (AttributeError, OSError, ValueError):
-            return False
+        """Use shared destination detection while retaining current stderr object aliases."""
+        return sys.stdout is sys.stderr or (
+            self._stderr is not None and _same_output_sink(sys.stdout, self._stderr)
+        )
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None,
@@ -309,6 +452,8 @@ class DownloadWarnings:
                 sys.stdout.flush()
             except BaseException as flush_error:
                 if self._shares_result_sink():
+                    if self._output is not None:
+                        self._output.mark_failed(flush_error)
                     _raise_silent_exit(flush_error)
                     raise
                 primary = flush_error

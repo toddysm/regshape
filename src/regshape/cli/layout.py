@@ -24,6 +24,7 @@ import json
 import click
 import requests
 
+from regshape.cli.downloads import separate_file_log
 from regshape.cli.formatting import emit_error, emit_json, progress_status
 from regshape.cli.layout_inspect import (
     bind_inspection_telemetry,
@@ -32,6 +33,8 @@ from regshape.cli.layout_inspect import (
 )
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
+from regshape.cli.request_report import request_reporting
+from regshape.libs.decorators import request_report_scope
 from regshape.libs.artifacts.models import ArtifactLimits
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import (
@@ -769,6 +772,8 @@ def _format_size(size: int) -> str:
 
 
 @layout.command("push")
+@request_reporting
+@separate_file_log("layout_path", source=True)
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @click.option("--max-manifest-bytes", type=click.IntRange(min=1), default=None)
@@ -821,6 +826,11 @@ def push_cmd(
     Dry-run uses that same snapshot/plan and constructs no client. Interactive
     progress retains one row per unique blob; JSON/--no-progress suppress it.
     Native safe snapshots require Linux/Darwin; Windows fails closed.
+    A library scope includes local planning and dry runs; only actual registry
+    calls enter its remote history. Its source is the supplied layout path,
+    matching the library entry point. The automatic report follows final output.
+    Logs must be outside directory sources with a unique link; archive/log aliases
+    are rejected before telemetry acquisition, including in dry-run mode.
     """
     try:
         registry, repo, tag_override = parse_push_destination(dest)
@@ -837,7 +847,10 @@ def push_cmd(
     if tag_override:
         dest_display += f":{tag_override}"
     try:
-        with LayoutPushPlan(layout_path, tag_override, limits=limits) as plan:
+        with request_report_scope(
+                "layout push", "push", source=str(layout_path), destination=dest_display,
+        ), \
+                LayoutPushPlan(layout_path, tag_override, limits=limits) as plan:
             if dry_run:
                 _push_dry_run(plan, registry, repo, as_json)
                 return

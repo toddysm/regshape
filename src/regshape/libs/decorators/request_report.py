@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 from types import TracebackType
-from typing import Literal, TextIO, TypeVar
+from typing import Literal, TypeVar
 from urllib.parse import urlsplit
 
 import requests
@@ -33,6 +33,7 @@ from regshape.libs.decorators._request_report_store import ReportStore
 from regshape.libs.decorators.sanitization import (
     sanitize_report_location, sanitize_report_text, sanitize_report_url,
 )
+from regshape.libs.decorators.streams import TextOutput
 from regshape.libs.errors import ArtifactError, RegShapeError, RequestReportError
 
 Direction = Literal["pull", "push"]
@@ -328,7 +329,7 @@ class _Array:
     items: Iterator[object]
 
 
-def _write_json(output: TextIO, value: object, indent: int | None, depth: int = 0) -> None:
+def _write_json(output: TextOutput, value: object, indent: int | None, depth: int = 0) -> None:
     """Write bounded primitives or lazy arrays; propagate the original sink exception."""
     if is_dataclass(value) and not isinstance(value, (type, _Array)):
         value = _plain(value)
@@ -358,7 +359,7 @@ def _write_json(output: TextIO, value: object, indent: int | None, depth: int = 
     _emit(output, closing)
 
 
-def _emit(output: TextIO, text: str) -> None:
+def _emit(output: TextOutput, text: str) -> None:
     """Detect short writes without flushing, closing or retrying a borrowed sink."""
     if output.write(text) != len(text):
         raise RequestReportError("report_export", "export")
@@ -1325,9 +1326,10 @@ class RequestReport:
                 "references": _Array(self.iter_references(group.id)),
             }
 
-    def write_json(self, output: TextIO, *, indent: int | None = None) -> None:
+    def write_json(self, output: TextOutput, *, indent: int | None = None) -> None:
         """Stream a complete schema-v1 document, borrowing the output without flush/close.
 
+        Accept the shared writable-text protocol, including coordinating proxies.
         Export can be repeated until collector close. Sink exceptions propagate
         unchanged; short writes raise RequestReportError. Failed sinks are never
         retried. ``indent`` must be None or an integer in [0, 8].
@@ -1443,11 +1445,22 @@ def request_report_scope(
     """Enable an operation from TelemetryConfig, acquiring nothing when reporting is disabled.
 
     Operations, not telemetry-session exit, choose their reporting boundaries.
+    If configured without an existing collector, a caller-owned factory acquires
+    one at the first scope, after command preflight. Acquisition is serialized
+    per configuration; failures propagate without installing a collector.
     This helper does not automatically instrument legacy operations or emit text.
     """
     from regshape.libs.decorators import get_telemetry_config
 
-    collector = get_telemetry_config().request_report_collector
+    config = get_telemetry_config()
+    collector = config.request_report_collector
+    if collector is None and config.request_report_factory is not None:
+        with config._request_report_lock:
+            collector = config.request_report_collector
+            factory = config.request_report_factory
+            if collector is None and factory is not None:
+                collector = factory()
+                config.request_report_collector = collector
     if collector is None:
         parent = current_report_scope()
         collector = parent._inv.collector if parent is not None else None

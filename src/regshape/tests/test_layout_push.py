@@ -389,7 +389,7 @@ class TestPushCLI:
             "--json",
         ])
         assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
+        data = json.loads(result.stdout)
         assert data["summary"]["manifests_pushed"] == 1
         assert data["manifests"][0]["status"] == "pushed"
 
@@ -429,7 +429,7 @@ class TestPushCLI:
             "--json",
         ])
         assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
+        data = json.loads(result.stdout)
         assert data["dry_run"] is True
         assert len(data["manifests"]) == 1
         assert len(data["manifests"][0]["blobs"]) >= 1
