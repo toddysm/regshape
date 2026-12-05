@@ -6,6 +6,7 @@ streaming, workers, publication, telemetry and result/error lifetimes.
 
 import io
 import json
+import os
 import sys
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
@@ -13,6 +14,7 @@ from contextlib import contextmanager
 import click
 import pytest
 
+from regshape.cli.downloads import DownloadWarnings
 from regshape.cli.main import regshape
 from regshape.cli.request_report import render_text, request_reporting
 from regshape.cli.telemetry import telemetry_options
@@ -579,6 +581,95 @@ def test_primary_error_does_not_reopen_failed_telemetry_log(monkeypatch, runner,
     assert not reopened
     assert "Pull request report - FAILED" in result.stderr
     assert "private-operation" not in result.stderr and "private-close" not in result.stderr
+
+
+@pytest.mark.parametrize("boundary", ["write", "flush", "deferred_flush"])
+def test_aliased_result_failure_reaches_outer_report_scope(monkeypatch, tmp_path, boundary):
+    """Distinct wrappers/descriptors for one pipe must not retry a failed result destination."""
+    primary = BrokenPipeError("private-pipe")
+    read_fd, output_fd = os.pipe()
+    error_fd = os.dup(output_fd)
+    failed = False
+    retries = 0
+
+    class PipeSink(io.StringIO):
+        """Expose real duplicated pipe identities with deterministic shared sink failure."""
+
+        def __init__(self, fd, *, result=False):
+            """Borrow the descriptor without writing to or closing the kernel pipe."""
+            super().__init__()
+            self.fd, self.result = fd, result
+
+        def fileno(self):
+            """Allow the shared destination detector to compare actual kernel identities."""
+            return self.fd
+
+        def write(self, text):
+            """Fail once on result output and reject any later diagnostic retry."""
+            nonlocal failed, retries
+            if not isinstance(text, str) or not text:
+                return super().write(text)
+            if failed:
+                retries += 1
+                raise primary
+            if self.result and boundary == "write":
+                failed = True
+                raise primary
+            return super().write(text)
+
+        def flush(self):
+            """Model a final-result flush failure shared by both pipe descriptors."""
+            nonlocal failed, retries
+            if failed:
+                retries += 1
+                raise primary
+            if self.result and boundary in {"flush", "deferred_flush"} and self.getvalue():
+                failed = True
+                raise primary
+
+    @click.command()
+    @request_reporting
+    def command():
+        """Place result delivery outside telemetry, inside the ordinary warning coordinator."""
+        with DownloadWarnings() as warnings:
+            @telemetry_options
+            def operation():
+                """Complete a library scope before telemetry closes its owned log."""
+                with request_report_scope("test", "pull"):
+                    pass
+
+            operation()
+            try:
+                if boundary == "deferred_flush":
+                    warnings.observe(DownloadStatus(
+                        "blob", DIGEST, "fallback", "full", "etag_changed", None, 2, DownloadStats(),
+                    ))
+                    sys.stdout.write("Published")
+                else:
+                    click.echo("Published")
+            except BaseException:
+                warnings.result_failed()
+                raise
+
+    output, error = PipeSink(output_fd, result=True), PipeSink(error_fd)
+    log = tmp_path / "report.log"
+    try:
+        with monkeypatch.context() as streams:
+            streams.setattr(sys, "stdout", output)
+            streams.setattr(sys, "stderr", error)
+            with (
+                click.Context(command, obj={"log_file": str(log)}),
+                pytest.raises(BrokenPipeError) as caught,
+            ):
+                command.callback()
+            assert caught.value is primary
+        assert failed and retries == 0
+        assert "Pull request report" in log.read_text()
+        assert not output.closed and not error.closed
+    finally:
+        os.close(read_fd)
+        os.close(output_fd)
+        os.close(error_fd)
 
 
 @pytest.mark.parametrize("boundary", ["open", "short_write", "flush", "close"])

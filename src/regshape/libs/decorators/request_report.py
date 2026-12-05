@@ -1446,7 +1446,8 @@ def request_report_scope(
 
     Operations, not telemetry-session exit, choose their reporting boundaries.
     If configured without an existing collector, a caller-owned factory acquires
-    one at the first scope, after command preflight; acquisition failures propagate.
+    one at the first scope, after command preflight. Acquisition is serialized
+    per configuration; failures propagate without installing a collector.
     This helper does not automatically instrument legacy operations or emit text.
     """
     from regshape.libs.decorators import get_telemetry_config
@@ -1454,8 +1455,12 @@ def request_report_scope(
     config = get_telemetry_config()
     collector = config.request_report_collector
     if collector is None and config.request_report_factory is not None:
-        collector = config.request_report_factory()
-        config.request_report_collector = collector
+        with config._request_report_lock:
+            collector = config.request_report_collector
+            factory = config.request_report_factory
+            if collector is None and factory is not None:
+                collector = factory()
+                config.request_report_collector = collector
     if collector is None:
         parent = current_report_scope()
         collector = parent._inv.collector if parent is not None else None

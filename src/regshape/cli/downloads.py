@@ -129,6 +129,7 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
     collector uses the persistent flag to avoid any additional diagnostics.
     ``failure`` retains the first exact sink exception for operation boundaries
     that must distinguish diagnostic I/O from acquisition I/O.
+    Known failures propagate through nested coordinating proxies without I/O.
     """
 
     def __init__(self, stream: IO[str]) -> None:
@@ -138,6 +139,14 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         self.failed = False
         self.failure: BaseException | None = None
 
+    def mark_failed(self, error: BaseException | None = None) -> None:
+        """Share a known failed destination with outer proxies, retaining the first exact error."""
+        self.failed = True
+        if self.failure is None:
+            self.failure = error
+        if isinstance(self.stream, _DownloadOutput):
+            self.stream.mark_failed(error)
+
     def write(self, text: str) -> int:
         """Record a real text-write failure, excluding Click's empty binary probes."""
         if not isinstance(text, str):
@@ -145,9 +154,7 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         try:
             return self.stream.write(text)
         except BaseException as error:
-            self.failed = True
-            if self.failure is None:
-                self.failure = error
+            self.mark_failed(error)
             raise
 
     def flush(self) -> None:
@@ -155,9 +162,7 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         try:
             self.stream.flush()
         except BaseException as error:
-            self.failed = True
-            if self.failure is None:
-                self.failure = error
+            self.mark_failed(error)
             raise
 
     def writable(self) -> bool:
@@ -234,9 +239,9 @@ class DownloadWarnings:
             self._affected.add(event.digest)
 
     def result_failed(self) -> None:
-        """Do not diagnose through stderr when it aliases a failed final-result destination."""
+        """Share failed-result alias state with outer coordinators, without retrying any sink."""
         if self._output is not None and self._shares_result_sink():
-            self._output.failed = True
+            self._output.mark_failed()
 
     def _shares_result_sink(self) -> bool:
         """Recognize shared objects or OS destinations without writing to either stream.
@@ -309,6 +314,8 @@ class DownloadWarnings:
                 sys.stdout.flush()
             except BaseException as flush_error:
                 if self._shares_result_sink():
+                    if self._output is not None:
+                        self._output.mark_failed(flush_error)
                     _raise_silent_exit(flush_error)
                     raise
                 primary = flush_error

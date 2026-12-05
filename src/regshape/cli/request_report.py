@@ -319,7 +319,7 @@ class _CommandReport:
                         if failure is None:
                             failure = error
                         if isinstance(error, RequestReportError) and error.code == "report_export":
-                            sink.failed = True
+                            sink.mark_failed(error)
                 collection = report.collection
                 if collection.failure is not None and failure is None:
                     failure = RequestReportError(collection.failure.code, collection.failure.stage)

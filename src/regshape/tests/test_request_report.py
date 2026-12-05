@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+from threading import Event
 
 import pytest
 import requests
@@ -58,6 +59,42 @@ def test_lazy_factory_acquires_once_only_when_no_explicit_collector(reports, exp
                 assert scope is not None
                 assert config.request_report_collector is reports
     assert len(acquired) == int(not explicit)
+    assert len(list(reports.iter_reports())) == 2
+
+
+def test_lazy_factory_is_shared_across_copied_worker_contexts(reports):
+    """Concurrent first scopes must share one acquired collector, without orphaned stores."""
+    first_entered, second_entered, release, second_started = Event(), Event(), Event(), Event()
+    acquired = []
+
+    def acquire():
+        """Hold the first acquisition while another copied context enters a root scope."""
+        acquired.append(reports)
+        (first_entered if len(acquired) == 1 else second_entered).set()
+        assert release.wait(5)
+        return reports
+
+    config = TelemetryConfig(request_report_factory=acquire)
+
+    def operation(*, second=False):
+        """Establish independent worker scopes against the same caller-owned configuration."""
+        if second:
+            second_started.set()
+        with request_report_scope("test", "pull") as scope:
+            assert scope is not None
+
+    with telemetry_session(config), ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(copy_context().run, operation)
+        assert first_entered.wait(5)
+        second = pool.submit(copy_context().run, lambda: operation(second=True))
+        try:
+            assert second_started.wait(5)
+            assert not second_entered.wait(0.1)
+        finally:
+            release.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+    assert acquired == [reports]
     assert len(list(reports.iter_reports())) == 2
 
 

@@ -17,10 +17,12 @@
 """
 
 import sys
+from _thread import LockType
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from threading import Lock
 from types import TracebackType
 from typing import IO, Literal, Optional
 
@@ -69,6 +71,8 @@ class TelemetryConfig:
         The first explicit operation scope installs its returned collector only
         when no collector is present. Preflight-only invocations acquire nothing.
         The caller retains cleanup ownership and acquisition errors propagate.
+        Acquisition is serialized per configuration, including copied contexts;
+        the callback must not recursively establish reporting scopes.
     :ivar cleanup_failed: Session-owned flush/owned-log cleanup status, reset on
         successful entry. True even when an operation error suppresses a cleanup
         exception; outer coordinators must not retry a failed diagnostic log.
@@ -86,6 +90,7 @@ class TelemetryConfig:
     metrics: PerformanceMetrics = field(default_factory=PerformanceMetrics)
     request_report_collector: RequestReportCollector | None = field(default=None, repr=False)
     request_report_factory: Callable[[], RequestReportCollector] | None = field(default=None, repr=False)
+    _request_report_lock: LockType = field(default_factory=Lock, init=False, repr=False, compare=False)
     cleanup_failed: bool = field(default=False, init=False, repr=False)
 
 

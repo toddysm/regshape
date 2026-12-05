@@ -114,6 +114,8 @@ Storage is acquired lazily at the first explicit library operation scope, so
 preflight-only failures retain their command errors without allocating a
 collector. The SDK's `request_report_factory` supports the same caller-owned
 lazy acquisition; an explicit `request_report_collector` takes precedence.
+First acquisition is serialized per configuration, including copied worker
+contexts; factory callbacks must not recursively establish reporting scopes.
 Secure report storage currently requires native Linux/macOS filesystem
 primitives. Other platforms fail explicitly instead of producing an unverified
 report; use `-tv 0` for commands otherwise supported there. This does not bypass
@@ -125,6 +127,8 @@ primary operation error. A successful session entry resets that status. The
 command adapter uses it to avoid reopening failed logs. Collection errors first
 discovered during export also make an otherwise successful command exit nonzero;
 spool-read failures do not mark healthy diagnostic sinks as failed.
+Nested warning/report coordinators share failed-destination state, including
+distinct standard-output/error descriptors that alias the same pipe.
 
 Reports follow settled library operations, progress and telemetry finalization,
 then command results/errors and deferred download warnings. Authentication,
