@@ -224,7 +224,7 @@ def test_exact_bytes_and_completed_eight_field_results(runner, tmp_path, compone
             "component": component, "layer_index": index, "digest": address(payload), "size": len(payload),
             "media_type": f"application/example.{component}", "output_path": str(output),
         }
-        assert console.err.text == ""
+        assert console.err.text.startswith("Pull request report\n")
     else:
         selected = "config" if component == "config" else f"layer {index}"
         assert console.out.text == (
@@ -285,7 +285,7 @@ def test_layer_selection_errors_are_actionable_and_do_not_acquire_blobs(runner, 
         runner, console, registry, tmp_path / "out", component="layer", index=index, options=("--no-progress",),
     )
     assert result.exit_code == 1 and console.out.text == ""
-    assert console.err.text == f"Error [{_SOURCE}]: {message}\n"
+    assert console.err.text.startswith(f"Error [{_SOURCE}]: {message}\nPull request report - FAILED\n")
     assert len(registry.calls) == 1
     assert not list(tmp_path.iterdir())
 

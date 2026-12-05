@@ -83,10 +83,11 @@ class PullReport(AbstractContextManager["PullReport"]):
         self.provenance: DigestSource = "requested"
 
     def __enter__(self) -> "PullReport":
-        """Bind a nested asset with redacted labels without changing the transport selector."""
+        """Bind an enabled or lazily acquired report asset without changing the transport selector."""
         self.stack = ExitStack()
         try:
-            if (get_telemetry_config().request_report_collector is None
+            config = get_telemetry_config()
+            if (config.request_report_collector is None and config.request_report_factory is None
                     and current_report_scope() is None):
                 return self
             self.requested = known_digest(self.reference)

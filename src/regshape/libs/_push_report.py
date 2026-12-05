@@ -39,10 +39,11 @@ class PushReport(AbstractContextManager["PushReport"]):
         self._blob_root = False
 
     def __enter__(self) -> "PushReport":
-        """Begin before local preparation, initializing only this root's push totals."""
+        """Begin an enabled or lazily acquired report before preparation; initialize root totals."""
         self.stack = ExitStack()
         try:
-            if (get_telemetry_config().request_report_collector is None
+            config = get_telemetry_config()
+            if (config.request_report_collector is None and config.request_report_factory is None
                     and current_report_scope() is None):
                 return self
             self.scope = self.stack.enter_context(request_report_scope(

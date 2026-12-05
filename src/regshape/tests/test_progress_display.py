@@ -484,7 +484,8 @@ def test_nested_upload_telemetry_cannot_finalize_failed_success(
         patch.object(terminal, "flush", side_effect=flush),
         patch("regshape.cli.blob.ProgressDisplay", side_effect=display),
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
-        patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
+        patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond) as http,
+        patch("requests.Session.request", side_effect=http),
     ):
         result = runner.invoke(regshape, args)
     assert result.exit_code != 0 and result.stdout == "" and failed
@@ -1229,11 +1230,14 @@ def test_blob_upload_real_library_consumption(
     terminal, now = Terminal(), [0.0]
     observe = ProgressDisplay.observe
     original_stat = os.fstat
+    source_stat = upload_source.stat()
 
     def stat_source(descriptor: int) -> os.stat_result:
         """Model virtual-file size hints while retaining an actual file-backed reader."""
         result = original_stat(descriptor)
-        if source_kind.startswith("virtual-"):
+        if source_kind.startswith("virtual-") and (
+            result.st_dev, result.st_ino
+        ) == (source_stat.st_dev, source_stat.st_ino):
             fields = list(result)
             fields[stat.ST_SIZE] = {
                 "virtual-zero": 0, "virtual-oversized": 4096, "virtual-undersized": 2,
@@ -1291,7 +1295,8 @@ def test_blob_upload_real_library_consumption(
         patch.object(ProgressDisplay, "observe", record),
         patch("regshape.libs.blobs.operations.os.fstat", side_effect=stat_source),
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
-        patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
+        patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond) as http,
+        patch("requests.Session.request", side_effect=http),
     ):
         result = runner.invoke(regshape, args)
     assert result.exit_code == 0, result.output
@@ -1307,7 +1312,10 @@ def test_blob_upload_real_library_consumption(
         e.total_bytes == (len(data) if known_size else None)
         for e in observations if e.phase != TransferPhase.PREPARING
     )
-    assert observations[-1].phase == TransferPhase.COMPLETED and result.stderr == ""
+    assert observations[-1].phase == TransferPhase.COMPLETED
+    assert ("request_report" in result.stderr if mode == "structured" else (
+        result.stderr.startswith("Push request report\n")
+    ))
     if mode == "tty":
         if data:
             assert any("Uploading 2 B" in row for frame in frames for row in frame)
@@ -1408,5 +1416,5 @@ def test_blob_download_real_library_wiring(runner: CliRunner, disabled: bool) ->
         result = runner.invoke(regshape, args)
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["digest"] == digest
-    assert result.stderr == "" and http.call_count == 1
+    assert result.stderr.startswith("Pull request report\n") and http.call_count == 1
     assert ("Downloaded" in terminal.getvalue()) is not disabled

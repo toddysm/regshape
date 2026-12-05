@@ -80,11 +80,82 @@ The Click-only `telemetry_options` decorator lives in `regshape.cli.telemetry`,
 not in the library. It maps the existing six
 [telemetry options](../../specs/telemetry-enhancements.md#8-updated-cli-flags)
 and root `--log-file` value into a library session. Option names, defaults,
-output formats and exit codes are unchanged. The adapter uses
+output formats and existing operation exit codes are unchanged. The adapter uses
 `restore_config=False` so existing outer result/warning scopes retain access
 to the command configuration after the owned log closes.
 
-## Request-report foundation
+### Automatic command-line request reports
+
+Supported leaves automatically print a plain-text **Pull request report** or
+**Push request report** on stderr: `artifact pull`, `config get`, `layer get`,
+`blob get`, `manifest get`, `manifest put`, `layout push`, `docker push`,
+`blob upload`, and `blob mount`. This is an intentional change from quiet
+diagnostics by default, including noninteractive invocations.
+
+- `--telemetry-verbosity 0` (or `-tv 0`) suppresses collection and output without
+  acquiring report storage.
+- `--telemetry-format json` emits one consolidated, schema-versioned
+  `request_report` event per library invocation instead of text. It does not
+  change command-result JSON or raw payloads on stdout.
+- `--no-progress`, result `--json`, and nonterminal stderr suppress animation,
+  **not** reporting. Local-only `layout push --dry-run` reports zero actual
+  requests without constructing a registry client.
+- Root `--log-file PATH` appends the report in the selected format. Existing
+  telemetry closes its log before result/warning delivery; the report adapter
+  then opens the same path in append mode for report delivery and closes only
+  that owned handle. A failed telemetry log is not reopened.
+  Manifest and blob transfers reject logs that alias download outputs or upload
+  source files (including hard links and symlinks) before opening either file.
+  Layout pushes (including dry runs) require logs outside the source directory;
+  existing outside log files must have exactly one hard link. Ambiguous
+  multiply-linked logs fail closed rather than scanning the entire source graph.
+  Archive sources use the same file-alias guard as other uploads.
+- `--time-methods`, `--time-scenarios`, `--debug-calls`, and `--metrics` remain
+  independently opt-in. All six common telemetry controls are also available
+  on `docker push`.
+
+Storage is acquired lazily at the first explicit library operation scope, so
+preflight-only failures retain their command errors without allocating a
+collector. The SDK's `request_report_factory` supports the same caller-owned
+lazy acquisition; an explicit `request_report_collector` takes precedence.
+First acquisition is serialized per configuration, including copied worker
+contexts; factory callbacks must not recursively establish reporting scopes.
+Secure report storage currently requires native Linux/macOS filesystem
+primitives. Other platforms fail explicitly instead of producing an unverified
+report; use `-tv 0` for commands otherwise supported there. This does not bypass
+separate native-filesystem requirements of artifact and layout operations.
+
+The SDK records session flush/owned-log close failures in
+`TelemetryConfig.cleanup_failed`, including secondary failures suppressed by a
+primary operation error. A successful session entry resets that status. The
+command adapter uses it to avoid reopening failed logs. Collection errors first
+discovered during export also make an otherwise successful command exit nonzero;
+spool-read failures do not mark healthy diagnostic sinks as failed.
+Nested warning/report coordinators share failed-destination state, including
+distinct standard-output/error descriptors that alias the same pipe.
+
+Reports follow settled library operations, progress and telemetry finalization,
+then command results/errors and deferred download warnings. Authentication,
+ordered assets, descriptor occurrences, repeated attempts and redirect hops come
+from the library model. Full method names and known digests are retained; terminal
+controls are escaped. Durations use seconds with microsecond precision;
+unavailable facts say `Unknown`, not zero. Remote activity and whole-operation
+elapsed time have different boundaries; cumulative chain times are not sums
+of overlapping intervals.
+
+A sole collection, export or report-cleanup failure exits nonzero, even after a
+successful operation. Published downloads and acknowledged pushes are **not
+rolled back**: check the operation result and verify uncertain publication before
+retrying. A primary operation error or cancellation retains precedence.
+Broken report destinations are not retried. Reports contain sanitized diagnostic
+metadata, not payloads, headers or raw exception messages; log retention remains
+the caller's responsibility.
+
+This command integration does not close the parent capability's remaining
+[integrated validation and default-on readiness gates](../../specs/request-reporting.md#10-performance-and-scale)
+or imply release availability.
+
+## Library request reports
 
 `TelemetryConfig.request_report_collector` defaults to `None`. The opt-in
 `RequestReportCollector` owns sanitized metadata storage, not clients or output
@@ -93,8 +164,10 @@ ordinary, legacy and pooled adapter dispatches, including token GET/POST calls,
 authentication probes, retries and every automatic redirect hop. With the collector
 configured, `pull_artifact`, `download_config`, `download_layer`, `get_blob`,
 `get_blobs`, `get_manifest` and `download_manifest` establish operation scopes
-automatically. Command-line activation and push attribution remain separate
-delivery items in [the approved design](../../specs/request-reporting.md).
+automatically. Push entry points also establish scopes: `push_manifest`,
+`push_layout`, `execute_layout_push`, `push_image`, blob upload facades and blob
+mount facades. Direct Python reporting remains opt-in and never prints by itself.
+See [the approved design](../../specs/request-reporting.md).
 
 ```python
 import sys

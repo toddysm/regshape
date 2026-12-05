@@ -331,15 +331,13 @@ def test_image_command_wiring_and_clean_result_channels(
     if mode == "disabled":
         args.append("--no-progress")
     if mode == "structured":
-        if command == "layout":
-            args.extend(["--telemetry-format", "json", "--time-scenarios"])
-        else:
-            configure_telemetry(TelemetryConfig(output_format="json", time_scenarios_enabled=True))
+        args.extend(["--telemetry-format", "json", "--time-scenarios"])
     with (
         patch(f"regshape.cli.{command}.ProgressDisplay", side_effect=display),
         patch("regshape.libs.docker.operations.export_image", side_effect=export),
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
-        patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
+        patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as http,
+        patch("requests.Session.request", side_effect=http),
     ):
         result = _runner().invoke(regshape, args)
     assert result.exit_code == 0, result.output
@@ -352,7 +350,7 @@ def test_image_command_wiring_and_clean_result_channels(
     assert all(not output.parent.exists() for output in exported)
     if mode == "json":
         document = json.loads(result.stdout)
-        assert result.stderr == ""
+        assert result.stderr.startswith("Push request report\n")
         if command == "layout":
             assert set(document) == {"layout_path", "destination", "manifests", "summary"}
             assert document["summary"]["blobs_uploaded"] == 1 and document["summary"]["blobs_skipped"] == 3
@@ -401,7 +399,8 @@ def test_docker_failure_cleans_preparation_and_temp_layout(tmp_path: Path, failu
         patch("regshape.cli.docker.ProgressDisplay", side_effect=display),
         patch("regshape.libs.docker.operations.export_image", side_effect=export),
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
-        patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
+        patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as http,
+        patch("requests.Session.request", side_effect=http),
     ):
         result = _runner().invoke(regshape, [
             "docker", "push", "--image", "example:latest", "--dest", "registry.example.invalid/repo",

@@ -236,7 +236,7 @@ def test_four_roots_exact_results_and_push_roundtrip(
             "downloaded_objects": len(objects), "embedded_objects": 0, "reused_references": 0,
             "bytes_downloaded": sum(map(len, objects.values())), "bytes_stored": sum(map(len, objects.values())),
         }
-        assert not console.err.text
+        assert console.err.text.startswith("Pull request report\n")
     else:
         assert console.out.text == (
             "Downloaded complete artifact.\n"
@@ -257,6 +257,7 @@ def test_four_roots_exact_results_and_push_roundtrip(
     ):
         pushed = runner.invoke(regshape, [
             "layout", "push", "--path", str(output), "--dest", "registry.example/dest:copy", "--json",
+            "--telemetry-verbosity", "0",
         ])
     assert pushed.exit_code == 0, pushed.exception
     assert registry.references["copy"] == address(root)
@@ -446,12 +447,15 @@ def test_artifact_rows_preserve_state_on_reflow(width: int) -> None:
 def test_all_object_kinds_respect_suppression(
     runner: CliRunner, tmp_path: Path, options: list[str], interactive: bool,
 ) -> None:
-    """Nonterminal/structured/disabled modes stream the same graph with no progress controls or phase text."""
+    """Suppressed animation retains the report without progress controls or local phase text."""
     root, objects = _graph("nested", "sha256")
     registry, console = ObjectRegistry(root, objects), ArtifactConsole(interactive=interactive)
     result, _ = _invoke(runner, console, registry, tmp_path / "out", options)
     assert result.exit_code == 0, result.exception
-    assert console.err.text == ""
+    assert "request_report" in console.err.text if "--telemetry-format" in options else (
+        console.err.text.startswith("Pull request report\n")
+    )
+    assert "\x1b" not in console.err.text
     assert len(registry.calls) == len(objects)
     assert "\x1b" not in console.out.text
 
@@ -1009,6 +1013,7 @@ def test_registry_external_token_realm_and_foreign_challenge_guard(
     with (
         _console_streams(runner, console),
         patch("regshape.libs.transport.client.resolve_credentials", return_value=("synthetic-user", "synthetic-pass")),
+        patch("regshape.cli.telemetry.activate_reporting"),  # Legacy BaseAdapter fixture cannot observe reports.
         patch("regshape.cli.artifact.ProgressDisplay", side_effect=console.artifact_display),
     ):
         result = runner.invoke(regshape, ["artifact", "pull", "-a", _SOURCE, "-o", str(output)])
@@ -1220,7 +1225,7 @@ def test_changed_etag_artifact_warning_is_coalesced_after_cleanup_and_output(
     assert "\x1b" not in console.out.text and "ETag" not in console.out.text
     if outcome == "success":
         assert result.exit_code == 0, result.exception
-        assert console.err.text.endswith(
+        assert console.err.text.split("Pull request report", 1)[0].endswith(
             "Warning: ETag changed for 2 blobs; restarted them as full-stream downloads "
             "and verified their digests.\n"
         )
@@ -1229,7 +1234,7 @@ def test_changed_etag_artifact_warning_is_coalesced_after_cleanup_and_output(
     else:
         assert result.exit_code == 1 and not console.out.text
         assert "verified their digests" not in console.err.text
-        assert console.err.text.endswith(
+        assert console.err.text.split("Pull request report", 1)[0].endswith(
             "Warning: ETag changed for 2 blobs; full-stream fallbacks were attempted, "
             "but the operation did not complete.\n"
         )
@@ -1246,7 +1251,10 @@ def test_partial_summary_error_preserves_bytes_and_complete_artifact(
     primary = OSError("synthetic partial stdout failure")
     console.out.failure, console.out.partial = primary, 12
     output = tmp_path / "out"
-    result, _ = _invoke(runner, console, registry, output, ["--json"] if structured else [])
+    result, _ = _invoke(
+        runner, console, registry, output,
+        [*(["--json"] if structured else []), "--telemetry-verbosity", "0"],
+    )
     assert result.exception is primary and result.exit_code == 1
     assert len(console.out.text) == 12 and "\x1b" not in console.out.text
     assert console.terminal.rows[-1].endswith(console.out.text.split("\n")[-1])
@@ -1374,6 +1382,7 @@ def test_signed_redirect_transport_failure_never_prints_query_credentials(
     with (
         _console_streams(runner, console),
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.cli.telemetry.activate_reporting"),  # Keep timing/security checks on the legacy BaseAdapter.
         patch("regshape.cli.artifact.ProgressDisplay", side_effect=console.artifact_display),
     ):
         result = runner.invoke(regshape, [

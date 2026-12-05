@@ -16,6 +16,8 @@ import click
 
 from regshape.cli.formatting import emit_error, emit_json, format_size, short_digest
 from regshape.cli.progress import ProgressDisplay
+from regshape.cli.request_report import request_reporting
+from regshape.cli.telemetry import telemetry_options
 from regshape.libs.docker import export_image, list_images, push_image
 from regshape.libs.errors import (
     ArtifactError,
@@ -153,6 +155,8 @@ def export_cmd(ctx, image, output, platform, as_json):
 
 
 @docker.command("push")
+@request_reporting
+@telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @click.option(
     "--image", "-i",
@@ -200,6 +204,8 @@ def push_cmd(ctx, image, dest, platform, force, chunked, chunk_size, as_json, no
     changing export, upload protocols or the result schema. Invalid destinations
     and strict local snapshot/native-platform failures produce an error, not success.
     Summary counts come directly from the same PushResult fields as layout push.
+    Common telemetry controls select the automatic stderr request report without
+    adding fields to result JSON or enabling debug/timing/metrics diagnostics.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 

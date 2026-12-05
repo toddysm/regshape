@@ -203,7 +203,7 @@ def test_pull_push_command_round_trip(
         assert len(registry.calls) == calls_before_dry_run
         result = _runner().invoke(regshape, command)
     assert result.exit_code == 0, (result.output, result.exception)
-    actual, planned = json.loads(result.output), json.loads(dry.output)
+    actual, planned = json.loads(result.stdout), json.loads(dry.stdout)
     assert [(item["digest"], item["reference"]) for item in actual["manifests"]] == [
         (item["digest"], item["reference"]) for item in planned["manifests"]
     ]
@@ -500,6 +500,7 @@ def test_unsupported_platform_guard(tmp_path: Path) -> None:
         for dry in (False, True):
             result = _runner().invoke(regshape, [
                 "layout", "push", "--path", str(source), "--dest", "registry.example/dest",
+                "--telemetry-verbosity", "0",
                 *(["--dry-run"] if dry else []),
             ])
             assert result.exit_code == 1 and "unsupported" in result.stderr
@@ -637,7 +638,8 @@ def test_docker_command_real_conversion_and_push(chunked: bool, tag: str | None)
     with (
         patch("regshape.libs.docker.operations.docker_sdk") as docker,
         patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
-        patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
+        patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as http,
+        patch("requests.Session.request", side_effect=http),
     ):
         docker.from_env.return_value.images.get.return_value.save.return_value = iter([tar_bytes])
         result = _runner().invoke(regshape, [
@@ -646,7 +648,7 @@ def test_docker_command_real_conversion_and_push(chunked: bool, tag: str | None)
             "--json", *(["--chunked", "--chunk-size", "13"] if chunked else []),
         ])
     assert result.exit_code == 0, (result.output, result.exception)
-    assert json.loads(result.output)["manifests_pushed"] == 1
+    assert json.loads(result.stdout)["manifests_pushed"] == 1
     assert registry.documents[-1][0] == (tag or "latest")
     assert all(response.close_calls == 1 for response in registry.responses)
 

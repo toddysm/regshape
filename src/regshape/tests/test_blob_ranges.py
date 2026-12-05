@@ -1094,6 +1094,7 @@ def test_cli_retry_override_reaches_real_http_429(runner, tmp_path, range_server
             "--insecure", "blob", "get", "--repo", f"{authority}/repo",
             "--digest", address(PAYLOAD), "--ranges-per-blob", "3", "--range-size", str(R),
             "--download-retries", str(retries), "--scratch-dir", str(tmp_path), "--no-progress",
+            "--telemetry-verbosity", "0",
         ])
     assert state["throttle_calls"] == min(retries + 1, 3)
     assert len(waits) == retries

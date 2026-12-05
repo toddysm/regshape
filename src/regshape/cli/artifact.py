@@ -23,6 +23,7 @@ from regshape.cli.formatting import emit_error, emit_json, emit_text
 from regshape.cli.options import artifact_option
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
+from regshape.cli.request_report import request_reporting
 from regshape.libs.artifacts import (
     ArtifactFormat,
     ArtifactLimits,
@@ -176,6 +177,7 @@ def artifact() -> None:
 
 
 @artifact.command("pull")
+@request_reporting
 @_after_telemetry
 @telemetry_options
 @artifact_option(help_text="Complete artifact source (registry/repo:tag or registry/repo@sha256:...).")
