@@ -843,6 +843,91 @@ def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, t
     assert get_telemetry_config().request_report_collector is None
 
 
+@pytest.mark.parametrize("verbosity", [0, 1])
+@pytest.mark.parametrize("shared", [False, True])
+def test_ascii_stdout_keeps_click_text_and_binary_adaptation(monkeypatch, verbosity, shared):
+    """Borrowing stdout must preserve Click's Unicode fallback and binary echo, even when quiet."""
+    buffer = io.BytesIO()
+    output = io.TextIOWrapper(buffer, encoding="ascii")
+    error = output if shared else io.StringIO()
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Emit Unicode and binary results through Click rather than changing the process codec."""
+        with request_report_scope("test", "pull"):
+            pass
+        click.echo("caf\u00e9")
+        click.echo(b"binary")
+
+    with monkeypatch.context() as streams:
+        streams.setattr(sys, "stdout", output)
+        streams.setattr(sys, "stderr", error)
+        with click.Context(command):
+            command.callback(telemetry_verbosity=verbosity)
+        assert sys.stdout is output and sys.stderr is error
+    output.flush()
+    assert buffer.getvalue().startswith("caf\u00e9\nbinary\n".encode())
+    if shared:
+        assert (b"Pull request report" in buffer.getvalue()) == bool(verbosity)
+    else:
+        assert buffer.getvalue() == "caf\u00e9\nbinary\n".encode()
+        assert ("Pull request report" in error.getvalue()) == bool(verbosity)
+    assert not buffer.closed and not output.closed and not error.closed
+    output.detach()
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_ascii_stdout_binary_failure_stays_tracked(monkeypatch, tmp_path, cancelled):
+    """Click's encoding fallback must not bypass sink tracking or retry during wrapper cleanup."""
+    failure = KeyboardInterrupt("private-binary-output") if cancelled else BrokenPipeError("private-binary-output")
+    writes = 0
+
+    class Buffer(io.BytesIO):
+        """Accept Click's empty probes, but reject one actual encoded result write."""
+
+        def write(self, data):
+            """Count actual destination writes so shutdown/adapter cleanup retries are visible."""
+            nonlocal writes
+            if data:
+                writes += 1
+                raise failure
+            return super().write(data)
+
+    buffer = Buffer()
+    output, error = io.TextIOWrapper(buffer, encoding="ascii"), io.StringIO()
+    log = tmp_path / "report.log"
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Fail only the encoded result write after completing the library operation."""
+        with request_report_scope("test", "pull"):
+            pass
+        click.echo("caf\u00e9")
+
+    with monkeypatch.context() as streams:
+        streams.setattr(sys, "stdout", output)
+        streams.setattr(sys, "stderr", error)
+        with (
+            click.Context(command, obj={"log_file": str(log)}),
+            pytest.raises(click.exceptions.Exit if cancelled else BrokenPipeError) as caught,
+        ):
+            command.callback()
+        if cancelled:
+            assert caught.value.exit_code == 1 and caught.value.__cause__ is failure
+        else:
+            assert caught.value is failure
+        sys.stdout.flush()
+    assert writes == 1 and "Pull request report" in error.getvalue()
+    assert "Pull request report" in log.read_text()
+    assert "private-binary-output" not in error.getvalue()
+    assert not output.closed and not buffer.closed
+    output.detach()
+
+
 def test_immutable_primary_survives_collector_cleanup_failure(monkeypatch, capsys):
     """Neither cleanup nor Click error translation mutates an immutable operation exception."""
     primary = _ImmutableError("private-canary")

@@ -154,6 +154,9 @@ An otherwise successful command whose final stdout flush fails also exits
 nonzero, with a result-output diagnostic rather than a report-export diagnostic;
 available reports still reach healthy stderr and enabled logs.
 Failed stdout buffers are guarded against a second flush during process shutdown.
+Result tracking preserves Click's encoding adaptation and binary output, including
+Unicode results on ASCII process streams; adapted buffer failures share the same
+no-retry state. Borrowed text streams and binary buffers are never closed.
 Broken report destinations are not retried. Reports contain sanitized diagnostic
 metadata, not payloads, headers or raw exception messages; log retention remains
 the caller's responsibility.

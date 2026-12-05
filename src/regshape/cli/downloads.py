@@ -176,6 +176,7 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         self.stream = stream
         self.failed = False
         self.failure: BaseException | None = None
+        self._buffer: _DownloadBinaryOutput | None = None
 
     def mark_failed(self, error: BaseException | None = None) -> None:
         """Share a known failed destination with outer proxies, retaining the first exact error."""
@@ -221,12 +222,74 @@ class _DownloadOutput(io.TextIOBase, IO[str]):
         return getattr(self.stream, "encoding", None)
 
     @property
+    def buffer(self) -> "_DownloadBinaryOutput":
+        """Expose a tracked binary buffer for Click's encoding adaptation and binary echo.
+
+        Streams without a binary buffer retain their usual AttributeError.
+        The borrowed buffer shares text failure state and is never closed.
+        """
+        if self._buffer is None:
+            self._buffer = _DownloadBinaryOutput(getattr(self.stream, "buffer"), self)
+        return self._buffer
+
+    @property
     def closed(self) -> bool:
         """Expose borrowed-sink closure so deferred telemetry never flushes a closed destination."""
         return self.stream.closed
 
     def close(self) -> None:
         """Never close or flush the borrowed sink, including during adapter destruction."""
+
+
+class _DownloadBinaryOutput(io.BufferedIOBase):
+    """Borrow a binary buffer while sharing text-proxy failure and ownership state."""
+
+    def __init__(self, stream: IO[bytes], owner: _DownloadOutput) -> None:
+        """Retain the underlying buffer only for Click's result encoding/binary writes."""
+        self.stream, self.owner = stream, owner
+
+    def _verify_healthy(self) -> None:
+        """Reject known failures without I/O, including encoding-wrapper destructor flushes."""
+        if self.owner.failed:
+            raise OSError("Output destination already failed") from self.owner.failure
+
+    def write(self, data) -> int:
+        """Track encoded/binary result writes without weakening the original buffer's contract."""
+        self._verify_healthy()
+        try:
+            return self.stream.write(data)
+        except BaseException as error:
+            self.owner.mark_failed(error)
+            raise
+
+    def flush(self) -> None:
+        """Track encoding-wrapper flush failures and never retry a known failed buffer."""
+        self._verify_healthy()
+        try:
+            self.stream.flush()
+        except BaseException as error:
+            self.owner.mark_failed(error)
+            raise
+
+    def writable(self) -> bool:
+        """Expose the borrowed destination's binary-output capability."""
+        return self.stream.writable()
+
+    def fileno(self) -> int:
+        """Preserve the actual process destination for Click's platform handling."""
+        return self.stream.fileno()
+
+    def isatty(self) -> bool:
+        """Keep terminal detection tied to the borrowed buffer."""
+        return self.stream.isatty()
+
+    @property
+    def closed(self) -> bool:
+        """Reflect borrowed-buffer closure without transferring ownership."""
+        return self.stream.closed
+
+    def close(self) -> None:
+        """Never close or flush the borrowed buffer during encoding-wrapper destruction."""
 
 
 def _same_output_sink(output: IO[str], error: IO[str]) -> bool:
