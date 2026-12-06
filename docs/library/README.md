@@ -47,6 +47,11 @@ for the distinction between absent credentials and a broken configured helper.
 - **Telemetry:** `TelemetryConfig` and `telemetry_session` in
   `regshape.libs.decorators` configure scoped diagnostics and cleanup; see
   [managed telemetry scopes](telemetry.md#managed-telemetry-scopes).
+- **Request reports:** `RequestReportCollector` in `regshape.libs.decorators`
+  collects opt-in transfer metadata without a CLI context. See
+  [collection, export and failure inspection](request-reports.md),
+  [the versioned schema](request-reports.md#schema-version-1) and
+  [compatibility/resource evidence](request-report-validation.md).
 - **Authentication:** `verify_credentials` and `login` in `regshape.libs.auth`
   verify explicit credentials, with optional persistence through login.
   `validate_login_configuration` checks Hub read/write-helper consistency

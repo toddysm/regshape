@@ -80,7 +80,8 @@ The Click-only `telemetry_options` decorator lives in `regshape.cli.telemetry`,
 not in the library. It maps the existing six
 [telemetry options](../../specs/telemetry-enhancements.md#8-updated-cli-flags)
 and root `--log-file` value into a library session. Option names, defaults,
-output formats and existing operation exit codes are unchanged. The adapter uses
+output formats are unchanged; automatic request reporting and sole-report-failure
+exit behavior extend the supported commands as described below. The adapter uses
 `restore_config=False` so existing outer result/warning scopes retain access
 to the command configuration after the owned log closes.
 
@@ -165,9 +166,16 @@ Broken report destinations are not retried. Reports contain sanitized diagnostic
 metadata, not payloads, headers or raw exception messages; log retention remains
 the caller's responsibility.
 
-This command integration does not close the parent capability's remaining
-[integrated validation and default-on readiness gates](../../specs/request-reporting.md#10-performance-and-scale)
-or imply release availability.
+Integrated accounting/compatibility validation is delivered through
+[#262](https://github.com/toddysm/regshape/issues/262). See the
+[recorded validation and metadata-only resource measurements](request-report-validation.md);
+owner performance/security acceptance and release readiness remain separate.
+Passing tests or merged command integration do not imply release availability.
+
+The dedicated [command reference](../cli/request-reports.md),
+[workflow and recovery guide](../guides/request-reports.md), and
+[collector/export/schema reference](request-reports.md) describe the final
+user-facing contracts.
 
 ## Library request reports
 
@@ -296,7 +304,8 @@ process crash. No per-observation journal file or durability synchronization is
 needed. SQLite's 2 MiB page cache excludes the separately reserved journal and
 allocator overhead; these limits do not cap total application memory.
 Detail iteration uses pages of at most 256 records. Integrated elapsed/CPU and
-peak-memory acceptance remains a separate validation item in the approved design.
+peak-memory measurements are recorded in [validation evidence](request-report-validation.md);
+acceptance of workload-specific budgets remains an owner decision.
 Constant-size identity/accounting state is retained per top-level operation
 until collector close, independently of detail-storage availability.
 
@@ -336,7 +345,10 @@ Reports and even already-started iterators become invalid after close.
 
 Metadata is sanitized before storage: no bodies, header values, raw exception
 messages, URL credentials, fragments or query contents. Foreign opaque paths
-are redacted; validated registry upload paths replace session identifiers.
+are redacted. Built-in physical observers also redact registry
+manifest/blob/upload paths, regardless of known asset identity.
+Explicit observer calls that opt into validated registry-path preservation
+replace upload session identifiers.
 Local/unrecognized source and destination locations are wholly redacted;
 only validated registry references retain repository/tag/digest metadata.
 Endpoint equality uses invocation-keyed fingerprints, not sanitized display
@@ -438,7 +450,9 @@ unique checked/mounted addresses; an address subsequently uploaded is promoted
 from present to uploaded. An acknowledgement survives a later verification or
 completion callback/cleanup failure, without converting that operation failure
 to success or changing callback/error precedence. Failed collection
-makes these totals unknown (`null`), not apparently complete partial totals.
+can leave these upload totals at zero or a previous subtotal. Check
+`collection.complete` before interpreting them as complete operation accounting;
+an incomplete report cannot prove that no asset was uploaded.
 Existing `PushResult`, blob result and manifest return schemas are unchanged.
 Reported manifest digests must match submitted bytes, including when a different
 supported algorithm is used. Invalid, empty or contradictory headers do not add
@@ -459,5 +473,5 @@ successful unless later operation work fails.
 Whole-operation time includes layout verification, Docker export/conversion and
 owned cleanup. Docker's local daemon sessions are not instrumented as remote
 registry requests; only registry client dispatches affect remote request and
-endpoint counts. This library integration is opt-in; automatic command-line
-reporting is a separate delivery item.
+endpoint counts. This library integration is opt-in; the delivered
+[command-line integration](../cli/request-reports.md) enables it automatically.

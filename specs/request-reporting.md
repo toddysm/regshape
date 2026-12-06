@@ -4,14 +4,24 @@
 
 - Status: owner-approved conversational design, locked on 2026-12-02 UTC;
   owner authorized review fixes and design merge when CI/reviews are clear.
-  Not implemented or released.
+  Runtime and integrated validation delivered through #272-#277; final
+  documentation #263 awaits reviewed merge. Not released.
 - Tracking: [#254](https://github.com/toddysm/regshape/issues/254).
 - Design delivery: [#256](https://github.com/toddysm/regshape/issues/256).
 - Author: Toddy Mladenov, with Copilot.
 - Planning format: full; product requirements and engineering design are combined.
 - Authorization: design, tracking, hosted continuous integration (CI), all review
-  fixes and conditional design-PR merge. Implementation and release require
+  fixes and conditional design-PR merge. Subsequent runtime/documentation build
+  approvals are recorded in the tracking state comments; release requires
   separate owner approval.
+
+Current user contracts: [workflow/recovery](../docs/guides/request-reports.md),
+[command coverage](../docs/cli/request-reports.md),
+[collector and schema](../docs/library/request-reports.md), and
+[integrated validation evidence](../docs/library/request-report-validation.md).
+Historical source-gap observations and locked illustrative samples below are
+design evidence, not assertions about current runtime coverage. The delivered
+text renderer uses full known digests and seconds at microsecond precision.
 
 ## Part I - Product requirements
 
@@ -745,8 +755,10 @@ aggregate into the parent report exactly once. Explicit independent collector
 sessions use separate scopes; concurrently executing invocations never share a
 process-global spool or mutable default collector. Restore context tokens on exit.
 
-A logical call owns an attempt sequence; authentication retry, transport retry
-and entity/range restart retain their reason separately. Each attempt owns physical
+A logical call owns an attempt sequence; authentication/transport resends retain
+its ID and increment the attempt. Each range job and explicit entity/range restart
+starts a new logical call, with `range_restart` marking the restart's first attempt.
+Each attempt owns physical
 hop records. Acquire its numbered record immediately before adapter dispatch.
 Observe headers in the adapter return path before existing response hooks/redirect
 resolution. Record pre-header exceptions and each recursive redirect send. Use
@@ -785,7 +797,7 @@ timestamps are informational only and never used for durations.
 | `full_response_s` | Same dispatch start | Response-body EOF/completion, including upload and caller backpressure; null if incomplete |
 | `elapsed_s` | Same dispatch start | EOF, error or explicit closure; available for interrupted requests |
 | `remote_elapsed_s` | First physical dispatch | Last request/body closure after drainage; 0 for no network |
-| `operation_elapsed_s` | Library operation entry | Return/failure and operation-owned cleanup, excluding CLI diagnostics/output |
+| `operation_elapsed_s` | Report scope entry | Scope exit and operation-owned cleanup; report rendering is excluded, but command/progress/preview output emitted inside the scope contributes |
 | `redirect_response_s` | Per-hop dispatch | Full response for a followed 3xx hop; sum only known redirect-response durations, null if any incomplete |
 | `chain_headers_s` | First hop dispatch of an attempt | Final actual nonredirect response headers; null if absent |
 | `chain_elapsed_s` | First hop dispatch of an attempt | Last hop terminal time, including hop gaps |
@@ -811,8 +823,10 @@ row. Whole-operation/remote intervals are retained in constant-size invocation
 state independently of detail storage. Text renders unavailable timings as Unknown.
 
 `request_attempt_count` counts every physical dispatch, including auth, retries,
-ranges and hops; `logical_call_count` counts logical operations before those
-expansions. `authentication_request_count` counts physical auth dispatches.
+ranges and hops; `logical_call_count` counts distinct call IDs, including separate
+authentication calls, each range job and each explicit entity/range restart.
+Resends within a call and redirect hops do not allocate another call ID.
+`authentication_request_count` counts physical auth dispatches.
 `redirect_hop_count` counts follow-up dispatches caused by redirects, not merely
 unfollowed 3xx responses. A request returning 401/404/429 keeps its status;
 whole-operation outcome is determined by the actual library operation.
@@ -903,7 +917,7 @@ resolution consistently, not precision inferred from text.
 | Scope | `id: str`, `parent_id: str or null`, `name: str`, `started_offset_s: number`, `finished_offset_s: number or null` |
 | Group | `id: str`, `category: "authentication", "discovery" or "asset"`, `name: str`, `kind: "unknown", "index", "manifest", "config", "layer", "content", "blob" or null`, `digest: str or null`, `digest_source: "requested", "descriptor", "response_header", "verified" or null`, `verified: bool`, `references: Reference[]` |
 | Reference | `parent_group_id: str or null`, `ordinal: int or null`, `role: "root", "manifest", "subject", "config", "layer", "content" or "blob"`, `platform: str or null` |
-| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `related_call_attempt: int>=1 or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number or null` |
+| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `related_call_attempt: int>=1 or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number or null`, `upload_id: str or null`, `chunk_index: int or null`, `annotation: "missing_blob", "already_present", "mounted", "mount_not_accepted" or null` |
 | Range | `start: int`, `end: int or null` inclusive; null end means open range |
 | Request | `sequence: int>=1`, `call_id: str`, `attempt: int>=1`, `hop: int>=0`, `method: str`, `endpoint: str`, `status: int[100,599] or null`, `failure: Failure or null`, `started_offset_s: number`, `headers_s: number or null`, `full_response_s: number or null`, `elapsed_s: number or null`, `body_state: "complete", "incomplete", "not_received" or "unknown"`, `sent_body_bytes: int or null`, `received_body_bytes: int or null`, `redirect_to_sequence: int or null`, `redirect_target: str or null` |
 | Failure | `code: str` from sanitized domain/exception type or fixed report code, `stage: "dispatch", "headers", "body", "operation", "collection", "export" or "cleanup"`, `publication_uncertain: bool`; no exception message |
@@ -960,16 +974,17 @@ Complete standalone example, one unverified buffered manifest receive:
     {"id": "call-1", "scope_id": "scope-1", "group_id": "asset-1",
      "attempt": 1, "reason": "initial", "related_call_id": null,
      "related_call_attempt": null, "range": null,
-     "original_endpoint": "https://registry.example/v2/team/app/manifests/latest",
-     "final_endpoint": "https://registry.example/v2/team/app/manifests/latest",
-     "last_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "original_endpoint": "https://registry.example/<redacted-path>",
+     "final_endpoint": "https://registry.example/<redacted-path>",
+     "last_endpoint": "https://registry.example/<redacted-path>",
      "chain_state": "complete", "redirect_response_s": 0,
-     "chain_headers_s": 0.03, "chain_elapsed_s": 0.04}
+     "chain_headers_s": 0.03, "chain_elapsed_s": 0.04,
+     "upload_id": null, "chunk_index": null, "annotation": null}
   ],
   "requests": [
     {"sequence": 1, "call_id": "call-1", "attempt": 1, "hop": 0,
      "method": "GET",
-     "endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "endpoint": "https://registry.example/<redacted-path>",
      "status": 200, "failure": null, "started_offset_s": 0.005,
      "headers_s": 0.03, "full_response_s": 0.04, "elapsed_s": 0.04,
      "body_state": "complete", "sent_body_bytes": 0,
@@ -981,7 +996,7 @@ Complete standalone example, one unverified buffered manifest receive:
     "logical_call_count": 1, "request_attempt_count": 1,
     "authentication_request_count": 0, "redirect_hop_count": 0,
     "unique_endpoint_count": 1, "assets_uploaded": null,
-    "assets_already_present": null, "verified_download_bytes": null,
+    "assets_already_present": null, "verified_download_bytes": 0,
     "acknowledged_upload_bytes": null, "sent_body_bytes": 0,
     "received_body_bytes": 512
   },
@@ -989,7 +1004,8 @@ Complete standalone example, one unverified buffered manifest receive:
 }
 ```
 
-`verified_download_bytes` is null here: an advertised digest is not verification.
+`verified_download_bytes` is zero here: the delivered `get_manifest` pull scope
+initializes verification accounting, but an advertised digest is not verification.
 For incomplete reads, `full_response_s` is null and `elapsed_s` captures the
 interrupted duration. For pre-header failure, `status`/`headers_s` are null.
 If a retained initial row loses its terminal update to a collection write failure,
@@ -1014,6 +1030,11 @@ precede it but never replace it. Version 1 permits additive fields; removals,
 type/meaning changes or breaking enum changes require a new version. Readers
 ignore unknown fields and handle unknown enum values safely. Private SQLite
 tables are schema-v1 implementation detail with no migration/reader contract.
+
+Delivered accounting limitation: incomplete collection can leave upload/presence
+counts and acknowledged bytes at zero or a previous subtotal rather than null.
+Check `collection.complete` before interpreting these as whole-operation totals;
+see the [current accounting reference](../docs/library/request-reports.md#timing-and-accounting).
 
 ### PM-3. Metrics, usage and cost
 
