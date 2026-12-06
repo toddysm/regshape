@@ -345,7 +345,10 @@ Reports and even already-started iterators become invalid after close.
 
 Metadata is sanitized before storage: no bodies, header values, raw exception
 messages, URL credentials, fragments or query contents. Foreign opaque paths
-are redacted; validated registry upload paths replace session identifiers.
+are redacted. Built-in physical observers also redact registry
+manifest/blob/upload paths, regardless of known asset identity.
+Explicit observer calls that opt into validated registry-path preservation
+replace upload session identifiers.
 Local/unrecognized source and destination locations are wholly redacted;
 only validated registry references retain repository/tag/digest metadata.
 Endpoint equality uses invocation-keyed fingerprints, not sanitized display
@@ -447,7 +450,9 @@ unique checked/mounted addresses; an address subsequently uploaded is promoted
 from present to uploaded. An acknowledgement survives a later verification or
 completion callback/cleanup failure, without converting that operation failure
 to success or changing callback/error precedence. Failed collection
-makes these totals unknown (`null`), not apparently complete partial totals.
+can leave these upload totals at zero or a previous subtotal. Check
+`collection.complete` before interpreting them as complete operation accounting;
+an incomplete report cannot prove that no asset was uploaded.
 Existing `PushResult`, blob result and manifest return schemas are unchanged.
 Reported manifest digests must match submitted bytes, including when a different
 supported algorithm is used. Invalid, empty or contradictory headers do not add

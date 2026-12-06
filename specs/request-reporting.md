@@ -970,9 +970,9 @@ Complete standalone example, one unverified buffered manifest receive:
     {"id": "call-1", "scope_id": "scope-1", "group_id": "asset-1",
      "attempt": 1, "reason": "initial", "related_call_id": null,
      "related_call_attempt": null, "range": null,
-     "original_endpoint": "https://registry.example/v2/team/app/manifests/latest",
-     "final_endpoint": "https://registry.example/v2/team/app/manifests/latest",
-     "last_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "original_endpoint": "https://registry.example/<redacted-path>",
+     "final_endpoint": "https://registry.example/<redacted-path>",
+     "last_endpoint": "https://registry.example/<redacted-path>",
      "chain_state": "complete", "redirect_response_s": 0,
      "chain_headers_s": 0.03, "chain_elapsed_s": 0.04,
      "upload_id": null, "chunk_index": null, "annotation": null}
@@ -980,7 +980,7 @@ Complete standalone example, one unverified buffered manifest receive:
   "requests": [
     {"sequence": 1, "call_id": "call-1", "attempt": 1, "hop": 0,
      "method": "GET",
-     "endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "endpoint": "https://registry.example/<redacted-path>",
      "status": 200, "failure": null, "started_offset_s": 0.005,
      "headers_s": 0.03, "full_response_s": 0.04, "elapsed_s": 0.04,
      "body_state": "complete", "sent_body_bytes": 0,
@@ -992,7 +992,7 @@ Complete standalone example, one unverified buffered manifest receive:
     "logical_call_count": 1, "request_attempt_count": 1,
     "authentication_request_count": 0, "redirect_hop_count": 0,
     "unique_endpoint_count": 1, "assets_uploaded": null,
-    "assets_already_present": null, "verified_download_bytes": null,
+    "assets_already_present": null, "verified_download_bytes": 0,
     "acknowledged_upload_bytes": null, "sent_body_bytes": 0,
     "received_body_bytes": 512
   },
@@ -1000,7 +1000,8 @@ Complete standalone example, one unverified buffered manifest receive:
 }
 ```
 
-`verified_download_bytes` is null here: an advertised digest is not verification.
+`verified_download_bytes` is zero here: the delivered `get_manifest` pull scope
+initializes verification accounting, but an advertised digest is not verification.
 For incomplete reads, `full_response_s` is null and `elapsed_s` captures the
 interrupted duration. For pre-header failure, `status`/`headers_s` are null.
 If a retained initial row loses its terminal update to a collection write failure,
@@ -1025,6 +1026,11 @@ precede it but never replace it. Version 1 permits additive fields; removals,
 type/meaning changes or breaking enum changes require a new version. Readers
 ignore unknown fields and handle unknown enum values safely. Private SQLite
 tables are schema-v1 implementation detail with no migration/reader contract.
+
+Delivered accounting limitation: incomplete collection can leave upload/presence
+counts and acknowledged bytes at zero or a previous subtotal rather than null.
+Check `collection.complete` before interpreting these as whole-operation totals;
+see the [current accounting reference](../docs/library/request-reports.md#timing-and-accounting).
 
 ### PM-3. Metrics, usage and cost
 

@@ -39,18 +39,19 @@ first even though the asset challenge happened earlier.
 
 | Sequence | Group | Method | Sanitized endpoint | Status | Attempt / hop |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Blob - D | GET | `https://registry.example/v2/team/app/blobs/D` | 401 | asset attempt 1 / 0 |
+| 1 | Blob - D | GET | `https://registry.example/<redacted-path>` | 401 | asset attempt 1 / 0 |
 | 2 | Authentication | GET | `https://auth.example/token?<redacted>` | 401 | token GET attempt 1 / 0 |
-| 3 | Authentication | POST | `https://auth.example/token` | 200 | fallback POST attempt 1 / 0 |
-| 4 | Blob - D | GET | `https://registry.example/v2/team/app/blobs/D` | 302 | asset attempt 2 / 0 |
+| 3 | Authentication | POST | `https://auth.example/token` | 200 | token fallback attempt 2 / 0 |
+| 4 | Blob - D | GET | `https://registry.example/<redacted-path>` | 302 | asset attempt 2 / 0 |
 | 5 | Blob - D | GET | `https://storage.example/<redacted-path>?<redacted>` | 307 | asset attempt 2 / 1 |
 | 6 | Blob - D | GET | `https://cdn.example/<redacted-path>?<redacted>` | 200 | asset attempt 2 / 2 |
 
-Here `request_attempt_count=6`, `logical_call_count=3`,
+Here `request_attempt_count=6`, `logical_call_count=2`,
 `authentication_request_count=2`, `redirect_hop_count=2` and
 `unique_endpoint_count=4`. GET and POST to the token path count as one endpoint;
 the asset retry reuses its endpoint. Authentication cause links refer to the
-specific asset attempt; the fallback can link to the failed token GET.
+specific asset attempt. Token GET and refresh-POST fallback share one
+Authentication call ID; both attempts link to asset attempt 1, not to each other.
 Repeated token exchanges stay separate rows rather than being deduplicated.
 
 The asset's original endpoint is the registry; its terminal endpoint is the CDN.
@@ -73,15 +74,16 @@ A synthetic chunked blob upload can have these schema-v1 projections:
 
 | Method | Sanitized path | Status | Call annotation / meaning |
 | --- | --- | --- | --- |
-| HEAD | `/v2/team/app/blobs/D` | 404 | `missing_blob`; normal prerequisite, not a failed push |
-| POST | `/v2/team/app/blobs/uploads/<session>` | 202 | Upload initiation |
-| PATCH | `/v2/team/app/blobs/uploads/<session>` | 202 | `chunk_index=0`, inclusive range 0-2 |
-| PUT | `/v2/team/app/blobs/uploads/<session>?<redacted>` | 201 | Acknowledged commit of the three-byte entity |
+| HEAD | `/<redacted-path>` | 404 | `missing_blob`; normal prerequisite, not a failed push |
+| POST | `/<redacted-path>` | 202 | Upload initiation |
+| PATCH | `/<redacted-path>` | 202 | `chunk_index=0`, inclusive range 0-2 |
+| PUT | `/<redacted-path>?<redacted>` | 201 | Acknowledged commit of the three-byte entity |
 
 Four physical requests use three unique paths if PATCH and PUT use the same
 actual upload-session path. POST actually targets `/v2/team/app/blobs/uploads/`;
-conservative redaction gives it the same `<session>` display. Location rotation to a new path would increase the
-unique count even if both displays say `<session>`. The upload ID is an
+built-in observers conservatively redact all these paths. Location rotation to
+a new path would increase the unique count even when displays look identical.
+The upload ID is an
 invocation-local scope ID, not that session secret.
 An acknowledged unique asset counts once in `assets_uploaded` and contributes
 three bytes to `acknowledged_upload_bytes`; retries increase sent-body bytes,
@@ -232,7 +234,9 @@ pure wire-transfer measurement.
 Received/sent body bytes retain retries and discarded bodies; they are not
 network framing or server-acknowledged storage. Verified download bytes count
 unique hash-proven entities, including embedded data, not published files.
-Unknown byte totals remain null. The
+Unknown byte totals remain null, but incomplete collection can leave upload
+counts/acknowledged bytes at zero or a previously recorded subtotal. Check
+`collection.complete` before interpreting them as whole-operation totals. The
 [schema and accounting reference](../library/request-reports.md#timing-and-accounting)
 defines every field and unit.
 

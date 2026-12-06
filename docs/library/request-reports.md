@@ -252,9 +252,9 @@ an advertised, unverified digest:
     {"id": "call-3", "scope_id": "scope-1", "group_id": "group-2",
      "attempt": 1, "reason": "initial", "related_call_id": null,
      "related_call_attempt": null, "range": null,
-     "original_endpoint": "https://registry.example/v2/team/app/manifests/latest",
-     "final_endpoint": "https://registry.example/v2/team/app/manifests/latest",
-     "last_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "original_endpoint": "https://registry.example/<redacted-path>",
+     "final_endpoint": "https://registry.example/<redacted-path>",
+     "last_endpoint": "https://registry.example/<redacted-path>",
      "chain_state": "complete", "redirect_response_s": 0,
      "chain_headers_s": 0.03, "chain_elapsed_s": 0.04,
      "upload_id": null, "chunk_index": null, "annotation": null}
@@ -262,7 +262,7 @@ an advertised, unverified digest:
   "requests": [
     {"sequence": 1, "call_id": "call-3", "attempt": 1, "hop": 0,
      "method": "GET",
-     "endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "endpoint": "https://registry.example/<redacted-path>",
      "status": 200, "failure": null, "started_offset_s": 0.005,
      "headers_s": 0.03, "full_response_s": 0.04, "elapsed_s": 0.04,
      "body_state": "complete", "sent_body_bytes": 0,
@@ -274,7 +274,7 @@ an advertised, unverified digest:
     "logical_call_count": 1, "request_attempt_count": 1,
     "authentication_request_count": 0, "redirect_hop_count": 0,
     "unique_endpoint_count": 1, "assets_uploaded": null,
-    "assets_already_present": null, "verified_download_bytes": null,
+    "assets_already_present": null, "verified_download_bytes": 0,
     "acknowledged_upload_bytes": null, "sent_body_bytes": 0,
     "received_body_bytes": 512
   },
@@ -282,6 +282,8 @@ an advertised, unverified digest:
 }
 ```
 
+Zero verified bytes is known here: `get_manifest` initializes pull verification
+accounting, but verifies no entity hashes. Zero does not certify verification.
 This is a standalone report, not a command-result object. CLI JSON telemetry
 emits the same schema compactly on one line; logs may contain other events too.
 
@@ -325,8 +327,12 @@ The earliest truthful selection label/kind wins; image layers and non-image
 content retain zero-based ordinals. Raw blob operations say Blob, not an inferred
 Config/Layer. `digest_source=response_header` does not prove verification.
 A verified entity can survive in accounting even when later publication fails.
-Verification/acknowledgement bookkeeping failures make affected totals null,
-not apparently complete subtotals.
+Verification bookkeeping failures make verified bytes null. **Upload accounting
+has a known limitation:** if collection freezes or an accounting write fails,
+`assets_uploaded`, `assets_already_present` and `acknowledged_upload_bytes` can
+remain zero or at the previously recorded subtotal rather than becoming null.
+Require `collection.complete` before treating them as whole-operation totals;
+they cannot establish that no upload occurred when collection is incomplete.
 
 ## Incomplete reports and safe failure values
 
@@ -353,8 +359,11 @@ never include exception messages. For worked examples, see
 Sanitization happens **before retention**: no payloads, header values, cookies,
 tokens, URL userinfo/fragments/query contents, or raw exception messages are
 stored. Queries display `?<redacted>`, unproven opaque paths display
-`/<redacted-path>`, and validated registry upload paths replace session IDs with
-`<session>`. Local/unrecognized source paths are redacted wholly; validated
+`/<redacted-path>`. Built-in physical observers do not opt into registry-path
+preservation, so automatic reports redact manifest/blob/upload paths too, even
+when their asset identity is known. Explicit observers with validated registry
+metadata can request path preservation; those upload paths replace session IDs
+with `<session>`. Local/unrecognized source paths are redacted wholly; validated
 registry references can retain repository/tag/digest metadata. Endpoint equality
 uses a per-invocation keyed fingerprint; the key is destroyed on close.
 Safe metadata can still identify a registry, repository or artifact: protect
