@@ -1,0 +1,466 @@
+{
+  "schema_version": 1,
+  "workload": "synthetic-empty-response-metadata",
+  "driver_sha256": "16893b49f72e3b2a348bf89d106126e2d8de177efebc6ba9340047354cffb290",
+  "network_dispatches": 0,
+  "performance_acceptance": "not-approved",
+  "machine": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 10:07:17) [Clang 14.0.6 ]",
+  "dependencies": {
+    "requests": "2.31.0",
+    "urllib3": "2.2.2",
+    "click": "8.3.1"
+  },
+  "records": [
+    {
+      "sample": 1,
+      "enabled": false,
+      "requests": 1000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 0.0007913750596344471,
+      "operation_cpu_s": 0.0008009999999999962,
+      "operation_peak_rss_bytes": 47890432,
+      "spool_bytes_at_operation_end": 0,
+      "summary": null,
+      "collection": null,
+      "render": {},
+      "process_peak_rss_bytes": 47890432,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 1,
+      "enabled": true,
+      "requests": 1000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 1.93274400010705,
+      "operation_cpu_s": 1.8631730000000002,
+      "operation_peak_rss_bytes": 51544064,
+      "spool_bytes_at_operation_end": 1830912,
+      "summary": {
+        "operation_elapsed_s": 1.884964,
+        "remote_elapsed_s": 1.88203,
+        "logical_call_count": 1000,
+        "request_attempt_count": 1000,
+        "authentication_request_count": 0,
+        "redirect_hop_count": 0,
+        "unique_endpoint_count": 1000,
+        "assets_uploaded": null,
+        "assets_already_present": null,
+        "verified_download_bytes": null,
+        "acknowledged_upload_bytes": null,
+        "sent_body_bytes": 0,
+        "received_body_bytes": 0
+      },
+      "collection": {
+        "complete": true,
+        "missing_request_count": 0,
+        "failure": null
+      },
+      "render": {
+        "json": {
+          "elapsed_s": 0.2978083749767393,
+          "cpu_s": 0.29443300000000017,
+          "characters": 897102
+        },
+        "text": {
+          "elapsed_s": 0.2350662499666214,
+          "cpu_s": 0.23079699999999992,
+          "characters": 522043
+        }
+      },
+      "sqlite_cache_kib": 2048,
+      "spool_budget_bytes": 268435456,
+      "process_peak_rss_bytes": 52641792,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 2,
+      "enabled": false,
+      "requests": 1000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 0.0007412498816847801,
+      "operation_cpu_s": 0.0007739999999999969,
+      "operation_peak_rss_bytes": 47431680,
+      "spool_bytes_at_operation_end": 0,
+      "summary": null,
+      "collection": null,
+      "render": {},
+      "process_peak_rss_bytes": 47431680,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 2,
+      "enabled": true,
+      "requests": 1000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 1.8610914160963148,
+      "operation_cpu_s": 1.8124900000000002,
+      "operation_peak_rss_bytes": 51806208,
+      "spool_bytes_at_operation_end": 1839104,
+      "summary": {
+        "operation_elapsed_s": 1.847115,
+        "remote_elapsed_s": 1.844733,
+        "logical_call_count": 1000,
+        "request_attempt_count": 1000,
+        "authentication_request_count": 0,
+        "redirect_hop_count": 0,
+        "unique_endpoint_count": 1000,
+        "assets_uploaded": null,
+        "assets_already_present": null,
+        "verified_download_bytes": null,
+        "acknowledged_upload_bytes": null,
+        "sent_body_bytes": 0,
+        "received_body_bytes": 0
+      },
+      "collection": {
+        "complete": true,
+        "missing_request_count": 0,
+        "failure": null
+      },
+      "render": {
+        "json": {
+          "elapsed_s": 0.3025169169995934,
+          "cpu_s": 0.29849799999999993,
+          "characters": 896860
+        },
+        "text": {
+          "elapsed_s": 0.22874679206870496,
+          "cpu_s": 0.226302,
+          "characters": 522043
+        }
+      },
+      "sqlite_cache_kib": 2048,
+      "spool_budget_bytes": 268435456,
+      "process_peak_rss_bytes": 52789248,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 3,
+      "enabled": false,
+      "requests": 1000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 0.000508457887917757,
+      "operation_cpu_s": 0.0005640000000000089,
+      "operation_peak_rss_bytes": 47611904,
+      "spool_bytes_at_operation_end": 0,
+      "summary": null,
+      "collection": null,
+      "render": {},
+      "process_peak_rss_bytes": 47611904,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 3,
+      "enabled": true,
+      "requests": 1000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 1.9428644999861717,
+      "operation_cpu_s": 1.8916250000000001,
+      "operation_peak_rss_bytes": 51544064,
+      "spool_bytes_at_operation_end": 1847296,
+      "summary": {
+        "operation_elapsed_s": 1.919631,
+        "remote_elapsed_s": 1.91728,
+        "logical_call_count": 1000,
+        "request_attempt_count": 1000,
+        "authentication_request_count": 0,
+        "redirect_hop_count": 0,
+        "unique_endpoint_count": 1000,
+        "assets_uploaded": null,
+        "assets_already_present": null,
+        "verified_download_bytes": null,
+        "acknowledged_upload_bytes": null,
+        "sent_body_bytes": 0,
+        "received_body_bytes": 0
+      },
+      "collection": {
+        "complete": true,
+        "missing_request_count": 0,
+        "failure": null
+      },
+      "render": {
+        "json": {
+          "elapsed_s": 0.29688824992626905,
+          "cpu_s": 0.29418599999999984,
+          "characters": 896979
+        },
+        "text": {
+          "elapsed_s": 0.24656166601926088,
+          "cpu_s": 0.23908299999999993,
+          "characters": 522043
+        }
+      },
+      "sqlite_cache_kib": 2048,
+      "spool_budget_bytes": 268435456,
+      "process_peak_rss_bytes": 52723712,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 1,
+      "enabled": false,
+      "requests": 100000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 0.023039499996230006,
+      "operation_cpu_s": 0.02305199999999999,
+      "operation_peak_rss_bytes": 48332800,
+      "spool_bytes_at_operation_end": 0,
+      "summary": null,
+      "collection": null,
+      "render": {},
+      "process_peak_rss_bytes": 48332800,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 1,
+      "enabled": true,
+      "requests": 100000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 146.96852975012735,
+      "operation_cpu_s": 143.730705,
+      "operation_peak_rss_bytes": 52494336,
+      "spool_bytes_at_operation_end": 134021120,
+      "summary": {
+        "operation_elapsed_s": 146.936305,
+        "remote_elapsed_s": 146.935091,
+        "logical_call_count": 100000,
+        "request_attempt_count": 100000,
+        "authentication_request_count": 0,
+        "redirect_hop_count": 0,
+        "unique_endpoint_count": null,
+        "assets_uploaded": null,
+        "assets_already_present": null,
+        "verified_download_bytes": null,
+        "acknowledged_upload_bytes": null,
+        "sent_body_bytes": null,
+        "received_body_bytes": null
+      },
+      "collection": {
+        "complete": false,
+        "missing_request_count": 22434,
+        "failure": {
+          "code": "spool_limit",
+          "stage": "collection",
+          "publication_uncertain": false
+        }
+      },
+      "render": {
+        "json": {
+          "elapsed_s": 23.62890045810491,
+          "cpu_s": 23.028885000000002,
+          "characters": 70045870
+        },
+        "text": {
+          "elapsed_s": 20.31843666615896,
+          "cpu_s": 17.716583999999983,
+          "characters": 40759160
+        }
+      },
+      "sqlite_cache_kib": 2048,
+      "spool_budget_bytes": 268435456,
+      "process_peak_rss_bytes": 52494336,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 2,
+      "enabled": false,
+      "requests": 100000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 0.023577833082526922,
+      "operation_cpu_s": 0.023648999999999976,
+      "operation_peak_rss_bytes": 47087616,
+      "spool_bytes_at_operation_end": 0,
+      "summary": null,
+      "collection": null,
+      "render": {},
+      "process_peak_rss_bytes": 47087616,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 2,
+      "enabled": true,
+      "requests": 100000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 149.13275141711347,
+      "operation_cpu_s": 145.676603,
+      "operation_peak_rss_bytes": 52183040,
+      "spool_bytes_at_operation_end": 134021120,
+      "summary": {
+        "operation_elapsed_s": 149.125002,
+        "remote_elapsed_s": 149.123869,
+        "logical_call_count": 100000,
+        "request_attempt_count": 100000,
+        "authentication_request_count": 0,
+        "redirect_hop_count": 0,
+        "unique_endpoint_count": null,
+        "assets_uploaded": null,
+        "assets_already_present": null,
+        "verified_download_bytes": null,
+        "acknowledged_upload_bytes": null,
+        "sent_body_bytes": null,
+        "received_body_bytes": null
+      },
+      "collection": {
+        "complete": false,
+        "missing_request_count": 22777,
+        "failure": {
+          "code": "spool_limit",
+          "stage": "collection",
+          "publication_uncertain": false
+        }
+      },
+      "render": {
+        "json": {
+          "elapsed_s": 23.73773141694255,
+          "cpu_s": 23.133969000000008,
+          "characters": 69742920
+        },
+        "text": {
+          "elapsed_s": 18.171594082843512,
+          "cpu_s": 17.71735000000001,
+          "characters": 40578734
+        }
+      },
+      "sqlite_cache_kib": 2048,
+      "spool_budget_bytes": 268435456,
+      "process_peak_rss_bytes": 52183040,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 3,
+      "enabled": false,
+      "requests": 100000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 0.0229907080065459,
+      "operation_cpu_s": 0.022907999999999984,
+      "operation_peak_rss_bytes": 46776320,
+      "spool_bytes_at_operation_end": 0,
+      "summary": null,
+      "collection": null,
+      "render": {},
+      "process_peak_rss_bytes": 46776320,
+      "cleanup_complete": true
+    },
+    {
+      "sample": 3,
+      "enabled": true,
+      "requests": 100000,
+      "concurrency": 4,
+      "payload_bytes": 0,
+      "operation_elapsed_s": 148.4591753340792,
+      "operation_cpu_s": 145.109764,
+      "operation_peak_rss_bytes": 52494336,
+      "spool_bytes_at_operation_end": 134021120,
+      "summary": {
+        "operation_elapsed_s": 148.440744,
+        "remote_elapsed_s": 148.439617,
+        "logical_call_count": 100000,
+        "request_attempt_count": 100000,
+        "authentication_request_count": 0,
+        "redirect_hop_count": 0,
+        "unique_endpoint_count": null,
+        "assets_uploaded": null,
+        "assets_already_present": null,
+        "verified_download_bytes": null,
+        "acknowledged_upload_bytes": null,
+        "sent_body_bytes": null,
+        "received_body_bytes": null
+      },
+      "collection": {
+        "complete": false,
+        "missing_request_count": 22449,
+        "failure": {
+          "code": "spool_limit",
+          "stage": "collection",
+          "publication_uncertain": false
+        }
+      },
+      "render": {
+        "json": {
+          "elapsed_s": 24.714149334002286,
+          "cpu_s": 23.325763999999992,
+          "characters": 70040210
+        },
+        "text": {
+          "elapsed_s": 18.02233741711825,
+          "cpu_s": 17.67962,
+          "characters": 40750850
+        }
+      },
+      "sqlite_cache_kib": 2048,
+      "spool_budget_bytes": 268435456,
+      "process_peak_rss_bytes": 52494336,
+      "cleanup_complete": true
+    }
+  ],
+  "paired": [
+    {
+      "requests": 1000,
+      "sample": 1,
+      "elapsed_delta_s": 1.9319526250474155,
+      "cpu_delta_s": 1.8623720000000001,
+      "operation_peak_rss_delta_bytes": 3653632,
+      "process_peak_rss_delta_bytes": 4751360
+    },
+    {
+      "requests": 1000,
+      "sample": 2,
+      "elapsed_delta_s": 1.86035016621463,
+      "cpu_delta_s": 1.811716,
+      "operation_peak_rss_delta_bytes": 4374528,
+      "process_peak_rss_delta_bytes": 5357568
+    },
+    {
+      "requests": 1000,
+      "sample": 3,
+      "elapsed_delta_s": 1.942356042098254,
+      "cpu_delta_s": 1.891061,
+      "operation_peak_rss_delta_bytes": 3932160,
+      "process_peak_rss_delta_bytes": 5111808
+    },
+    {
+      "requests": 100000,
+      "sample": 1,
+      "elapsed_delta_s": 146.94549025013112,
+      "cpu_delta_s": 143.707653,
+      "operation_peak_rss_delta_bytes": 4161536,
+      "process_peak_rss_delta_bytes": 4161536
+    },
+    {
+      "requests": 100000,
+      "sample": 2,
+      "elapsed_delta_s": 149.10917358403094,
+      "cpu_delta_s": 145.652954,
+      "operation_peak_rss_delta_bytes": 5095424,
+      "process_peak_rss_delta_bytes": 5095424
+    },
+    {
+      "requests": 100000,
+      "sample": 3,
+      "elapsed_delta_s": 148.43618462607265,
+      "cpu_delta_s": 145.086856,
+      "operation_peak_rss_delta_bytes": 5718016,
+      "process_peak_rss_delta_bytes": 5718016
+    }
+  ],
+  "variance": {
+    "1000": {
+      "elapsed_delta_mean_s": 1.9115529444534332,
+      "elapsed_delta_population_stdev_s": 0.03645409118432351
+    },
+    "100000": {
+      "elapsed_delta_mean_s": 148.16361615341157,
+      "elapsed_delta_population_stdev_s": 0.9041023436040712
+    }
+  }
+}
