@@ -11,6 +11,30 @@ Telemetry's CLI/library boundary is updated by
 [library telemetry reference](../docs/library/telemetry.md) for direct Python
 usage and resource ownership. Break Mode portions below remain a separate design.
 
+### Delivered request-report extension
+
+The [locked request-report design](request-reporting.md) extends the delivered
+telemetry controls with automatic end-of-transfer reports on supported CLI leaves,
+including `docker push`, and opt-in direct Python collection. Runtime delivery and
+integrated validation are merged through
+[#272](https://github.com/toddysm/regshape/pull/272),
+[#273](https://github.com/toddysm/regshape/pull/273),
+[#274](https://github.com/toddysm/regshape/pull/274),
+[#275](https://github.com/toddysm/regshape/pull/275),
+[#276](https://github.com/toddysm/regshape/pull/276), and
+[#277](https://github.com/toddysm/regshape/pull/277).
+See the [command controls/coverage](../docs/cli/request-reports.md) and
+[collector/schema reference](../docs/library/request-reports.md).
+
+Reports use the existing verbosity/format/log controls; zero suppresses automatic
+collection and JSON emits one consolidated `request_report` event. Result schemas
+are unchanged. Ordinary token exchanges now use the shared debug/metrics wrapper,
+but old debug/metrics events still do not provide complete physical-hop,
+pre-response-failure or consumed-body accounting; nested scenario counters remain
+consumable. They are not relabeled as the report. The original current-state
+section below is historical motivation, not today's log/format implementation.
+Performance/security acceptance and release availability remain separate.
+
 ## Table of Contents
 
 - [1. Current State](#1-current-state)

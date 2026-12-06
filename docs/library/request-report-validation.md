@@ -7,7 +7,10 @@ This reference describes the integrated validation for
 [locked request-report design](../../specs/request-reporting.md). It records test
 coverage and a reproducible measurement procedure, not release approval or an
 accepted overhead threshold. Final feature documentation is tracked separately
-in [#263](https://github.com/toddysm/regshape/issues/263).
+in [#263](https://github.com/toddysm/regshape/issues/263): see the
+[workflow and recovery guide](../guides/request-reports.md),
+[command reference](../cli/request-reports.md), and
+[collector/schema reference](request-reports.md).
 
 ## Coverage
 
