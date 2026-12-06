@@ -797,7 +797,7 @@ timestamps are informational only and never used for durations.
 | `full_response_s` | Same dispatch start | Response-body EOF/completion, including upload and caller backpressure; null if incomplete |
 | `elapsed_s` | Same dispatch start | EOF, error or explicit closure; available for interrupted requests |
 | `remote_elapsed_s` | First physical dispatch | Last request/body closure after drainage; 0 for no network |
-| `operation_elapsed_s` | Library operation entry | Return/failure and operation-owned cleanup, excluding CLI diagnostics/output |
+| `operation_elapsed_s` | Report scope entry | Scope exit and operation-owned cleanup; report rendering is excluded, but command/progress/preview output emitted inside the scope contributes |
 | `redirect_response_s` | Per-hop dispatch | Full response for a followed 3xx hop; sum only known redirect-response durations, null if any incomplete |
 | `chain_headers_s` | First hop dispatch of an attempt | Final actual nonredirect response headers; null if absent |
 | `chain_elapsed_s` | First hop dispatch of an attempt | Last hop terminal time, including hop gaps |

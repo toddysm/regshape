@@ -300,7 +300,11 @@ emits the same schema compactly on one line; logs may contain other events too.
 | `chain_headers_s` | First dispatch to terminal nonredirect headers, including intermediate hops and gaps. Null if those headers were not reached. |
 | `chain_elapsed_s` | First dispatch to last hop completion/failure/close, including gaps. |
 | `remote_elapsed_s` | First physical dispatch to last terminal observation after drainage. Zero for no network; includes auth/retry waits and local pauses inside that interval. |
-| `operation_elapsed_s` | Library scope entry to operation return/failure and owned cleanup; includes preparation, verification, publication and Docker export/conversion, excludes CLI output and report rendering. |
+| `operation_elapsed_s` | Report scope entry to scope exit and operation-owned cleanup; includes preparation, verification, publication and Docker export/conversion. Report rendering is excluded; command output is excluded only when emitted after scope exit. |
+
+Scope-local output includes progress callbacks and the `layout push --dry-run`
+preview. Whole-operation elapsed is therefore not a pure library-compute or
+network measurement, even when the report has no remote requests.
 
 Durations overlap: do not sum concurrent requests to estimate elapsed time.
 `full_response_s` already includes `headers_s`; neither is an additional interval.

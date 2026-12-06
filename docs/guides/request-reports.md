@@ -218,7 +218,8 @@ Group: Authentication
 ```
 
 Remote elapsed, attempts and unique endpoints are zero, not unknown.
-Whole-operation elapsed still includes local planning. Asset totals are null
+Whole-operation elapsed still includes local planning and dry-run preview output,
+which is emitted inside the report scope. Asset totals are null
 unless operation metadata proves them. Python callers can produce the same
 [no-network scope](../library/request-reports.md#no-network-scope).
 Preflight errors before scope acquisition do not create an empty success report.
@@ -226,7 +227,8 @@ Preflight errors before scope acquisition do not create an empty success report.
 ## Interpret the summary and known limits
 
 Compare **Remote activity elapsed** with **Whole-operation elapsed**. The latter
-includes local preparation/verification/publication/cleanup; remote elapsed is
+includes local preparation/verification/publication/cleanup and output inside the
+scope, such as progress callbacks or dry-run previews; remote elapsed is
 the first-dispatch to last-terminal interval, including auth/retry waits and
 intermediate local pauses. Neither is a sum of concurrent request times or a
 pure wire-transfer measurement.

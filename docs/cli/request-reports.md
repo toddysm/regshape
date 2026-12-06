@@ -31,7 +31,9 @@ DELETE/OPTIONS and custom method tokens inside a supported scope. This does
 **not** automatically enable standalone head/info, list/delete, authentication
 login, local export or inspection reports. Embedded/shared assets do not invent
 requests. `layout push --dry-run` produces an honest zero-request report without
-constructing a registry client. A preflight-only failure before scope acquisition
+constructing a registry client. Its preview is emitted inside the report scope
+and contributes to whole-operation elapsed, as can scope-local progress output.
+A preflight-only failure before scope acquisition
 retains its normal error without allocating report storage.
 
 ## Options and destinations
