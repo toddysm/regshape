@@ -186,7 +186,7 @@ the first version of every operation in that row.
 | Local Open Container Initiative (OCI) image-layout authoring, validation, and registry push | Implemented | - | - | [Design: layout creation](../specs/layout/oci-layout-create.md), [design/reference: layout push](../specs/cli/layout-push.md) | [How-to: create layouts](guides/create-oci-layout.md), [command reference: layouts](../specs/cli/layout.md) | - |
 | Docker daemon image listing, export/conversion, and registry push | Implemented | - | - | [Design: Docker integration](../specs/docker/docker-desktop-integration.md) | [How-to: Docker integration](guides/docker-desktop-integration.md) | - |
 | Opt-in request diagnostics, timing, metrics, and log output | Partial | Ordinary-transfer coverage gaps are not separately filed | - | [Design: telemetry](../specs/telemetry-enhancements.md) | [Option reference: current telemetry flags](#telemetry-options-current-baseline) | - |
-| Automatic push/pull request reports, endpoint timings and remote activity summaries | In progress | [#254](https://github.com/toddysm/regshape/issues/254) | [Locked product and engineering design](../specs/request-reporting.md) | [Design delivery #256](https://github.com/toddysm/regshape/issues/256); native breakdown in the design; [report foundation #257](https://github.com/toddysm/regshape/issues/257) authorized with hosted CI | - | - |
+| Automatic push/pull request reports, endpoint timings and remote activity summaries | In progress | [#254](https://github.com/toddysm/regshape/issues/254) | [Locked product and engineering design](../specs/request-reporting.md) | [Collector/schema reference](library/request-reports.md), [integrated validation and resource evidence](library/request-report-validation.md); runtime #257-#262 merged | [Workflow/recovery](guides/request-reports.md), [command coverage](cli/request-reports.md); final documentation [#263](https://github.com/toddysm/regshape/issues/263) pending reviewed merge | - |
 | Framework-independent Python library and thin CLI | Implemented | [Feature #163](https://github.com/toddysm/regshape/issues/163); delivered [telemetry #164](https://github.com/toddysm/regshape/issues/164) ([#177](https://github.com/toddysm/regshape/pull/177)), [auth login #165](https://github.com/toddysm/regshape/issues/165) ([#178](https://github.com/toddysm/regshape/pull/178)), [reference validation #169](https://github.com/toddysm/regshape/issues/169) ([#179](https://github.com/toddysm/regshape/pull/179)), [manifest defaults #168](https://github.com/toddysm/regshape/issues/168) ([#180](https://github.com/toddysm/regshape/pull/180)), [referrer resolution #166](https://github.com/toddysm/regshape/issues/166) ([#183](https://github.com/toddysm/regshape/pull/183)), [layer preparation #167](https://github.com/toddysm/regshape/issues/167) ([#184](https://github.com/toddysm/regshape/pull/184)), [stale-manifest reporting #172](https://github.com/toddysm/regshape/issues/172) ([#185](https://github.com/toddysm/regshape/pull/185)), [repository parsing #170](https://github.com/toddysm/regshape/issues/170) ([#186](https://github.com/toddysm/regshape/pull/186)), [blob results #171](https://github.com/toddysm/regshape/issues/171) ([#187](https://github.com/toddysm/regshape/pull/187)), [ping state #173](https://github.com/toddysm/regshape/issues/173) ([#188](https://github.com/toddysm/regshape/pull/188)), [Docker push #174](https://github.com/toddysm/regshape/issues/174) ([#189](https://github.com/toddysm/regshape/pull/189)), [formatting cleanup #175](https://github.com/toddysm/regshape/issues/175) ([#190](https://github.com/toddysm/regshape/pull/190)) | [Issue-backed design: #163, revision 13](https://github.com/toddysm/regshape/issues/163) | [Telemetry boundary](../specs/architecture.md#8-telemetry-decorators), [manifest resolution/defaults](../specs/operations/manifests.md#resolve_digest), [tag delete contract](../specs/operations/tags.md#delete_tag), [layout preparation API](../specs/layout/oci-layout-create.md#prepare_layer_content), [config-update result API](../specs/layout/oci-layout-create.md#update_config_with_result), [blob parsing contract](../specs/cli/blob.md#repository-reference-format), [blob result APIs](../specs/operations/blobs.md#additive-upload-and-mount-result-apis), [ping contract](../specs/cli/ping.md#library-layer), [Docker push API](../specs/docker/docker-desktop-integration.md#push_image) | [Telemetry library usage](library/telemetry.md), [authentication API](library/auth.md), [manifest SDK](library/manifests.md), [reference validation](guides/artifact-options.md#classify-and-validate-sdk-references), [repository parser](guides/artifact-options.md#parse-plain-repositories-and-reject-unsafe-input), [SDK layout workflow](guides/create-oci-layout.md#prepare-and-stage-a-layer-from-python), [SDK config updates](guides/create-oci-layout.md#post-generation-update-helpers), [SDK blob results](library/transfer-progress.md#upload-and-mount-results), [ping SDK](library/ping.md), [Docker push SDK](guides/docker-desktop-integration.md#supplying-a-registry-client-from-python) | 2026-11-21 |
 | Break Mode request mutation | Planned | [#29](https://github.com/toddysm/regshape/issues/29) | [Issue requirements: #29](https://github.com/toddysm/regshape/issues/29) | [Architecture: Break Mode](../specs/architecture.md) | - | - |
 | Break Mode telemetry integration | Planned | [#38](https://github.com/toddysm/regshape/issues/38); depends on #29 | [Issue requirements: #38](https://github.com/toddysm/regshape/issues/38) | [Design: telemetry enhancements](../specs/telemetry-enhancements.md) | - | - |
@@ -305,14 +305,23 @@ page limit. Referrer tag resolution and tag pagination are both merged.
 
 ### Telemetry coverage remains partial
 
-[Telemetry configuration](../src/regshape/libs/decorators/__init__.py) defaults
-to disabled and emits local output/logs when enabled. It is not an automatic
-remote monitoring exporter. Source inspection and bounded mocked probes found:
+Direct Python [telemetry configuration](../src/regshape/libs/decorators/__init__.py)
+defaults to disabled. Supported CLI transfers now enable automatic local request
+reports; they are not remote monitoring exporters. Runtime and integrated
+validation for [#254](https://github.com/toddysm/regshape/issues/254) are merged
+through #272-#277, reconciled on 2026-12-06 against
+[main at 91d8463](https://github.com/toddysm/regshape/commit/91d84636c3dd82fe36fe8a71a50dd92dc4395e7f).
+Final documentation #263 and a reviewed merged inventory close-out remain required;
+the capability stays **In progress**, with no landing/release claim.
 
-- [Docker push](../src/regshape/cli/docker.py) does not expose the common
-  telemetry options or a whole-command timing wrapper.
-- [Token exchanges](../src/regshape/libs/auth/registryauth.py) bypass the
-  instrumented registry request wrapper.
+- [Docker push](../src/regshape/cli/docker.py) now exposes all six common
+  telemetry controls and automatic registry request reporting.
+- [Ordinary token exchanges](../src/regshape/libs/auth/registryauth.py) now use
+  the shared debug/metrics wrapper and explicit Authentication attribution.
+- The [new collector](library/request-reports.md) records physical dispatches,
+  redirect hops, failures and consumed-body timing independently of legacy
+  metrics. [Integrated validation](library/request-report-validation.md) records
+  measured metadata costs; owner performance/security acceptance remains separate.
 - [Request telemetry](../src/regshape/libs/decorators/call_details.py) records
   responses, not pre-response transport failures. Streaming byte metrics rely
   on response length metadata; per-request timing ends before subsequent body
@@ -326,9 +335,12 @@ issues were created as part of this bootstrap.
 
 #### Telemetry options (current baseline)
 
-Use these leaf-command options only where the command's `--help` lists them.
-They are not currently exposed by `docker push`. Collection is opt-in: format,
-verbosity, and log-file options alone do not enable it.
+Use these leaf-command options where the command's `--help` lists them, including
+`docker push`. Legacy method/scenario/debug/metrics diagnostics remain opt-in.
+Supported transfers automatically collect request reports at verbosity 1/2;
+format selects their representation and root log-file mirrors them.
+Direct Python reporting remains opt-in. See the
+[full report command reference](cli/request-reports.md).
 
 | Option | Placement | Default | Behavior |
 | --- | --- | --- | --- |
@@ -337,8 +349,8 @@ verbosity, and log-file options alone do not enable it.
 | `--debug-calls` | After the leaf command | Off | Trace instrumented request/response headers and elapsed time. |
 | `--metrics` | After the leaf command | Off | Show aggregate request, byte, status, and timing metrics, subject to the limitations above. |
 | `--telemetry-format` | After the leaf command | `text` | Select `text` or `json` telemetry events; JSON events are newline-delimited. This does not change ordinary command output. |
-| `--telemetry-verbosity`, `-tv` | After the leaf command | `1` | Select `0` (off), `1` (normal), or `2` (verbose). Zero overrides the telemetry enable flags. |
-| `--log-file PATH` | Before the command group | None | Append enabled telemetry output to a file as well as standard error. It does not enable telemetry by itself. |
+| `--telemetry-verbosity`, `-tv` | After the leaf command | `1` | Select `0` (off), `1` (normal), or `2` (verbose). Zero overrides enable flags and suppresses automatic report acquisition/output. |
+| `--log-file PATH` | Before the command group | None | Append enabled diagnostics, including automatic transfer reports, as well as standard error. It does not enable legacy opt-in diagnostics by itself. |
 
 For example, keep the tag result on standard output and mirror enabled
 telemetry events to a log file:

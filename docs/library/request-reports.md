@@ -1,0 +1,405 @@
+# Library request reports
+
+<!-- doc-type: reference -->
+
+Request reports are opt-in, framework-independent diagnostic metadata for
+supported registry transfers. Import the collector and configuration from
+`regshape.libs.decorators`; no Click or command-line interface (CLI) context
+is needed. These APIs target **unreleased 0.2 development builds**, not the
+published 0.1.1 package. They never alter an operation's return schema, issue
+diagnostic-only network probes, or print automatically.
+
+See the [command coverage matrix](../cli/request-reports.md#operation-coverage),
+[workflow guide](../guides/request-reports.md), and
+[implementation](../../src/regshape/libs/decorators/request_report.py).
+The [telemetry reference](telemetry.md) covers the separate timing/debug/metrics
+configuration and log ownership.
+
+## Collect and export from Python
+
+```python
+import sys
+
+from regshape.libs.decorators import (
+    RequestReportCollector, TelemetryConfig, telemetry_session,
+)
+from regshape.libs.manifests import get_manifest
+from regshape.libs.transport import RegistryClient, TransportConfig
+
+client = RegistryClient(TransportConfig(registry="registry.example"))
+with RequestReportCollector() as reports:
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        body, media_type, digest = get_manifest(client, "team/app", "latest")
+    for report in reports.iter_reports():
+        report.write_json(sys.stdout, indent=2)
+        sys.stdout.write("\n")
+```
+
+Replace the illustrative registry/repository with an accessible source.
+Credentials are resolved by the client as described in
+[client setup](README.md#client-setup). `get_manifest` reports advertised
+media type/digest, **not hash verification**; absent headers remain unknown in
+the report even though the legacy tuple uses empty strings. The caller owns
+the client and output stream. Report export is explicit and separate from the
+returned manifest. For large reports, export to a file/stream rather than
+materializing request/reference arrays or a report-sized string.
+
+### Inspect failures without losing their original exception
+
+```python
+import logging
+import sys
+
+from regshape.libs.decorators import (
+    RequestReportCollector, TelemetryConfig, telemetry_session,
+)
+from regshape.libs.layout import push_layout
+from regshape.libs.transport import RegistryClient, TransportConfig
+
+client = RegistryClient(TransportConfig(registry="registry.example"))
+with RequestReportCollector() as reports:
+    try:
+        with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+            result = push_layout("./app-layout", client, "team/app", tag_override="latest")
+    except BaseException:
+        try:
+            for report in reports.iter_reports():
+                report.write_json(sys.stderr)
+                sys.stderr.write("\n")
+        except BaseException as export_error:
+            logging.error(
+                "Secondary report export failure (%s); original operation error retained",
+                type(export_error).__name__,
+            )
+        raise
+    else:
+        for report in reports.iter_reports():
+            report.write_json(sys.stdout)
+            sys.stdout.write("\n")
+```
+
+Use an existing complete layout and the
+[native storage prerequisites](../guides/artifact-pull.md#before-you-start-supported-storage-and-trust).
+Catch **inside** the collector lifetime; catching outside it is too late to
+inspect reports. Cancellation is included here deliberately. A failed final PUT
+may have published remotely: inspect `publication_uncertain` and verify the
+destination before retrying. Collection/export does not perform that verification
+or roll back a mutation.
+
+### No-network scope
+
+```python
+import sys
+
+from regshape.libs.decorators import (
+    RequestReportCollector, TelemetryConfig, request_report_scope, telemetry_session,
+)
+
+with RequestReportCollector() as reports:
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        with request_report_scope("local preparation", "pull"):
+            pass
+    for report in reports.iter_reports():
+        report.write_json(sys.stdout, indent=2)
+        sys.stdout.write("\n")
+```
+
+This creates one completed report with an empty Authentication group,
+empty calls/requests, zero remote elapsed/counts and unknown asset totals.
+It constructs no registry client and sends no request.
+
+## Collector, scopes and lifetime
+
+Signatures (type notation):
+
+```text
+RequestReportCollector(
+    *, max_spool_bytes: int = 268435456,
+    spool_dir: os.PathLike[str] | None = None,
+)
+collector.operation(
+    name: str, direction: Literal["pull", "push"],
+    *, source: str | None = None, destination: str | None = None,
+    independent: bool = False,
+)
+request_report_scope(
+    name: str, direction: Literal["pull", "push"],
+    *, source: str | None = None, destination: str | None = None,
+)
+```
+
+The constructor validates a positive integer budget and acquires private storage
+immediately. `spool_dir=None` uses the system temporary parent; a supplied parent
+must already exist and be trusted. It owns neither clients nor output streams.
+
+`collector.operation(...)` returns a synchronous context manager yielding a
+`ReportScope`. Supported [library entry points](../cli/request-reports.md#operation-coverage)
+already establish scopes: do not wrap each nested helper independently.
+An explicit outer operation combines several calls into one report, for example
+a caller-managed mount/fallback sequence. Nested scopes contribute exactly once
+to their parent. `independent=True` creates a separate top-level report without
+resetting the parent.
+
+`request_report_scope(...)` uses the active `TelemetryConfig` or active parent
+collector and yields `None` when neither is enabled. It acquires nothing when
+disabled. It chooses a boundary; it does not instrument arbitrary custom clients.
+`TelemetryConfig.verbosity=0` alone is **not** an SDK collector toggle: disable
+direct Python collection by leaving both collector and factory unset.
+
+`TelemetryConfig.request_report_factory` optionally acquires a caller-owned
+collector at the first explicit scope, after preflight. An explicit collector
+takes precedence. Acquisition is serialized per configuration, including copied
+worker contexts; the callback must not recursively establish reporting scopes.
+The caller must close a factory-created collector too.
+
+For custom workers, enter `scope.bind()` explicitly in each worker; context
+variables do not implicitly propagate into new threads. The built-in download
+coordinator does this already. Drain/join workers and close streamed responses
+**before** their owning scope exits. Observing or binding an exited child fails,
+even if its parent is still active.
+
+| API | Result and ownership |
+| --- | --- |
+| `collector.iter_reports()` | Completed top-level reports in invocation order; active operations are omitted. |
+| `report.operation`, `report.summary`, `report.collection` | Immutable typed records; operation success and collection completeness are separate. |
+| `report.iter_scopes()` | Parent-first immutable scope intervals. |
+| `report.iter_groups()` | Authentication first, discovery if present, then assets in deterministic selection order. |
+| `report.iter_references(group_id)` | Every descriptor occurrence for that group, including shared roles and zero-based ordinals. Python `Group` has no references array. |
+| `report.iter_calls()`, `report.iter_requests()` | Grouped call/attempt/hop order, not globally chronological order. `sequence` retains actual dispatch order. |
+| `report.write_json(output, *, indent=None)` | One JavaScript Object Notation (JSON) document streamed to a borrowed writable text sink. Indent is `None` or an integer 0-8. No newline, flush or close is added. |
+| `collector.close()` | Idempotent deletion of owned storage and destruction of endpoint equality keys; cleanup errors propagate and may be retried. |
+
+Export can be repeated **before close**. After close, reports and already-started
+iterators are invalid and access raises `RuntimeError`. `telemetry_session` flushes
+ordinary telemetry, but does not finalize reports or close the collector.
+
+A sole collection failure raises `RequestReportError` on collector context exit,
+after in-lifetime inspection. `close()` itself does not raise a stored collection
+failure. A primary operation/export/cancellation exception takes precedence;
+secondary collection/cleanup failures use type-only diagnostics. Output exceptions
+propagate unchanged; short writes raise `RequestReportError("report_export")`.
+Do not retry a broken sink. A partially written JSON document is not valid evidence.
+
+## Schema version 1
+
+Every listed field is emitted, including explicit nullable fields. Counts are
+nonnegative integers; `attempt` and `sequence` start at 1, while `hop`, descriptor
+ordinals and chunk indices start at 0. Seconds and offsets are finite,
+nonnegative numbers rounded to microseconds; no NaN or Infinity is emitted.
+`started_at` is an informational Coordinated Universal Time (UTC) ISO-8601
+timestamp, not the clock used for durations. IDs are invocation-local opaque
+strings, not credentials or stable cross-run identities.
+
+Version 1 permits additive fields. Readers should ignore unknown fields and
+handle unknown enum values safely; removals, changed types/meanings and breaking
+enum changes require a new schema version. The private SQLite layout has no
+public reader, migration or recovery contract.
+
+| Object | Required fields |
+| --- | --- |
+| Top level | `type` = `request_report`, `schema_version` = `1`, `operation`, `scopes`, `groups`, `calls`, `requests`, `summary`, `collection`. |
+| Operation | `id`, `name`, `direction` (`pull`/`push`), nullable `source`, nullable `destination`, `outcome` (`succeeded`/`failed`/`cancelled`), nullable `failure`, `started_at`. |
+| Scope | `id`, nullable `parent_id`, `name`, `started_offset_s`, nullable `finished_offset_s`. |
+| Group | `id`, `category` (`authentication`/`discovery`/`asset`), `name`, nullable `kind` (`unknown`/`index`/`manifest`/`config`/`layer`/`content`/`blob`), nullable `digest`, nullable `digest_source` (`requested`/`descriptor`/`response_header`/`verified`), `verified` (boolean), `references` (array). |
+| Reference | Nullable `parent_group_id`, nullable `ordinal`, `role` (`root`/`manifest`/`subject`/`config`/`layer`/`content`/`blob`), nullable `platform`. |
+| Call | `id`, `scope_id`, `group_id`, `attempt`, `reason` (`initial`/`authentication`/`retry`/`range_restart`), nullable `related_call_id`, nullable `related_call_attempt`, nullable `range`, `original_endpoint`, nullable `final_endpoint`, nullable `last_endpoint`, `chain_state` (`complete`/`blocked`/`failed`/`cancelled`/`incomplete`), nullable `redirect_response_s`, nullable `chain_headers_s`, nullable `chain_elapsed_s`, nullable `upload_id`, nullable `chunk_index`, nullable `annotation`. |
+| Range | `start`, nullable `end`; inclusive offsets, null end means open-ended. |
+| Request | `sequence`, `call_id`, `attempt`, `hop`, `method`, `endpoint`, nullable `status` (100-599), nullable `failure`, `started_offset_s`, nullable `headers_s`, nullable `full_response_s`, nullable `elapsed_s`, `body_state` (`complete`/`incomplete`/`not_received`/`unknown`), nullable `sent_body_bytes`, nullable `received_body_bytes`, nullable `redirect_to_sequence`, nullable `redirect_target`. |
+| Summary | `operation_elapsed_s`, `remote_elapsed_s`, `logical_call_count`, `request_attempt_count`, `authentication_request_count`, `redirect_hop_count`; nullable `unique_endpoint_count`, `assets_uploaded`, `assets_already_present`, `verified_download_bytes`, `acknowledged_upload_bytes`, `sent_body_bytes`, `received_body_bytes`. |
+| Collection | `complete` (boolean), `missing_request_count`, nullable `failure`. |
+| Failure | `code`, `stage` (`dispatch`/`headers`/`body`/`operation`/`collection`/`export`/`cleanup`), `publication_uncertain` (boolean); never an exception message. |
+
+Retries retain a logical call ID and increment its attempt; a physical row
+resolves through `(call_id, attempt, hop)`. Cause links use both
+`related_call_id` and `related_call_attempt`, either both null or both referring
+to a retained call attempt. Do not infer causality from URLs or nearby timestamps.
+`upload_id` identifies an invocation-local upload scope, **not a registry session
+token**; `chunk_index` is a PATCH ordinal. Actual response evidence supplies
+`annotation`: `missing_blob`, `already_present`, `mounted`, `mount_not_accepted`,
+or null. An existence HEAD 404 is not necessarily a failed push.
+
+### Complete JSON example
+
+Synthetic successful buffered manifest receive, with illustrative times and
+an advertised, unverified digest:
+
+```json
+{
+  "type": "request_report",
+  "schema_version": 1,
+  "operation": {
+    "id": "op-1", "name": "manifest get", "direction": "pull",
+    "source": "registry.example/team/app:latest", "destination": null,
+    "outcome": "succeeded", "failure": null,
+    "started_at": "2026-12-06T16:00:00Z"
+  },
+  "scopes": [
+    {"id": "scope-1", "parent_id": null, "name": "manifest get",
+     "started_offset_s": 0, "finished_offset_s": 0.05}
+  ],
+  "groups": [
+    {"id": "authentication", "category": "authentication", "name": "Authentication",
+     "kind": null, "digest": null, "digest_source": null,
+     "verified": false, "references": []},
+    {"id": "group-2", "category": "asset", "name": "Root manifest (latest)",
+     "kind": "manifest",
+     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "digest_source": "response_header", "verified": false,
+     "references": [{"parent_group_id": null, "ordinal": null,
+                     "role": "root", "platform": null}]}
+  ],
+  "calls": [
+    {"id": "call-3", "scope_id": "scope-1", "group_id": "group-2",
+     "attempt": 1, "reason": "initial", "related_call_id": null,
+     "related_call_attempt": null, "range": null,
+     "original_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "final_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "last_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "chain_state": "complete", "redirect_response_s": 0,
+     "chain_headers_s": 0.03, "chain_elapsed_s": 0.04,
+     "upload_id": null, "chunk_index": null, "annotation": null}
+  ],
+  "requests": [
+    {"sequence": 1, "call_id": "call-3", "attempt": 1, "hop": 0,
+     "method": "GET",
+     "endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "status": 200, "failure": null, "started_offset_s": 0.005,
+     "headers_s": 0.03, "full_response_s": 0.04, "elapsed_s": 0.04,
+     "body_state": "complete", "sent_body_bytes": 0,
+     "received_body_bytes": 512, "redirect_to_sequence": null,
+     "redirect_target": null}
+  ],
+  "summary": {
+    "operation_elapsed_s": 0.05, "remote_elapsed_s": 0.04,
+    "logical_call_count": 1, "request_attempt_count": 1,
+    "authentication_request_count": 0, "redirect_hop_count": 0,
+    "unique_endpoint_count": 1, "assets_uploaded": null,
+    "assets_already_present": null, "verified_download_bytes": null,
+    "acknowledged_upload_bytes": null, "sent_body_bytes": 0,
+    "received_body_bytes": 512
+  },
+  "collection": {"complete": true, "missing_request_count": 0, "failure": null}
+}
+```
+
+This is a standalone report, not a command-result object. CLI JSON telemetry
+emits the same schema compactly on one line; logs may contain other events too.
+
+## Timing and accounting
+
+| Field | Meaning |
+| --- | --- |
+| `headers_s` | Actual adapter dispatch to header arrival, before response hooks; excludes the initial pooled-slot wait. |
+| `full_response_s` | Same dispatch to body end-of-file (EOF), including upload and caller backpressure. Null for an unfinished body. HEAD/204/304 and validated empty bodies complete at headers. |
+| `elapsed_s` | Dispatch to EOF, explicit close or failure; retained for interrupted reads. |
+| `redirect_response_s` | Sum of completed followed redirect-response durations, not the whole chain. Unknown if a required response duration is missing. |
+| `chain_headers_s` | First dispatch to terminal nonredirect headers, including intermediate hops and gaps. Null if those headers were not reached. |
+| `chain_elapsed_s` | First dispatch to last hop completion/failure/close, including gaps. |
+| `remote_elapsed_s` | First physical dispatch to last terminal observation after drainage. Zero for no network; includes auth/retry waits and local pauses inside that interval. |
+| `operation_elapsed_s` | Library scope entry to operation return/failure and owned cleanup; includes preparation, verification, publication and Docker export/conversion, excludes CLI output and report rendering. |
+
+Durations overlap: do not sum concurrent requests to estimate elapsed time.
+`full_response_s` already includes `headers_s`; neither is an additional interval.
+Fast headers do not imply a fast complete download. Lost terminal metadata stays
+null, not a time reconstructed from the last retained row.
+
+`request_attempt_count` counts every physical dispatch, including auth, retries,
+ranges and redirect hops. `logical_call_count` counts calls before those
+expansions. `redirect_hop_count` counts **followed dispatches**, not all 3xx
+responses. Unique endpoints compare lowercased scheme/host, effective port and
+actual prepared path, excluding method/query/fragment. Path case and percent
+encoding are not collapsed. POST/PATCH/PUT to one upload path count once;
+different upload session paths count separately even when their redacted
+displays look identical.
+
+| Byte/asset field | Evidence, not inference |
+| --- | --- |
+| `received_body_bytes` | Encoded response-body bytes actually consumed, including retries/discards; not Content-Length estimates or network framing. Chunked-reader totals can remain null. |
+| `sent_body_bytes` | Consumed source bytes handed to the HTTP client, including replay; not proof of server receipt. Text streams/unmeasurable sources remain null. |
+| `verified_download_bytes` | Successfully hash-verified entity bytes once per digest, including embedded data. Not a network or published-file count. |
+| `acknowledged_upload_bytes`, `assets_uploaded` | Unique content addresses with valid existing acknowledgement/digest evidence; unacknowledged PUTs do not count. |
+| `assets_already_present` | Unique positively checked/mounted addresses; a later upload promotes the address rather than counting it twice. |
+
+Shared digests have one canonical asset group and all incoming references.
+The earliest truthful selection label/kind wins; image layers and non-image
+content retain zero-based ordinals. Raw blob operations say Blob, not an inferred
+Config/Layer. `digest_source=response_header` does not prove verification.
+A verified entity can survive in accounting even when later publication fails.
+Verification/acknowledgement bookkeeping failures make affected totals null,
+not apparently complete subtotals.
+
+## Incomplete reports and safe failure values
+
+Operation `outcome` is separate from `collection.complete`: a transfer can
+succeed while reporting fails. Storage failure freezes detail while invocation
+clocks and attempted/missing counts continue. `missing_request_count` counts
+missing dispatch rows, not every missing terminal update; zero does not imply
+complete collection. Unavailable unique counts and summary request-byte totals
+are null. Retained header status/timing remains valid; lost terminal state uses
+`body_state=unknown`, null full/elapsed times and an incomplete chain.
+An observed early close is instead `incomplete`; pre-header failure is
+`not_received` with null status/headers. A blocked redirect target is not an
+accessed endpoint or a successful final endpoint.
+
+Fixed safe failure codes are `OperationError`, `KeyboardInterrupt`,
+`CancelledError`, `TimeoutError`, `ConnectionError`, `OSError`, `RegShapeError`,
+`ValueError`, `spool_allocation`, `spool_limit`, `spool_write`, `spool_read`,
+`spool_cleanup`, `report_export`, and `report_coverage`. They classify failures,
+never include exception messages. For worked examples, see
+[failure and incomplete collection](../guides/request-reports.md#failure-cancellation-and-incomplete-collection).
+
+## Privacy, limits and compatibility
+
+Sanitization happens **before retention**: no payloads, header values, cookies,
+tokens, URL userinfo/fragments/query contents, or raw exception messages are
+stored. Queries display `?<redacted>`, unproven opaque paths display
+`/<redacted-path>`, and validated registry upload paths replace session IDs with
+`<session>`. Local/unrecognized source paths are redacted wholly; validated
+registry references can retain repository/tag/digest metadata. Endpoint equality
+uses a per-invocation keyed fingerprint; the key is destroyed on close.
+Safe metadata can still identify a registry, repository or artifact: protect
+exported files and apply your own retention policy. Debug events are a separate
+stream, not this metadata-only contract.
+
+Terminal controls and bidirectional characters are escaped. Individual labels
+are limited to 4,096 input characters; oversized retained metadata fails
+explicitly rather than being silently truncated. Discarded query/fragment data
+does not consume the retained-label limit. Unsupported observed metadata can
+freeze collection as `report_coverage` without aborting a completed transfer;
+the collector still raises its collection failure on exit.
+
+Native secure storage currently requires **Linux/macOS**, a compatible filesystem,
+trusted effective-user/administrator ownership, no symlink path components or
+permissive access-control lists, and no unprotected writable ancestors.
+Permissions are 0700/0600. The caller must trust and exclusively control the
+effective-user identity and privileged actors during storage lifetime:
+permissions do not isolate hostile same-identity processes.
+Unsupported platforms/primitives fail explicitly;
+there is no insecure or unbounded-memory fallback.
+
+The default 256 mebibyte (MiB) ceiling covers the SQLite database plus conservative
+in-memory rollback-journal reservation; it can exhaust the usable budget before
+the database reaches 256 MiB. SQLite's 2 MiB page cache and at-most-256-record
+detail pages do **not** cap total application memory. Per-top-level-operation
+accounting remains until collector close. The ephemeral database uses
+`journal_mode=MEMORY` and `synchronous=OFF`, not crash durability.
+Normal/error exits delete owned storage; abrupt termination may leave a private
+`.regshape-private-*` directory. Remove only the exact identified orphan after
+verifying its owning process has stopped; do not sweep unrelated namespaces.
+
+Fresh owned Requests sessions/adapters cover ordinary, legacy and pooled paths.
+An unsupported borrowed adapter fails with `report_coverage` before dispatch;
+instrumentation never mutates it to manufacture coverage. Custom transports
+bypassing the shared HTTP path are not certified by these reports. Explicit
+observer hooks require actual lifecycle facts; they are not network tracing.
+Reporting preserves existing redirect, credential, retry, upload-replay,
+streaming and publication policies. In particular, raw artifact/component
+manifest receivers still reject redirects; their content blobs may redirect.
+
+[Integrated validation and measurements](request-report-validation.md) cover
+Python 3.10-3.12, Requests 2.31.0/urllib3 1.26.20 compatibility, minimum Click
+8.1.0 command paths and native guards. Recorded macOS measurements are synthetic
+metadata-only costs, not real-network overhead certification. The 100,000-event
+workload exhausted its budget and produced incomplete reports. Owner acceptance
+of elapsed/CPU/memory budgets and security/release readiness remains separate;
+passing tests and merged runtime delivery are not release approval.

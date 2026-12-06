@@ -4,14 +4,24 @@
 
 - Status: owner-approved conversational design, locked on 2026-12-02 UTC;
   owner authorized review fixes and design merge when CI/reviews are clear.
-  Not implemented or released.
+  Runtime and integrated validation delivered through #272-#277; final
+  documentation #263 awaits reviewed merge. Not released.
 - Tracking: [#254](https://github.com/toddysm/regshape/issues/254).
 - Design delivery: [#256](https://github.com/toddysm/regshape/issues/256).
 - Author: Toddy Mladenov, with Copilot.
 - Planning format: full; product requirements and engineering design are combined.
 - Authorization: design, tracking, hosted continuous integration (CI), all review
-  fixes and conditional design-PR merge. Implementation and release require
+  fixes and conditional design-PR merge. Subsequent runtime/documentation build
+  approvals are recorded in the tracking state comments; release requires
   separate owner approval.
+
+Current user contracts: [workflow/recovery](../docs/guides/request-reports.md),
+[command coverage](../docs/cli/request-reports.md),
+[collector and schema](../docs/library/request-reports.md), and
+[integrated validation evidence](../docs/library/request-report-validation.md).
+Historical source-gap observations and locked illustrative samples below are
+design evidence, not assertions about current runtime coverage. The delivered
+text renderer uses full known digests and seconds at microsecond precision.
 
 ## Part I - Product requirements
 
@@ -903,7 +913,7 @@ resolution consistently, not precision inferred from text.
 | Scope | `id: str`, `parent_id: str or null`, `name: str`, `started_offset_s: number`, `finished_offset_s: number or null` |
 | Group | `id: str`, `category: "authentication", "discovery" or "asset"`, `name: str`, `kind: "unknown", "index", "manifest", "config", "layer", "content", "blob" or null`, `digest: str or null`, `digest_source: "requested", "descriptor", "response_header", "verified" or null`, `verified: bool`, `references: Reference[]` |
 | Reference | `parent_group_id: str or null`, `ordinal: int or null`, `role: "root", "manifest", "subject", "config", "layer", "content" or "blob"`, `platform: str or null` |
-| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `related_call_attempt: int>=1 or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number or null` |
+| Call | `id: str`, `scope_id: str`, `group_id: str`, `attempt: int>=1`, `reason: "initial", "authentication", "retry" or "range_restart"`, `related_call_id: str or null`, `related_call_attempt: int>=1 or null`, `range: Range or null`, `original_endpoint: str`, `final_endpoint: str or null`, `last_endpoint: str or null`, `chain_state: "complete", "blocked", "failed", "cancelled" or "incomplete"`, `redirect_response_s: number or null`, `chain_headers_s: number or null`, `chain_elapsed_s: number or null`, `upload_id: str or null`, `chunk_index: int or null`, `annotation: "missing_blob", "already_present", "mounted", "mount_not_accepted" or null` |
 | Range | `start: int`, `end: int or null` inclusive; null end means open range |
 | Request | `sequence: int>=1`, `call_id: str`, `attempt: int>=1`, `hop: int>=0`, `method: str`, `endpoint: str`, `status: int[100,599] or null`, `failure: Failure or null`, `started_offset_s: number`, `headers_s: number or null`, `full_response_s: number or null`, `elapsed_s: number or null`, `body_state: "complete", "incomplete", "not_received" or "unknown"`, `sent_body_bytes: int or null`, `received_body_bytes: int or null`, `redirect_to_sequence: int or null`, `redirect_target: str or null` |
 | Failure | `code: str` from sanitized domain/exception type or fixed report code, `stage: "dispatch", "headers", "body", "operation", "collection", "export" or "cleanup"`, `publication_uncertain: bool`; no exception message |
@@ -964,7 +974,8 @@ Complete standalone example, one unverified buffered manifest receive:
      "final_endpoint": "https://registry.example/v2/team/app/manifests/latest",
      "last_endpoint": "https://registry.example/v2/team/app/manifests/latest",
      "chain_state": "complete", "redirect_response_s": 0,
-     "chain_headers_s": 0.03, "chain_elapsed_s": 0.04}
+     "chain_headers_s": 0.03, "chain_elapsed_s": 0.04,
+     "upload_id": null, "chunk_index": null, "annotation": null}
   ],
   "requests": [
     {"sequence": 1, "call_id": "call-1", "attempt": 1, "hop": 0,

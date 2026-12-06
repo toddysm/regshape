@@ -86,6 +86,14 @@ manifest or index, completing only after output succeeds. Check installed help
 for `--no-progress`. See the [manifest download workflow](docs/guides/live-transfer-progress.md#download-a-manifest-or-index)
 for file/raw/part examples and the distinction between receipt and success.
 
+Development builds targeting 0.2 automatically emit a request report on stderr
+after supported pulls/pushes, including noninteractive runs. Existing stdout
+payload/result schemas stay unchanged. Use leaf `--telemetry-verbosity 0` to
+suppress collection/output, or `--telemetry-format json` for a consolidated
+diagnostic event; `--no-progress` does not suppress reports. Reporting storage
+requires Linux/macOS. See [request-report workflows and recovery](docs/guides/request-reports.md)
+and [command coverage](docs/cli/request-reports.md). This is not a release announcement.
+
 List tags for a repository:
 
 ```bash
@@ -154,6 +162,7 @@ a release announcement. For just one config or layer, use the
 - [Library Transfer Callbacks](docs/library/transfer-progress.md)
 - [Manifest Receive Observations](docs/library/transfer-progress.md#manifest-receive-observations)
 - [Artifact Options and Migration](docs/guides/artifact-options.md)
+- [Request Reports, Timing Interpretation and Failure Recovery](docs/guides/request-reports.md)
 
 ### Architecture & Design
 
@@ -176,6 +185,7 @@ a release announcement. For just one config or layer, use the
 | Layout | [specs/cli/layout.md](specs/cli/layout.md) |
 | Layout Push | [specs/cli/layout-push.md](specs/cli/layout-push.md) |
 | Formatting | [specs/cli/formatting.md](specs/cli/formatting.md) |
+| Request-report controls and coverage | [Request-report command reference](docs/cli/request-reports.md) |
 
 ### Library Specs
 
@@ -187,6 +197,7 @@ a release announcement. For just one config or layer, use the
 - [Local Layout Inspection SDK](docs/library/layout-inspection.md) — typed inspection, summaries, limits and diagnostics (unreleased 0.2 development API)
 - [Download Policy, Batch API and Typed Status](docs/library/downloads.md) — pooled defaults, retries, rollback and statistics
 - [Library Telemetry](docs/library/telemetry.md) — framework-neutral configuration, scoped logs and cleanup (unreleased 0.2 development API)
+- [Library Request Reports](docs/library/request-reports.md) — collector/export lifetime, schema, accounting and limits (unreleased 0.2 development API)
 - [Library Authentication](docs/library/auth.md) — verify credentials or verify and persist a registry login (unreleased 0.2 development API)
 - [Manifest Operations](docs/library/manifests.md) — protocol defaults and tag-to-digest resolution (unreleased 0.2 development API)
 - [Registry Ping SDK](docs/library/ping.md) — connectivity and opt-in authentication-required results (unreleased 0.2 development API)
