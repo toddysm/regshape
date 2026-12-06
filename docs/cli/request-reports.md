@@ -38,8 +38,11 @@ retains its normal error without allocating report storage.
 
 ## Options and destinations
 
-All six common telemetry controls below are leaf-command options, including
-on `docker push`. Root `--log-file` goes **before** the command group.
+The six common telemetry controls (`--telemetry-verbosity`/`-tv`,
+`--telemetry-format`, `--time-methods`, `--time-scenarios`, `--debug-calls` and
+`--metrics`) are leaf-command options, including on `docker push`. The table also
+covers `--no-progress`, command-result `--json` and root `--log-file`.
+Root `--log-file` goes **before** the command group.
 
 | Option | Default | Meaning |
 | --- | --- | --- |

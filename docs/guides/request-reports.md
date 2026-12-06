@@ -12,7 +12,14 @@ publication was rolled back.
 Use a development build containing the unreleased 0.2 reporting APIs; inspect
 the installed version and leaf-command `--help`. Have an accessible registry and
 [stored credentials](../../specs/cli/auth.md), and a new destination for pulls.
-Secure report storage requires Linux/macOS. Full-artifact operations also require
+Secure report storage requires Linux/macOS. On platforms without those storage
+primitives, such as Windows, every report-enabled command, including `blob get`
+and `manifest get`, fails with `Request report initialization failed (...)`
+before any registry request. Add leaf `--telemetry-verbosity 0` (`-tv 0`) to
+bypass report acquisition and run otherwise-supported commands without reports.
+This bypass does not remove the operation's own native storage requirements.
+See [initialization recovery](../cli/request-reports.md#exit-behavior-and-recovery).
+Full-artifact operations also require
 the [trusted native storage prerequisites](artifact-pull.md#before-you-start-supported-storage-and-trust).
 Do not assume the published 0.1.1 package supports these examples.
 

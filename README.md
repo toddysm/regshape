@@ -91,7 +91,12 @@ after supported pulls/pushes, including noninteractive runs. Existing stdout
 payload/result schemas stay unchanged. Use leaf `--telemetry-verbosity 0` to
 suppress collection/output, or `--telemetry-format json` for a consolidated
 diagnostic event; `--no-progress` does not suppress reports. Reporting storage
-requires Linux/macOS. See [request-report workflows and recovery](docs/guides/request-reports.md)
+requires Linux/macOS. On platforms without those storage primitives, such as
+Windows, every report-enabled command (including `blob get` and `manifest get`)
+fails with `Request report initialization failed (...)` before any registry
+request. Add leaf `--telemetry-verbosity 0` (`-tv 0`) to bypass reporting for
+otherwise-supported commands; this does not remove an operation's own native
+storage requirements. See [request-report workflows and recovery](docs/guides/request-reports.md)
 and [command coverage](docs/cli/request-reports.md). This is not a release announcement.
 
 List tags for a repository:
