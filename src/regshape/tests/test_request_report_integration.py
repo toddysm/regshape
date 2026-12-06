@@ -13,6 +13,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from urllib.parse import urlsplit
@@ -432,6 +433,69 @@ def test_benchmark_persists_paired_evidence_without_performance_acceptance(tmp_p
     assert pair["operation_peak_rss_delta_bytes"] == (
         on["operation_peak_rss_bytes"] - off["operation_peak_rss_bytes"]
     )
+
+
+def test_benchmark_sigterm_reaps_active_worker_and_removes_spool(tmp_path):
+    """Terminate the real driver mid-sample and verify worker death, cleanup and no success evidence."""
+    worker_pid = tmp_path / "worker.pid"
+    output = tmp_path / "evidence.json"
+    source = Path(__file__).resolve().parents[2]
+    launcher = """
+import sys
+from pathlib import Path
+from regshape.tests import benchmark_request_report as benchmark
+
+pid_path = Path(sys.argv.pop(1))
+spawn = benchmark.subprocess.Popen
+def track(*args, **kwargs):
+    \"\"\"Expose only the enabled worker PID to the parent termination oracle.\"\"\"
+    process = spawn(*args, **kwargs)
+    if "--enabled" in args[0]:
+        pid_path.write_text(str(process.pid))
+    return process
+benchmark.subprocess.Popen = track
+benchmark.main()
+"""
+    with subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            launcher,
+            str(worker_pid),
+            "--requests",
+            "100000",
+            "--samples",
+            "1",
+            "--output",
+            str(output),
+        ],
+        env={**os.environ, "PYTHONPATH": str(source), "TMPDIR": str(tmp_path)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as driver:
+        try:
+            deadline = time.monotonic() + 30
+            while not (worker_pid.exists() and any(tmp_path.rglob("report.sqlite"))):
+                assert driver.poll() is None, "Driver exited before enabled sample"
+                assert time.monotonic() < deadline, "Enabled sample did not start"
+                time.sleep(0.02)
+            pid = int(worker_pid.read_text())
+            os.kill(pid, 0)
+            driver.send_signal(signal.SIGTERM)
+            stdout, stderr = driver.communicate(timeout=15)
+            assert driver.returncode == 128 + signal.SIGTERM, stderr
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+            assert not output.exists() and not stdout
+            assert not list(tmp_path.glob("regshape-report-driver-*"))
+        finally:
+            try:
+                os.killpg(driver.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            driver.wait(timeout=30)
 
 
 def test_default_256_mib_boundary_reserves_growth_before_writes(tmp_path, monkeypatch):

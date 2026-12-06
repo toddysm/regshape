@@ -35,7 +35,10 @@ PYTHONPATH=src python -m regshape.tests.benchmark_request_report \
 
 The [driver](../../src/regshape/tests/benchmark_request_report.py) runs each
 report-off/report-on sample in a fresh process, sequentially, with at most four
-workers. Each sample has a ten-minute timeout. No external service or network
+workers. Each sample has a ten-minute timeout. Driver termination with SIGTERM
+or interruption stops and reaps its active sample and removes private sample
+files before exit, without writing success evidence. SIGKILL cannot run cleanup.
+No external service or network
 dispatch is involved. The workloads generate empty-response metadata for 1,000
 or 100,000 events, with at most 1,024 distinct synthetic endpoints; they do not
 measure payload transfer or real registry latency.
@@ -60,6 +63,13 @@ The owner must review the measured workload and select maximum elapsed/CPU and
 peak-memory deltas before default-on/release readiness is accepted. Existing
 owner-approved layout benchmark inputs are neither modified nor rerun by this
 driver.
+
+The benchmark's scoped interface check follows imported library contracts:
+
+```bash
+python -m mypy --follow-imports=silent --ignore-missing-imports \
+  src/regshape/tests/benchmark_request_report.py
+```
 
 ## Recorded macOS evidence
 

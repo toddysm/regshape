@@ -13,13 +13,17 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import platform
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+from types import FrameType
+from typing import NoReturn
 
 from regshape.libs.decorators import RequestReportCollector
 
@@ -35,6 +39,33 @@ class _Sink:
         """Accept all characters once, retaining only the cumulative count."""
         self.characters += len(text)
         return len(text)
+
+    def flush(self) -> None:
+        """Finish a streaming-output boundary; the counting sink has no buffered data."""
+
+
+def _run_sample(command: list[str]) -> str:
+    """Reap the sample on failure, timeout or SIGTERM and remove its private temporary files.
+
+    SIGTERM becomes SystemExit so subprocess cleanup runs before driver exit.
+    The original signal handler is restored even if sample execution fails.
+    """
+
+    def terminate(signum: int, frame: FrameType | None) -> NoReturn:
+        """Unwind subprocess ownership with the conventional signal exit status."""
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        with tempfile.TemporaryDirectory(prefix="regshape-report-driver-") as temporary:
+            return subprocess.check_output(
+                command,
+                text=True,
+                timeout=600,
+                env={**os.environ, "TMPDIR": temporary},
+            )
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _sample(count: int, concurrency: int, enabled: bool) -> dict:
@@ -78,6 +109,10 @@ def _sample(count: int, concurrency: int, enabled: bool) -> dict:
                             headers = time.perf_counter()
                             terminal = time.perf_counter()
                             if scope is not None:
+                                if group is None:
+                                    raise RuntimeError(
+                                        "Enabled sample has no asset group"
+                                    )
                                 call = scope.start_call(group, url, registry_path=True)
                                 sequence = scope.start_request(
                                     call,
@@ -136,7 +171,10 @@ def _sample(count: int, concurrency: int, enabled: bool) -> dict:
                 [report] = collector.iter_reports()
                 result["summary"] = asdict(report.summary)
                 result["collection"] = asdict(report.collection)
-                result["sqlite_cache_kib"] = -collector._store.db.execute(
+                db = collector._store.db
+                if db is None:
+                    raise RuntimeError("Enabled sample has no live report database")
+                result["sqlite_cache_kib"] = -db.execute(
                     "PRAGMA cache_size",
                 ).fetchone()[0]
                 result["spool_budget_bytes"] = collector._store.budget
@@ -175,7 +213,8 @@ def main() -> None:
     Each sample has a ten-minute timeout; at most five pairs per envelope are
     accepted. Process timeout/failure propagates rather than producing success
     evidence. Subprocess arguments are fixed allowlisted literals, not caller
-    text. No subprocess outlives the driver.
+    text. SIGTERM and interruption stop/reap the active sample before exit;
+    private sample files are removed. SIGKILL cannot run cleanup.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -215,7 +254,7 @@ def main() -> None:
                 ]
                 if enabled:
                     command.append("--enabled")
-                raw = subprocess.check_output(command, text=True, timeout=600)
+                raw = _run_sample(command)
                 record = {"sample": sample + 1, **json.loads(raw)}
                 records.append(record)
                 pair.append(record)
