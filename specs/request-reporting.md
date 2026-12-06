@@ -755,8 +755,10 @@ aggregate into the parent report exactly once. Explicit independent collector
 sessions use separate scopes; concurrently executing invocations never share a
 process-global spool or mutable default collector. Restore context tokens on exit.
 
-A logical call owns an attempt sequence; authentication retry, transport retry
-and entity/range restart retain their reason separately. Each attempt owns physical
+A logical call owns an attempt sequence; authentication/transport resends retain
+its ID and increment the attempt. Each range job and explicit entity/range restart
+starts a new logical call, with `range_restart` marking the restart's first attempt.
+Each attempt owns physical
 hop records. Acquire its numbered record immediately before adapter dispatch.
 Observe headers in the adapter return path before existing response hooks/redirect
 resolution. Record pre-header exceptions and each recursive redirect send. Use
@@ -821,8 +823,10 @@ row. Whole-operation/remote intervals are retained in constant-size invocation
 state independently of detail storage. Text renders unavailable timings as Unknown.
 
 `request_attempt_count` counts every physical dispatch, including auth, retries,
-ranges and hops; `logical_call_count` counts logical operations before those
-expansions. `authentication_request_count` counts physical auth dispatches.
+ranges and hops; `logical_call_count` counts distinct call IDs, including separate
+authentication calls, each range job and each explicit entity/range restart.
+Resends within a call and redirect hops do not allocate another call ID.
+`authentication_request_count` counts physical auth dispatches.
 `redirect_hop_count` counts follow-up dispatches caused by redirects, not merely
 unfollowed 3xx responses. A request returning 401/404/429 keeps its status;
 whole-operation outcome is determined by the actual library operation.

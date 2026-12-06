@@ -209,7 +209,9 @@ public reader, migration or recovery contract.
 | Collection | `complete` (boolean), `missing_request_count`, nullable `failure`. |
 | Failure | `code`, `stage` (`dispatch`/`headers`/`body`/`operation`/`collection`/`export`/`cleanup`), `publication_uncertain` (boolean); never an exception message. |
 
-Retries retain a logical call ID and increment its attempt; a physical row
+Authentication/transport resends within a logical call retain its ID and
+increment its attempt. Each range job and explicit entity/range restart starts
+a new logical call, even when it belongs to the same asset. A physical row
 resolves through `(call_id, attempt, hop)`. Cause links use both
 `related_call_id` and `related_call_attempt`, either both null or both referring
 to a retained call attempt. Do not infer causality from URLs or nearby timestamps.
@@ -306,8 +308,11 @@ Fast headers do not imply a fast complete download. Lost terminal metadata stays
 null, not a time reconstructed from the last retained row.
 
 `request_attempt_count` counts every physical dispatch, including auth, retries,
-ranges and redirect hops. `logical_call_count` counts calls before those
-expansions. `redirect_hop_count` counts **followed dispatches**, not all 3xx
+ranges and redirect hops. `logical_call_count` counts distinct call IDs, including
+independent authentication calls, each range job and each explicit entity/range
+restart. For three range jobs followed by one full-body entity restart,
+`logical_call_count=4` for one blob; resends within a job and redirect hops do not
+allocate another call ID. `redirect_hop_count` counts **followed dispatches**, not all 3xx
 responses. Unique endpoints compare lowercased scheme/host, effective port and
 actual prepared path, excluding method/query/fragment. Path case and percent
 encoding are not collapsed. POST/PATCH/PUT to one upload path count once;
