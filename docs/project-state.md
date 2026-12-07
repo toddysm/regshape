@@ -150,6 +150,29 @@ decision [#242](https://github.com/toddysm/regshape/issues/242), not on the loca
 Mac. This close-out records delivered behavior, not release publication or
 approval to publish a particular candidate.
 
+Automatic push/pull request reporting is **Implemented** under
+[#254](https://github.com/toddysm/regshape/issues/254), reconciled on
+**2026-12-07 (UTC)** against
+[main at 02b23b2](https://github.com/toddysm/regshape/commit/02b23b2d27e6ae5366332a53b1fb4eafa66daf3e).
+The approved design merged through [#265](https://github.com/toddysm/regshape/pull/265);
+library collection, physical observation, pull/push attribution, command rendering
+and integrated validation merged through
+[#272](https://github.com/toddysm/regshape/pull/272),
+[#273](https://github.com/toddysm/regshape/pull/273),
+[#274](https://github.com/toddysm/regshape/pull/274),
+[#275](https://github.com/toddysm/regshape/pull/275),
+[#276](https://github.com/toddysm/regshape/pull/276) and
+[#277](https://github.com/toddysm/regshape/pull/277).
+Final [workflow/recovery guidance](guides/request-reports.md),
+[library reference](library/request-reports.md) and
+[command reference](cli/request-reports.md) merged through
+[#278](https://github.com/toddysm/regshape/pull/278).
+All eight required design, implementation, validation and documentation children
+are closed as completed. This close-out records delivered behavior, not release
+publication or acceptance of performance/security budgets. Legacy telemetry
+remains **Partial**, and the documented native-storage, incomplete-accounting and
+metadata-only resource-evidence limits remain explicit.
+
 **Implemented does not mean released.** Live progress, artifact options and complete-artifact operations target the open
 [0.2 milestone](https://github.com/toddysm/regshape/milestone/1); this work did
 not publish a release or change the package version.
@@ -186,7 +209,7 @@ the first version of every operation in that row.
 | Local Open Container Initiative (OCI) image-layout authoring, validation, and registry push | Implemented | - | - | [Design: layout creation](../specs/layout/oci-layout-create.md), [design/reference: layout push](../specs/cli/layout-push.md) | [How-to: create layouts](guides/create-oci-layout.md), [command reference: layouts](../specs/cli/layout.md) | - |
 | Docker daemon image listing, export/conversion, and registry push | Implemented | - | - | [Design: Docker integration](../specs/docker/docker-desktop-integration.md) | [How-to: Docker integration](guides/docker-desktop-integration.md) | - |
 | Opt-in request diagnostics, timing, metrics, and log output | Partial | Ordinary-transfer coverage gaps are not separately filed | - | [Design: telemetry](../specs/telemetry-enhancements.md) | [Option reference: current telemetry flags](#telemetry-options-current-baseline) | - |
-| Automatic push/pull request reports, endpoint timings and remote activity summaries | In progress | [#254](https://github.com/toddysm/regshape/issues/254) | [Locked product and engineering design](../specs/request-reporting.md) | [Collector/schema reference](library/request-reports.md), [integrated validation and resource evidence](library/request-report-validation.md); runtime #257-#262 merged | [Workflow/recovery](guides/request-reports.md), [command coverage](cli/request-reports.md); final documentation [#263](https://github.com/toddysm/regshape/issues/263) pending reviewed merge | - |
+| Automatic push/pull request reports, endpoint timings and remote activity summaries | Implemented | [#254](https://github.com/toddysm/regshape/issues/254) | [Locked product and engineering design](../specs/request-reporting.md) | [Developer reference: collector/schema](library/request-reports.md), [validation/resource reference](library/request-report-validation.md) | [How-to: workflow/recovery](guides/request-reports.md), [command reference: coverage](cli/request-reports.md) | 2026-12-07 |
 | Framework-independent Python library and thin CLI | Implemented | [Feature #163](https://github.com/toddysm/regshape/issues/163); delivered [telemetry #164](https://github.com/toddysm/regshape/issues/164) ([#177](https://github.com/toddysm/regshape/pull/177)), [auth login #165](https://github.com/toddysm/regshape/issues/165) ([#178](https://github.com/toddysm/regshape/pull/178)), [reference validation #169](https://github.com/toddysm/regshape/issues/169) ([#179](https://github.com/toddysm/regshape/pull/179)), [manifest defaults #168](https://github.com/toddysm/regshape/issues/168) ([#180](https://github.com/toddysm/regshape/pull/180)), [referrer resolution #166](https://github.com/toddysm/regshape/issues/166) ([#183](https://github.com/toddysm/regshape/pull/183)), [layer preparation #167](https://github.com/toddysm/regshape/issues/167) ([#184](https://github.com/toddysm/regshape/pull/184)), [stale-manifest reporting #172](https://github.com/toddysm/regshape/issues/172) ([#185](https://github.com/toddysm/regshape/pull/185)), [repository parsing #170](https://github.com/toddysm/regshape/issues/170) ([#186](https://github.com/toddysm/regshape/pull/186)), [blob results #171](https://github.com/toddysm/regshape/issues/171) ([#187](https://github.com/toddysm/regshape/pull/187)), [ping state #173](https://github.com/toddysm/regshape/issues/173) ([#188](https://github.com/toddysm/regshape/pull/188)), [Docker push #174](https://github.com/toddysm/regshape/issues/174) ([#189](https://github.com/toddysm/regshape/pull/189)), [formatting cleanup #175](https://github.com/toddysm/regshape/issues/175) ([#190](https://github.com/toddysm/regshape/pull/190)) | [Issue-backed design: #163, revision 13](https://github.com/toddysm/regshape/issues/163) | [Telemetry boundary](../specs/architecture.md#8-telemetry-decorators), [manifest resolution/defaults](../specs/operations/manifests.md#resolve_digest), [tag delete contract](../specs/operations/tags.md#delete_tag), [layout preparation API](../specs/layout/oci-layout-create.md#prepare_layer_content), [config-update result API](../specs/layout/oci-layout-create.md#update_config_with_result), [blob parsing contract](../specs/cli/blob.md#repository-reference-format), [blob result APIs](../specs/operations/blobs.md#additive-upload-and-mount-result-apis), [ping contract](../specs/cli/ping.md#library-layer), [Docker push API](../specs/docker/docker-desktop-integration.md#push_image) | [Telemetry library usage](library/telemetry.md), [authentication API](library/auth.md), [manifest SDK](library/manifests.md), [reference validation](guides/artifact-options.md#classify-and-validate-sdk-references), [repository parser](guides/artifact-options.md#parse-plain-repositories-and-reject-unsafe-input), [SDK layout workflow](guides/create-oci-layout.md#prepare-and-stage-a-layer-from-python), [SDK config updates](guides/create-oci-layout.md#post-generation-update-helpers), [SDK blob results](library/transfer-progress.md#upload-and-mount-results), [ping SDK](library/ping.md), [Docker push SDK](guides/docker-desktop-integration.md#supplying-a-registry-client-from-python) | 2026-11-21 |
 | Break Mode request mutation | Planned | [#29](https://github.com/toddysm/regshape/issues/29) | [Issue requirements: #29](https://github.com/toddysm/regshape/issues/29) | [Architecture: Break Mode](../specs/architecture.md) | - | - |
 | Break Mode telemetry integration | Planned | [#38](https://github.com/toddysm/regshape/issues/38); depends on #29 | [Issue requirements: #38](https://github.com/toddysm/regshape/issues/38) | [Design: telemetry enhancements](../specs/telemetry-enhancements.md) | - | - |
@@ -307,12 +330,12 @@ page limit. Referrer tag resolution and tag pagination are both merged.
 
 Direct Python [telemetry configuration](../src/regshape/libs/decorators/__init__.py)
 defaults to disabled. Supported CLI transfers now enable automatic local request
-reports; they are not remote monitoring exporters. Runtime and integrated
-validation for [#254](https://github.com/toddysm/regshape/issues/254) are merged
-through #272-#277, reconciled on 2026-12-06 against
-[main at 91d8463](https://github.com/toddysm/regshape/commit/91d84636c3dd82fe36fe8a71a50dd92dc4395e7f).
-Final documentation #263 and a reviewed merged inventory close-out remain required;
-the capability stays **In progress**, with no landing/release claim.
+reports; they are not remote monitoring exporters. Runtime, integrated validation
+and final documentation for [#254](https://github.com/toddysm/regshape/issues/254)
+are merged through #272-#278, reconciled on 2026-12-07 against
+[main at 02b23b2](https://github.com/toddysm/regshape/commit/02b23b2d27e6ae5366332a53b1fb4eafa66daf3e).
+The request-report capability is **Implemented**; this does not complete the
+legacy diagnostics/metrics accounting described below or imply release publication.
 
 - [Docker push](../src/regshape/cli/docker.py) now exposes all six common
   telemetry controls and automatic registry request reporting.
