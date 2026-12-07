@@ -173,6 +173,41 @@ publication or acceptance of performance/security budgets. Legacy telemetry
 remains **Partial**, and the documented native-storage, incomplete-accounting and
 metadata-only resource-evidence limits remain explicit.
 
+Homebrew distribution and release-driven formula updates are **Implemented**
+under [#63](https://github.com/toddysm/regshape/issues/63), reconciled on
+**2026-12-07 (UTC)** against
+[main at 2a8f034](https://github.com/toddysm/regshape/commit/2a8f034e912c5e190e63591dd6c4fb9349d566fd).
+All six required publication, tap, formula, automation, validation and
+documentation children are closed as completed. The final verification
+correction [#62](https://github.com/toddysm/regshape/issues/62) is delivered through
+[#243](https://github.com/toddysm/regshape/pull/243), with
+[verified command and native Homebrew evidence](https://github.com/toddysm/regshape/issues/62#issuecomment-7320649783).
+The [installation guide](guides/homebrew-install.md) and
+[developer release procedure](../CONTRIBUTING.md#releasing) distinguish installed
+releases from validation-only candidates. End-to-end execution of the new
+release-to-publication-to-formula-bump flow remains unverified; this close-out
+does not publish a release, update the shared tap or certify its current contents.
+
+Docker Hub hostname normalization and credential aliases are **Implemented**
+under [#147](https://github.com/toddysm/regshape/issues/147), reconciled against
+the same main on **2026-12-07 (UTC)**. All five required design, routing,
+credential-resolution, login-safeguard and documentation children are closed
+as completed. Routing and credential/login delivery merged through
+[#255](https://github.com/toddysm/regshape/pull/255),
+[#264](https://github.com/toddysm/regshape/pull/264),
+[#266](https://github.com/toddysm/regshape/pull/266) and
+[#267](https://github.com/toddysm/regshape/pull/267). Final documentation
+[#251](https://github.com/toddysm/regshape/issues/251) and its owner-reviewed
+corrections merged through [#268](https://github.com/toddysm/regshape/pull/268),
+[#269](https://github.com/toddysm/regshape/pull/269) and
+[#270](https://github.com/toddysm/regshape/pull/270). The
+[library reference](library/auth.md) and
+[command reference](../specs/cli/auth.md) document network identity, credential
+precedence, helper failures and recovery. This records unreleased 0.2 delivery,
+not live-registry certification. Separate identity-token support
+[#148](https://github.com/toddysm/regshape/issues/148) and Docker-free/Keychain/Podman
+guidance [#86](https://github.com/toddysm/regshape/issues/86) remain Planned.
+
 **Implemented does not mean released.** Live progress, artifact options and complete-artifact operations target the open
 [0.2 milestone](https://github.com/toddysm/regshape/milestone/1); this work did
 not publish a release or change the package version.
@@ -198,7 +233,7 @@ the first version of every operation in that row.
 | Capability | State | Tracking | PRD doc | Docs (arch/dev) | Docs (user) | Landed |
 | --- | --- | --- | --- | --- | --- | --- |
 | Registry authentication and Docker credential resolution | Implemented | - | - | - | [Command reference: authentication](../specs/cli/auth.md) | - |
-| Docker Hub hostname normalization and credential aliases | In progress | [#147](https://github.com/toddysm/regshape/issues/147) | [Owner-approved design: Docker Hub identity](../specs/auth/docker-hub-identity.md) | [Design and native breakdown #248](https://github.com/toddysm/regshape/issues/248); [Routing implementation #249](https://github.com/toddysm/regshape/issues/249) | - | - |
+| Docker Hub hostname normalization and credential aliases | Implemented | [#147](https://github.com/toddysm/regshape/issues/147), [final documentation #251](https://github.com/toddysm/regshape/issues/251) | [Owner-approved design: Docker Hub identity](../specs/auth/docker-hub-identity.md) | [Library reference: network identity and credential resolution](library/auth.md) | [Command reference: authentication and recovery](../specs/cli/auth.md) | 2026-12-07 |
 | Docker configuration identity-token refresh support | Planned | [#148](https://github.com/toddysm/regshape/issues/148) | [Captured requirements](https://github.com/toddysm/regshape/issues/148) | - | - | - |
 | Docker-free, macOS Keychain and Podman authentication guidance | Planned | [#86](https://github.com/toddysm/regshape/issues/86) | [Documentation requirements](https://github.com/toddysm/regshape/issues/86) | - | - | - |
 | Manifest retrieval, metadata, push, and deletion | Implemented | - | - | [API reference: manifests](../specs/operations/manifests.md) | [Command reference: manifests](../specs/cli/manifest.md) | - |
@@ -214,7 +249,7 @@ the first version of every operation in that row.
 | Break Mode request mutation | Planned | [#29](https://github.com/toddysm/regshape/issues/29) | [Issue requirements: #29](https://github.com/toddysm/regshape/issues/29) | [Architecture: Break Mode](../specs/architecture.md) | - | - |
 | Break Mode telemetry integration | Planned | [#38](https://github.com/toddysm/regshape/issues/38); depends on #29 | [Issue requirements: #38](https://github.com/toddysm/regshape/issues/38) | [Design: telemetry enhancements](../specs/telemetry-enhancements.md) | - | - |
 | Python Package Index (PyPI) release publication | Implemented | [Closed #57](https://github.com/toddysm/regshape/issues/57), [v0.1.1 release](https://github.com/toddysm/regshape/releases/tag/v0.1.1) | - | [Developer guide: contributing](../CONTRIBUTING.md) | [Overview/install reference](../README.md) | - |
-| Homebrew distribution and release-driven formula updates | Partial | [Tracker #63](https://github.com/toddysm/regshape/issues/63), [remaining documentation fix #62](https://github.com/toddysm/regshape/issues/62) | - | - | [How-to: Homebrew installation](guides/homebrew-install.md) | - |
+| Homebrew distribution and release-driven formula updates | Implemented | [Tracker #63](https://github.com/toddysm/regshape/issues/63), [completed documentation #62](https://github.com/toddysm/regshape/issues/62) | - | [Developer release procedure](../CONTRIBUTING.md#releasing) | [How-to: Homebrew installation](guides/homebrew-install.md) | 2026-12-07 |
 | Package version, build-number and release-commit reporting | Implemented | [#129](https://github.com/toddysm/regshape/issues/129) | [Functional requirements](../specs/cli/version-reporting.md#part-i-functional-requirements) | [Engineering design](../specs/cli/version-reporting.md#part-ii-engineering-design), [Build and release guidance](../CONTRIBUTING.md#build-identity) | [Library and root command reference](library/version.md), [Installation and upgrade guide](guides/version-reporting.md) | 2026-12-01 |
 | OCI image-specification guidance for the development skill | Implemented | [Closed #66](https://github.com/toddysm/regshape/issues/66), [merged #67](https://github.com/toddysm/regshape/pull/67) | [Issue requirements: #66](https://github.com/toddysm/regshape/issues/66) | [Development skill](../.github/skills/regshape-dev/SKILL.md), [image-specification reference](../.github/skills/regshape-dev/references/oci-image-spec.md) | - | 2026-11-16 |
 | Live progress for blob get/upload and layout/Docker push | Implemented | [Feature #72](https://github.com/toddysm/regshape/issues/72), merged [#80](https://github.com/toddysm/regshape/pull/80), [#81](https://github.com/toddysm/regshape/pull/81), [#82](https://github.com/toddysm/regshape/pull/82), [#83](https://github.com/toddysm/regshape/pull/83), [#84](https://github.com/toddysm/regshape/pull/84) | [Lightweight design: #72, revision 2](https://github.com/toddysm/regshape/issues/72) | [Developer reference: transfer callbacks](library/transfer-progress.md), [API reference: blobs](../specs/operations/blobs.md) | [How-to: live transfer progress](guides/live-transfer-progress.md) | 2026-11-03 |
@@ -298,10 +333,12 @@ release-unassigned follow-ups, not prerequisites for this 0.2 delivery.
   [#154](https://github.com/toddysm/regshape/pull/154), not merely dependency-ready.
   Visual columns/colors are also implemented through
   [#141/#157](https://github.com/toddysm/regshape/pull/157).
-- [#63](https://github.com/toddysm/regshape/issues/63) records #61 as complete,
-  with merged macOS/Linux validation evidence. Only #62 remains open; version
-  reporting #129 is an optional way to retain the guide's verification command,
-  not a mandatory prerequisite for correcting it.
+- [#63](https://github.com/toddysm/regshape/issues/63) has six completed native
+  children, including [#62](https://github.com/toddysm/regshape/issues/62).
+  Its verification correction and command execution were
+  [verified before closure](https://github.com/toddysm/regshape/issues/62#issuecomment-7320649783).
+  The inventory now records implementation completion while retaining the
+  unverified end-to-end release-bump boundary below.
 
 ## Evidence and important boundaries
 
@@ -503,12 +540,14 @@ installation/test/audit validation was repaired in
 [toddysm/homebrew-regshape#1](https://github.com/toddysm/homebrew-regshape/pull/1);
 the merged change passed on macOS and Linux during that work.
 
-The latest Homebrew tracking checkpoint still marks the complete
-release-to-PyPI-to-formula-bump flow as unverified. The guide already exists;
-[#62](https://github.com/toddysm/regshape/issues/62) remains open because its
-verification example uses unsupported `regshape --version`. It is the only
-open child of [#63](https://github.com/toddysm/regshape/issues/63), whose checklist
-now records #61 as complete. The post-merge
+The complete release-to-PyPI-to-formula-bump flow remains unverified.
+All six children of [#63](https://github.com/toddysm/regshape/issues/63) are
+closed as completed, including the guide correction
+[#62](https://github.com/toddysm/regshape/issues/62). The guide recommends
+`regshape --help` generally and `--version` only for reporting-capable builds.
+Verified local command execution and retained hosted macOS candidate evidence
+support #62's completion, not publication approval or the shared tap's contents.
+The post-merge
 [macOS/Linux validation run](https://github.com/toddysm/homebrew-regshape/actions/runs/40769639129)
 also passed; it did not test a release-driven formula bump.
 
