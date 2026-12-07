@@ -591,12 +591,7 @@ class AuthMiddleware(BaseMiddleware):
                     current_url = resolve_registry_url(origin, location, response_url)
                 except ValueError:
                     raise AuthError("Unsafe authentication probe redirect") from None
-            probe = RegistryRequest(
-                method="GET", url=current_url, headers={},
-                timeout=original_request.timeout, allow_redirects=False,
-                response_hook=original_request.response_hook,
-                stream=stream or original_request.response_hook is not None,
-            )
+            probe = replace(probe, url=current_url)
             redirects += 1
 
 

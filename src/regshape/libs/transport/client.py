@@ -96,7 +96,8 @@ class TransportConfig:
     :param password: Explicit password. See username.
     :param identity_token: Keyword-only explicit Docker identity token, excluded from repr.
         Bypasses storage; cannot be combined with explicit username/password.
-    :param timeout: Per-request timeout in seconds. Defaults to 30.
+    :param timeout: Per-request seconds or (connect, read) seconds. Defaults to 30.
+        Identity exchanges require every component to be positive and finite.
     :param enable_middleware: When True, enables the middleware pipeline
         for request processing. Defaults to True.
     :param enable_logging: When True, adds logging middleware to the
@@ -121,7 +122,7 @@ class TransportConfig:
     insecure: bool = False
     username: Optional[str] = None
     password: Optional[str] = None
-    timeout: int = 30
+    timeout: float | tuple[float, float] = 30
     enable_middleware: bool = True
     enable_logging: bool = False
     enable_retries: bool = False
@@ -400,7 +401,7 @@ class RegistryClient:
         method: str, 
         url: str, 
         req_headers: dict, 
-        timeout: int, 
+        timeout: float | tuple[float, float],
         **kwargs
     ) -> requests.Response:
         """Validate 401 issuers before legacy negotiation, disposing owned challenges and probes.

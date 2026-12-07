@@ -65,7 +65,10 @@ def _popen_mock(stdout: bytes, returncode: int = 0):
 
 @pytest.mark.parametrize("pooled", [False, True])
 @pytest.mark.parametrize("with_pair", [False, True])
-def test_identity_grant_direct_post_precedes_password(pooled: bool, with_pair: bool) -> None:
+@pytest.mark.parametrize("timeout", [13, 1.5, (1, 5)])
+def test_identity_grant_direct_post_precedes_password(
+    pooled: bool, with_pair: bool, timeout: float | tuple[float, float],
+) -> None:
     """All token entry points send only one bounded direct grant, preferring returned access_token."""
     response = StreamResponse(b'{"token":"other-access","access_token":"selected-access"}')
     username, password = ("user", "password-canary") if with_pair else (None, None)
@@ -78,12 +81,12 @@ def test_identity_grant_direct_post_precedes_password(pooled: bool, with_pair: b
             result = negotiate_download_token(
                 challenge, username, password, identity_token="identity-canary",
                 base_url="https://registry.example", scope="repository:repo:pull",
-                session=session, timeout=13,
+                session=session, timeout=timeout,
             ).authorization
             assert result == "Bearer selected-access"
         else:
             assert registryauth.authenticate(
-                challenge, username, password, identity_token="identity-canary", timeout=13,
+                challenge, username, password, identity_token="identity-canary", timeout=timeout,
             ) == "selected-access"
     send.assert_called_once()
     options = send.call_args.kwargs
@@ -96,7 +99,7 @@ def test_identity_grant_direct_post_precedes_password(pooled: bool, with_pair: b
     assert options["headers"] == {"Accept-Encoding": "identity"}
     assert options["suppress_implicit_auth"] is True
     assert options["stream"] is True and options["allow_redirects"] is False
-    assert options["timeout"] == 13 and response.close_calls == 1
+    assert options["timeout"] == timeout and response.close_calls == 1
 
 
 @pytest.mark.parametrize("pooled", [False, True])
@@ -166,7 +169,10 @@ def test_identity_unsafe_realms_never_dispatch(
     send.assert_not_called()
 
 
-@pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan"), True, 10**400])
+@pytest.mark.parametrize("timeout", [
+    0, -1, float("inf"), float("nan"), True, 10**400,
+    (1, 0), (None, 5), (1, float("inf")), (1,), (),
+])
 def test_identity_timeout_must_be_positive_finite(timeout: int) -> None:
     """Invalid caller timeouts fail before any identity exchange."""
     with patch("regshape.libs.auth._token.http_request") as send, pytest.raises(AuthError, match="timeout"):

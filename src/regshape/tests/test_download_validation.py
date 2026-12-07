@@ -37,6 +37,7 @@ R = 65_536
     "first,second", [
         ("blobs", "artifacts"), ("artifacts", "blobs"),
         ("transport", "artifacts"), ("auth.registryauth", "blobs"),
+        ("auth.download", "blobs"),
     ]
 )
 def test_public_download_apis_import_in_fresh_interpreter(first, second):

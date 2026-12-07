@@ -96,7 +96,7 @@ def _get_auth_token(
         *,
         identity_token: str | None = None,
         base_url: str | None = None,
-        timeout: int = 30,
+        timeout: float | tuple[float, float] = 30,
         ) -> str:
     """
     Signs into an OCI registry using the token authentication method. See
@@ -110,7 +110,7 @@ def _get_auth_token(
     :type password: str
     :param identity_token: Separate Docker identity token; takes Bearer precedence.
     :param base_url: Trusted registry origin; absent it, identity realms must use HTTPS.
-    :param timeout: Positive finite identity-exchange timeout in seconds.
+    :param timeout: Positive finite seconds or a (connect, read) timeout pair.
     :return: The bearer token string
     :rtype: str
 
@@ -259,7 +259,7 @@ def authenticate(
         *,
         identity_token: str | None = None,
         base_url: str | None = None,
-        timeout: int = 30,
+        timeout: float | tuple[float, float] = 30,
         ) -> str:
     """
     Return Basic credentials or a Bearer access token from a registry challenge.
@@ -273,7 +273,7 @@ def authenticate(
     :param password: Optional real password.
     :param identity_token: Separate identity material, never sent as Basic.
     :param base_url: Trusted origin for identity realm TLS policy; HTTPS required if absent.
-    :param timeout: Positive finite identity-exchange timeout in seconds.
+    :param timeout: Positive finite seconds or a (connect, read) timeout pair.
     :return: The authentication string to use in the request
     :rtype: str
     """

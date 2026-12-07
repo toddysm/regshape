@@ -56,7 +56,7 @@ def negotiate_download_token(
     base_url: str,
     scope: str,
     session: requests.Session,
-    timeout: int,
+    timeout: float | tuple[float, float],
     identity_token: str | None = None,
 ) -> DownloadToken:
     """Negotiate Basic or Bearer auth from an already origin-validated challenge.
@@ -76,7 +76,7 @@ def negotiate_download_token(
     :param base_url: Trusted configured registry origin.
     :param scope: Expected repository pull scope, or empty for a base probe.
     :param session: Worker-local session on the operation-owned pool.
-    :param timeout: Finite per-request timeout in seconds.
+    :param timeout: Finite positive seconds or a positive (connect, read) timeout pair.
     :param identity_token: Separate snapshot material; direct refresh POST takes Bearer precedence.
     :returns: Immutable header and expiry metadata.
     :raises AuthError: On unsafe challenge, invalid metadata, or exchange failure.
@@ -146,7 +146,8 @@ def negotiate_download_token(
 
 def _password_token_payload(
     realm: str, params: dict[str, str], credentials: tuple[str, str] | None,
-    username: str | None, password: str | None, session: requests.Session, timeout: int,
+    username: str | None, password: str | None, session: requests.Session,
+    timeout: float | tuple[float, float],
 ) -> dict:
     """Retain bounded password/anonymous GET and the original gated ACR fallback rejection."""
     try:

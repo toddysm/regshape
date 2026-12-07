@@ -256,7 +256,8 @@ an identity token alone cannot.
 backslashes, whitespace or control characters. HTTPS is required unless the
 caller explicitly supplies a trusted HTTP base origin; an HTTPS registry cannot
 downgrade. Redirects fail before their bodies are buffered. Exchanges use a
-positive finite timeout, bound decoded JSON to 1 MiB, close responses and report
+positive finite timeout (scalar seconds or a `(connect, read)` pair), bound decoded
+JSON to 1 MiB, close responses and report
 sanitized `AuthError`. `access_token` is preferred over `token`; the selected
 value must be nonempty ASCII without whitespace/control characters.
 

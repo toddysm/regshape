@@ -207,6 +207,7 @@ def test_real_identity_snapshot_authenticates_and_workers_never_resolve(
     ):
         client = RegistryClient(TransportConfig(
             authority, insecure=True, enable_middleware=middleware,
+            timeout=(1, 5),
             identity_token="identity-canary" if source == "explicit" else None,
         ))
         assert load.call_count == (0 if source == "explicit" else 1)

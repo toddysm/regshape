@@ -23,6 +23,7 @@ from regshape.libs.transport.middleware import (
 )
 from regshape.libs.transport.models import RegistryRequest, RegistryResponse
 from regshape.libs.errors import AuthError
+from regshape.tests.artifact_fixtures import StreamResponse
 
 
 def _create_mock_response(status_code: int, headers: dict, content: bytes) -> requests.Response:
@@ -34,6 +35,52 @@ def _create_mock_response(status_code: int, headers: dict, content: bytes) -> re
     mock_response.content = content
     mock_response.text = content.decode('utf-8') if content else ""
     return mock_response
+
+
+def test_standalone_identity_middleware_preserves_manual_probe_policy() -> None:
+    """Every manual probe hop retains identity isolation, timeout, streaming and the response hook."""
+    origin = "https://registry.example.com"
+    seen = []
+    responses = []
+
+    def hook(response: requests.Response, **kwargs: object) -> requests.Response:
+        """Retain the caller's pre-buffering response hook on every probe."""
+        return response
+
+    def send(request: RegistryRequest) -> RegistryResponse:
+        """Require isolation at the downstream boundary, not a RegistryClient token side channel."""
+        seen.append(request)
+        assert request.suppress_implicit_auth
+        assert not request.allow_redirects and request.stream
+        assert request.timeout == (1, 5) and request.response_hook is hook
+        url = origin + request.url if request.url.startswith("/") else request.url
+        if request.headers.get("Authorization") == "Bearer access-canary":
+            response = StreamResponse(b"ok")
+        elif url == origin + "/v2/":
+            response = StreamResponse(b"", status=302, headers={"Location": "/probe-one"})
+        elif url == origin + "/probe-one":
+            response = StreamResponse(b"", status=307, headers={"Location": "/probe-two"})
+        elif url == origin + "/probe-two":
+            response = StreamResponse(b"", status=401, headers={
+                "WWW-Authenticate": 'Bearer realm="https://registry.example.com/token",service="registry"',
+            })
+        else:
+            response = StreamResponse(b"", status=401)
+        response.url = url
+        responses.append(response)
+        return RegistryResponse.from_requests_response(response, stream=True)
+
+    middleware = AuthMiddleware(identity_token="identity-canary", base_url=origin)
+    with patch(
+        "regshape.libs.transport.middleware.registryauth.authenticate", return_value="access-canary",
+    ):
+        response = middleware(RegistryRequest(
+            "GET", "/v2/repo/blobs/opaque", {}, timeout=(1, 5), allow_redirects=False,
+            stream=True, response_hook=hook,
+        ), send)
+    assert response.status_code == 200 and len(seen) == 5
+    assert all(response.close_calls == 1 for response in responses[:-1])
+    response.raw_response.close()
 
 
 class TestTransportConfigMiddleware:

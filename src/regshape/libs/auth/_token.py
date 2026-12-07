@@ -10,7 +10,6 @@ import requests
 from regshape.libs._http import ClosingResponse, close_response
 from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError, IdentityTokenError, ManifestError
-from regshape.libs.transport.urls import REDIRECT_STATUSES, _url_origin
 
 
 class _IdentityAuth(requests.auth.AuthBase):
@@ -65,6 +64,8 @@ def _validate_identity_token(identity_token: str | None) -> None:
 
 def _validate_token_realm(realm: str, base_url: str | None) -> None:
     """Require credential-free HTTP(S), with HTTPS absent an explicitly trusted HTTP origin."""
+    from regshape.libs.transport.urls import _url_origin
+
     try:
         origin = _url_origin(realm)
         if (
@@ -123,6 +124,8 @@ def _reject_token_redirect(
     response: requests.Response, **kwargs: object
 ) -> requests.Response:
     """Close/reject token redirects in the response hook before Requests buffers their bodies."""
+    from regshape.libs.transport.urls import REDIRECT_STATUSES
+
     if response.status_code in REDIRECT_STATUSES:
         error = AuthError("Token endpoint redirects are not allowed")
         close_response(response, primary_error=error)
@@ -136,20 +139,23 @@ def _exchange_identity_token(
     identity_token: str,
     *,
     base_url: str | None,
-    timeout: int,
+    timeout: float | tuple[float, float],
     session: requests.Session | None = None,
 ) -> dict:
     """POST a direct refresh grant with bounded lifetime/body and no inherited credentials.
 
     The enclosing caller supplies the authentication observation context.
     Redirects are rejected before buffering; all acquired responses are closed.
+    Timeout is positive finite seconds, or a positive finite (connect, read) pair.
     Transport/decoding failures are sanitized and never trigger password fallback.
     """
     _validate_identity_token(identity_token)
     _validate_token_realm(realm, base_url)
+    timeouts = timeout if isinstance(timeout, tuple) else (timeout,)
     try:
-        valid_timeout = (
-            type(timeout) in (int, float) and timeout > 0 and math.isfinite(timeout)
+        valid_timeout = (not isinstance(timeout, tuple) or len(timeout) == 2) and all(
+            type(value) in (int, float) and value > 0 and math.isfinite(value)
+            for value in timeouts
         )
     except OverflowError:
         valid_timeout = False
