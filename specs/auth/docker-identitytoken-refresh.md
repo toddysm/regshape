@@ -8,9 +8,10 @@
 - Design item: [#282](https://github.com/toddysm/regshape/issues/282).
 - Prepared: 2026-12-07 (UTC).
 - Evidence baseline: [main at ac3a1ac2](https://github.com/toddysm/regshape/commit/ac3a1ac26823601bf319de82d52e89a4e1677bef).
-- Publication: Local `prd/docker-identitytoken-refresh-c5557469` branch;
-  testing mode is not selected. No push, pull request, hosted reviewer request,
-  release or merge is part of this design checkpoint.
+- Publication: Ready-for-review pull request from
+  `prd/docker-identitytoken-refresh-c5557469`, using normal hosted continuous
+  integration (CI) and automated review. Publication is authorized; design
+  approval, implementation, release and merge remain separate owner gates.
 - Location: Follow the established [authentication specifications](./)
   rather than introducing a separate requirements directory.
 
@@ -754,9 +755,9 @@ assumed to suppress mandatory checks or reviewers.
 
 Review the API choice, legacy token error, standard/extended helper handling,
 no-downgrade policy and #282-#285 breakdown. Record explicit owner approval
-before implementation. Select testing/publication mode before pushing or
-opening a ready-for-review design pull request; leave it unmerged until the
-owner authorizes the reviewed design gate.
+before implementation. The design pull request uses normal hosted checks and
+automated review; leave it unmerged until the owner authorizes the reviewed
+design gate.
 
 No partner/legal launch campaign is required for this protocol fix.
 Implementation, regression, documentation and rollback plans are above;
