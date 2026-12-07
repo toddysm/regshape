@@ -41,7 +41,9 @@ The [verified candidate example](version-reporting.md#verified-candidate-example
 was tested through an isolated hosted macOS formula, not installed from the
 shared tap. It does not establish that the current public formula contains
 reporting. The independently tracked verification obligations in
-[#62](https://github.com/toddysm/regshape/issues/62) remain open.
+[#62](https://github.com/toddysm/regshape/issues/62) are complete; its
+[command and native Homebrew evidence](https://github.com/toddysm/regshape/issues/62#issuecomment-7320649783)
+does not establish current shared-tap contents or authorize publication.
 
 ## Upgrade
 

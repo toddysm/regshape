@@ -2,9 +2,10 @@
 
 <!-- doc-type: reference -->
 
-- Status: Owner-approved design baseline; published for agent review.
-  Implementation is not authorized; merge is authorized only after settled
-  reviews and green current-head hosted CI.
+- Status: Implemented on development main; the owner-approved design baseline
+  and required delivery are recorded in the
+  [capability inventory](../../docs/project-state.md#capability-inventory).
+  This is not release publication or live-registry certification.
 - Tracking: [#147](https://github.com/toddysm/regshape/issues/147).
 - Design work item: [#248](https://github.com/toddysm/regshape/issues/248).
 - Planning format: Full product requirements and engineering design.
@@ -16,8 +17,8 @@
 - Owner subsequently authorized review fixes, per-thread replies/resolution and
   merge after green current-head CI, and approved the linked
   [login-safeguard supplement #253](https://github.com/toddysm/regshape/issues/253)
-  on 2026-12-02 (UTC). Further material behavior changes require renewed approval;
-  implementation is not authorized.
+  on 2026-12-02 (UTC). The subsequently authorized implementation and documentation
+  are delivered on main; further material behavior changes require renewed approval.
 - This specification uses the repository's existing `specs/` layout rather than
   introducing a separate requirements directory.
 
