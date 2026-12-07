@@ -571,7 +571,7 @@ def _header_attribute(value: str, *, allow_flag: bool = False) -> tuple[str, str
 
 
 def _header_url(value: str, context: ReportURLContext | None, base: str | None) -> str:
-    """Resolve against the actual request URL without collapsing path segments or stripping controls."""
+    """Resolve without dropping explicit/inherited empty queries, collapsing segments or stripping controls."""
     if not value or ord(value[0]) <= 0x20 or any(
         unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value
     ):
@@ -580,7 +580,8 @@ def _header_url(value: str, context: ReportURLContext | None, base: str | None) 
         from regshape.libs.transport.urls import _resolve_reference
 
         _endpoint(base)
-        empty_query = "?" in value.split("#", 1)[0] and not urlsplit(value).query
+        query_source = base if value.startswith("#") else value
+        empty_query = "?" in query_source.split("#", 1)[0] and not urlsplit(query_source).query
         value = _resolve_reference(base, value)
         if empty_query:
             value += "?"

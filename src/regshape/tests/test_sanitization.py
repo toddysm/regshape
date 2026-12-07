@@ -582,6 +582,21 @@ def test_relative_url_resolution_does_not_strip_leading_controls(name):
     )
 
 
+@pytest.mark.parametrize("name", ["Location", "Content-Location", "Link"])
+@pytest.mark.parametrize("target", ["#section", "#section?ignored"])
+@pytest.mark.parametrize("query,shown_query", [
+    ("", ""), ("?", "?"), ("?token=header-canary", "?token=<redacted:credential>"),
+])
+def test_fragment_only_url_headers_preserve_inherited_query_presence(name, target, query, shown_query):
+    """Fragment-only references inherit absent, empty or sanitized base queries without conflating them."""
+    base = _REGISTRY + "/v2/" + query
+    expected = _REGISTRY + "/v2/" + shown_query
+    value = f'<{target}>; rel="next"' if name == "Link" else target
+    shown = f'<{expected}>; rel="next"' if name == "Link" else expected
+    assert redact_header_value(name, value, base_url=base) == shown
+    assert redact_header_value(name, shown, base_url=base) == shown
+
+
 @pytest.mark.parametrize("name", ["Location", "Content-Location"])
 @pytest.mark.parametrize("control", ["\r", "\n", "\t"])
 @pytest.mark.parametrize("relative", [False, True])
