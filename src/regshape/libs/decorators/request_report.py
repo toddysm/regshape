@@ -95,7 +95,7 @@ class _Record:
     """Shared scalar validation for immutable public records, including unknown nulls."""
 
     def __post_init__(self) -> None:
-        """Reject unsafe scalar shapes before a record can cross storage/export."""
+        """Validate scalars; sanitized URL fields use the spool budget rather than a string cap."""
         for field in fields(self):
             value = getattr(self, field.name)
             if field.name in _ENUM_VALUES and value not in _ENUM_VALUES[field.name]:
@@ -118,7 +118,9 @@ class _Record:
                 _seconds(value)
             elif type(value) is int:
                 _count(value)
-            elif isinstance(value, str) and len(value) > 32768:
+            elif isinstance(value, str) and field.name not in {
+                "original_endpoint", "endpoint", "redirect_target", "final_endpoint", "last_endpoint",
+            } and len(value) > 32768:
                 raise ValueError("Request-report metadata exceeds its record limit")
 
 

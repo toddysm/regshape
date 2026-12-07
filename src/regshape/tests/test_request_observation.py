@@ -19,6 +19,7 @@ from urllib3.response import HTTPResponse
 from regshape.libs._http import ClosingResponse
 from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
 from regshape.libs.decorators.call_details import http_request
+from regshape.libs.decorators.sanitization import sanitize_report_url
 from regshape.libs.errors import AuthError, RequestReportError
 from regshape.libs.transport import RegistryClient, RetryConfig, TransportConfig
 from regshape.libs.transport.download import DownloadTransport
@@ -199,6 +200,33 @@ def test_invalid_range_metadata_does_not_reject_transport_request(reports, netwo
     _, [row], [call] = _result(reports, network)
     assert row.status == 416 and call.range is None
     assert "Unrepresentable byte range omitted from HTTP report" in caplog.text
+
+
+@pytest.mark.parametrize("suffix", [
+    pytest.param("?" + "&".join(["x=y"] * 800), id="many-query-pairs"),
+    pytest.param("/" + "p/" * 1200, id="many-path-segments"),
+])
+def test_expanded_sanitized_urls_do_not_prevent_actual_dispatch_or_redirect(reports, network, suffix):
+    """Marker expansion beyond scalar limits preserves all five URL fields and actual request behavior."""
+    path = PATH + suffix
+    url = BASE + path
+    shown = sanitize_report_url(url)
+    assert len(url) < 4096 and len(shown) > 32768
+    network.routes = [
+        (307, {"Content-Length": "0", "Location": url}, b""),
+        (204, {}, b""),
+    ]
+    with reports.operation("download", "pull"):
+        with _client().get(path, stream=True) as response:
+            assert response.status_code == 204
+    report, [first, second], [call] = _result(reports, network)
+    assert network.ledger == [("GET", url), ("GET", url)]
+    assert call.original_endpoint == call.final_endpoint == call.last_endpoint == shown
+    assert first.endpoint == first.redirect_target == second.endpoint == shown
+    assert report.summary.redirect_hop_count == 1
+    output = io.StringIO()
+    report.write_json(output)
+    assert shown in output.getvalue()
 
 
 @pytest.mark.parametrize("redirect", [False, True])

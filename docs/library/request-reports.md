@@ -497,7 +497,10 @@ stream, not this metadata-only contract.
 Terminal controls and bidirectional characters are escaped. Individual labels
 are limited to 4,096 input characters; oversized retained metadata fails
 explicitly rather than being silently truncated. Discarded query/fragment data
-does not consume the retained-label limit. Unsupported observed metadata can
+does not consume the retained-label limit. Sanitized URL fields use the spool
+budget instead of the generic record string limit: expanding many URL components
+into redaction markers must not prevent a transport-accepted request from being
+dispatched. Unsupported observed metadata can
 freeze collection as `report_coverage` without aborting a completed transfer;
 the collector still raises its collection failure on exit.
 

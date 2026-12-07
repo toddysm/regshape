@@ -568,7 +568,9 @@ def _header_url(value: str, context: ReportURLContext | None, base: str | None) 
 def _url_header(
     name: str, value: str, context: ReportURLContext | None, base: str | None,
 ) -> str:
-    """Sanitize URL header structure, dropping unknown attribute names as well as values."""
+    """Sanitize structure and attributes, keeping whole-value failure markers terminal."""
+    if value == "<redacted:unclassified>":
+        return value
     try:
         if name in {"location", "content-location"}:
             return _header_url(value, context, base)
@@ -589,8 +591,10 @@ def _url_header(
                 links.append(shown)
             return ", ".join(links)
         scheme, separator, attributes = value.partition(" ")
-        if scheme.lower() not in _AUTH_SCHEMES or not separator:
+        if scheme.lower() not in _AUTH_SCHEMES:
             raise ValueError("Invalid URL header")
+        if not separator or not attributes.strip(" "):
+            return scheme
         shown_attributes = []
         for attribute in _header_parts(attributes, ","):
             key, item = _header_attribute(attribute)

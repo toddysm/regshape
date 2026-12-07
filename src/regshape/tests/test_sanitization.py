@@ -516,6 +516,14 @@ def test_relative_url_headers_require_actual_prepared_url_for_resolution(name):
     assert redact_header_value(name, "", url_context=context, base_url=_REGISTRY) == "<redacted:unclassified>"
 
 
+@pytest.mark.parametrize("name", ["Location", "Content-Location"])
+def test_rejected_url_headers_remain_terminal_when_a_base_url_is_available(name):
+    """A whole-header failure marker cannot become an invented relative target on another pass."""
+    shown = redact_header_value(name, "https://host:invalid/private", base_url=_REGISTRY)
+    assert shown == "<redacted:unclassified>"
+    assert redact_header_value(name, shown, base_url=_REGISTRY) == shown
+
+
 def test_link_preserves_only_finite_relations_and_omits_secret_extension_names():
     """Well-formed extension attributes are not evidence of public data, even in attribute names."""
     context = ReportURLContext("registry", _REGISTRY, repository="team/app", public_last="latest")
@@ -578,6 +586,18 @@ def test_authentication_header_realm_service_and_scope_share_the_url_policy():
         'Bearer realm="https://auth.example/token?access_token=<redacted:credential>", '
         'service="registry.example", scope="repository:team/app:pull,push"'
     )
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("Negotiate", "Negotiate"),
+    ("Negotiate   ", "Negotiate"),
+    ('Bearer error="invalid_token"', "Bearer"),
+])
+def test_authentication_header_preserves_scheme_only_challenges_idempotently(value, expected):
+    """Recognized schemes survive without public attributes; omitted error details cannot break a second pass."""
+    shown = redact_header_value("WWW-Authenticate", value)
+    assert shown == expected
+    assert redact_header_value("WWW-Authenticate", shown) == expected
 
 
 @pytest.mark.parametrize("name", [
