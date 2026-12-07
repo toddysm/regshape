@@ -204,12 +204,27 @@ corrections merged through [#268](https://github.com/toddysm/regshape/pull/268),
 [library reference](library/auth.md) and
 [command reference](../specs/cli/auth.md) document network identity, credential
 precedence, helper failures and recovery. This records unreleased 0.2 delivery,
-not live-registry certification. Separate identity-token support
-[#148](https://github.com/toddysm/regshape/issues/148) is **In progress** through
-credential resolution [#283](https://github.com/toddysm/regshape/issues/283) and
-client integration [#284](https://github.com/toddysm/regshape/issues/284), combined
-in owner-authorized [#288](https://github.com/toddysm/regshape/pull/288), pending
-manual review and merge. Final workflow documentation remains pending.
+not live-registry certification.
+
+Docker configuration identity-token refresh support is **Implemented** under
+[#148](https://github.com/toddysm/regshape/issues/148), reconciled on
+**2026-12-07 (UTC)** against
+[main at 4b9d619](https://github.com/toddysm/regshape/commit/4b9d619a6ae539248d9420ff3274989eb00cb87e).
+All four required design, credential-resolution, authentication and documentation
+children are closed as completed. The approved
+[design](../specs/auth/docker-identitytoken-refresh.md) merged through
+[#287](https://github.com/toddysm/regshape/pull/287); credential resolution
+[#283](https://github.com/toddysm/regshape/issues/283) and ordinary/pooled
+authentication [#284](https://github.com/toddysm/regshape/issues/284) merged
+together through [#288](https://github.com/toddysm/regshape/pull/288).
+Final workflow documentation [#285](https://github.com/toddysm/regshape/issues/285)
+merged through [#292](https://github.com/toddysm/regshape/pull/292).
+The [library reference](library/auth.md#identity-token-authentication),
+[credential-setup guide](guides/credential-setup.md#reuse-an-existing-identity-token-login)
+and [command reference](../specs/cli/auth.md#identity-tokens-and-recovery) cover
+credential snapshots, identity-token negotiation and recovery. This close-out
+records unreleased 0.2 delivery, not release publication or live-provider/Keychain
+certification.
 
 Docker-free, macOS Keychain and Podman authentication guidance is **Implemented**
 under [#86](https://github.com/toddysm/regshape/issues/86), reconciled on
@@ -255,7 +270,7 @@ the first version of every operation in that row.
 | --- | --- | --- | --- | --- | --- | --- |
 | Registry authentication and Docker credential resolution | Implemented | - | - | - | [Command reference: authentication](../specs/cli/auth.md), [How-to: credential setup](guides/credential-setup.md) | - |
 | Docker Hub hostname normalization and credential aliases | Implemented | [#147](https://github.com/toddysm/regshape/issues/147), [final documentation #251](https://github.com/toddysm/regshape/issues/251) | [Owner-approved design: Docker Hub identity](../specs/auth/docker-hub-identity.md) | [Library reference: network identity and credential resolution](library/auth.md) | [Command reference: authentication and recovery](../specs/cli/auth.md) | 2026-12-07 |
-| Docker configuration identity-token refresh support | In progress | [#148](https://github.com/toddysm/regshape/issues/148), [#283](https://github.com/toddysm/regshape/issues/283), [#284](https://github.com/toddysm/regshape/issues/284); combined implementation [#288](https://github.com/toddysm/regshape/pull/288) | [Reviewed identity-token design](../specs/auth/docker-identitytoken-refresh.md); [design #282](https://github.com/toddysm/regshape/issues/282), merged through [#287](https://github.com/toddysm/regshape/pull/287) | [Credential snapshot/resolution reference](library/auth.md#resolve_auth_credentials); [ordinary/pooled authentication](library/auth.md#identity-token-authentication) | Final workflow documentation [#285](https://github.com/toddysm/regshape/issues/285) remains pending | - |
+| Docker configuration identity-token refresh support | Implemented | [#148](https://github.com/toddysm/regshape/issues/148), [#283](https://github.com/toddysm/regshape/issues/283), [#284](https://github.com/toddysm/regshape/issues/284); combined implementation [#288](https://github.com/toddysm/regshape/pull/288); final documentation [#285](https://github.com/toddysm/regshape/issues/285) through [#292](https://github.com/toddysm/regshape/pull/292) | [Reviewed identity-token design](../specs/auth/docker-identitytoken-refresh.md); [design #282](https://github.com/toddysm/regshape/issues/282), merged through [#287](https://github.com/toddysm/regshape/pull/287) | [Credential snapshot/resolution reference](library/auth.md#resolve_auth_credentials); [ordinary/pooled authentication](library/auth.md#identity-token-authentication) | [How-to: credential setup and recovery](guides/credential-setup.md#reuse-an-existing-identity-token-login); [command reference: identity tokens and recovery](../specs/cli/auth.md#identity-tokens-and-recovery) | 2026-12-07 |
 | Docker-free, macOS Keychain and Podman authentication guidance | Implemented | [#86](https://github.com/toddysm/regshape/issues/86) | [Documentation requirements](https://github.com/toddysm/regshape/issues/86) | [Storage contract: authentication](library/auth.md) | [How-to: credential setup](guides/credential-setup.md), [Command reference: authentication](../specs/cli/auth.md) | 2026-12-07 |
 | Manifest retrieval, metadata, push, and deletion | Implemented | - | - | [API reference: manifests](../specs/operations/manifests.md) | [Command reference: manifests](../specs/cli/manifest.md) | - |
 | Blob retrieval/verification, monolithic and chunked upload, mounting, and deletion | Implemented | - | - | [API reference: blobs](../specs/operations/blobs.md) | [Command reference: blobs](../specs/cli/blob.md) | - |
