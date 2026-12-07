@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 import pytest
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.artifacts import ArtifactFormat, pull_artifact
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST, REF_NAME
@@ -184,7 +185,7 @@ def test_pull_push_command_round_trip(
     registry = ObjectRegistry(root, objects, algorithm)
     source = tmp_path / ("layout.tgz" if archive else "layout")
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)) as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)) as credentials,
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as send,
         patch("requests.Session.request", side_effect=send),
     ):
@@ -243,7 +244,7 @@ def test_local_damage_precedes_all_credentials_and_network(tmp_path: Path, damag
         payload.write_bytes(b"x" * (len(objects[digest]) + (damage == "size")))
     with (
         patch("regshape.cli.layout.RegistryClient") as client,
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("regshape.libs.decorators.call_details.requests.request") as network,
     ):
         command = ["layout", "push", "--path", str(source), "--dest", "registry.example/dest", "--json"]
@@ -321,7 +322,7 @@ def test_destination_empty_port_commands_precede_credentials(
     with (
         patch("regshape.cli.layout.LayoutPushPlan") as plan,
         patch("regshape.libs.docker.operations.export_image") as export,
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("regshape.libs.decorators.call_details.requests.request") as network,
     ):
         args = (
@@ -350,7 +351,7 @@ def test_destination_empty_port_library_precedes_work(destination: str) -> None:
     with (
         patch("regshape.libs.docker.operations.export_image") as export,
         patch("regshape.libs.docker.operations.tempfile.mkdtemp") as temporary,
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("regshape.libs.decorators.call_details.requests.request") as network,
         pytest.raises(ValueError, match="Invalid push destination"),
     ):
@@ -372,7 +373,7 @@ def test_root_aliases_require_early_digest_and_final_tag(tmp_path: Path) -> None
     (source / "index.json").write_text(json.dumps(wrapper))
     registry = ObjectRegistry(root, objects)
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
     ):
         result = push_layout(source, _client(), "dest")
@@ -392,7 +393,7 @@ def test_single_nested_root_accepts_override_and_snapshot_is_private(tmp_path: P
             path.write_bytes(b"mutated original")
         (source / "index.json").unlink()
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
         ):
             result = execute_layout_push(plan, _client(), "dest")
@@ -426,7 +427,7 @@ def test_head_response_must_confirm_presence(tmp_path: Path, status: int) -> Non
     registry = ObjectRegistry(root, objects)
     registry.head_status = status
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
         pytest.raises((AuthError, BlobError)),
     ):
@@ -446,7 +447,7 @@ def test_partial_state_and_uncertain_root_never_rollback(tmp_path: Path, lost: b
     else:
         registry.fail_reference = json.loads(root)["manifests"][0]["digest"]
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
         pytest.raises(ManifestError) as caught,
     ):
@@ -595,7 +596,7 @@ def test_archive_cli_limits_precede_credentials(tmp_path: Path, name: str, dry: 
     registry = ObjectRegistry(root, objects)
     source = tmp_path / "layout.gz"
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as send,
         patch("requests.Session.request", side_effect=send),
     ):
@@ -618,7 +619,7 @@ def test_invalid_annotation_command_override_has_no_client(tmp_path: Path, dry: 
     (source / "index.json").write_text(json.dumps(wrapper))
     with (
         patch("regshape.cli.layout.RegistryClient") as client,
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
     ):
         result = _runner().invoke(regshape, [
             "layout", "push", "--path", str(source), "--dest", "registry.example/dest:valid",
@@ -637,7 +638,7 @@ def test_docker_command_real_conversion_and_push(chunked: bool, tag: str | None)
     tar_bytes = _make_single_platform_tar()
     with (
         patch("regshape.libs.docker.operations.docker_sdk") as docker,
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as http,
         patch("requests.Session.request", side_effect=http),
     ):
@@ -666,7 +667,7 @@ def test_invalid_rotated_upload_location_closes_without_commit(tmp_path: Path) -
         return response
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
         pytest.raises(BlobError, match="Location"),
     ):
@@ -694,7 +695,7 @@ def test_ack_actual_requests_redirects_preserve_method_and_payload(redirect: int
         return response
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch.object(requests.adapters.HTTPAdapter, "send", autospec=True, side_effect=send),
     ):
         client = RegistryClient(TransportConfig(registry="registry.example", enable_middleware=False))

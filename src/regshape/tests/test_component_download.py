@@ -150,7 +150,7 @@ def test_existing_entries_are_never_replaced(tmp_path, kind):
 def test_successful_preflight_leaves_no_output_credentials_or_private_probe(tmp_path):
     """A supported absent destination is checked without reserving names or acquiring credentials."""
     with (
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("regshape.libs.transport.download._DownloadAdapter") as adapter,
     ):
         preflight_component_download(

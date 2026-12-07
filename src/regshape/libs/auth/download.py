@@ -4,28 +4,27 @@ Tokens retain expiry metadata and use the worker's owned session with finite
 timeouts and no token-endpoint redirects.
 """
 
-import json
 import logging
 import math
 import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from urllib.parse import urlsplit
 
 import requests
 
-from regshape.libs._http import ClosingResponse, close_response
+from regshape.libs._http import ClosingResponse
+from regshape.libs.auth._token import (
+    _TOKEN_CLIENT_ID, _access_token, _exchange_identity_token, _reject_token_redirect, _token_payload,
+    _validate_identity_token, _validate_token_realm,
+)
 from regshape.libs.auth.registryauth import (
     _ACR_REFRESH_TOKEN_USERNAME,
-    _TOKEN_CLIENT_ID,
     _get_basic_auth,
     _parse_auth_header,
 )
 from regshape.libs.decorators.call_details import http_request
-from regshape.libs.errors import AuthError, ManifestError
-from regshape.libs.manifests._stream import entity_chunks
-from regshape.libs.transport.urls import REDIRECT_STATUSES, _url_origin
+from regshape.libs.errors import AuthError
 from regshape.libs.transport.observation import observe_authentication
 
 
@@ -47,44 +46,6 @@ class DownloadToken:
     scope: str
 
 
-def _token_payload(response: requests.Response) -> dict:
-    """Decode at most 1 MiB of token JSON; reject malformed or unsuccessful responses.
-
-    The caller owns/closes the response. Error messages exclude endpoint URLs,
-    payloads and credentials.
-    """
-    if response.status_code != 200:
-        raise AuthError("Token request failed", f"Status code: {response.status_code}")
-    payload = bytearray()
-    try:
-        for chunk in entity_chunks(response, 65_536):
-            if len(payload) + len(chunk) > 1_048_576:
-                raise AuthError("Token response exceeds the authentication byte limit")
-            payload.extend(chunk)
-    except ManifestError:
-        raise AuthError("Invalid token response encoding") from None
-    try:
-        value = json.loads(payload)
-    except (ValueError, UnicodeError):
-        raise AuthError("Invalid token response JSON") from None
-    if not isinstance(value, dict):
-        raise AuthError("Token response must be a JSON object")
-    return value
-
-
-def _reject_token_redirect(response: requests.Response, **kwargs: object) -> requests.Response:
-    """Close and reject token redirects before Requests buffers bodies for Response.next.
-
-    Successful/non-redirect responses remain caller-owned. A cleanup failure is
-    reported without replacing the sanitized authentication failure.
-    """
-    if response.status_code in REDIRECT_STATUSES:
-        error = AuthError("Token endpoint redirects are not allowed")
-        close_response(response, primary_error=error)
-        raise error
-    return response
-
-
 @observe_authentication
 def negotiate_download_token(
     challenge: str,
@@ -94,7 +55,8 @@ def negotiate_download_token(
     base_url: str,
     scope: str,
     session: requests.Session,
-    timeout: int,
+    timeout: float | tuple[float, float],
+    identity_token: str | None = None,
 ) -> DownloadToken:
     """Negotiate Basic or Bearer auth from an already origin-validated challenge.
 
@@ -113,12 +75,14 @@ def negotiate_download_token(
     :param base_url: Trusted configured registry origin.
     :param scope: Expected repository pull scope, or empty for a base probe.
     :param session: Worker-local session on the operation-owned pool.
-    :param timeout: Finite per-request timeout in seconds.
+    :param timeout: Finite positive seconds or a positive (connect, read) timeout pair.
+    :param identity_token: Separate snapshot material; direct refresh POST takes Bearer precedence.
     :returns: Immutable header and expiry metadata.
     :raises AuthError: On unsafe challenge, invalid metadata, or exchange failure.
     :raises requests.exceptions.RequestException: On retryable GET transport
         failures, preserving their exception type with a sanitized message.
     """
+    _validate_identity_token(identity_token)
     parsed = _parse_auth_header(challenge)
     scheme = parsed["scheme"].lower()
     if scheme == "basic":
@@ -131,14 +95,8 @@ def negotiate_download_token(
     service = parsed.get("service", "")
     challenged_scope = parsed.get("scope", scope)
     try:
-        realm_origin = _url_origin(realm)
-        if (
-            "\\" in realm or urlsplit(realm).fragment
-            or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in realm)
-            or (_url_origin(base_url)[0] == "https" and realm_origin[0] != "https")
-        ):
-            raise ValueError("Unsafe token realm")
-    except ValueError:
+        _validate_token_realm(realm, base_url)
+    except AuthError:
         raise AuthError("Invalid download authentication realm") from None
     if challenged_scope != scope:
         repository, _, actions = challenged_scope.rpartition(":")
@@ -152,6 +110,45 @@ def negotiate_download_token(
     if scope:
         params["scope"] = scope
     credentials = (username, password) if username is not None and password is not None else None
+    if identity_token is not None:
+        payload = _exchange_identity_token(
+            realm, params, identity_token, base_url=base_url, timeout=timeout, session=session,
+        )
+    else:
+        payload = _password_token_payload(realm, params, credentials, username, password, session, timeout)
+    token = _access_token(payload)
+    expires_at = None
+    if "expires_in" in payload:
+        lifetime = payload["expires_in"]
+        if type(lifetime) not in (int, float) or not 0 <= lifetime <= 2**31 or not math.isfinite(lifetime):
+            raise AuthError("Invalid token expiry metadata")
+        remaining = lifetime
+        if "issued_at" in payload:
+            issued = payload["issued_at"]
+            try:
+                if not isinstance(issued, str):
+                    raise TypeError("Invalid issuance time")
+                # Python 3.10 accepts only millisecond/microsecond ISO fractions.
+                issued = re.sub(
+                    r"\.([0-9]+)(?=Z$|[+-][0-9]{2}:[0-9]{2}$)",
+                    lambda match: "." + match[1][:6].ljust(6, "0"), issued,
+                )
+                timestamp = datetime.fromisoformat(issued.replace("Z", "+00:00"))
+                if timestamp.tzinfo is None:
+                    raise ValueError("Issuance time requires a timezone")
+                remaining = max(0.0, min(lifetime, timestamp.timestamp() + lifetime - time.time()))
+            except (TypeError, ValueError, OverflowError):
+                raise AuthError("Invalid token issuance metadata") from None
+        expires_at = time.monotonic() + remaining
+    return DownloadToken("Bearer " + token, expires_at, realm, service, scope)
+
+
+def _password_token_payload(
+    realm: str, params: dict[str, str], credentials: tuple[str, str] | None,
+    username: str | None, password: str | None, session: requests.Session,
+    timeout: float | tuple[float, float],
+) -> dict:
+    """Retain bounded password/anonymous GET and the original gated ACR fallback rejection."""
     try:
         with ClosingResponse(http_request(
             realm, "GET", session=session, params=params, auth=credentials,
@@ -190,33 +187,4 @@ def negotiate_download_token(
         raise type(error)("Download token transport failed") from None
     except requests.exceptions.RequestException:
         raise AuthError("Download token transport failed") from None
-    token = payload.get("access_token") or payload.get("token")
-    if (
-        not isinstance(token, str) or not token or not token.isascii()
-        or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in token)
-    ):
-        raise AuthError("Token response missing a valid token")
-    expires_at = None
-    if "expires_in" in payload:
-        lifetime = payload["expires_in"]
-        if type(lifetime) not in (int, float) or not 0 <= lifetime <= 2**31 or not math.isfinite(lifetime):
-            raise AuthError("Invalid token expiry metadata")
-        remaining = lifetime
-        if "issued_at" in payload:
-            issued = payload["issued_at"]
-            try:
-                if not isinstance(issued, str):
-                    raise TypeError("Invalid issuance time")
-                # Python 3.10 accepts only millisecond/microsecond ISO fractions.
-                issued = re.sub(
-                    r"\.([0-9]+)(?=Z$|[+-][0-9]{2}:[0-9]{2}$)",
-                    lambda match: "." + match[1][:6].ljust(6, "0"), issued,
-                )
-                timestamp = datetime.fromisoformat(issued.replace("Z", "+00:00"))
-                if timestamp.tzinfo is None:
-                    raise ValueError("Issuance time requires a timezone")
-                remaining = max(0.0, min(lifetime, timestamp.timestamp() + lifetime - time.time()))
-            except (TypeError, ValueError, OverflowError):
-                raise AuthError("Invalid token issuance metadata") from None
-        expires_at = time.monotonic() + remaining
-    return DownloadToken("Bearer " + token, expires_at, realm, service, scope)
+    return payload

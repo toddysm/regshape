@@ -14,6 +14,7 @@ from contextlib import contextmanager, nullcontext
 import click
 import pytest
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.downloads import DownloadWarnings
 from regshape.cli.main import regshape
 from regshape.cli.request_report import render_text, request_reporting
@@ -52,7 +53,7 @@ DIGEST = "sha256:" + "a" * 64
 def isolated_telemetry(monkeypatch):
     """Keep retained CLI configs and credential resolution local to each test."""
     previous = get_telemetry_config()
-    monkeypatch.setattr("regshape.libs.transport.client.resolve_credentials", lambda *a: (None, None))
+    monkeypatch.setattr("regshape.libs.transport.client.resolve_auth_credentials", lambda *a, **kw: RegistryCredentials(None, None))
     configure_telemetry(TelemetryConfig())
     yield
     configure_telemetry(previous)
@@ -477,7 +478,7 @@ def test_transfer_files_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_pat
         raise AssertionError("alias preflight acquired a resource")
 
     monkeypatch.setattr("regshape.libs.decorators.open", forbidden, raising=False)
-    monkeypatch.setattr("regshape.libs.transport.client.resolve_credentials", forbidden)
+    monkeypatch.setattr("regshape.libs.transport.client.resolve_auth_credentials", forbidden)
     if command == "manifest_put":
         args = ["manifest", "put", "-a", SOURCE, "--file", str(output)]
     elif command == "blob_upload":
@@ -524,7 +525,7 @@ def test_layout_source_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path
 
     monkeypatch.setattr("regshape.libs.decorators.open", forbidden, raising=False)
     monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", forbidden)
-    monkeypatch.setattr("regshape.libs.transport.client.resolve_credentials", forbidden)
+    monkeypatch.setattr("regshape.libs.transport.client.resolve_auth_credentials", forbidden)
     result = runner.invoke(regshape, [
         "--log-file", str(log), "layout", "push", "--path", str(layout),
         "--dest", SOURCE, "--dry-run", "--json",

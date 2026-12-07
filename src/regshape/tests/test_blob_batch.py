@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.artifacts import DownloadStats as ArtifactStats
 from regshape.libs.artifacts import DownloadStatus as ArtifactStatus
 from regshape.libs.artifacts import pull_artifact
@@ -48,7 +49,7 @@ _ARTIFACT = pytest.param(
 def _client(authority="registry.example", **kwargs):
     """Borrow anonymous resolved credentials without touching the Docker store."""
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None)
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)
     ):
         return RegistryClient(TransportConfig(authority, insecure=True, **kwargs))
 

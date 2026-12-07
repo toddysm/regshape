@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 import pytest
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
 from regshape.libs.blobs import upload_blob_chunked, upload_blob_stream
@@ -196,7 +197,7 @@ def test_layout_unique_progress_and_legacy_callbacks(
         legacy.append((event, kwargs))
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
         patch(f"regshape.libs.blobs.{uploader.__name__}", wraps=uploader) as uploads,
         ProgressDisplay(stream=terminal, columns=lambda: 160, clock=lambda: registry.now,
@@ -249,7 +250,7 @@ def test_layout_retry_does_not_inflate_rows_or_bytes(tmp_path: Path, chunked: bo
         display.observe(event)
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
         ProgressDisplay(stream=terminal, total_blobs=None, show_counts=True) as display,
     ):
@@ -274,7 +275,7 @@ def test_layout_failure_never_reports_an_uncommitted_blob(
         else ManifestError if failure == "manifest" else BlobError
     )
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
         pytest.raises(expected_error),
     ):
@@ -335,7 +336,7 @@ def test_image_command_wiring_and_clean_result_channels(
     with (
         patch(f"regshape.cli.{command}.ProgressDisplay", side_effect=display),
         patch("regshape.libs.docker.operations.export_image", side_effect=export),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as http,
         patch("requests.Session.request", side_effect=http),
     ):
@@ -398,7 +399,7 @@ def test_docker_failure_cleans_preparation_and_temp_layout(tmp_path: Path, failu
     with (
         patch("regshape.cli.docker.ProgressDisplay", side_effect=display),
         patch("regshape.libs.docker.operations.export_image", side_effect=export),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond) as http,
         patch("requests.Session.request", side_effect=http),
     ):
@@ -437,7 +438,7 @@ def test_layout_hashing_and_upload_never_buffer_payload_files(tmp_path: Path) ->
     assert _hash_blob_stream(BoundedReader(content)) == "sha256:" + hashlib.sha256(content).hexdigest()
     with (
         patch.object(Path, "read_bytes", read_bytes),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
     ):
         result = push_layout(path, _client(), "repo", force=True)
@@ -463,7 +464,7 @@ def test_docker_observer_errors_keep_identity_and_cleanup(tmp_path: Path) -> Non
 
     with (
         patch("regshape.libs.docker.operations.export_image", side_effect=export),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=registry.respond),
         pytest.raises(RuntimeError) as caught,
     ):

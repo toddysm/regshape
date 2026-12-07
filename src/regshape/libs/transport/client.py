@@ -32,7 +32,9 @@ import requests
 from regshape.libs._http import ClosingResponse
 from regshape.libs._registry import _registry_host
 from regshape.libs.auth import registryauth
-from regshape.libs.auth.credentials import resolve_credentials
+from regshape.libs.auth.credentials import resolve_auth_credentials
+# Preserve the existing module-level import API; clients use the full snapshot.
+from regshape.libs.auth.credentials import resolve_credentials as resolve_credentials
 from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.body import _UploadBody
@@ -92,7 +94,10 @@ class TransportConfig:
         time.  Supply both username and password to bypass credential
         store lookup.
     :param password: Explicit password. See username.
-    :param timeout: Per-request timeout in seconds. Defaults to 30.
+    :param identity_token: Keyword-only explicit Docker identity token, excluded from repr.
+        Bypasses storage; cannot be combined with explicit username/password.
+    :param timeout: Per-request seconds or (connect, read) seconds. Defaults to 30.
+        Identity exchanges require every component to be positive and finite.
     :param enable_middleware: When True, enables the middleware pipeline
         for request processing. Defaults to True.
     :param enable_logging: When True, adds logging middleware to the
@@ -117,7 +122,7 @@ class TransportConfig:
     insecure: bool = False
     username: Optional[str] = None
     password: Optional[str] = None
-    timeout: int = 30
+    timeout: float | tuple[float, float] = 30
     enable_middleware: bool = True
     enable_logging: bool = False
     enable_retries: bool = False
@@ -126,6 +131,7 @@ class TransportConfig:
     cache_size: int = 100
     cache_ttl: Optional[float] = None
     middlewares: List[Middleware] = field(default_factory=list)
+    identity_token: str | None = field(default=None, kw_only=True, repr=False)
 
     def __post_init__(self) -> None:
         """Reject empty, scheme-bearing or non-ASCII registry authorities.
@@ -170,13 +176,17 @@ class RegistryClient:
     """
 
     def __init__(self, config: TransportConfig) -> None:
-        """Resolve credentials once and construct private request/middleware state."""
+        """Resolve one full credential snapshot, retaining identity material separately.
+
+        Later storage/config changes do not alter this client's resolved credentials.
+        """
         self.config = config
-        # Resolve credentials once - domain modules and CLI commands never
-        # call resolve_credentials() directly.
-        self._username, self._password = resolve_credentials(
-            config.registry, config.username, config.password
+        credentials = resolve_auth_credentials(
+            config.registry, config.username, config.password,
+            identity_token=config.identity_token,
         )
+        self._username, self._password = credentials.username, credentials.password
+        self._identity_token = credentials.identity_token
         # Store the last response for access to headers (e.g., pagination)
         self.last_response: Optional[requests.Response] = None
         self._session: requests.Session | None = None
@@ -198,7 +208,7 @@ class RegistryClient:
         if type(self) is not RegistryClient or self.config.middlewares:
             return False
         if set(vars(self)) - {
-            "config", "_username", "_password", "last_response",
+            "config", "_username", "_password", "_identity_token", "last_response",
             "_pipeline", "_session", "_download_context",
         }:
             return False
@@ -218,7 +228,7 @@ class RegistryClient:
         if [type(item) for item in self._pipeline._middleware] != expected:
             return False
         allowed = {
-            AuthMiddleware: {"_username", "_password", "_registry", "_base_url"},
+            AuthMiddleware: {"_username", "_password", "_identity_token", "_registry", "_base_url"},
             LoggingMiddleware: {"logger", "level"},
             RetryMiddleware: {"config", "honor_retry_after"},
             CachingMiddleware: {"cache", "max_size", "ttl"},
@@ -230,6 +240,7 @@ class RegistryClient:
             return False
         return (
             auth._username == self._username and auth._password == self._password
+            and auth._identity_token == self._identity_token
             and auth._base_url == self.base_url and auth._registry == self.config.registry
         )
 
@@ -261,6 +272,7 @@ class RegistryClient:
             context.config, retry_config=copy.deepcopy(context.config.retry_config), middlewares=[],
         )
         worker._username, worker._password = context.username, context.password
+        worker._identity_token = context.identity_token
         worker.last_response = None
         worker._download_context = context
         session = context.new_session()
@@ -319,6 +331,7 @@ class RegistryClient:
             AuthMiddleware(
                 username=self._username,
                 password=self._password,
+                identity_token=self._identity_token,
                 registry=self.config.registry,
                 base_url=self.base_url,
             )
@@ -361,6 +374,8 @@ class RegistryClient:
             redirect_options["response_hook"] = request.response_hook
         if self._session is not None:
             redirect_options["session"] = self._session
+        if self._identity_token is not None or request.suppress_implicit_auth:
+            redirect_options["suppress_implicit_auth"] = True
         response = _send_http_request(
             url=url,
             method=request.method,
@@ -386,7 +401,7 @@ class RegistryClient:
         method: str, 
         url: str, 
         req_headers: dict, 
-        timeout: int, 
+        timeout: float | tuple[float, float] | None,
         **kwargs
     ) -> requests.Response:
         """Validate 401 issuers before legacy negotiation, disposing owned challenges and probes.
@@ -395,7 +410,13 @@ class RegistryClient:
         no-challenge fallback. Valid external token realms remain registry policy.
         Successful off-origin responses are unchanged; rejected retry responses
         are closed while valid final responses remain caller-owned.
+        An explicit None resource timeout retains the configured finite timeout
+        for identity exchanges without changing resource/probe timeout semantics.
         """
+        if self._session is not None:
+            kwargs["session"] = self._session
+        if self._identity_token is not None:
+            kwargs["suppress_implicit_auth"] = True
         response = _send_http_request(url, method, headers=req_headers, timeout=timeout, **kwargs)
         self.last_response = response
 
@@ -411,7 +432,12 @@ class RegistryClient:
             # the /v2/ endpoint.  Fall back to a /v2/ probe.
             if kwargs.get("allow_redirects", True) and kwargs.get("response_hook") is None:
                 v2_url = f"{self.base_url}/v2/"
-                v2_resp = observe_authentication(http_request)(v2_url, "GET", headers={}, timeout=timeout)
+                probe_options = {
+                    key: kwargs[key] for key in ("session", "suppress_implicit_auth") if key in kwargs
+                }
+                v2_resp = observe_authentication(http_request)(
+                    v2_url, "GET", headers={}, timeout=timeout, **probe_options,
+                )
                 if v2_resp.status_code == 401:
                     require_authentication_origin(v2_resp, self.base_url)
                 with ClosingResponse(v2_resp):
@@ -423,6 +449,7 @@ class RegistryClient:
                     timeout=timeout, allow_redirects=kwargs.get("allow_redirects", True),
                     stream=kwargs.get("stream", False),
                     response_hook=kwargs.get("response_hook"),
+                    suppress_implicit_auth=self._identity_token is not None,
                 )
                 www_auth = AuthMiddleware._probe_v2_challenge(
                     self._terminal_handler, original_request, self.base_url,
@@ -446,9 +473,14 @@ class RegistryClient:
             )
 
         normalized_www_auth, normalized_scheme = _normalize_www_authenticate(www_auth)
-        auth_value = registryauth.authenticate(
-            normalized_www_auth, self._username, self._password
-        )
+        if self._identity_token is None:
+            auth_value = registryauth.authenticate(normalized_www_auth, self._username, self._password)
+        else:
+            auth_value = registryauth.authenticate(
+                normalized_www_auth, self._username, self._password,
+                identity_token=self._identity_token, base_url=self.base_url,
+                timeout=timeout if timeout is not None else self.config.timeout,
+            )
         req_headers["Authorization"] = f"{normalized_scheme} {auth_value}"
 
         authentication_retry()

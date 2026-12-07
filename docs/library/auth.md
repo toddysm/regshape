@@ -89,6 +89,15 @@ access, including empty strings. Partial explicit input retains the existing
 behavior: look up a complete stored pair or return `(None, None)`; do not merge
 an explicit value with a different stored identity.
 
+This remains a two-value password/anonymous API. If the selected stored snapshot
+includes an identity token, even alongside a password pair, it raises a sanitized
+`AuthError` instead of treating the token as a password or returning anonymous
+material. Use [`resolve_auth_credentials`](#resolve_auth_credentials) to read
+separate identity material. For password-based `auth login`, supply a complete
+explicit username/password pair (prefer `--password-stdin`); a partial pair does
+not bypass stored-token lookup. Token-bearing login fails before prompting,
+verification or storage.
+
 Set `use_aliases=False` for exact-key-only helper selection, helper lookup and
 `auths` lookup, as used by `auth login` before prompting. Hub helper faults still
 propagate in this mode; non-Hub behavior and existing positional calls are
@@ -114,8 +123,9 @@ The first nonempty `credHelpers` entry in this order selects **one** helper;
 otherwise use global `credsStore`. Query that helper with the candidate server
 addresses in order, before decoding any `auths` entries. After genuine misses
 or logged empty results, search `auths` in the same order. An exact `auths`
-entry does not outrank an aliased helper. Existing auths decoding and diagnostic
-policy is unchanged. No supported credentials yields `(None, None)`.
+entry does not outrank an aliased helper. Unusable password encodings are logged
+without decoder details or credential values. No supported credentials yields
+`(None, None)`.
 
 `dockercredstore.get` checks nonzero process status before JSON decoding. Only
 the whitespace-trimmed response `credentials not found in native keychain`
@@ -129,13 +139,147 @@ Hub faults propagate instead of silently trying auths or anonymous access;
 before prompting or reporting success.
 
 Other registry strings, including explicit ports, trailing dots and arbitrary
-Docker-looking URLs, remain exact-key-only and retain logged helper-error fallback.
+Docker-looking URLs, remain exact-key-only and retain logged ordinary helper-error
+fallback. Identity-material failures always propagate, including on non-Hub hosts.
+All registries use one loaded configuration snapshot per resolution.
 Resolution is read-only: it never migrates, duplicates, deletes or refreshes
 credentials. `store_credentials` and `erase_credentials` still select helpers and
 mutate entries by the exact supplied registry key; aliases do not expand writes
 or logout. Download workers reuse the client's resolved credential snapshot
 without additional configuration or helper lookups. Credential-key aliases do
 not expand trusted authentication-challenge origins.
+
+## `resolve_auth_credentials`
+
+Import `RegistryCredentials` and `resolve_auth_credentials` from
+`regshape.libs.auth`:
+
+```python
+resolve_auth_credentials(
+    registry: str,
+    username: str | None = None,
+    password: str | None = None,
+    docker_config_path: str | None = None,
+    *,
+    use_aliases: bool = True,
+    identity_token: str | None = None,
+) -> RegistryCredentials
+```
+
+The frozen snapshot has optional `username`, `password` and `identity_token`
+fields, each defaulting to `None` and excluded from repr:
+
+```python
+from regshape.libs.auth import resolve_auth_credentials
+
+credentials = resolve_auth_credentials(
+    "registry.example.com", identity_token="synthetic-identity"
+)
+assert credentials.username is None
+assert credentials.password is None
+assert credentials.identity_token == "synthetic-identity"
+assert repr(credentials) == "RegistryCredentials()"
+```
+
+The snapshot is not iterable or a drop-in tuple. Repr exclusion does not protect
+direct attribute access or serialization; never log credential values.
+Anonymous snapshots have all fields `None`. This resolver only reads material:
+it does not authenticate, verify, refresh, store, migrate or remove credentials.
+`RegistryClient` resolves the full snapshot once at construction. Ordinary
+middleware, non-middleware and pooled download requests use that same identity
+material; worker forks never reread configuration or helpers.
+
+Complete explicit username/password pairs retain precedence, including empty
+strings. Partial pairs are ignored, never merged with stored material. A nonempty
+explicit `identity_token` bypasses all configuration/helper access. Combining it
+with either explicit username or password, or supplying an empty/non-string
+explicit token, raises `IdentityTokenError` before I/O. `None` means no explicit
+token and permits ordinary stored lookup.
+
+Stored source/key order and `use_aliases` behavior match the legacy resolver.
+One helper is selected before searching `auths`; the first usable key wins.
+A later alias's token does not override an earlier complete password pair, and
+missing fields never come from another source/key.
+
+| Source | Identity-token representation |
+| --- | --- |
+| Docker config `auths` entry | Nonempty `identitytoken` string, with or without `auth` |
+| Standard Docker helper | Exact `Username: "<token>"` sentinel with nonempty string `Secret` |
+| Extended helper | Nonempty string `IdentityToken` or `identitytoken`, without requiring a pair |
+
+A config token is validated before optional password decoding. An unusable
+`auth` does not discard a valid token. A usable real password pair from the same
+entry/helper is retained alongside a token; the helper sentinel is never retained
+as a password pair. Equal nonempty helper token representations agree; conflicting
+representations fail. Config recognizes only `identitytoken`, not helper-only
+spellings or the helper sentinel.
+
+Absent/empty string stored token fields mean no token. Missing/empty string
+sentinel `Secret` is a logged empty helper result unless another valid explicit
+token field exists. Present non-string token declarations, including JSON `null`,
+raise sanitized `IdentityTokenError` (an `AuthError` subtype). Retrieval validates
+declared tokens before ordinary helper fields; malformed ordinary fields in a
+token-bearing object also raise that subtype. Resolution propagates it before
+ordinary helper-I/O fallback, so invalid identity material cannot silently select
+another password or become anonymous. Ordinary misses/faults retain the
+Hub/non-Hub policies above.
+
+## Identity-token authentication
+
+Python callers may supply a separate keyword-only token:
+
+```python
+from regshape.libs.transport import RegistryClient, TransportConfig
+from regshape.libs.auth.registryauth import authenticate
+
+client = RegistryClient(TransportConfig(
+    "registry.example.com", identity_token="synthetic-identity"
+))
+token = authenticate(
+    'Bearer realm="https://registry.example.com/token",service="registry"',
+    identity_token="synthetic-identity", timeout=30,
+)
+```
+
+Non-authentication CLI commands use stored material through the same client;
+no additional CLI credential flag is needed. A Bearer challenge with identity
+material sends one direct form POST containing `grant_type=refresh_token`,
+`refresh_token`, `client_id=regshape`, service and applicable scope. There is no
+preliminary token GET, username/password form field, or password/anonymous
+fallback after rejection. Only the returned access token authorizes registry
+requests. A real pair from the same selected source can serve Basic challenges;
+an identity token alone cannot.
+
+`authenticate`, `AuthMiddleware` and pooled negotiation accept keyword-only
+`identity_token`. Direct `authenticate` additionally accepts `base_url=None` and
+`timeout=30`. Identity realms must be credential-free HTTP(S) without fragments,
+backslashes, whitespace or control characters. HTTPS is required unless the
+caller explicitly supplies a trusted HTTP base origin; an HTTPS registry cannot
+downgrade. Redirects fail before their bodies are buffered. Exchanges use a
+positive finite timeout (scalar seconds or a `(connect, read)` pair), bound decoded
+JSON to 1 MiB, close responses and report
+sanitized `AuthError`. `access_token` is preferred over `token`; the selected
+value must be nonempty ASCII without whitespace/control characters.
+In non-middleware clients, an explicit `timeout=None` on a resource request
+leaves that request unbounded but uses `TransportConfig.timeout` for the
+identity-token exchange.
+
+Identity-aware resource requests, probes, retries, redirects and token POSTs
+suppress implicit Session authentication, netrc credentials and inherited
+Authorization headers without disabling proxies/environment handling or
+mutating a caller's session policy. Explicit negotiated same-origin headers
+remain usable; foreign redirects strip them.
+
+Pooled downloads retain per-scope single-flight negotiation, expiry validation
+and generation handling. Failed refreshes do not publish partial tokens or cache
+exceptions. Construct a new client to reload changed stored credentials; refresh
+tokens returned by a token endpoint are not persisted.
+
+Without identity material, ordinary password/anonymous Bearer GET behavior is
+unchanged. Only a GET 401 with the Azure Container Registry all-zero username
+and a nonempty password enables the existing refresh fallback; failed fallback
+retains the original rejection. The new bounded/sanitized identity policy does
+not claim to harden unrelated ordinary legacy GET behavior.
 
 ## `verify_credentials`
 

@@ -22,6 +22,7 @@ import pytest
 import requests
 from click.testing import CliRunner
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.downloads import DownloadWarnings
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
@@ -110,7 +111,7 @@ def test_blob_commands_never_echo_unsafe_repository_input(runner, tmp_path, comm
 def test_blob_get_download_controls_reach_sdk(runner, arguments, expected):
     """CLI controls map to immutable SDK policy without changing the existing JSON result shape."""
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.blob.get_blob", return_value=_BLOB_INFO) as download,
     ):
         result = runner.invoke(regshape, [
@@ -151,7 +152,7 @@ def test_blob_get_invalid_download_controls_have_no_credential_or_file_effects(r
 def test_blob_get_scratch_and_legacy_conflict(runner, tmp_path):
     """A trusted scratch root reaches pooled policy but cannot be silently ignored in legacy mode."""
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.blob.get_blob", return_value=_BLOB_INFO) as download,
     ):
         result = runner.invoke(regshape, [
@@ -171,7 +172,7 @@ def test_blob_get_scratch_and_legacy_conflict(runner, tmp_path):
 def test_blob_get_exhausted_429_explains_download_controls(runner):
     """An exhausted throttle budget produces an error, not success JSON or an opaque capability fallback."""
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.blob.get_blob", side_effect=BlobError("throttled", status_code=429)),
     ):
         result = runner.invoke(regshape, [
@@ -194,7 +195,7 @@ def test_blob_get_real_range_fallback_warns_after_verified_json(runner, tmp_path
 
     get, calls, responses = _registry(modify=modify)
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.transport.RegistryClient.get", autospec=True, side_effect=get),
     ):
         result = runner.invoke(regshape, [
@@ -220,7 +221,7 @@ def test_blob_get_legacy_never_constructs_pooled_transport(runner):
     payload = b"original borrowed-client transport"
     response = StreamResponse(payload, headers={"Content-Length": str(len(payload))})
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.transport.RegistryClient.get", return_value=response) as get,
         patch("regshape.libs.transport.download.DownloadTransport.__init__",
               side_effect=AssertionError("legacy must bypass the new context")),
@@ -282,7 +283,7 @@ def test_changed_etag_warning_follows_result_or_error(
         return original_message(warnings, success=success)
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.blob.get_blob", side_effect=download),
         patch.object(ProgressDisplay, "__exit__", autospec=True, side_effect=close),
         patch.object(DownloadWarnings, "_message", autospec=True, side_effect=message),
@@ -378,7 +379,7 @@ def test_changed_etag_shared_result_sink_failure_is_not_retried(
 
     with (
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.blob.get_blob", side_effect=download),
         patch.object(console.out, "write", side_effect=write),
         patch.object(console.out, "flush", side_effect=flush),
@@ -495,7 +496,7 @@ def test_changed_etag_failed_sink_cancellation_does_not_reenter_click(
 
     with (
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.blob.get_blob", side_effect=download),
         patch.object(console.out, "write", side_effect=write),
         patch.object(console.out, "flush", side_effect=flush),
@@ -564,7 +565,7 @@ def test_changed_etag_post_display_stderr_failure_is_not_retried(
     ]
     with (
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.blob.get_blob", side_effect=download),
         patch("regshape.cli.blob.ProgressDisplay", side_effect=console.artifact_display),
         patch.object(console.err, "write", side_effect=write),

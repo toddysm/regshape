@@ -34,10 +34,14 @@ R = 65_536
 
 
 @pytest.mark.parametrize(
-    "first,second", [("blobs", "artifacts"), ("artifacts", "blobs")]
+    "first,second", [
+        ("blobs", "artifacts"), ("artifacts", "blobs"),
+        ("transport", "artifacts"), ("auth.registryauth", "blobs"),
+        ("auth.download", "blobs"),
+    ]
 )
 def test_public_download_apis_import_in_fresh_interpreter(first, second):
-    """Public SDK imports must not depend on CLI/test collection warming their modules."""
+    """Public SDK/auth imports must not depend on CLI/test collection warming their modules."""
     completed = subprocess.run(
         [
             sys.executable,

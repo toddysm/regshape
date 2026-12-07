@@ -24,6 +24,7 @@ import requests
 from requests.adapters import BaseAdapter
 from urllib3.response import HTTPResponse
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.auth.download import negotiate_download_token
 from regshape.libs.blobs import DownloadOptions, get_blob
 from regshape.libs.errors import AuthError, CredentialNotFoundError
@@ -225,7 +226,7 @@ def test_non_ascii_registry_rejected_before_credentials_or_request_preparation(
 ) -> None:
     """Ordinary and both blob backends reject Unicode before credential lookup or IDNA preparation."""
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)) as resolve,
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)) as resolve,
         patch.object(requests.Session, "prepare_request", side_effect=AssertionError("IDNA preparation")) as prepare,
     ):
         with pytest.raises(ValueError, match="ASCII"):

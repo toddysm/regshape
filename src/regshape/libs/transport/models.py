@@ -34,11 +34,13 @@ class RegistryRequest:
     :param body: Request body - bytes for buffered, iterable for streaming
     :param stream: Whether to stream the response body
     :param params: Query parameters as key-value dict
-    :param timeout: Request timeout in seconds
+    :param timeout: Request seconds or (connect, read) seconds; None uses client policy.
     :param allow_redirects: Whether the HTTP layer may follow redirects.
         Defaults to True; False is preserved through authentication retries.
     :param response_hook: Optional Requests response hook, preserved through auth
         retries/probes. Runs before Requests can consume redirect bodies.
+    :param suppress_implicit_auth: Internal identity-aware request policy; retain explicit
+        request Authorization but suppress Session.auth/netrc and inherited headers.
     """
     method: str
     url: str
@@ -46,9 +48,10 @@ class RegistryRequest:
     body: Optional[Union[bytes, Iterable[bytes]]] = None
     stream: bool = False
     params: Optional[Dict[str, Any]] = None
-    timeout: Optional[int] = None
+    timeout: float | tuple[float, float] | None = None
     allow_redirects: bool = True
     response_hook: Callable[..., requests.Response] | None = None
+    suppress_implicit_auth: bool = False
 
     def __post_init__(self) -> None:
         """Validate request fields."""

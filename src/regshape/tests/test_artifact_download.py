@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.artifacts import (
     ArtifactError,
@@ -475,8 +476,8 @@ def test_actual_etag_fallback_warns_once_after_artifact_result_or_error(
     with (
         patch.object(RegistryClient, "get", autospec=True, side_effect=get),
         patch(
-            "regshape.libs.transport.client.resolve_credentials",
-            return_value=(None, None),
+            "regshape.libs.transport.client.resolve_auth_credentials",
+            return_value=RegistryCredentials(None, None),
         ),
     ):
         result = runner.invoke(

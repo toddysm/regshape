@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions
 from regshape.libs.blobs._download_worker import _FullBlob
 from regshape.libs.errors import AuthError, BlobError
@@ -36,7 +37,7 @@ from regshape.tests.test_download_transport import (
 def client():
     """Create an anonymous borrowed client without credential-store effects."""
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None)
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)
     ):
         return RegistryClient(TransportConfig("registry.example"))
 
@@ -349,16 +350,16 @@ def test_broad_retry_policy_never_retries_authentication_rejection(
 ):
     """Permanent authentication rejection cannot consume a configured transport retry."""
     authority, state = server
-    credentials: tuple[str | None, str | None] = ("test-user", "test-password")
+    credentials = RegistryCredentials("test-user", "test-password")
     if failure == "missing_credentials":
         state.mode = "basic"
-        credentials = (None, None)
+        credentials = RegistryCredentials()
     elif failure == "unsafe_scope":
         state.challenge_scope = "repository:other:pull"
     else:
         state.token_status = 403
     with patch(
-        "regshape.libs.transport.client.resolve_credentials",
+        "regshape.libs.transport.client.resolve_auth_credentials",
         return_value=credentials,
     ):
         client = RegistryClient(
@@ -697,8 +698,8 @@ def test_full_workers_real_pool_and_physical_request_metrics(server, mode):
     authority, state = server
     state.mode = mode
     with patch(
-        "regshape.libs.transport.client.resolve_credentials",
-        return_value=("test-user", "test-password"),
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        return_value=RegistryCredentials("test-user", "test-password"),
     ):
         client = RegistryClient(TransportConfig(authority, insecure=True))
     options = DownloadOptions(concurrency=3)
@@ -722,7 +723,7 @@ def test_operation_count_includes_root_metadata_outside_worker_jobs(server):
     authority, state = server
     state.mode = "anonymous"
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None)
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)
     ):
         client = RegistryClient(TransportConfig(authority, insecure=True))
     with DownloadTransport(client, DownloadOptions.sequential()) as root:
@@ -827,7 +828,7 @@ def test_slow_trickle_cancel_does_not_clean_before_read_returns(
     unexpected_job = []
     path = tmp_path / "blob"
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None)
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)
     ):
         client = RegistryClient(
             TransportConfig(authority, insecure=True, timeout=(1, 5))

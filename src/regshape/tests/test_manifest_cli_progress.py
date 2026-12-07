@@ -15,6 +15,7 @@ import pytest
 import requests
 from click.testing import CliRunner, Result
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
 from regshape.libs.decorators import (
@@ -207,8 +208,8 @@ def invoke(
     """Execute real command/SDK with both ordinary and report-owned Session I/O mocked."""
     with (
         patch(
-            "regshape.libs.transport.client.resolve_credentials",
-            return_value=(None, None),
+            "regshape.libs.transport.client.resolve_auth_credentials",
+            return_value=RegistryCredentials(None, None),
         ),
         patch("requests.request", return_value=response) as send,
         patch("requests.Session.request", side_effect=send),
@@ -769,8 +770,8 @@ def test_logging_and_log_file_never_receive_progress_controls(
     try:
         with (
             patch(
-                "regshape.libs.transport.client.resolve_credentials",
-                return_value=(None, None),
+                "regshape.libs.transport.client.resolve_auth_credentials",
+                return_value=RegistryCredentials(None, None),
             ),
             patch("requests.request", return_value=response) as send,
             patch("requests.Session.request", side_effect=send),
@@ -891,8 +892,8 @@ def test_log_file_closes_even_when_flush_and_command_fail(runner: CliRunner) -> 
             side_effect=RuntimeError("flush failed"),
         ),
         patch(
-            "regshape.libs.transport.client.resolve_credentials",
-            return_value=(None, None),
+            "regshape.libs.transport.client.resolve_auth_credentials",
+            return_value=RegistryCredentials(None, None),
         ),
         patch("requests.request", return_value=StreamResponse(b"payload")) as send,
         patch("requests.Session.request", side_effect=send),

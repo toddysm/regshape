@@ -7,7 +7,8 @@
     module:: test_auth_cli
     :platform: Unix, Windows
     :synopsis: Tests for ``regshape.libs.auth.credentials`` and the
-               ``regshape auth login`` / ``regshape auth logout`` CLI commands.
+               ``regshape auth login`` / ``regshape auth logout`` CLI commands,
+               including read-only identity snapshots and tuple/login rejection.
     moduleauthor:: ToddySM <toddysm@gmail.com>
 
 Test categories:
@@ -23,6 +24,7 @@ import contextlib
 import json
 import os
 import tempfile
+from dataclasses import FrozenInstanceError
 from urllib.parse import urlparse
 
 import pytest
@@ -31,6 +33,7 @@ from click.testing import CliRunner
 from unittest.mock import MagicMock, patch, call
 
 from regshape.cli.main import regshape
+from regshape.libs.auth import RegistryCredentials, resolve_auth_credentials
 from regshape.libs.auth.credentials import (
     _get_auth_from_config,
     _get_cred_helper,
@@ -38,7 +41,7 @@ from regshape.libs.auth.credentials import (
     resolve_credentials,
     store_credentials,
 )
-from regshape.libs.errors import AuthError, CredentialNotFoundError
+from regshape.libs.errors import AuthError, CredentialNotFoundError, IdentityTokenError
 from regshape.libs.decorators import TelemetryConfig, telemetry_session
 
 
@@ -174,6 +177,278 @@ HUB_CASES = [
     ("INDEX.Docker.IO", ("INDEX.Docker.IO", "https://index.docker.io/v1/", "registry-1.docker.io", "docker.io", "index.docker.io")),
     ("REGISTRY-1.DOCKER.IO", ("REGISTRY-1.DOCKER.IO", "https://index.docker.io/v1/", "registry-1.docker.io", "docker.io", "index.docker.io")),
 ]
+
+
+class TestResolveIdentityCredentials:
+    """Verify separate identity snapshots, compatibility and source/key isolation."""
+
+    @pytest.mark.parametrize("auth", [None, "", "!!!not-valid-base64!!!", "/w==", "YWxpY2U=", 17, "private-\u2603", _b64("stored-user", "stored:password")])
+    def test_config_token_precedes_optional_password_decoding(self, auth, caplog):
+        """Unusable auth does not discard a valid token or expose decoder input."""
+        entry = {"identitytoken": "synthetic-identity", "auth": auth}
+        caplog.set_level("DEBUG", logger="regshape.libs.auth.credentials")
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config",
+                   return_value={"auths": {REGISTRY: entry}}):
+            result = resolve_auth_credentials(REGISTRY)
+        assert isinstance(result, RegistryCredentials)
+        assert result.identity_token == "synthetic-identity"
+        expected = ("stored-user", "stored:password") if auth == _b64("stored-user", "stored:password") else (None, None)
+        assert (result.username, result.password) == expected
+        assert all(value not in caplog.text for value in ("synthetic-identity", "private-", "stored-user", "stored:password"))
+        with pytest.raises(FrozenInstanceError):
+            result.identity_token = "replacement"
+        assert repr(result) == "RegistryCredentials()"
+
+    @pytest.mark.parametrize("credentials,expected_pair", [
+        ({"Username": "<token>", "Secret": "synthetic-identity"}, (None, None)),
+        ({"IdentityToken": "synthetic-identity"}, (None, None)),
+        ({"identitytoken": "synthetic-identity"}, (None, None)),
+        ({"Username": "<token>", "Secret": "synthetic-identity", "IdentityToken": "synthetic-identity", "identitytoken": "synthetic-identity"}, (None, None)),
+        ({"Username": "real-user", "Secret": "real-password", "IdentityToken": "synthetic-identity"}, ("real-user", "real-password")),
+        ({"Username": "<token>", "Secret": "", "identitytoken": "synthetic-identity"}, (None, None)),
+    ])
+    def test_helper_tokens_outrank_config_without_password_substitution(self, credentials, expected_pair):
+        """All supported helper forms select one identity ahead of exact auths."""
+        config = _auth_config(REGISTRY, "config-user", "config-password")
+        config["credsStore"] = "selected"
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get", return_value=credentials) as get,
+        ):
+            result = resolve_auth_credentials(REGISTRY, docker_config_path="synthetic.json")
+        assert result.identity_token == "synthetic-identity"
+        assert (result.username, result.password) == expected_pair
+        load.assert_called_once_with("synthetic.json")
+        get.assert_called_once_with(store="selected", registry=REGISTRY)
+        assert repr(result) == "RegistryCredentials()"
+
+    @pytest.mark.parametrize("source", ["config", "helper"])
+    @pytest.mark.parametrize("with_pair", [False, True])
+    def test_legacy_projection_rejects_every_token_bearing_snapshot(self, source, with_pair, caplog):
+        """Tuple consumers get migration guidance, never token-as-password or anonymity."""
+        entry = {"identitytoken": "synthetic-identity"}
+        helper = {"IdentityToken": "synthetic-identity"}
+        if with_pair:
+            entry["auth"] = _b64("private-user", "private-password")
+            helper.update(Username="private-user", Secret="private-password")
+        config = {"auths": {REGISTRY: entry}}
+        if source == "helper":
+            config["credsStore"] = "selected"
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get", return_value=helper),
+            pytest.raises(AuthError) as caught,
+        ):
+            resolve_credentials(REGISTRY)
+        assert str(caught.value) == (
+            "Stored credentials include an identity token; use resolve_auth_credentials, "
+            "or supply explicit username/password for auth login"
+        )
+        assert all(value not in str(caught.value) + caplog.text for value in (
+            "synthetic-identity", "private-user", "private-password",
+        ))
+
+    @pytest.mark.parametrize("registry", [REGISTRY, "docker.io"])
+    @pytest.mark.parametrize("source", ["config", "helper"])
+    @pytest.mark.parametrize("value", [None, 3, False, [], {"private": "synthetic-identity"}])
+    def test_invalid_stored_tokens_never_fall_back(self, registry, source, value, caplog):
+        """Null/non-string declarations fail before password decoding or alias fallback."""
+        config = _auth_config(registry, "fallback-user", "fallback-password")
+        helper = {"Username": "helper-user", "Secret": "helper-password", "IdentityToken": value}
+        if source == "helper":
+            config["credsStore"] = "selected"
+        else:
+            config["auths"][registry]["identitytoken"] = value
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get", return_value=helper),
+            patch("regshape.libs.auth.credentials._get_auth_from_config") as decode,
+            pytest.raises(IdentityTokenError) as caught,
+        ):
+            resolve_auth_credentials(registry)
+        decode.assert_not_called()
+        assert all(value not in str(caught.value) + caplog.text for value in (
+            "synthetic-identity", "fallback-user", "fallback-password", "helper-password",
+        ))
+
+    @pytest.mark.parametrize("registry", [REGISTRY, "docker.io"])
+    @pytest.mark.parametrize("helper", [
+        {"Username": None, "IdentityToken": None},
+        {"Username": None, "IdentityToken": "synthetic-identity"},
+        {"Username": "<token>", "Secret": None},
+        {"IdentityToken": "synthetic-identity", "identitytoken": "conflicting-identity"},
+    ])
+    def test_actual_helper_identity_errors_escape_io_fallback(self, registry, helper):
+        """The real helper boundary preserves the subtype before non-Hub fallback."""
+        config = _auth_config(registry, "fallback", "password")
+        config["credsStore"] = "selected"
+        process = MagicMock(returncode=0)
+        process.communicate.return_value = (json.dumps(helper).encode(), b"")
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.dockercredstore.Popen", return_value=process),
+            patch("regshape.libs.auth.credentials._get_auth_from_config") as decode,
+            pytest.raises(IdentityTokenError),
+        ):
+            resolve_auth_credentials(registry)
+        decode.assert_not_called()
+        process.communicate.assert_called_once_with(input=registry.encode())
+
+    @pytest.mark.parametrize("helper", [
+        {"Username": "<token>"}, {"Username": "<token>", "Secret": ""},
+        {"IdentityToken": ""}, {"identitytoken": ""},
+    ])
+    def test_empty_helper_tokens_are_logged_empty_results(self, helper, caplog):
+        """Empty token forms permit ordinary config fallback, never a sentinel pair."""
+        config = _auth_config(REGISTRY, "config-user", "config-password")
+        config["credsStore"] = "selected"
+        caplog.set_level("DEBUG", logger="regshape.libs.auth.credentials")
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get", return_value=helper),
+        ):
+            result = resolve_auth_credentials(REGISTRY)
+        assert (result.username, result.password, result.identity_token) == ("config-user", "config-password", None)
+        assert "returned empty credentials" in caplog.text
+
+    def test_empty_config_token_and_real_helper_pair_keep_legacy_behavior(self):
+        """Empty identity declarations remain absent, preserving password/anonymous tuples."""
+        config = {"auths": {REGISTRY: {"identitytoken": "", "auth": _b64("user", "password")}}}
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config):
+            assert resolve_credentials(REGISTRY) == ("user", "password")
+            config["auths"][REGISTRY].pop("auth")
+            assert resolve_credentials(REGISTRY) == (None, None)
+            config["credsStore"] = "selected"
+            with patch("regshape.libs.auth.credentials.dockercredstore.get",
+                       return_value={"Username": "user", "Secret": "password", "IdentityToken": ""}):
+                assert resolve_credentials(REGISTRY) == ("user", "password")
+
+    @pytest.mark.parametrize("explicit", [("explicit-user", ""), ("", "explicit-password")])
+    def test_complete_explicit_pair_bypasses_invalid_storage(self, explicit):
+        """Existing empty-string pair semantics outrank even malformed stored identity."""
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config") as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+        ):
+            result = resolve_auth_credentials(REGISTRY, *explicit)
+            assert (result.username, result.password, result.identity_token) == (*explicit, None)
+            assert resolve_credentials(REGISTRY, *explicit) == explicit
+        load.assert_not_called()
+        get.assert_not_called()
+
+    @pytest.mark.parametrize("explicit", [("explicit-user", None), (None, "explicit-password")])
+    def test_partial_pair_does_not_merge_with_stored_token(self, explicit):
+        """Partial explicit identity is discarded; only the stored token is selected."""
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config",
+                   return_value={"auths": {REGISTRY: {"identitytoken": "stored-identity"}}}):
+            result = resolve_auth_credentials(REGISTRY, *explicit)
+        assert (result.username, result.password, result.identity_token) == (None, None, "stored-identity")
+
+    def test_explicit_identity_bypasses_storage(self):
+        """An opaque explicit identity becomes the sole material without store I/O."""
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config") as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+        ):
+            result = resolve_auth_credentials(REGISTRY, identity_token="synthetic-identity")
+        assert (result.username, result.password, result.identity_token) == (None, None, "synthetic-identity")
+        load.assert_not_called()
+        get.assert_not_called()
+
+    @pytest.mark.parametrize("options", [
+        {"identity_token": ""}, {"identity_token": False}, {"identity_token": 3},
+        {"identity_token": []}, {"identity_token": {"private": "synthetic-identity"}},
+        {"identity_token": "synthetic-identity", "username": ""},
+        {"identity_token": "synthetic-identity", "password": ""},
+        {"identity_token": "synthetic-identity", "username": "user", "password": "password"},
+    ])
+    def test_invalid_or_mixed_explicit_identity_rejected_before_io(self, options, caplog):
+        """Invalid explicit tokens never silently fall through to storage."""
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config") as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+            pytest.raises(IdentityTokenError) as caught,
+        ):
+            resolve_auth_credentials(REGISTRY, **options)
+        load.assert_not_called()
+        get.assert_not_called()
+        assert "synthetic-identity" not in str(caught.value) + caplog.text
+
+    @pytest.mark.parametrize("registry,keys", HUB_CASES)
+    @pytest.mark.parametrize("source", ["auths", "helper"])
+    def test_hub_identity_alias_bounds_and_exact_only_mode(self, registry, keys, source):
+        """A late token key is found without merging fields or expanding exact-only reads."""
+        config = {"auths": {keys[-1]: {"identitytoken": "alias-identity"}}}
+        if source == "helper":
+            config["credHelpers"] = {keys[-1]: "selected"}
+            config["auths"][registry] = {"auth": _b64("config-user", "config-password")}
+        outcomes = [CredentialNotFoundError("missing")] * (len(keys) - 1) + [
+            {"Username": "<token>", "Secret": "alias-identity"},
+        ]
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+            patch("regshape.libs.auth.credentials.dockercredstore.get", side_effect=outcomes) as get,
+        ):
+            result = resolve_auth_credentials(registry, docker_config_path="synthetic.json")
+        assert (result.username, result.password, result.identity_token) == (None, None, "alias-identity")
+        load.assert_called_once_with("synthetic.json")
+        assert get.call_args_list == ([call(store="selected", registry=key) for key in keys] if source == "helper" else [])
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config):
+            result = resolve_auth_credentials(registry, use_aliases=False)
+        assert result.identity_token is None
+
+    @pytest.mark.parametrize("source", ["auths", "helper"])
+    def test_earlier_password_pair_beats_later_alias_token(self, source):
+        """Token preference is within a source/key, not across later identities."""
+        config = _auth_config("docker.io", "first-user", "first-password")
+        config["auths"]["index.docker.io"] = {"identitytoken": "later-identity"}
+        if source == "helper":
+            config["credsStore"] = "selected"
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get", side_effect=[
+                {"Username": "first-user", "Secret": "first-password"},
+                {"IdentityToken": "later-identity"},
+            ]) as get,
+        ):
+            result = resolve_auth_credentials("docker.io")
+        assert (result.username, result.password, result.identity_token) == ("first-user", "first-password", None)
+        assert get.call_count == (1 if source == "helper" else 0)
+
+    @pytest.mark.parametrize("registry", [REGISTRY, "docker.io:443", "docker.io.", "auth.docker.io"])
+    def test_non_hub_token_lookup_is_exact(self, registry):
+        """Docker-looking non-Hub keys never discover a different key's token."""
+        config = {"auths": {"index.docker.io": {"identitytoken": "alias-identity"}}}
+        with patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config):
+            result = resolve_auth_credentials(registry)
+            assert (result.username, result.password, result.identity_token) == (None, None, None)
+            config["auths"][registry] = {"identitytoken": "exact-identity"}
+            assert resolve_auth_credentials(registry).identity_token == "exact-identity"
+
+    @pytest.mark.parametrize("source", ["auths", "helper"])
+    def test_resolution_is_read_only_and_snapshot_is_stable(self, source, tmp_path):
+        """Real config resolution cannot verify/refresh/store or reread the returned snapshot."""
+        config = {"auths": {REGISTRY: {"identitytoken": "stored-identity"}}}
+        if source == "helper":
+            config["credsStore"] = "selected"
+        config_path = tmp_path / "config.json"
+        original = json.dumps(config).encode()
+        config_path.write_bytes(original)
+        helper = {"IdentityToken": "stored-identity"}
+        with (
+            patch("regshape.libs.auth.credentials.dockercredstore.get", return_value=helper),
+            patch("regshape.libs.auth.credentials.store_credentials") as store,
+            patch("regshape.libs.auth.credentials.erase_credentials") as erase,
+            patch("regshape.libs.auth.credentials.verify_credentials") as verify,
+            patch("requests.request") as request,
+            patch("regshape.libs.auth.registryauth.http_request") as exchange,
+        ):
+            result = resolve_auth_credentials(REGISTRY, docker_config_path=str(config_path))
+        helper["IdentityToken"] = "replacement"
+        assert result.identity_token == "stored-identity"
+        assert config_path.read_bytes() == original
+        for operation in (store, erase, verify, request, exchange):
+            operation.assert_not_called()
 
 
 class TestResolveHubCredentials:
@@ -764,6 +1039,53 @@ class TestAuthLoginCommand:
             )
         assert result.exit_code == 0, result.output
         assert "Login succeeded." in result.output
+
+    @pytest.mark.parametrize("registry", [REGISTRY, "docker.io"])
+    @pytest.mark.parametrize("source", ["auths", "helper"])
+    @pytest.mark.parametrize("flags", [[], ["-u", "partial-user"]])
+    def test_token_bearing_login_fails_before_prompts_or_writes(self, registry, source, flags):
+        """Tuple-only login reports explicit recovery instead of discarding a token to prompt."""
+        config = {"auths": {registry: {"identitytoken": "private-identity"}}}
+        if source == "helper":
+            config["credsStore"] = "selected"
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get",
+                  return_value={"Username": "<token>", "Secret": "private-identity"}),
+            patch("regshape.cli.auth.click.prompt") as prompt,
+            patch("regshape.cli.auth.registry_login") as login,
+            patch("regshape.libs.auth.credentials.store_credentials") as store,
+        ):
+            result = self._runner().invoke(regshape, ["auth", "login", "-r", registry, *flags])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert result.stderr == (
+            f"Error [{registry}]: Stored credentials include an identity token; use resolve_auth_credentials, "
+            "or supply explicit username/password for auth login\n"
+        )
+        assert "private-identity" not in result.output
+        prompt.assert_not_called()
+        login.assert_not_called()
+        store.assert_not_called()
+
+    def test_explicit_password_stdin_login_recovers_from_stored_token(self):
+        """A complete explicit pair intentionally bypasses stored-token lookup and is persisted."""
+        config = {"auths": {REGISTRY: {"identitytoken": "private-identity"}}}
+        with (
+            patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config),
+            patch("regshape.libs.auth.credentials.dockercredstore.get") as get,
+            patch("regshape.libs.auth.credentials.verify_credentials") as verify,
+            patch("regshape.libs.auth.credentials.store_credentials") as store,
+        ):
+            result = self._runner().invoke(
+                regshape, ["auth", "login", "-r", REGISTRY, "-u", "explicit-user", "--password-stdin"],
+                input="explicit-password\n",
+            )
+        assert result.exit_code == 0, result.output
+        get.assert_not_called()
+        verify.assert_called_once_with(REGISTRY, "explicit-user", "explicit-password", insecure=False, timeout=10)
+        store.assert_called_once_with(REGISTRY, "explicit-user", "explicit-password", docker_config_path=None)
+        assert "private-identity" not in result.output
 
     @pytest.mark.parametrize("source", ["auths", "helper"])
     def test_hub_alias_only_login_prompts_without_copying(self, source):

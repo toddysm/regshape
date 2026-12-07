@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blobs
 from regshape.libs.decorators import (
@@ -53,6 +54,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.mark.parametrize("command", ["artifact", "config", "layer", "blob", "manifest"])
 @pytest.mark.parametrize("format_", ["text", "json"])
+@pytest.mark.parametrize("identity", [False, True])
 def test_cli_auth_refresh_multihop_matches_physical_dispatches(
     tmp_path,
     monkeypatch,
@@ -60,14 +62,18 @@ def test_cli_auth_refresh_multihop_matches_physical_dispatches(
     runner,
     command,
     format_,
+    identity,
 ):
-    """All pull leaves retain refresh auth and allowed hops without weakening raw-manifest policy."""
+    """CLI stored-identity/ACR refresh retain success shapes and sanitized physical request reports."""
     root, objects, _, layer = _payloads()
     _registry(monkeypatch, network, root, objects)
     registry_send = network.send
     monkeypatch.setattr(
-        "regshape.libs.transport.client.resolve_credentials",
-        lambda *args: ("00000000-0000-0000-0000-000000000000", "refresh-canary"),
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        lambda *args, **kw: (
+            RegistryCredentials(identity_token="refresh-canary") if identity
+            else RegistryCredentials("00000000-0000-0000-0000-000000000000", "refresh-canary")
+        ),
     )
     challenged = False
     retained = []
@@ -190,7 +196,7 @@ def test_cli_auth_refresh_multihop_matches_physical_dispatches(
     redirected_assets = expected_assets - int(
         command in {"artifact", "config", "layer"}
     )
-    expected_dispatches = 3 + expected_assets + 2 * redirected_assets
+    expected_dispatches = (2 if identity else 3) + expected_assets + 2 * redirected_assets
     expected_endpoints = 1 + expected_assets + 2 * redirected_assets
     assert len(network.ledger) == expected_dispatches
     if format_ == "json":
@@ -198,26 +204,27 @@ def test_cli_auth_refresh_multihop_matches_physical_dispatches(
         assert report["collection"]["complete"]
         assert report["summary"]["request_attempt_count"] == expected_dispatches
         assert report["summary"]["unique_endpoint_count"] == expected_endpoints
-        assert report["summary"]["authentication_request_count"] == 2
+        assert report["summary"]["authentication_request_count"] == (1 if identity else 2)
         assert report["summary"]["redirect_hop_count"] == 2 * redirected_assets
         rows = sorted(report["requests"], key=lambda row: row["sequence"])
         assert [row["method"] for row in rows] == [
             method for method, _ in network.ledger
         ]
-        assert [row["status"] for row in rows[:3]] == [401, 401, 200]
+        auth_end = 2 if identity else 3
+        assert [row["status"] for row in rows[:auth_end]] == ([401, 200] if identity else [401, 401, 200])
         auth_ids = {
             call["id"]
             for call in report["calls"]
             if call["group_id"] == "authentication"
         }
         assert rows[0]["call_id"] not in auth_ids
-        assert {rows[1]["call_id"], rows[2]["call_id"]} == auth_ids
+        assert {row["call_id"] for row in rows[1:auth_end]} == auth_ids
         assert [row["headers_s"] for row in rows] == [2] * expected_dispatches
         assert all(row["full_response_s"] is not None for row in rows)
     else:
         assert f"Requests attempted: {expected_dispatches}\n" in result.stderr
         assert f"Unique endpoints: {expected_endpoints}\n" in result.stderr
-        assert "Authentication requests: 2\n" in result.stderr
+        assert f"Authentication requests: {1 if identity else 2}\n" in result.stderr
         assert f"Redirect hops followed: {2 * redirected_assets}\n" in result.stderr
         assert result.stderr.count("Time to headers: 2.000000 s") == expected_dispatches
     if command == "manifest":

@@ -16,6 +16,7 @@ import pytest
 import requests
 from urllib3.exceptions import ProtocolError
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.artifacts import pull_artifact
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blob, get_blobs
@@ -1087,7 +1088,7 @@ def test_cli_retry_override_reaches_real_http_429(runner, tmp_path, range_server
     state["throttle"] = 3
     waits = []
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch.object(_Worker, "wait", side_effect=waits.append),
     ):
         result = runner.invoke(regshape, [

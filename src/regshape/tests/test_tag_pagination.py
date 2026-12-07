@@ -13,6 +13,7 @@ import pytest
 import requests
 from click.testing import CliRunner
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.decorators import configure_telemetry, get_telemetry_config
 from regshape.libs.decorators.call_details import http_request
@@ -304,7 +305,7 @@ class TestTagRedirectSafety:
         previous = get_telemetry_config()
         try:
             with (
-                patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+                patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
                 patch("requests.adapters.HTTPAdapter.send", side_effect=_malformed_redirect_adapter),
             ):
                 result = CliRunner().invoke(regshape, [
@@ -809,7 +810,7 @@ class TestListTagsAll:
         """Exercise requests through RegistryClient, including its legacy URL handling."""
         pages = [_page(["a"], link='<?n=2&last=a>; rel="next"'), _page(["b"])]
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch("regshape.libs.decorators.call_details.requests.request", side_effect=pages) as http,
         ):
             client = RegistryClient(TransportConfig(
@@ -979,7 +980,7 @@ class TestTagPaginationCLI:
         ])
         pages = [_page(["a"]), _page(["b"]), _page([])]
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch("regshape.libs.decorators.call_details.requests.request", side_effect=pages) as http,
         ):
             result = CliRunner().invoke(regshape, args)
@@ -999,7 +1000,7 @@ class TestTagPaginationCLI:
         output = tmp_path / "tags.json"
         output.write_text("unchanged\n")
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch("regshape.libs.decorators.call_details.requests.request",
                   side_effect=[_page(["a"]), _page([], status=500)]),
         ):
@@ -1045,7 +1046,7 @@ class TestTagPaginationCLI:
         if destination != "stdout":
             args.extend(["--output", str(output)])
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch(
                 "regshape.libs.decorators.call_details.requests.request",
                 side_effect=[_page(["c"]), *_empty_linked_pages(11)],

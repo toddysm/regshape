@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Literal
 from unittest.mock import patch
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import (
     BlobDownload,
     DownloadOptions,
@@ -229,8 +230,8 @@ def measure(
 
     server.reset()
     with patch(
-        "regshape.libs.transport.client.resolve_credentials",
-        return_value=(None, None),
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        return_value=RegistryCredentials(None, None),
     ):
         client = RegistryClient(TransportConfig(server.authority, insecure=True))
     requests = [

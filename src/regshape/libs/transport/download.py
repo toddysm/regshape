@@ -73,9 +73,11 @@ class _DownloadAuth:
     def __init__(
         self, config: TransportConfig, username: str | None, password: str | None,
         retry_status_codes: tuple[int, ...],
+        *, identity_token: str | None = None,
     ) -> None:
         """Snapshot the mapped origin, credentials and retry statuses without I/O.
 
+        Identity material is supplied from the resolved client, never config storage.
         Preserve config.registry; worker dispatch and origin checks share the
         same pure bare-host mapping as RegistryClient.base_url.
         """
@@ -84,6 +86,7 @@ class _DownloadAuth:
         self.origin = _url_origin(self.base_url)
         self.username = username
         self.password = password
+        self.identity_token = identity_token
         self.timeout = config.timeout
         self.retry_status_codes = tuple(retry_status_codes)
         self.states: dict[str, _AuthState] = {}
@@ -108,7 +111,8 @@ class _DownloadAuth:
         state.token = negotiate_download_token(
             state.challenge, self.username, self.password,
             base_url=self.base_url, scope=state.scope, session=session,
-            timeout=request.timeout or self.timeout,
+            timeout=request.timeout if request.timeout is not None else self.timeout,
+            identity_token=self.identity_token,
         )
         state.generation += 1
         state.initialized = True
@@ -373,6 +377,7 @@ class DownloadTransport:
             client.config, retry_config=copy.deepcopy(client.config.retry_config), middlewares=[],
         )
         self.username, self.password = client._username, client._password
+        self.identity_token = client._identity_token
         explicit_retry = self.config.retry_config
         self.logging_config: tuple[str, int] | None = None
         self.cache_config: tuple[int, float | None] | None = None
@@ -396,6 +401,7 @@ class DownloadTransport:
             raise ValueError("Resolved download max_retries must be an integer in 0..10")
         self.auth = _DownloadAuth(
             self.config, self.username, self.password, self.retry_config.status_codes,
+            identity_token=self.identity_token,
         )
         self.adapter = _DownloadAdapter(options.concurrency)
         self.slots = threading.BoundedSemaphore(options.concurrency)

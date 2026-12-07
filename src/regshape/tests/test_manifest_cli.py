@@ -98,7 +98,7 @@ def test_registry_constructor_auth_faults_use_command_boundaries(
     configure_telemetry(TelemetryConfig())
     try:
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", side_effect=fail_resolution) as resolve,
+            patch("regshape.libs.transport.client.resolve_auth_credentials", side_effect=fail_resolution) as resolve,
             patch("requests.request") as request,
             patch("requests.Session.request") as session_request,
             patch("regshape.cli.layout.LayoutPushPlan"),

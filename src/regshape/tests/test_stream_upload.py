@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import (
     TransferPhase,
     TransferProgress,
@@ -91,7 +92,7 @@ def test_streamed_body_replays_identical_payload(middleware: bool, failure: str,
         return _response(201, {"Docker-Content-Digest": DIGEST})
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.auth.registryauth.authenticate", return_value="synthetic-token"),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
     ):
@@ -142,7 +143,7 @@ def test_observer_network_exception_is_not_retried(middleware: bool) -> None:
         raise AssertionError("Observer must fail")
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
         pytest.raises(requests.exceptions.Timeout) as caught,
     ):
@@ -174,7 +175,7 @@ def test_consumed_nonseekable_source_is_not_replayed(failure: str) -> None:
         return _response(503)
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.auth.registryauth.authenticate", return_value="synthetic-token"),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
         pytest.raises(BlobError, match="nonseekable"),
@@ -203,7 +204,7 @@ def test_nonseekable_size_contract(payload: bytes, total: int | None) -> None:
         return _response(201, {"Docker-Content-Digest": digest})
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
     ):
         client = RegistryClient(TransportConfig(registry="registry.example.invalid"))
@@ -234,7 +235,7 @@ def test_pipe_payload_does_not_wait_for_writer_eof() -> None:
 
     try:
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
             ThreadPoolExecutor(max_workers=1) as pool,
         ):
@@ -268,7 +269,7 @@ def test_stream_digest_mismatch_closes_wrapper_not_source(middleware: bool) -> N
         return _response(201, {"Docker-Content-Digest": "sha256:" + "0" * 64})
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
         pytest.raises(BlobError, match="different digest"),
     ):
@@ -312,7 +313,7 @@ def test_source_error_is_restored_without_replay(middleware: bool) -> None:
         raise AssertionError("Source must fail")
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
         pytest.raises(OSError) as caught,
     ):
@@ -361,7 +362,7 @@ def test_real_requests_adapter_receives_stream_and_updates_metrics() -> None:
 
     try:
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch("requests.adapters.HTTPAdapter.send", side_effect=send),
         ):
             client = RegistryClient(TransportConfig(registry="registry.example.invalid"))
@@ -395,7 +396,7 @@ def test_real_requests_redirect_rewinds_body(middleware: bool) -> None:
         return response
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.adapters.HTTPAdapter.send", side_effect=send),
     ):
         client = RegistryClient(TransportConfig(registry="registry.example.invalid", enable_middleware=middleware))
@@ -425,7 +426,7 @@ def test_partial_network_failure_rewinds_without_accumulating() -> None:
         return _response(201, {"Docker-Content-Digest": DIGEST})
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
     ):
         client = RegistryClient(TransportConfig(
@@ -443,7 +444,7 @@ def test_seekable_length_mismatch_fails_before_network() -> None:
     source = io.BytesIO(b"prefix" + DATA)
     source.seek(6)
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request") as http,
         pytest.raises(BlobError, match="remaining source"),
     ):
@@ -468,7 +469,7 @@ def test_exhausted_retries_never_complete() -> None:
         return _response(503)
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
         pytest.raises(BlobError, match="Registry error"),
     ):
@@ -502,7 +503,7 @@ def test_method_changing_redirect_cannot_confirm_upload(status: int, middleware:
         return response
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.adapters.HTTPAdapter.send", side_effect=send),
         pytest.raises(BlobError, match="completing PUT"),
     ):
@@ -538,7 +539,7 @@ def test_body_discarding_301_cannot_confirm_upload(middleware: bool) -> None:
         return response
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.adapters.HTTPAdapter.send", side_effect=send),
         pytest.raises(BlobError, match="counted request body"),
     ):
@@ -563,7 +564,7 @@ def test_nonterminal_success_status_cannot_complete_upload(status: int, middlewa
         return _response(status)
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond),
         pytest.raises(BlobError, match="201 Created"),
     ):

@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.artifacts import pull_artifact
 from regshape.libs.auth.download import negotiate_download_token
 from regshape.libs.blobs import DownloadOptions, get_blob
@@ -57,6 +58,7 @@ class _ServerState:
         self.token_posts = 0
         self.token_post_status = 200
         self.token_post_data: list[dict[str, list[str]]] = []
+        self.token_post_auth: list[str | None] = []
         self.retry_after: str | None = None
 
 
@@ -147,10 +149,13 @@ def server():
             with state.lock:
                 state.token_posts += 1
                 state.token_post_data.append(data)
+                state.token_post_auth.append(self.headers.get("Authorization"))
                 scope = data.get("scope", [""])[0]
                 token = f"refresh-{state.token_posts}"
                 state.valid_tokens[scope] = token
-                self._reply(state.token_post_status, json.dumps({"access_token": token}).encode())
+                self._reply(state.token_post_status, json.dumps({
+                    "access_token": token, "expires_in": state.token_lifetime,
+                }).encode())
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=httpd.serve_forever)
@@ -166,12 +171,12 @@ def server():
 
 def _client(
     authority: str, *, username: str | None = "test-user",
-    password: str | None = "test-password", **kwargs: object,
+    password: str | None = "test-password", identity_token: str | None = None, **kwargs: object,
 ) -> RegistryClient:
     """Resolve a synthetic credential snapshot once without touching Docker configuration."""
     with patch(
-        "regshape.libs.transport.client.resolve_credentials",
-        return_value=(username, password),
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        return_value=RegistryCredentials(username, password, identity_token),
     ):
         return RegistryClient(TransportConfig(authority, insecure=True, **kwargs))
 
@@ -181,6 +186,191 @@ def _receive(worker: RegistryClient, repo: str = "repo") -> bytes:
     with worker.get(f"/v2/{repo}/blobs/{address(b'download bytes')}", stream=True) as response:
         assert response.status_code == 200
         return response.content
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.parametrize("source", ["auths", "helper", "explicit"])
+def test_real_identity_snapshot_authenticates_and_workers_never_resolve(
+    server, middleware: bool, pooled: bool, source: str,
+) -> None:
+    """Token-only clients authenticate, and forks retain a snapshot despite later storage changes."""
+    authority, state = server
+    config = {"auths": {authority: {"identitytoken": "identity-canary"}}}
+    if source == "helper":
+        config["credHelpers"] = {authority: "synthetic"}
+    with (
+        patch("regshape.libs.auth.credentials.dockerconfig.load_config", return_value=config) as load,
+        patch("regshape.libs.auth.credentials.dockercredstore.get", return_value={
+            "Username": "<token>", "Secret": "identity-canary",
+        }) as get,
+    ):
+        client = RegistryClient(TransportConfig(
+            authority, insecure=True, enable_middleware=middleware,
+            timeout=(1, 5),
+            identity_token="identity-canary" if source == "explicit" else None,
+        ))
+        assert load.call_count == (0 if source == "explicit" else 1)
+        assert client.supports_download_fork()
+        load.side_effect = AssertionError("Worker reread config")
+        get.side_effect = AssertionError("Worker reread helper")
+        client.config.identity_token = "changed-config-token"
+        if pooled:
+            with DownloadTransport(client, DownloadOptions()) as root:
+                context = root._download_context
+                peer = context.fork()
+                for worker in (root, peer):
+                    assert worker._identity_token == context.identity_token == "identity-canary"
+                    assert worker.supports_download_fork()
+                    assert _receive(worker) == state.payload
+                assert context.auth.identity_token == "identity-canary"
+        else:
+            assert _receive(client) == state.payload
+    assert state.token_calls == [] and state.token_posts == 1
+    assert state.token_post_data == [{
+        "grant_type": ["refresh_token"], "refresh_token": ["identity-canary"],
+        "client_id": ["regshape"], "service": ["registry"], "scope": ["repository:repo:pull"],
+    }]
+    assert state.token_post_auth == [None]
+    assert set(state.headers) == {None, "Bearer refresh-1"}
+
+
+@pytest.mark.parametrize("configured_timeout", [7, (1, 5)])
+def test_legacy_identity_none_timeout_uses_config_for_exchange(
+    server, configured_timeout: float | tuple[float, float],
+) -> None:
+    """Unbounded legacy resource requests retain the configured finite identity-exchange timeout."""
+    from regshape.libs.decorators.call_details import http_request
+
+    authority, state = server
+    client = RegistryClient(TransportConfig(
+        authority, insecure=True, enable_middleware=False, timeout=configured_timeout,
+        identity_token="identity-canary",
+    ))
+    with patch("regshape.libs.auth._token.http_request", wraps=http_request) as exchange, patch(
+        "regshape.libs.transport.client.http_request", wraps=http_request,
+    ) as resource:
+        with client.get("/v2/repo/blobs/opaque", timeout=None, stream=True) as response:
+            assert response.content == state.payload
+    exchange.assert_called_once()
+    assert exchange.call_args.kwargs["timeout"] == configured_timeout
+    assert resource.call_count == 2
+    assert all(call.kwargs["timeout"] is None for call in resource.call_args_list)
+    assert state.token_posts == 1 and state.token_calls == []
+
+
+def test_identity_middleware_mutation_rejects_unsafe_fork() -> None:
+    """Changing middleware identity material invalidates the strict safe-fork credential comparison."""
+    client = RegistryClient(TransportConfig("registry.example", identity_token="identity-canary"))
+    assert client.supports_download_fork()
+    client._pipeline._middleware[0]._identity_token = "different-identity"
+    assert not client.supports_download_fork()
+
+
+def test_rejected_identity_grant_keeps_generation_and_allows_later_peer(server) -> None:
+    """A real rejected direct grant neither downgrades nor poisons the next pooled operation."""
+    authority, state = server
+    state.token_post_status = 403
+    with DownloadTransport(
+        _client(authority, identity_token="identity-canary"), DownloadOptions(),
+    ) as worker:
+        context = worker._download_context
+        with pytest.raises(AuthError, match="403"):
+            _receive(worker)
+        auth = context.auth.states["repository:repo:pull"]
+        assert auth.generation == 0 and auth.token is None and not auth.initialized
+        assert context.active == 0 and state.token_calls == []
+        state.token_post_status = 200
+        assert _receive(context.fork()) == state.payload
+        assert auth.generation == 1 and context.active == 0
+    assert state.token_posts == 2 and state.token_calls == []
+
+
+@pytest.mark.parametrize("middleware", [False, True])
+@pytest.mark.parametrize("pooled", [False, True])
+def test_identity_session_netrc_probe_retry_and_redirect_isolation(
+    middleware: bool, pooled: bool,
+) -> None:
+    """Inherited auth never reaches identity resources/probes/grants or same/off-origin redirects."""
+    dispatched = []
+
+    def send(adapter, request, **kwargs):
+        """Drive real Requests preparation/hooks/redirects with bounded synthetic responses."""
+        dispatched.append((request.method, request.url, request.headers.get("Authorization")))
+        path = urlsplit(request.url).path
+        if path == "/token":
+            assert request.body == (
+                "grant_type=refresh_token&refresh_token=identity-canary&client_id=regshape"
+                "&service=registry&scope=repository%3Arepo%3Apull"
+            )
+            response = StreamResponse(b'{"access_token":"access-canary"}')
+        elif path == "/v2/":
+            response = StreamResponse(b"", status=401, headers={
+                "WWW-Authenticate": 'Bearer realm="https://registry.example/token",service="registry",scope="repository:repo:pull"',
+            })
+        elif path == "/same-origin":
+            response = StreamResponse(b"", status=302, headers={"Location": "https://foreign.example/final"})
+        elif path == "/final":
+            response = StreamResponse(b"ok")
+        elif request.headers.get("Authorization") == "Bearer access-canary":
+            response = StreamResponse(b"", status=302, headers={"Location": "/same-origin"})
+        else:
+            response = StreamResponse(b"", status=401)
+        response.url, response.request = request.url, request
+        return response
+
+    def execute(client: RegistryClient) -> None:
+        """Contaminate only the owned session and verify its policy is unchanged after the chain."""
+        session = client._session
+        session.auth = ("session-user", "session-password")
+        session.headers["aUtHoRiZaTiOn"] = "Basic inherited-canary"
+        with client.get("/v2/repo/blobs/opaque", stream=True) as response:
+            assert response.content == b"ok"
+        assert session.auth == ("session-user", "session-password")
+        assert session.headers["Authorization"] == "Basic inherited-canary"
+        assert session.trust_env
+
+    with (
+        patch("requests.adapters.HTTPAdapter.send", new=send),
+        patch("requests.sessions.get_netrc_auth", return_value=("netrc-user", "netrc-secret")) as netrc,
+    ):
+        client = RegistryClient(TransportConfig(
+            "registry.example", identity_token="identity-canary", enable_middleware=middleware,
+        ))
+        if pooled:
+            with DownloadTransport(client, DownloadOptions()) as worker:
+                execute(worker)
+        else:
+            with requests.Session() as session:
+                client._session = session
+                execute(client)
+    netrc.assert_not_called()
+    assert [auth for _, _, auth in dispatched] == [
+        None, None, None, "Bearer access-canary", "Bearer access-canary", None,
+    ]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_identity_token_redirect_rejected_before_body_buffering(status: int) -> None:
+    """Real Requests response hooks close token redirects without consuming an unbounded body."""
+    response = StreamResponse(b"unread-redirect-canary", status=status, headers={
+        "Location": "https://foreign.example/secret-canary",
+    })
+
+    def send(adapter, request, **kwargs):
+        """Attach the real prepared request but prohibit any read before redirect rejection."""
+        response.url, response.request = request.url, request
+        response.raw.stream = lambda *a, **k: (_ for _ in ()).throw(AssertionError("Buffered redirect"))
+        return response
+
+    with patch("requests.adapters.HTTPAdapter.send", new=send), pytest.raises(AuthError, match="redirect"):
+        from regshape.libs.auth.registryauth import authenticate
+
+        authenticate(
+            'Bearer realm="https://registry.example/token",service="registry"',
+            identity_token="identity-canary",
+        )
+    assert response.close_calls == 1
 
 
 @pytest.mark.parametrize("middleware", [False, True])
@@ -203,8 +393,8 @@ def test_worker_snapshot_retains_supplied_registry_and_mapped_origin(
     """Forks reuse one credential/config snapshot even after caller configuration changes."""
     config = TransportConfig(authority, insecure=insecure, enable_middleware=middleware)
     with patch(
-        "regshape.libs.transport.client.resolve_credentials",
-        return_value=("synthetic-user", "synthetic-password"),
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        return_value=RegistryCredentials("synthetic-user", "synthetic-password"),
     ) as resolve:
         borrowed = RegistryClient(config)
         context = DownloadTransport(borrowed, DownloadOptions())
@@ -224,7 +414,7 @@ def test_worker_snapshot_retains_supplied_registry_and_mapped_origin(
                 assert worker._password == context.password == "synthetic-password"
                 assert worker.config.timeout == context.auth.timeout == 30
                 assert worker.supports_download_fork()
-        resolve.assert_called_once_with(authority, None, None)
+        resolve.assert_called_once_with(authority, None, None, identity_token=None)
     assert borrowed.config is config and config.registry == authority
     assert borrowed.last_response is None and context.closed
 
@@ -268,7 +458,7 @@ def test_non_ascii_hub_lookalikes_fail_before_credentials_or_pool_creation(
 ) -> None:
     """Reject Unicode during configuration validation before credentials or pool allocation."""
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)) as resolve,
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)) as resolve,
         patch("regshape.libs.transport.download._DownloadAdapter") as adapter,
     ):
         with pytest.raises(ValueError, match="ASCII authority"):
@@ -279,10 +469,11 @@ def test_non_ascii_hub_lookalikes_fail_before_credentials_or_pool_creation(
 
 
 @pytest.mark.parametrize("middleware", [True, False])
-def test_single_flight_and_connection_reuse(server, middleware: bool) -> None:
+@pytest.mark.parametrize("identity_token", [None, "identity-canary"])
+def test_single_flight_and_connection_reuse(server, middleware: bool, identity_token: str | None) -> None:
     """Root, manifest and concurrent blob clients share one same-scope negotiation."""
     authority, state = server
-    client = _client(authority, enable_middleware=middleware)
+    client = _client(authority, enable_middleware=middleware, identity_token=identity_token)
     original_last = client.last_response
     context = DownloadTransport(client, DownloadOptions())
     with context as root:
@@ -293,7 +484,9 @@ def test_single_flight_and_connection_reuse(server, middleware: bool) -> None:
             assert list(executor.map(_receive, workers)) == [state.payload] * 4
         for _ in range(4):
             assert _receive(root) == state.payload
-        assert len(state.token_calls) == 1 and state.unauthorized == 1
+        assert len(state.token_calls) == (0 if identity_token else 1)
+        assert state.token_posts == (1 if identity_token else 0)
+        assert state.unauthorized == 1
         pool = context.adapter.poolmanager.connection_from_url(root.base_url)
         assert pool.num_connections <= 4
         assert len(state.ports) < state.requests
@@ -354,10 +547,13 @@ def test_unsuccessful_first_response_keeps_concurrent_discovery_single_flight(se
 
 
 @pytest.mark.parametrize("rejected", [False, True])
-def test_expiry_and_rejected_generation_refresh_once(server, rejected: bool) -> None:
+@pytest.mark.parametrize("identity_token", [None, "identity-canary"])
+def test_expiry_and_rejected_generation_refresh_once(
+    server, rejected: bool, identity_token: str | None,
+) -> None:
     """Expired or rejected shared generations cause one exchange rather than one per worker."""
     authority, state = server
-    with DownloadTransport(_client(authority), DownloadOptions()) as root:
+    with DownloadTransport(_client(authority, identity_token=identity_token), DownloadOptions()) as root:
         assert _receive(root) == state.payload
         context = root._download_context
         auth = context.auth.states["repository:repo:pull"]
@@ -368,7 +564,8 @@ def test_expiry_and_rejected_generation_refresh_once(server, rejected: bool) -> 
         workers = [context.fork() for _ in range(4)]
         with ThreadPoolExecutor(max_workers=4) as executor:
             assert list(executor.map(_receive, workers)) == [state.payload] * 4
-    assert len(state.token_calls) == 2
+    assert len(state.token_calls) == (0 if identity_token else 2)
+    assert state.token_posts == (2 if identity_token else 0)
 
 
 def test_expiry_refresh_and_inflight_rejection_release_slot_before_scope_lock(server) -> None:
@@ -427,7 +624,7 @@ def test_scope_and_credential_isolation(server) -> None:
         _receive(worker, "first")
         _receive(worker, "second")
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=("other", "other-password"),
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials("other", "other-password"),
     ):
         client = RegistryClient(TransportConfig(authority, insecure=True))
     with DownloadTransport(client, DownloadOptions()) as worker:
@@ -471,7 +668,7 @@ def test_worker_isolation_and_single_pool_close(server) -> None:
     """Credentials resolve once; child close cannot close a peer's pool or mutate the caller."""
     authority, _state = server
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None),
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None),
     ) as resolve:
         client = RegistryClient(TransportConfig(authority, insecure=True, enable_caching=True))
         context = DownloadTransport(client, DownloadOptions())
@@ -883,12 +1080,13 @@ def test_refresh_post_transport_failure_retains_original_rejection(
 
 @pytest.mark.parametrize("phase", ["discovery", "expiry", "rejection"])
 @pytest.mark.parametrize("error_type", [AuthError, KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("identity_token", [None, "identity-canary"])
 def test_failed_exchange_does_not_poison_later_peer(
-    server, phase: str, error_type: type[BaseException],
+    server, phase: str, error_type: type[BaseException], identity_token: str | None,
 ) -> None:
     """Failed discovery/refresh never replays an exception into a later worker or advances state."""
     authority, state = server
-    with DownloadTransport(_client(authority), DownloadOptions()) as root:
+    with DownloadTransport(_client(authority, identity_token=identity_token), DownloadOptions()) as root:
         context = root._download_context
         if phase != "discovery":
             _receive(root)
@@ -917,7 +1115,9 @@ def test_failed_exchange_does_not_poison_later_peer(
             assert context.active == 0
             assert _receive(context.fork()) == state.payload
             assert auth.generation == (1 if phase == "discovery" else 2)
-    assert len(state.token_calls) == (1 if phase == "discovery" else 2)
+    expected = 1 if phase == "discovery" else 2
+    assert len(state.token_calls) == (0 if identity_token else expected)
+    assert state.token_posts == (expected if identity_token else 0)
 
 
 @pytest.mark.parametrize("fraction", ["", ".8", ".858", ".8583", ".858301", ".858301624"])
@@ -1060,7 +1260,7 @@ def test_custom_worker_nested_downloads_inherit_context_without_reforking(
 
     authority, state = server
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=("test-user", "test-password"),
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials("test-user", "test-password"),
     ):
         client = Custom(TransportConfig(authority, insecure=True))
     policy = DownloadOptions(concurrency=2, max_retries=0)

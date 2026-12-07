@@ -7,7 +7,8 @@
     module:: credentials
     :platform: Unix, Windows
     :synopsis: Resolves, verifies, stores and removes registry credentials.
-               Resolution uses explicit arguments, Docker credential helpers,
+               Read-only resolution snapshots passwords and identity tokens
+               separately using explicit arguments, Docker credential helpers,
                Docker config auths, then anonymous access. Hub reads probe bounded
                aliases unless disabled and propagate helper faults; login checks
                helper consistency before verification. Writes and removals use
@@ -20,15 +21,40 @@ import binascii
 import json
 import logging
 import os
+from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
 from regshape.libs._http import ClosingResponse
 from regshape.libs._registry import _credential_keys
 from regshape.libs.auth import dockerconfig, dockercredstore
 from regshape.libs.decorators.timing import track_time
-from regshape.libs.errors import AuthError, CredentialNotFoundError, CredentialStoreError
+from regshape.libs.errors import (
+    AuthError,
+    CredentialNotFoundError,
+    CredentialStoreError,
+    IdentityTokenError,
+)
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RegistryCredentials:
+    """Immutable material from one source/key, not an iterable password tuple.
+
+    An identity token is independent of an optional complete password pair;
+    anonymous snapshots have all fields ``None``. Credential fields are excluded
+    from repr, but remain directly accessible to the caller and must be protected.
+    This value performs no verification, refresh or storage.
+
+    :param username: Real username from the selected source, or ``None``.
+    :param password: Corresponding password, or ``None``.
+    :param identity_token: Opaque identity token, or ``None``.
+    """
+
+    username: Optional[str] = field(default=None, repr=False)
+    password: Optional[str] = field(default=None, repr=False)
+    identity_token: Optional[str] = field(default=None, repr=False)
 
 
 def resolve_credentials(
@@ -44,7 +70,7 @@ def resolve_credentials(
 
     1. Complete explicit *username* / *password* pair, bypassing all store access.
     2. Per-registry ``credHelpers`` override, then global ``credsStore``.
-    3. Base64-encoded entry in the ``auths`` section of the Docker config file
+    3. Entry in the ``auths`` section of the Docker config file
        loaded by :mod:`dockerconfig`.
     4. Anonymous — returns ``(None, None)`` (lowest priority).
 
@@ -72,66 +98,102 @@ def resolve_credentials(
     :returns: A ``(username, password)`` tuple. Either value may be ``None``
               when using anonymous access.
     :rtype: tuple[str | None, str | None]
-    :raises AuthError: If a Hub credential helper fails other than a genuine miss.
+    :raises AuthError: If a Hub credential helper fails other than a genuine miss,
+        identity material is invalid, or a selected snapshot bears an identity
+        token. Use :func:`resolve_auth_credentials` for full material, or supply
+        a complete explicit password pair for login.
     """
+    credentials = resolve_auth_credentials(
+        registry, username, password, docker_config_path, use_aliases=use_aliases,
+    )
+    if credentials.identity_token is not None:
+        raise AuthError(
+            "Stored credentials include an identity token; use resolve_auth_credentials, "
+            "or supply explicit username/password for auth login",
+        )
+    return credentials.username, credentials.password
 
-    # Priority 1 — explicit flags
+
+def resolve_auth_credentials(
+        registry: str,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
+        docker_config_path: Optional[str] = None,
+        *,
+        use_aliases: bool = True,
+        identity_token: Optional[str] = None,
+) -> RegistryCredentials:
+    """Resolve one read-only credential snapshot without merging sources/keys.
+
+    Complete explicit pairs (including empty strings) or a nonempty explicit
+    token bypass storage. Partial pairs are ignored. Otherwise select one helper,
+    then auths, then anonymous material using the same source/key precedence as
+    :func:`resolve_credentials`. One configuration snapshot is loaded per lookup.
+    Helpers recognize explicit token fields and Docker's ``<token>`` sentinel;
+    auths recognizes ``identitytoken`` before optional password decoding.
+    Invalid identity material always propagates, even for non-Hub helpers.
+    Ordinary helper faults retain Hub propagation and logged non-Hub fallback.
+    Resolution never verifies, refreshes, stores or removes credentials.
+
+    :param registry: Exact registry key; bare Hub hosts support bounded aliases.
+    :param username: Explicit username; ignored unless password is also supplied.
+    :param password: Explicit password; ignored unless username is also supplied.
+    :param docker_config_path: Alternate Docker configuration file path.
+    :param identity_token: Nonempty explicit token, mutually exclusive with either
+        explicit username or password. ``None`` selects normal stored lookup.
+    :param use_aliases: Disable Hub aliases for exact-key-only reads.
+    :returns: Immutable snapshot; all fields are ``None`` for anonymous access.
+    :raises IdentityTokenError: On invalid/conflicting stored identity material,
+        invalid explicit tokens or mixed explicit token/password input.
+    :raises AuthError: On a Hub helper fault other than a genuine miss.
+    """
+    if identity_token is not None:
+        if not isinstance(identity_token, str) or not identity_token:
+            raise IdentityTokenError("Explicit identity_token must be a nonempty string")
+        if username is not None or password is not None:
+            raise IdentityTokenError(
+                "Explicit identity_token cannot be combined with username/password",
+            )
+        log.debug("Using explicit identity-token credentials for %s", registry)
+        return RegistryCredentials(identity_token=identity_token)
     if username is not None and password is not None:
         log.debug("Using explicit credentials for %s", registry)
-        return username, password
+        return RegistryCredentials(username, password)
 
     keys = _credential_keys(registry)
-    if len(keys) > 1:
-        if not use_aliases:
-            keys = (registry,)
-        config = dockerconfig.load_config(docker_config_path)
-        if config:
-            cred_helper = _select_cred_helper(keys, config)
-            if cred_helper:
-                log.debug("Using credential helper '%s' for %s", cred_helper, registry)
-                for key in keys:
-                    try:
-                        creds = dockercredstore.get(store=cred_helper, registry=key)
-                    except CredentialNotFoundError:
-                        log.debug("No helper credentials found for %s", key)
-                        continue
-                    stored_username = creds.get('Username')
-                    stored_password = creds.get('Secret')
-                    if stored_username and stored_password:
-                        return stored_username, stored_password
-                    log.debug("Credential helper returned empty credentials for %s", key)
-            for key in keys:
-                stored = _get_auth_from_config(key, config)
-                if stored:
-                    log.debug("Using docker config auths entry for %s", key)
-                    return stored
-        log.debug("No credentials found for %s; using anonymous access", registry)
-        return None, None
-
-    # Priority 2 — Docker credHelpers
-    cred_helper = _get_cred_helper(registry, docker_config_path)
-    if cred_helper:
-        log.debug("Using credential helper '%s' for %s", cred_helper, registry)
-        try:
-            creds = dockercredstore.get(store=cred_helper, registry=registry)
-            stored_username = creds.get('Username')
-            stored_password = creds.get('Secret')
-            if stored_username and stored_password:
-                return stored_username, stored_password
-        except AuthError as e:
-            log.debug("Credential helper lookup failed for %s: %s", registry, e)
-
-    # Priority 3 — docker config auths section
+    is_hub = len(keys) > 1
+    if not use_aliases:
+        keys = (registry,)
     config = dockerconfig.load_config(docker_config_path)
     if config:
-        stored = _get_auth_from_config(registry, config)
-        if stored:
-            log.debug("Using docker config auths entry for %s", registry)
-            return stored
+        cred_helper = _select_cred_helper(keys, config)
+        if cred_helper:
+            log.debug("Using credential helper '%s' for %s", cred_helper, registry)
+            for key in keys:
+                try:
+                    creds = dockercredstore.get(store=cred_helper, registry=key)
+                except IdentityTokenError:
+                    raise
+                except CredentialNotFoundError:
+                    log.debug("No helper credentials found for %s", key)
+                    continue
+                except AuthError as error:
+                    if is_hub:
+                        raise
+                    log.debug("Credential helper lookup failed for %s: %s", key, error)
+                    continue
+                stored = _get_credentials_from_helper(creds)
+                if stored is not None:
+                    return stored
+                log.debug("Credential helper returned empty credentials for %s", key)
+        for key in keys:
+            stored = _get_credentials_from_config(key, config)
+            if stored is not None:
+                log.debug("Using docker config auths entry for %s", key)
+                return stored
 
-    # Priority 4 — anonymous
     log.debug("No credentials found for %s; using anonymous access", registry)
-    return None, None
+    return RegistryCredentials()
 
 
 @track_time
@@ -376,6 +438,50 @@ def erase_credentials(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+def _get_credentials_from_helper(credentials: dict) -> Optional[RegistryCredentials]:
+    """Validate one helper identity, retaining only its real complete password pair.
+
+    The sentinel username is never a password identity. Token validation is
+    outside helper-I/O fallback so mocked/custom results cannot hide bad tokens.
+
+    :param credentials: Parsed helper object already checked for ordinary types.
+    :returns: Snapshot, or ``None`` for an empty/incomplete result without a token.
+    :raises IdentityTokenError: On malformed/conflicting token representations.
+    """
+    token = dockercredstore._validate_identity_token_fields(credentials)
+    username, password = credentials.get('Username'), credentials.get('Secret')
+    if username == '<token>' or not (username and password):
+        username, password = None, None
+    if token is not None or username is not None:
+        return RegistryCredentials(username, password, token)
+    return None
+
+
+def _get_credentials_from_config(
+        registry: str,
+        config: dict,
+) -> Optional[RegistryCredentials]:
+    """Select tokens before optional password decoding from one exact auths entry.
+
+    An absent/unusable pair does not discard a valid token; no other key supplies
+    missing fields. Only config ``identitytoken`` is a recognized token field.
+
+    :param registry: Exact auths key within the selected configuration snapshot.
+    :param config: Parsed Docker configuration, never modified.
+    :returns: Usable snapshot, or ``None`` if this key has no usable material.
+    :raises IdentityTokenError: If a declared config token is not a string.
+    """
+    entry = config.get('auths', {}).get(registry)
+    if not entry:
+        return None
+    token = dockercredstore._validate_identity_token_fields(entry, include_helper_fields=False)
+    pair = _get_auth_from_config(registry, config)
+    if token is not None or pair is not None:
+        username, password = pair if pair is not None else (None, None)
+        return RegistryCredentials(username, password, token)
+    return None
+
+
 def _select_cred_helper(keys: tuple[str, ...], config: dict) -> Optional[str]:
     """Select one configured helper for ordered keys, without invoking it.
 
@@ -425,11 +531,14 @@ def _get_auth_from_config(
     Extract and decode Base64 credentials from the ``auths`` section of a
     Docker config dict.
 
+    Identity-token validation belongs to :func:`_get_credentials_from_config`.
+    Unusable password encodings are logged without decoder details/values.
+
     :param registry: The registry hostname.
     :type registry: str
     :param config: Parsed Docker config dictionary.
     :type config: dict
-    :returns: ``(username, password)`` tuple or ``None``.
+    :returns: Complete ``(username, password)`` tuple or ``None``.
     :rtype: tuple[str, str] | None
     """
     auths = config.get("auths", {})
@@ -442,7 +551,7 @@ def _get_auth_from_config(
         # Some entries store username/password directly
         username = entry.get("username") or entry.get("Username")
         password = entry.get("password") or entry.get("Secret")
-        if username and password:
+        if isinstance(username, str) and isinstance(password, str) and username and password:
             return username, password
         return None
 
@@ -451,7 +560,7 @@ def _get_auth_from_config(
         username, _, password = decoded.partition(":")
         if username and password:
             return username, password
-    except (UnicodeDecodeError, binascii.Error) as e:
-        log.debug("Failed to decode auth entry for %s: %s", registry, e)
+    except (UnicodeDecodeError, binascii.Error, TypeError, ValueError):
+        log.debug("Failed to decode auth entry for %s", registry)
 
     return None

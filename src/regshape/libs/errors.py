@@ -38,6 +38,14 @@ class AuthError(RegShapeError):
     pass
 
 
+class IdentityTokenError(AuthError):
+    """Invalid identity material prevents fallback to another stored identity.
+
+    Helper retrieval and resolution use sanitized messages without credential
+    values. Catch this before ordinary helper ``AuthError`` fallback.
+    """
+
+
 class RequestReportError(RegShapeError):
     """Reporting failed without changing the underlying operation's outcome.
 

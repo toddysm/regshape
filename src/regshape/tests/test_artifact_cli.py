@@ -12,6 +12,7 @@ import pytest
 import requests
 from click.testing import CliRunner
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.decorators import TelemetryConfig, configure_telemetry
 from regshape.libs.models.mediatype import OCI_IMAGE_INDEX, OCI_IMAGE_MANIFEST
@@ -107,8 +108,8 @@ def network() -> Iterator[tuple[MagicMock, MagicMock]]:
     """Mock credentials and both plain/report-owned HTTP boundaries, keeping operations real."""
     with (
         patch(
-            "regshape.libs.transport.client.resolve_credentials",
-            return_value=(None, None),
+            "regshape.libs.transport.client.resolve_auth_credentials",
+            return_value=RegistryCredentials(None, None),
         ) as credentials,
         patch(
             "regshape.libs.decorators.call_details.requests.request",
