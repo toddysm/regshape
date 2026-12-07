@@ -18,7 +18,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Dict, Literal
-from urllib.parse import SplitResult, unquote_plus, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, unquote_plus, urlsplit, urlunsplit
 
 from regshape.libs.refs import parse_artifact_ref, validate_digest
 
@@ -565,12 +565,17 @@ def _header_attribute(value: str, *, allow_flag: bool = False) -> tuple[str, str
 
 
 def _header_url(value: str, context: ReportURLContext | None, base: str | None) -> str:
-    """Resolve relative header targets only against the actual supplied request URL."""
-    if not value:
+    """Resolve against the actual request URL without collapsing path segments or stripping controls."""
+    if not value or ord(value[0]) <= 0x20:
         raise ValueError("Invalid URL header")
     if base is not None:
+        from regshape.libs.transport.urls import _resolve_reference
+
         _endpoint(base)
-        value = urljoin(base, value)
+        empty_query = "?" in value.split("#", 1)[0] and not urlsplit(value).query
+        value = _resolve_reference(base, value)
+        if empty_query:
+            value += "?"
     return sanitize_report_url(value, url_context=context)
 
 

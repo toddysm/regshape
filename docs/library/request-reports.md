@@ -271,6 +271,8 @@ this library API does not claim that later integration is delivered.
 `redact_header_value` and `redact_headers` also accept keyword-only `url_context`
 and `base_url`. For relative Location/Content-Location/Link targets, `base_url`
 must be the **actual prepared request URL**, not a guessed origin.
+Resolution preserves significant empty path segments and explicitly empty
+queries; it must not turn a different resource into an authorized public path.
 Malformed URL/structured headers are replaced wholly. Link retains only
 `rel` lists containing `next`, `prev`, `first`, `last`; all other attribute
 names and values are omitted. WWW-Authenticate retains a recognized scheme,

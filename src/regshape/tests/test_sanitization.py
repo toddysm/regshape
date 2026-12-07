@@ -547,6 +547,30 @@ def test_relative_url_headers_require_actual_prepared_url_for_resolution(name):
     assert redact_header_value(name, "", url_context=context, base_url=_REGISTRY) == "<redacted:unclassified>"
 
 
+@pytest.mark.parametrize("name", ["Location", "Content-Location", "Link"])
+def test_relative_url_headers_preserve_significant_empty_path_segments(name):
+    """Relative resolution must not authorize a different resource by collapsing doubled slashes."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", reference="latest")
+    target = "../app//manifests/latest?"
+    base = _REGISTRY + "/v2/team/other/item"
+    expected = sanitize_report_url(
+        _REGISTRY + "/v2/team/app//manifests/latest?", url_context=context,
+    )
+    assert "/team/app/manifests/latest" not in expected
+    value = f'<{target}>; rel="next"' if name == "Link" else target
+    shown = f'<{expected}>; rel="next"' if name == "Link" else expected
+    assert redact_header_value(name, value, url_context=context, base_url=base) == shown
+    assert redact_header_value(name, shown, url_context=context, base_url=base) == shown
+
+
+@pytest.mark.parametrize("name", ["Location", "Content-Location"])
+def test_relative_url_resolution_does_not_strip_leading_controls(name):
+    """Resolving before validation must not turn a rejected header target into a trusted path."""
+    assert redact_header_value(name, "\x00../manifests/latest", base_url=_REGISTRY + "/v2/blobs/old") == (
+        "<redacted:unclassified>"
+    )
+
+
 @pytest.mark.parametrize("name", ["Location", "Content-Location"])
 def test_rejected_url_headers_remain_terminal_when_a_base_url_is_available(name):
     """A whole-header failure marker cannot become an invented relative target on another pass."""
