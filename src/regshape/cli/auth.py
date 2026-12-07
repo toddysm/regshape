@@ -66,7 +66,10 @@ def login(ctx, registry, username, password, password_stdin, docker_config):
     stdin with --password-stdin (useful for tokens piped from a secrets
     manager), or resolved from the exact registry key in the Docker credential
     store or ~/.docker/config.json, never copied from a Hub alias. If no exact-key
-    credentials are found, the command prompts interactively.
+    credentials are found, the command prompts interactively. A selected stored
+    identity token instead fails before prompting/verification/storage with
+    guidance to supply a complete explicit password pair or use the full-snapshot
+    resolver; partial input never discards stored identity material.
 
     The library verifies and persists the resolved credentials, including
     authentication challenge handling. This command owns only credential

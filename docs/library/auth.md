@@ -89,6 +89,15 @@ access, including empty strings. Partial explicit input retains the existing
 behavior: look up a complete stored pair or return `(None, None)`; do not merge
 an explicit value with a different stored identity.
 
+This remains a two-value password/anonymous API. If the selected stored snapshot
+includes an identity token, even alongside a password pair, it raises a sanitized
+`AuthError` instead of treating the token as a password or returning anonymous
+material. Use [`resolve_auth_credentials`](#resolve_auth_credentials) to read
+separate identity material. For password-based `auth login`, supply a complete
+explicit username/password pair (prefer `--password-stdin`); a partial pair does
+not bypass stored-token lookup. Token-bearing login fails before prompting,
+verification or storage.
+
 Set `use_aliases=False` for exact-key-only helper selection, helper lookup and
 `auths` lookup, as used by `auth login` before prompting. Hub helper faults still
 propagate in this mode; non-Hub behavior and existing positional calls are
@@ -114,8 +123,9 @@ The first nonempty `credHelpers` entry in this order selects **one** helper;
 otherwise use global `credsStore`. Query that helper with the candidate server
 addresses in order, before decoding any `auths` entries. After genuine misses
 or logged empty results, search `auths` in the same order. An exact `auths`
-entry does not outrank an aliased helper. Existing auths decoding and diagnostic
-policy is unchanged. No supported credentials yields `(None, None)`.
+entry does not outrank an aliased helper. Unusable password encodings are logged
+without decoder details or credential values. No supported credentials yields
+`(None, None)`.
 
 `dockercredstore.get` checks nonzero process status before JSON decoding. Only
 the whitespace-trimmed response `credentials not found in native keychain`
@@ -129,13 +139,91 @@ Hub faults propagate instead of silently trying auths or anonymous access;
 before prompting or reporting success.
 
 Other registry strings, including explicit ports, trailing dots and arbitrary
-Docker-looking URLs, remain exact-key-only and retain logged helper-error fallback.
+Docker-looking URLs, remain exact-key-only and retain logged ordinary helper-error
+fallback. Identity-material failures always propagate, including on non-Hub hosts.
+All registries use one loaded configuration snapshot per resolution.
 Resolution is read-only: it never migrates, duplicates, deletes or refreshes
 credentials. `store_credentials` and `erase_credentials` still select helpers and
 mutate entries by the exact supplied registry key; aliases do not expand writes
 or logout. Download workers reuse the client's resolved credential snapshot
 without additional configuration or helper lookups. Credential-key aliases do
 not expand trusted authentication-challenge origins.
+
+## `resolve_auth_credentials`
+
+Import `RegistryCredentials` and `resolve_auth_credentials` from
+`regshape.libs.auth`:
+
+```python
+resolve_auth_credentials(
+    registry: str,
+    username: str | None = None,
+    password: str | None = None,
+    docker_config_path: str | None = None,
+    *,
+    use_aliases: bool = True,
+    identity_token: str | None = None,
+) -> RegistryCredentials
+```
+
+The frozen snapshot has optional `username`, `password` and `identity_token`
+fields, each defaulting to `None` and excluded from repr:
+
+```python
+from regshape.libs.auth import resolve_auth_credentials
+
+credentials = resolve_auth_credentials(
+    "registry.example.com", identity_token="synthetic-identity"
+)
+assert credentials.username is None
+assert credentials.password is None
+assert credentials.identity_token == "synthetic-identity"
+assert repr(credentials) == "RegistryCredentials()"
+```
+
+The snapshot is not iterable or a drop-in tuple. Repr exclusion does not protect
+direct attribute access or serialization; never log credential values.
+Anonymous snapshots have all fields `None`. This resolver only reads material:
+it does not authenticate, verify, refresh, store, migrate or remove credentials.
+Client/ordinary/pooled identity-token authentication is the separate
+[#284](https://github.com/toddysm/regshape/issues/284) work item, not delivered by
+credential resolution alone. Existing clients still use the legacy resolver and
+report its token-bearing error until that integration lands.
+
+Complete explicit username/password pairs retain precedence, including empty
+strings. Partial pairs are ignored, never merged with stored material. A nonempty
+explicit `identity_token` bypasses all configuration/helper access. Combining it
+with either explicit username or password, or supplying an empty/non-string
+explicit token, raises `IdentityTokenError` before I/O. `None` means no explicit
+token and permits ordinary stored lookup.
+
+Stored source/key order and `use_aliases` behavior match the legacy resolver.
+One helper is selected before searching `auths`; the first usable key wins.
+A later alias's token does not override an earlier complete password pair, and
+missing fields never come from another source/key.
+
+| Source | Identity-token representation |
+| --- | --- |
+| Docker config `auths` entry | Nonempty `identitytoken` string, with or without `auth` |
+| Standard Docker helper | Exact `Username: "<token>"` sentinel with nonempty string `Secret` |
+| Extended helper | Nonempty string `IdentityToken` or `identitytoken`, without requiring a pair |
+
+A config token is validated before optional password decoding. An unusable
+`auth` does not discard a valid token. A usable real password pair from the same
+entry/helper is retained alongside a token; the helper sentinel is never retained
+as a password pair. Equal nonempty helper token representations agree; conflicting
+representations fail. Config recognizes only `identitytoken`, not helper-only
+spellings or the helper sentinel.
+
+Absent/empty string stored token fields mean no token. Missing/empty string
+sentinel `Secret` is a logged empty helper result unless another valid explicit
+token field exists. Present non-string token declarations, including JSON `null`,
+raise sanitized `IdentityTokenError` (an `AuthError` subtype). Retrieval validates
+declared tokens before ordinary helper fields; malformed ordinary fields in a
+token-bearing object also raise that subtype. Resolution propagates it before
+ordinary helper-I/O fallback, so invalid identity material cannot silently select
+another password or become anonymous. Ordinary misses/faults retain the
+Hub/non-Hub policies above.
 
 ## `verify_credentials`
 

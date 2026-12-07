@@ -12,7 +12,7 @@
 Tests for:
   - registryauth  (_parse_auth_header, _get_basic_auth, _get_auth_token, authenticate)
   - dockerconfig  (home_dir, config_path_from_env, get_config_file, load_config)
-  - dockercredstore (list, get, erase, store)
+  - dockercredstore (list, get, erase, store, identity-token field validation)
 
 Two tests are marked xfail because they document correct intended behaviour
 for known bugs. They will transition to passing once those bugs are fixed:
@@ -28,7 +28,7 @@ import requests
 from unittest.mock import MagicMock, patch
 
 from regshape.libs.auth import dockerconfig, dockercredstore, registryauth
-from regshape.libs.errors import AuthError, CredentialNotFoundError
+from regshape.libs.errors import AuthError, CredentialNotFoundError, IdentityTokenError
 
 
 # ---------------------------------------------------------------------------
@@ -570,6 +570,60 @@ class TestCredstoreGet:
         with patch('regshape.libs.auth.dockercredstore.Popen',
                    return_value=_popen_mock(json.dumps(credentials).encode())):
             assert dockercredstore.get(registry='docker.io') == credentials
+
+
+    @pytest.mark.parametrize("credentials", [
+        {"Username": "<token>", "Secret": "synthetic-identity"},
+        {"IdentityToken": "synthetic-identity"},
+        {"identitytoken": "synthetic-identity"},
+        {"Username": "user", "Secret": "password", "IdentityToken": "synthetic-identity"},
+        {"Username": "<token>", "Secret": "", "IdentityToken": "synthetic-identity"},
+        {"Username": "<token>"},
+        {"Username": "<token>", "Secret": ""},
+    ])
+    def test_identity_representations_preserved(self, credentials):
+        """The real helper boundary preserves token-only and empty-sentinel objects."""
+        with patch('regshape.libs.auth.dockercredstore.Popen',
+                   return_value=_popen_mock(json.dumps(credentials).encode())):
+            assert dockercredstore.get(registry='docker.io') == credentials
+
+    @pytest.mark.parametrize("field", ["IdentityToken", "identitytoken", "Secret"])
+    @pytest.mark.parametrize("value", [None, 7, False, [], {"private": "helper-sensitive-fixture"}])
+    def test_invalid_identity_types_are_not_ordinary_faults(self, field, value, caplog):
+        """Every declared token is validated, even alongside another valid token."""
+        credentials = {
+            "Username": "<token>", "Secret": "helper-sensitive-fixture",
+            "IdentityToken": "helper-sensitive-fixture", "identitytoken": "helper-sensitive-fixture",
+        }
+        credentials[field] = value
+        with (
+            patch('regshape.libs.auth.dockercredstore.Popen',
+                  return_value=_popen_mock(json.dumps(credentials).encode())),
+            pytest.raises(IdentityTokenError, match="field type") as caught,
+        ):
+            dockercredstore.get(registry='docker.io')
+        assert "helper-sensitive-fixture" not in str(caught.value) + caplog.text
+
+    @pytest.mark.parametrize("credentials", [
+        {"Username": None, "IdentityToken": None},
+        {"Secret": [], "identitytoken": False},
+        {"Username": None, "IdentityToken": "helper-sensitive-fixture"},
+        {"Secret": None, "identitytoken": "helper-sensitive-fixture"},
+        {"IdentityToken": "helper-sensitive-fixture", "identitytoken": "other-sensitive-fixture"},
+        {"Username": "<token>", "Secret": "helper-sensitive-fixture", "IdentityToken": "other-sensitive-fixture"},
+    ])
+    def test_identity_fault_precedes_ordinary_checks(self, credentials, caplog):
+        """Invalid tokens or token-bearing ordinary fields cannot downgrade to auths."""
+        with (
+            patch('regshape.libs.auth.dockercredstore.Popen',
+                  return_value=_popen_mock(json.dumps(credentials).encode())),
+            pytest.raises(IdentityTokenError) as caught,
+        ):
+            dockercredstore.get(registry='registry.example.com')
+        assert all(value not in str(caught.value) + caplog.text for value in (
+            "helper-sensitive-fixture", "other-sensitive-fixture",
+        ))
+        assert caught.value.__context__ is None
 
 
 class TestCredstoreErase:

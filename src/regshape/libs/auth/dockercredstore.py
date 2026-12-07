@@ -8,7 +8,8 @@
     :platform: Unix, Windows
     :synopsis: Module for working with Docker credential store. Allows for 
                 listing, storing, retrieving, and erasing credentials. Retrieval
-                distinguishes protocol misses from sanitized helper faults.
+                distinguishes protocol misses from sanitized helper faults and
+                validates identity-token representations without storing them.
     moduleauthor:: ToddySM <toddysm@gmail.com>
 """
 
@@ -17,9 +18,47 @@ import logging
 
 from subprocess import PIPE, STDOUT, Popen
 
-from regshape.libs.errors import AuthError, CredentialNotFoundError
+from regshape.libs.errors import AuthError, CredentialNotFoundError, IdentityTokenError
 
 log = logging.getLogger(__name__)
+
+
+def _validate_identity_token_fields(
+        credentials: dict,
+        *,
+        include_helper_fields: bool = True,
+) -> str | None:
+    """Return one opaque token, rejecting malformed or conflicting declarations.
+
+    Absent/empty string fields mean no token; present non-string fields (including
+    null) fail. Helper output recognizes both explicit spellings and the exact
+    ``<token>`` Username/Secret representation. Config entries recognize only
+    ``identitytoken``. Equal nonempty representations agree. This function
+    neither mutates the object nor logs/retains credential values in errors.
+
+    :param credentials: One parsed configuration entry or helper object.
+    :param include_helper_fields: Include helper-only spellings and sentinel.
+    :returns: Selected nonempty token, or ``None`` for absent/empty material.
+    :raises IdentityTokenError: On non-string or conflicting declared tokens.
+    """
+    fields: tuple[str, ...] = (
+        ('IdentityToken', 'identitytoken') if include_helper_fields else ('identitytoken',)
+    )
+    if include_helper_fields and credentials.get('Username') == '<token>':
+        fields += ('Secret',)
+    token = None
+    for key in fields:
+        if key not in credentials:
+            continue
+        value = credentials[key]
+        if not isinstance(value, str):
+            raise IdentityTokenError("Invalid identity-token credential field type")
+        if value:
+            if token is not None and value != token:
+                raise IdentityTokenError("Conflicting identity-token credential fields")
+            token = value
+    return token
+
 
 def list(store='desktop'):
     """
@@ -53,8 +92,11 @@ def get(store: str = 'desktop', registry: str | None = None) -> dict:
     Nonzero status is checked before JSON decoding. Only Docker's standardized
     missing-credential response, trimmed of surrounding whitespace, is a miss.
     Successful objects may be empty or incomplete for compatibility; any present
-    ``Username`` or ``Secret`` must be a string. Raw helper output is never logged
-    or included in errors.
+    ``Username`` or ``Secret`` must be a string. Identity-token declarations are
+    validated first and preserved for the resolver, including token-only objects.
+    A selected token also makes malformed ordinary fields an identity error,
+    preventing non-Hub fallback. Raw helper output is never logged or included
+    in errors.
 
     :param store: Helper suffix, defaulting to ``desktop``.
     :param registry: Exact server-address string sent to the helper on stdin.
@@ -63,6 +105,8 @@ def get(store: str = 'desktop', registry: str | None = None) -> dict:
     :raises AuthError: If registry is absent, process execution fails (including
         an invalid helper name), status is
         otherwise nonzero, JSON is invalid/non-object, or credential types are invalid.
+    :raises IdentityTokenError: If declared identity material is invalid/conflicting,
+        or a token-bearing object has malformed ordinary credential fields.
     """
     if registry is None:
         raise AuthError("Registry must be specified", "registry parameter is required")
@@ -91,11 +135,16 @@ def get(store: str = 'desktop', registry: str | None = None) -> dict:
     if not isinstance(credentials, dict):
         log.error("Credential helper returned a non-object JSON result")
         raise AuthError("Error while getting credentials", "credential helper returned a non-object JSON result")
+    identity_token = _validate_identity_token_fields(credentials)
     if any(
         key in credentials and not isinstance(credentials[key], str)
         for key in ('Username', 'Secret')
     ):
         log.error("Credential helper returned invalid credential field types")
+        if identity_token is not None:
+            raise IdentityTokenError(
+                "Error while getting credentials", "credential helper returned invalid credential field types",
+            )
         raise AuthError("Error while getting credentials", "credential helper returned invalid credential field types")
     return credentials
 
