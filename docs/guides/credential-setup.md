@@ -102,18 +102,27 @@ The auth-command file flag does not persist the choice for later commands.
 ### Check discovery without printing credentials
 
 Run this in the same environment as RegShape. To diagnose an auth-command file
-override, replace `None` with its exact file path. This library-backed check
-requires a Python environment that can import the installed `regshape` package;
-an isolated Homebrew/pipx install may not be importable from your system Python.
-If you get `ModuleNotFoundError`, use the installation's Python environment;
-that error says nothing about registry credentials.
+override, replace `None` below with its exact file path. This check uses only
+Python's standard library and follows RegShape's existing-file selection on
+macOS/Linux. It works with Homebrew and pipx installations without importing
+`regshape` or locating their isolated Python environments.
 
 ```bash
 python3 - <<'PY'
 import json
-from regshape.libs.auth import dockerconfig
+import os
 
-path = dockerconfig.get_config_file(None)
+requested_file = None
+config_dir = os.environ.get("DOCKER_CONFIG")
+candidates = [
+    requested_file,
+    os.path.join(config_dir, "config.json") if config_dir else None,
+    os.path.join(os.path.expanduser("~"), ".docker", "config.json"),
+]
+path = next(
+    (candidate for candidate in candidates if candidate and os.path.exists(candidate)),
+    None,
+)
 if path is None:
     raise SystemExit("No configuration file found; create the intended file first.")
 print("Selected configuration:", path)
