@@ -240,6 +240,7 @@ def test_expanded_operation_metadata_freezes_collection_without_blocking_dispatc
     arguments = {"name": "download", "direction": "pull", field: url}
     primary = _ImmutableError("primary-canary") if fails else None
     network.routes = [primary if fails else (204, {}, b"")]
+    verified = False
     with pytest.raises(RequestReportError, match="report_coverage"):
         with RequestReportCollector(spool_dir=tmp_path) as reports:
             if fails:
@@ -262,6 +263,8 @@ def test_expanded_operation_metadata_freezes_collection_without_blocking_dispatc
             report.write_json(output)
             assert len(output.getvalue()) < 32768
             assert "x=y" not in output.getvalue()
+            verified = True
+    assert verified
 
 
 @pytest.mark.parametrize("origin", ["http://[fe80::1%25eth0]", "http://[fe80::1%25eth0]:5000"])

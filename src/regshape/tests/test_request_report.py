@@ -236,19 +236,20 @@ def test_sanitized_platform_expansion_freezes_coverage_without_aborting_operatio
     """A valid input platform that expands past the record cap cannot escape the observed-coverage handler."""
     platform = "https://registry.example/v2/?" + "&".join(["x=y"] * 800)
     assert len(platform) < 4096 and len(sanitize_report_url(platform)) > 32768
-    completed = False
+    verified = False
     with pytest.raises(RequestReportError, match="report_coverage"):
         with RequestReportCollector(spool_dir=tmp_path) as reports:
             with reports.operation("pull", "pull") as scope:
                 group = scope.add_group("Layer", kind="layer")
                 scope.add_reference(group, Reference(None, 0, "layer", platform))
-                completed = True
             [report] = reports.iter_reports()
-            assert completed and report.operation.outcome == "succeeded"
+            assert report.operation.outcome == "succeeded"
             assert not report.collection.complete
             assert report.collection.failure.code == "report_coverage"
             assert list(report.iter_references(group)) == []
             assert "x=y" not in json.dumps(_json(report))
+            verified = True
+    assert verified
 
 
 @pytest.mark.parametrize("action", ["add", "describe", "reorder"])
@@ -256,6 +257,7 @@ def test_sanitized_group_name_expansion_freezes_coverage_without_aborting_operat
     """All group-label paths retain bounded metadata and report lost coverage without interrupting callers."""
     label = "https://registry.example/v2/?" + "&".join(["x=y"] * 800)
     assert len(label) < 4096 and len(sanitize_report_url(label)) > 32768
+    verified = False
     with pytest.raises(RequestReportError, match="report_coverage"):
         with RequestReportCollector(spool_dir=tmp_path) as reports:
             with reports.operation("pull", "pull") as scope:
@@ -275,6 +277,8 @@ def test_sanitized_group_name_expansion_freezes_coverage_without_aborting_operat
             assert report.collection.failure.code == "report_coverage"
             assert report.summary.request_attempt_count == report.collection.missing_request_count == 1
             assert len(json.dumps(_json(report))) < 32768
+            verified = True
+    assert verified
 
 
 def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(reports):
@@ -299,6 +303,7 @@ def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(repo
 @pytest.mark.parametrize("view", ["property", "export"])
 def test_missing_or_unsupported_stored_provenance_is_not_silently_labeled_safe(tmp_path, stored, view):
     """Caught provenance failures freeze collection, leave output empty and still fail collector exit."""
+    verified = False
     with pytest.raises(RequestReportError, match="spool_read"):
         with RequestReportCollector(spool_dir=tmp_path) as reports:
             with reports.operation("local", "pull"):
@@ -321,6 +326,8 @@ def test_missing_or_unsupported_stored_provenance_is_not_silently_labeled_safe(t
             assert report.operation.outcome == "succeeded"
             assert not report.collection.complete
             assert report.collection.failure.code == "spool_read"
+            verified = True
+    assert verified
 
 
 def test_telemetry_borrows_collector_and_nested_operations_keep_parent(reports):
