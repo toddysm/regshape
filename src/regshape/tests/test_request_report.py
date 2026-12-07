@@ -232,6 +232,25 @@ def test_unproven_public_shaped_cursor_never_enters_report_storage(reports):
     assert next(report.iter_requests()).endpoint.endswith("?n=100&last=<redacted:unclassified>")
 
 
+def test_sanitized_platform_expansion_freezes_coverage_without_aborting_operation(tmp_path):
+    """A valid input platform that expands past the record cap cannot escape the observed-coverage handler."""
+    platform = "https://registry.example/v2/?" + "&".join(["x=y"] * 800)
+    assert len(platform) < 4096 and len(sanitize_report_url(platform)) > 32768
+    completed = False
+    with pytest.raises(RequestReportError, match="report_coverage"):
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            with reports.operation("pull", "pull") as scope:
+                group = scope.add_group("Layer", kind="layer")
+                scope.add_reference(group, Reference(None, 0, "layer", platform))
+                completed = True
+            [report] = reports.iter_reports()
+            assert completed and report.operation.outcome == "succeeded"
+            assert not report.collection.complete
+            assert report.collection.failure.code == "report_coverage"
+            assert list(report.iter_references(group)) == []
+            assert "x=y" not in json.dumps(_json(report))
+
+
 def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(reports):
     """Each later export reads stored safe provenance, not whichever telemetry configuration is active."""
     assert reports.url_redaction == "safe"

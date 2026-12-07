@@ -343,6 +343,8 @@ def test_contextual_url_examples_are_exact_and_idempotent(context, url, expected
     {"origin": "https://registry.example/#fragment"}, {"origin": "file://registry.example"},
     {"origin": "https://registry.example:bad"}, {"origin": "https://registry.example\n"},
     {"origin": "https://[::1]authority-canary"},
+    {"origin": "https://registry.example%25eth0"},
+    {"origin": "https://[fe80::1%25eth0]authority-canary"},
     {"repository": "../context-canary"}, {"repository": 123}, {"reference": "latest"},
     {"digest": "sha256:context-canary"}, {"service": "registry.example"},
     {"mount_from": "team/other"}, {"artifact_type": "application/json"},
@@ -506,6 +508,21 @@ def test_leading_controls_cannot_be_silently_stripped_from_endpoints_or_origins(
     assert caught.value.__cause__ is caught.value.__context__ is None
     with pytest.raises(ValueError, match="^Invalid request-report URL context$"):
         ReportURLContext("registry", prefix + _REGISTRY)
+
+
+@pytest.mark.parametrize("origin", [
+    "http://[fe80::1%25eth0]", "http://[fe80::1%25eth0]:5000",
+    "https://[fe80::1%25en0]:443",
+])
+def test_scoped_ipv6_origins_remain_valid_context_and_url_authority(origin):
+    """Transport-accepted scoped IPv6 authorities retain their zone without granting foreign context."""
+    context = ReportURLContext("registry", origin, repository="team/app", reference="latest")
+    url = origin + "/v2/team/app/manifests/latest"
+    assert sanitize_report_url(url, url_context=context) == url
+    assert sanitize_report_url(sanitize_report_url(url)) == sanitize_report_url(url)
+    assert "team/app" not in sanitize_report_url(url.replace("%25eth0", "%25eth1").replace(
+        "%25en0", "%25en1",
+    ), url_context=context)
 
 
 def test_huge_secrets_markers_userinfo_and_encoded_paths_do_not_bypass_redaction():

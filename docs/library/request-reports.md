@@ -507,6 +507,8 @@ If a sanitized operation name, source or destination expands beyond the
 32,768-character record limit, it becomes `<redacted:oversized-metadata>` and
 collection freezes as `report_coverage`, without preventing the operation body
 or changing its primary exception. No oversized operation label is retained.
+An oversized sanitized descriptor platform is omitted with the same explicit
+coverage failure, not allowed to abort the underlying transfer.
 
 Native secure storage currently requires **Linux/macOS**, a compatible filesystem,
 trusted effective-user/administrator ownership, no symlink path components or

@@ -697,12 +697,12 @@ class ReportScope:
                 reference = replace(reference, parent_group_id=parent)
             try:
                 platform = None if reference.platform is None else sanitize_report_text(reference.platform)
+                reference = replace(reference, platform=platform)
             except ValueError:
                 self._inv.freeze(RequestReportError("report_coverage"))
                 return
             identity = self._inv.identity("reference")
-            self._inv.put("reference:" + group_id, identity, f"{self._inv.next_id:020}",
-                          replace(reference, platform=platform))
+            self._inv.put("reference:" + group_id, identity, f"{self._inv.next_id:020}", reference)
 
     def describe_group(self, group_id: str, *, kind: GroupKind, name: str | None = None) -> None:
         """Resolve an asset's interpretation from operation metadata, without inventing a digest."""

@@ -264,6 +264,19 @@ def test_expanded_operation_metadata_freezes_collection_without_blocking_dispatc
             assert "x=y" not in output.getvalue()
 
 
+@pytest.mark.parametrize("origin", ["http://[fe80::1%25eth0]", "http://[fe80::1%25eth0]:5000"])
+def test_scoped_ipv6_reporting_does_not_prevent_prepared_request_dispatch(reports, network, origin):
+    """Reporting accepts the scoped authority that Requests actually prepares and dispatches."""
+    url = origin + "/v2/"
+    network.routes = [(204, {}, b"")]
+    with reports.operation("scoped registry", "pull"):
+        with http_request(url, "GET", stream=True) as response:
+            assert response.status_code == 204
+    _, [row], [call] = _result(reports, network)
+    assert network.ledger == [("GET", url)]
+    assert row.endpoint == call.original_endpoint == call.final_endpoint == url
+
+
 @pytest.mark.parametrize("redirect", [False, True])
 def test_digest_adapter_resends_are_authentication_attempts(reports, network, redirect):
     """Requests' adapter-level Digest resend starts an attempt, retaining any subsequent redirect."""

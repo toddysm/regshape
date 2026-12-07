@@ -91,7 +91,7 @@ _SIGNED_HEADERS = {
 
 
 def _endpoint(value: str) -> tuple[SplitResult, str]:
-    """Parse an HTTP endpoint without silently accepting stripped controls or unsafe authority."""
+    """Parse HTTP/scoped-IPv6 authorities without silently accepting stripped controls or bracket suffixes."""
     if (
         not isinstance(value, str) or (value and ord(value[0]) <= 0x20)
         or value != value.lstrip() or any(c in value for c in "\r\n\t")
@@ -107,7 +107,8 @@ def _endpoint(value: str) -> tuple[SplitResult, str]:
         parsed = None
     if (
         parsed is None or parsed.scheme.lower() not in {"http", "https"} or not host
-        or not re.fullmatch(r"[a-zA-Z0-9._:-]+", host) or "\\" in parsed.netloc
+        or not re.fullmatch(r"[a-zA-Z0-9._:-]+(?:%[a-zA-Z0-9._~-]+)?", host)
+        or ("%" in host and ":" not in host) or "\\" in parsed.netloc
     ):
         raise ValueError("Invalid request-report endpoint")
     host_literal = f"[{host}]" if ":" in host else host
