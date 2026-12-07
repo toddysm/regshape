@@ -131,11 +131,12 @@ def test_nested_shared_subject_platforms_keep_every_reference(
     assert len(references[shared.digest]) == 3
     assert {ref.ordinal for ref in references[shared.digest] if ref.role == "content"} == {1}
     assert {call.group_id for call in calls} == {group.id for group in groups.values()}
-    assert [row.endpoint for row in sorted(rows, key=lambda row: row.sequence)] == [
-        url for _, url in network.ledger
-    ]
+    endpoints = [row.endpoint for row in sorted(rows, key=lambda row: row.sequence)]
+    dispatched_endpoints = [url for _, url in network.ledger]
+    assert sorted(endpoints) == sorted(dispatched_endpoints)
     assert all(call.original_endpoint == call.final_endpoint == call.last_endpoint for call in calls)
     if concurrency < 2:
+        assert endpoints == dispatched_endpoints
         assert network.reads == 14
         assert report.summary.remote_elapsed_s == 56
         assert report.summary.operation_elapsed_s == 56
