@@ -531,13 +531,13 @@ def _get_auth_from_config(
     Extract and decode Base64 credentials from the ``auths`` section of a
     Docker config dict.
 
+    Identity-token validation belongs to :func:`_get_credentials_from_config`.
+    Unusable password encodings are logged without decoder details/values.
+
     :param registry: The registry hostname.
     :type registry: str
     :param config: Parsed Docker config dictionary.
     :type config: dict
-    Identity-token validation belongs to :func:`_get_credentials_from_config`.
-    Unusable password encodings are logged without decoder details/values.
-
     :returns: Complete ``(username, password)`` tuple or ``None``.
     :rtype: tuple[str, str] | None
     """
