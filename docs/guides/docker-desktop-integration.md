@@ -6,6 +6,13 @@ them directly to remote OCI registries.
 
 ## Prerequisites
 
+Only the `regshape docker` group requires access to a Docker daemon/API
+(Application Programming Interface). Ordinary registry login, manifest/blob
+operations and pushes from an existing OCI layout do not require Docker
+Desktop or a Docker daemon. For standalone credential helpers, macOS Keychain,
+Podman interoperability and recovery after Desktop removal, follow
+[Docker-free credential setup](credential-setup.md).
+
 - **Docker Desktop** must be running (the Docker daemon must be reachable).
 - The `docker` Python SDK is installed (`pip install docker>=7.0.0`).
 
@@ -183,6 +190,11 @@ Registry credentials are resolved from the Docker credential store (the same
 credentials used by `regshape auth login`). If the registry requires
 authentication and no credentials are found, the push will fail with an auth
 error.
+
+Docker-compatible configuration and the credential-helper executable are
+separate from the engine. Removing Desktop can leave stale `desktop` helper
+settings even when registry connectivity works; see
+[credential selection and recovery](credential-setup.md#troubleshooting).
 
 ### Options
 

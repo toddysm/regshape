@@ -211,6 +211,15 @@ Storage uses the configured registry credential helper or global `credsStore`.
 Without a helper, it writes a Base64-encoded `auths` entry in the Docker config.
 Base64 is not encryption; use a credential helper when available.
 
+Explicit credentials do not bypass the persistence helper. A missing selected
+helper raises a storage error rather than silently writing `auths`. The current
+helper `store` wrapper does not check helper exit status, however: if invocation
+and communication complete without an exception, `login` can return `None`
+even when the native store rejected the write. Verify the intended native-store
+entry without revealing its secret and a later authenticated operation.
+Configuring a helper does not migrate/remove existing file-backed entries.
+See [Docker-free setup and cautious migration](../guides/credential-setup.md).
+
 Returns `None` without printing a success message. Verification errors propagate
 as described above. A storage-layer `AuthError` becomes
 `regshape.libs.errors.CredentialStoreError`, an `AuthError` subclass. Its `error`
@@ -322,6 +331,7 @@ all legacy storage errors or debugging logs are safe to share.
 
 ## Related documentation
 
+- [Docker-free credentials, macOS Keychain and Podman sharing](../guides/credential-setup.md)
 - [CLI authentication, output and recovery](../../specs/cli/auth.md)
 - [SDK client setup](README.md#client-setup)
 - [Approved Docker Hub identity design](../../specs/auth/docker-hub-identity.md)
