@@ -2,8 +2,9 @@
 
 <!-- doc-type: reference -->
 
-- Status: Proposed full product requirements and engineering design; awaiting
-  owner approval. No implementation or merge is authorized.
+- Status: Full product requirements and engineering design. The owner
+  authorized review fixes, per-thread replies/resolution and merge after
+  settled reviews and green current-head checks. Implementation is not authorized.
 - Tracking issue: [#148](https://github.com/toddysm/regshape/issues/148).
 - Design item: [#282](https://github.com/toddysm/regshape/issues/282).
 - Prepared: 2026-12-07 (UTC).
@@ -11,7 +12,8 @@
 - Publication: Ready-for-review pull request from
   `prd/docker-identitytoken-refresh-c5557469`, using normal hosted continuous
   integration (CI) and automated review. Publication is authorized; design
-  approval, implementation, release and merge remain separate owner gates.
+  approval is recorded by the authorized reviewed merge; implementation and
+  release remain separate owner gates.
 - Location: Follow the established [authentication specifications](./)
   rather than introducing a separate requirements directory.
 
@@ -47,6 +49,15 @@ identity-token fields returned by helpers.
 > adoption baseline or live-registry certification is available. None is
 > invented to satisfy a cloud-service product rubric.
 
+There is no independent signal beyond #148 establishing how frequently
+RegShape users encounter token-only stores. Docker's protocol documentation
+establishes that the format exists, not its prevalence among RegShape users.
+Collect additional evidence only from voluntary sanitized reproductions on
+#148: installed build, provider, config-versus-helper credential form,
+operation/backend and outcome. Do not request tokens, usernames, raw helper
+output or complete configuration. An absence of further reports is not proof
+that the issue is resolved; post-release verification is specified in section 8.
+
 ### 3. Customer scenarios
 
 **S1 - Existing Docker login.** The developer described by #148 has completed
@@ -78,6 +89,20 @@ anonymous access or ACR's sentinel-password convention. Those established
 password/anonymous results and ACR exchange semantics remain compatible.
 If the old tuple-only API encounters identity material, it reports how to
 use the new API instead of losing that material or returning a fake password.
+
+**S5 - CLI re-login with a revoked token-only entry.** The same CLI developer
+tries `regshape auth login -r registry.example.com` after a provider token
+expires. Today an ignored token-only config entry leads to username/password
+prompts; this design intentionally reports a token-bearing tuple error before
+those prompts. The login command verifies and stores password credentials,
+not identity tokens, so silently dropping the selected identity just to prompt
+would obscure the recovery choice. The developer either renews with their
+original provider/Docker login tool and reruns the read, or supplies a complete
+real username/password pair using `--username` and `--password-stdin`.
+The complete pair bypasses token lookup, is verified and explicitly stored at
+the exact requested key. That explicit password login may replace the token
+entry; it is a chosen write, not automatic credential migration. A partial pair
+does not bypass lookup. Section 7A shows both the error and recovery command.
 
 ### 4. Outcomes, scope and non-goals
 
@@ -178,6 +203,42 @@ For an identity-bearing result requested through the old tuple API:
 AuthError: Stored credentials include an identity token; use resolve_auth_credentials, or supply explicit username/password for auth login
 ```
 
+The CLI success view for S1 uses the existing `--raw` result mode and disables
+progress/telemetry only to make the synthetic transcript deterministic:
+
+```text
+$ regshape manifest get -a registry.example.com/team/app:latest --raw --no-progress --telemetry-verbosity 0
+{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","size":2},"layers":[]}
+```
+
+For rejected identity-token refresh, the same command writes only this error
+to stderr and exits 1; there is no manifest output or login-success message:
+
+```text
+Error [registry.example.com/team/app:latest]: Identity-token refresh failed : Status code: 401
+```
+
+S5's token-only login attempt writes the following to stderr, exits 1 and
+does not prompt or store credentials:
+
+```text
+$ regshape auth login -r registry.example.com
+Error [registry.example.com]: Stored credentials include an identity token; use resolve_auth_credentials, or supply explicit username/password for auth login
+```
+
+For an explicit password re-login, obtain the actual password through a
+trusted stdin source; it is not displayed in this transcript:
+
+```text
+$ regshape auth login -r registry.example.com --username alice --password-stdin
+Login succeeded.
+```
+
+Exit 0 and `Login succeeded.` retain the existing verification/store-invocation
+meaning, including the helper write-status limitation documented in the
+[current login reference](../cli/auth.md#exit-codes). Verify a subsequent
+repository read rather than treating this message alone as proof of persistence.
+
 Final documentation must reproduce tested errors and command formatting;
 these samples do not change unrelated command success text.
 
@@ -195,6 +256,19 @@ baseline must reproduce that failure before implementation. Target: the
 defined test matrix passes before merge. Guardrails: unchanged password/ACR
 tests, no new credential-store writes, bounded responses and request counts.
 No production conversion/adoption claim follows from passing synthetic tests.
+
+After publication, use an installed candidate's build identity and the
+diagnostic procedure in section 11 to confirm a real config/helper identity
+token leads to the direct POST and a successful protected operation. Record
+each voluntarily supplied, sanitized provider/backend/form result in #148;
+the maintainer can also run it in an explicitly authorized test namespace.
+This is a post-release interoperability follow-up, not a new mandatory child
+or permission to access a user's store/live registry during this design task.
+Synthetic gates establish the specified behavior; a dated installed-build
+confirmation establishes that particular environment works. Until one exists,
+report post-release user verification as unavailable, not successful. Future
+rejections become reproducible provider-specific findings; no POST-count or
+zero-report proxy is used to declare the user problem universally solved.
 
 ### 9. Pricing
 
@@ -224,6 +298,9 @@ secret-bearing URL queries may enter newly affected diagnostics.
 | Detect | Diagnose privately | Resolve |
 | --- | --- | --- |
 | Refresh status 401/403 | Selected credential source and provider login state; do not print tokens | Renew with the original provider/Docker login tool, then construct a new client |
+| Refresh status 404 or explicit unsupported-grant response | Token endpoint's OAuth refresh support/configuration | Correct or upgrade the token service, use a provider-supported endpoint, or deliberately configure a real password pair; renewing the same token alone does not add grant support |
+| Refresh status 429 | Provider rate limit and any Retry-After guidance | Respect the provider's delay and existing caller retry policy; do not repeatedly log in or add an inner refresh loop |
+| Refresh status 5xx | Provider outage and sanitized endpoint/status diagnostics | Repair/wait for the service and retry within the existing policy; token renewal is not the remedy for an outage |
 | Invalid token type/conflict | Selected config entry or helper protocol, without sharing secret values | Repair the source; do not substitute another identity |
 | Legacy projection error | Tuple-only caller or implicit `auth login` reuse | Use the full snapshot API/non-auth operation, or supply explicit login credentials |
 | Basic-only challenge | Registry authentication scheme | Use a real username/password pair, not the identity token |
@@ -234,6 +311,33 @@ Configuration selection remains the first existing override, `DOCKER_CONFIG`
 file, or default file. A missing override is not isolation. Existing unreadable
 or malformed whole-file handling and Hub/non-Hub helper-fault policy remain
 documented; token recognition does not silently change them.
+
+Existing debug/request reports do not contain a named authentication-branch
+field. Do not invent one or change their schema for this fix. To verify the
+identity path without exposing credentials:
+
+1. Use a known identity-token-only fixture/store, or resolve a Python snapshot,
+   inspect only whether `identity_token` is present, and explicitly supply that
+   same token to `TransportConfig` without username/password. This avoids
+   inferring an identity from the token contents or a second changing store read.
+2. Run a supported operation with existing `--debug-calls`/request reports
+   enabled. Reports are automatic; there is no new `--request-report` flag.
+   Use the [existing report controls](../../docs/cli/request-reports.md#options-and-destinations)
+   or [Python collector/export](../../docs/library/request-reports.md#collect-and-export-from-python).
+3. Inspect the actual sanitized token-realm methods/statuses in the Authentication
+   group: the identity branch starts with POST and no prior GET at that realm;
+   ACR's fallback is GET 401 followed by POST. A `/v2/` discovery GET is a
+   registry probe, not a token GET. Preserve request ordering and endpoint
+   association rather than counting all POSTs.
+4. Confirm the protected operation succeeds, retaining the build and backend
+   used. A POST alone, an unchallenged public read or an incomplete report does
+   not establish successful identity authentication.
+
+This is a reproducible input-plus-request-sequence check, not a retrospective
+named-branch label or adoption metric. If selected material is unknown, reports
+are incomplete, custom transport behavior is involved or the store changed
+during inspection, report the branch as unverified and rerun under controlled
+conditions. Safe diagnostics still exclude token values, headers and payloads.
 
 ### 12. Security
 
@@ -283,6 +387,15 @@ release context, not an authorization to change version numbers, publish
 packages or announce a launch. All components ship in one package after the
 reviewed changes are integrated; there is no regional deployment/backfill.
 
+The intended shipping target is the existing
+[0.2 milestone](https://github.com/toddysm/regshape/milestone/1), with required
+implementation, documentation and inventory close-out complete before its
+release candidate is selected. That milestone currently has no due date and
+#148 has no assigned issue milestone; no calendar ship date or scheduling
+mutation is asserted here. Release ownership must confirm candidate inclusion
+after the gates pass; if they miss the cut, defer inclusion explicitly rather
+than publishing an incomplete fix or inventing a date.
+
 ## Part II - Engineering design
 
 ### A. Abstract
@@ -309,8 +422,8 @@ documentation are required before the capability can be recorded as delivered.
 ### B. Prerequisites
 
 [#148](https://github.com/toddysm/regshape/issues/148) is the immutable problem
-source; Part I is the proposed detailed requirements. The owner authorized
-design preparation only. The current Hub aliases and authentication/reporting
+source; Part I is the detailed requirements. The owner authorized review fixes
+and design merge after green checks, not implementation. The current Hub aliases and authentication/reporting
 infrastructure are present at the stated main baseline; no unmerged
 predecessor or active overlapping pull request was found at capture time.
 Recheck upstream and ownership before implementation.
@@ -355,13 +468,14 @@ Explicit SDK input        Selected Docker config/helper
 | --- | --- |
 | [credentials.py](../../src/regshape/libs/auth/credentials.py), [auth exports](../../src/regshape/libs/auth/__init__.py) | R1/R2/R4: introduce typed full resolution; legacy wrapper shares that engine. Reuse helper selection, config decoding and aliases instead of maintaining two lookup chains. |
 | [dockercredstore.py](../../src/regshape/libs/auth/dockercredstore.py) | R1/R5: retain standard helper execution/miss and Username/Secret validation. Preserve additional token fields for resolver validation; no helper storage/protocol rewrite. |
+| [errors.py](../../src/regshape/libs/errors.py) | R5: introduce a sanitized `IdentityTokenError` subtype of `AuthError` so malformed standard/explicit identity material cannot be caught as an ordinary helper fallback. Existing AuthError callers remain compatible. |
 | [TransportConfig/RegistryClient](../../src/regshape/libs/transport/client.py) | R3/R4/R6: append keyword-only explicit token configuration, resolve once, carry private token state, update pipeline/direct calls and safe-fork guards. |
 | [AuthMiddleware](../../src/regshape/libs/transport/middleware.py) | R3/R5: accept separate keyword-only token and pass trusted origin/timeout to identity-aware negotiation. Retain 401 origin validation and retry construction. |
 | [registryauth.py](../../src/regshape/libs/auth/registryauth.py) | R3/R4/R5: direct identity POST branch before legacy GET; preserve old password/anonymous and gated ACR branches. |
 | [auth/download.py](../../src/regshape/libs/auth/download.py) | R3/R5/R6: direct identity branch; reuse bounded validation/parsing and preserve expiry metadata. |
 | [transport/download.py](../../src/regshape/libs/transport/download.py) | R6: copy identity_token to context/provider/workers; compare it in strict fork eligibility, retain locks/scope/generation/retry ownership. |
 | Proposed private `libs/auth/_token.py` | R3/R5: extract shared realm validation, form construction, redirect hook and bounded payload parsing from existing prior art. No new public module contract or independent client. |
-| Existing [authentication](../../src/regshape/tests/test_auth.py), [client](../../src/regshape/tests/test_transport_client.py), [middleware integration](../../src/regshape/tests/test_client_middleware_integration.py), [download](../../src/regshape/tests/test_download_transport.py) and [report integration](../../src/regshape/tests/test_request_report_integration.py) tests | R7: focused new cases and directly dependent mocks/fixtures; preserve old behavior rather than rewrite unrelated tests. |
+| Existing [authentication](../../src/regshape/tests/test_auth.py), [CLI authentication](../../src/regshape/tests/test_auth_cli.py), [client](../../src/regshape/tests/test_transport_client.py), [middleware integration](../../src/regshape/tests/test_client_middleware_integration.py), [download](../../src/regshape/tests/test_download_transport.py) and [report integration](../../src/regshape/tests/test_request_report_integration.py) tests | R7: focused new cases and directly dependent mocks/fixtures, including token-only login/no-prompt/no-write and explicit-pair recovery; preserve old behavior rather than rewrite unrelated tests. |
 
 #### D2. Credential representation and selection
 
@@ -400,9 +514,20 @@ valid explicit token field is present.
 
 Validate recognized explicit token fields/conflicts in the common resolver
 outside the exception handler that implements non-Hub helper-I/O fallback;
-these invalid material errors must propagate. Existing helper-process,
-Username/Secret-type and miss handling keeps its documented Hub/non-Hub
-policy. Do not broadly catch the new resolver's `AuthError`.
+these invalid material errors must propagate. Standard helper sentinel
+material needs the same protection: `Username: "<token>"` with any present
+non-string `Secret`, including null, must raise `IdentityTokenError` inside
+`dockercredstore.get` before its generic field-type check. The resolver
+rethrows that subtype before its existing ordinary `AuthError` fallback,
+for both Hub and non-Hub registries. Explicit token type/conflict errors use
+the same subtype. A valid additional field does not excuse a malformed
+declared token representation. Missing/empty string sentinel Secret remains
+the documented empty-result case.
+
+Existing ordinary helper-process, ordinary Username/Secret-type and genuine
+miss handling keeps its documented Hub/non-Hub policy. This subtype and catch
+ordering implement #283's existing invalid-token rejection obligation; do not
+rewrite its frozen checklist or broadly catch the new resolver's errors.
 
 Keep source/key precedence: complete explicit material, selected helper,
 then auths, then anonymous. The first usable entry wins within that ordering;
@@ -429,9 +554,22 @@ For Bearer with an identity token, validate the challenge then directly POST:
 Use form encoding, not JSON or a URL query. No username/password form field,
 Basic auth argument, preliminary token GET or `access_type=offline` is added.
 Explicitly suppress session-inherited and `.netrc` Basic auth for this branch;
-use an explicit no-op authenticator rather than `auth=None`, which can still
-enable Requests credential discovery. Preserve environment/proxy handling.
-A caller's session must not inject password credentials into the refresh request.
+use an explicit authenticator rather than `auth=None`, which can still enable
+Requests credential discovery. The refresh authenticator must also remove
+any case-insensitive Authorization header from the prepared token POST,
+including one inherited from `Session.headers`; a no-op alone is insufficient.
+It must not reintroduce Session.auth or `.netrc` material. Preserve environment/
+proxy handling rather than globally disabling `trust_env`.
+
+Protect the entire identity-aware registry operation as well: initial resource
+requests, `/v2/` probes, middleware/direct retries, worker requests and redirect
+preparation must suppress implicit Session.auth/`.netrc` authentication.
+Remove inherited session Authorization where no explicit per-request header
+was supplied, but preserve the explicitly negotiated Bearer header on authorized
+same-origin requests. Redirect handling must retain existing off-origin
+Authorization stripping and must not run `.netrc` rebuilding that overwrites
+or re-adds credentials. Scope these rules to identity-aware calls; do not
+mutate caller sessions globally or change unrelated password/anonymous flows.
 Returned `access_token` is preferred over `token`. Require a nonempty valid
 ASCII Authorization token without whitespace/control characters. Keep
 pooled expiry/issued-at validation and cache binding. Do not persist a returned
@@ -480,10 +618,10 @@ inner retry loop. Refreshing stored credentials requires a new client.
 | R1, S1 | D2 token forms and existing source/key selection | #283 config/helper/alias tests |
 | R2, S1/S4 | D2 full snapshot and legacy projection | #283 separate material/compatibility/error tests |
 | R3, S1/S2 | D3 direct grant, all authentication entry points | #284 POST body/count and path matrix |
-| R4, S4 | D2 precedence, D3 password/anonymous/ACR preservation | #283/#284 legacy tests; #285 migration guidance |
-| R5, S3 | D2 validation, D3 no downgrade, D4 safe exchange | #283/#284 rejection, boundary and non-disclosure tests |
+| R4, S4/S5 | D2 precedence, D3 password/anonymous/ACR preservation and explicit re-login | #283/#284 legacy/login recovery tests; #285 migration guidance |
+| R5, S3/S5 | D2 typed validation, D3 no downgrade/inherited-auth suppression, D4 safe exchange | #283/#284 rejection, boundary, login and non-disclosure tests |
 | R6, S2 | D4 snapshot/lock lifecycle and strict fork comparison | #284 lookup-count, fork, single-flight and expiry tests |
-| R7, S1-S4 | Existing source and test conventions; final references | #283/#284 source contracts and CI; #285 final docs |
+| R7, S1-S5 | Existing source and test conventions; final references and input-plus-trace verification | #283/#284 source contracts and CI; #285 final docs |
 
 No login/device flow, token storage or centralized usage collection is added.
 Every new helper and API above serves a listed requirement; non-goals are
@@ -514,6 +652,10 @@ def resolve_auth_credentials(
 The existing resolver's signature and pair return type stay unchanged.
 Both entry points use the common engine, including typed/sanitized failures.
 Resolution/configuration input errors use `AuthError`, with no secret values.
+`IdentityTokenError`, exported from `regshape.libs.errors`, subclasses
+`AuthError` for malformed declared identity material, including sentinel
+Secret type errors. The helper boundary and resolver must preserve that type
+and rethrow it before ordinary non-Hub helper-fault fallback.
 
 Add `identity_token: str | None` to `TransportConfig` as
 `field(default=None, repr=False, kw_only=True)`. Do not insert a new positional
@@ -546,7 +688,13 @@ No telemetry backend or customer identifier is introduced. A caller can
 retain its existing request reports over time in its own deployment, aggregate
 authentication POST frequency and cost, and compare recurring failures.
 POST counts are not a reliable identity-token adoption metric because ACR
-also uses POST. Per-customer adoption/churn is not measured by RegShape.
+also uses POST. Neither existing debug nor report JSON names the branch.
+Use section 11's selected-material plus ordered token-realm sequence and
+operation outcome to verify a particular invocation, without adding a schema
+field or treating an unknown trace as successful verification.
+Per-customer adoption/churn is not measured by RegShape. Section 8's
+voluntary installed-build confirmations remain separate, dated evidence;
+no centralized collection or inferred frequency is introduced.
 
 > NOTE: Centralized longitudinal usage and per-customer churn measurement from
 > a cloud-service PM rubric is a known non-applicable product-model mismatch,
@@ -573,7 +721,7 @@ or cross-client credential sharing is introduced.
 | Boundary | Required behavior |
 | --- | --- |
 | Empty/no stored credentials | Retain existing logged empty/miss handling and anonymous flow |
-| Invalid explicit token, stored explicit token type or conflicting representations | Sanitized AuthError; no token-specific validation failure swallowed by generic helper fallback |
+| Invalid explicit token, stored explicit token type, sentinel Secret type or conflicting representations | Sanitized IdentityTokenError (an AuthError subtype); rethrow before generic helper fallback for all registries |
 | Token plus pair in same stored entry | Bearer chooses identity; Basic can use only the actual pair |
 | Token plus explicit username/password | Reject before storage/network I/O, not an undocumented precedence choice |
 | Missing/unsafe realm, issuer mismatch or pooled scope mismatch | Fail before identity POST, retaining existing issuer/scope errors |
@@ -606,7 +754,9 @@ The tuple API's rejection of token-bearing stored entries is an intentional
 behavior change: today these are missed/misclassified, while after this
 change losing identity material is an explicit error. Document migration to
 the full resolver and automatic client resolution. Implicit `auth login`
-cannot verify/store a token as a password; supply an explicit pair instead.
+cannot verify/store a token as a password; it intentionally no longer prompts
+after selecting token-only material. S5 and section 7A show provider renewal
+or complete explicit-pair recovery, including the chosen exact-key write.
 No CLI flag removal, credential deletion, store-format migration or ACR
 sentinel removal is proposed.
 
@@ -708,7 +858,7 @@ deployment is existing package integration, not a new service.
 | [Authentication #284](https://github.com/toddysm/regshape/issues/284) | #283 | Config/client/middleware; shared helpers/ordinary/pooled exchange; context/fork guards; telemetry and regression tests | 1.25 / 1.25 / 0.25 |
 | [Final docs #285](https://github.com/toddysm/regshape/issues/285) | #283 and #284 | Library/CLI recovery references and validated examples | 0.5 / 0.25 / 0.25 |
 
-Resolution estimate covers credentials/helper/export components. Authentication
+Resolution estimate covers credentials/helper/error-subtype/export components. Authentication
 estimate covers all ordinary, pooled, shared-helper and telemetry integration
 components, including 0.25 day of its integration allocation for rollback
 preparation. The long pole is safely updating strict fork/mocking contracts
@@ -732,11 +882,11 @@ evidence of identity-token interoperability.
 
 | Level | Focused cases |
 | --- | --- |
-| Resolver/helper unit | Config token-only and token+pair; sentinel and explicit helper fields; equal/conflicting forms; invalid/null/empty types; explicit bypass/mixed input; aliases/source precedence; pair projection/errors; no writes or repr leakage |
+| Resolver/helper unit | Config token-only and token+pair; sentinel and explicit helper fields; equal/conflicting forms; invalid/null/empty types, including sentinel Secret errors propagated for non-Hub helpers; explicit bypass/mixed input; aliases/source precedence; pair projection/errors; no writes or repr leakage |
 | Auth unit | Direct POST only, exact form fields/client_id/scope, returned access token not refresh token, identity versus ACR selection, missing/invalid access token, Basic-only failure |
 | Client/middleware integration | Both middleware settings, explicit token-only config, trusted-origin/timeout threading, old positional parameters, existing ACR and anonymous paths |
 | Pooled loopback | Client/worker snapshot identity, no repeated lookup, successful per-scope single-flight, expiry re-POST, failed refresh generation, strict built-in/custom fork checks |
-| Safety/telemetry integration | Off-origin challenge and scope rejection before POST, HTTP downgrade/unsafe realm, redirect rejection before body buffering, exact 1 MiB and over-limit responses, closure, timeout, session/.netrc auth suppression, debug/report/log/exception canary exclusion |
+| Safety/telemetry integration | Off-origin challenge and scope rejection before POST, HTTP downgrade/unsafe realm, redirect rejection before body buffering, exact 1 MiB and over-limit responses, closure, timeout, inherited Authorization/Session.auth/.netrc suppression across token POST and registry/probe/retry/redirect preparation in both ordinary paths and pooled workers; negotiated Bearer preserved; debug/report/log/exception canary exclusion and input-plus-ordered-trace branch verification |
 | Login/compatibility | Existing pair/anonymous/helper cases remain green; token-only implicit login errors before prompts/writes; explicit-pair login and exact logout remain supported |
 
 First reproduce the unsupported config/helper case against the baseline.

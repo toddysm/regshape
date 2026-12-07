@@ -206,11 +206,24 @@ corrections merged through [#268](https://github.com/toddysm/regshape/pull/268),
 precedence, helper failures and recovery. This records unreleased 0.2 delivery,
 not live-registry certification. Separate identity-token support
 [#148](https://github.com/toddysm/regshape/issues/148) remains Planned.
-Docker-free/Keychain/Podman guidance
-[#86](https://github.com/toddysm/regshape/issues/86) is In progress; its
-[credential-setup guide](guides/credential-setup.md) and related reference
-updates require documentation acceptance and inventory close-out before being
-recorded as delivered.
+
+Docker-free, macOS Keychain and Podman authentication guidance is **Implemented**
+under [#86](https://github.com/toddysm/regshape/issues/86), reconciled on
+**2026-12-07 (UTC)** against
+[main at ac3a1ac](https://github.com/toddysm/regshape/commit/ac3a1ac26823601bf319de82d52e89a4e1677bef).
+The [credential-setup guide](guides/credential-setup.md),
+[authentication command reference](../specs/cli/auth.md),
+[library storage contract](library/auth.md) and related navigation merged through
+[#281](https://github.com/toddysm/regshape/pull/281). The owner authorized
+documentation close-out after that merge. This standalone documentation item has
+no required children. Its delivery covers configuration discovery, stale-helper
+recovery, Keychain setup, explicit Podman sharing, safe verification and migration;
+it adds no runtime behavior. Documentation syntax, relative links/anchors,
+synthetic configuration/helper checks and command help passed, along with hosted
+tests and bot review on the delivered head. No live Keychain, Podman login or
+authenticated registry certification was performed, and no documentation build
+or Markdown linter is configured. This records unreleased 0.2 documentation
+delivery, not release publication or native Podman auth-file discovery.
 
 **Implemented does not mean released.** Live progress, artifact options and complete-artifact operations target the open
 [0.2 milestone](https://github.com/toddysm/regshape/milestone/1); this work did
@@ -236,10 +249,10 @@ the first version of every operation in that row.
 
 | Capability | State | Tracking | PRD doc | Docs (arch/dev) | Docs (user) | Landed |
 | --- | --- | --- | --- | --- | --- | --- |
-| Registry authentication and Docker credential resolution | Implemented | - | - | - | [Command reference: authentication](../specs/cli/auth.md), [How-to: credential setup](guides/credential-setup.md) (documentation in progress under #86) | - |
+| Registry authentication and Docker credential resolution | Implemented | - | - | - | [Command reference: authentication](../specs/cli/auth.md), [How-to: credential setup](guides/credential-setup.md) | - |
 | Docker Hub hostname normalization and credential aliases | Implemented | [#147](https://github.com/toddysm/regshape/issues/147), [final documentation #251](https://github.com/toddysm/regshape/issues/251) | [Owner-approved design: Docker Hub identity](../specs/auth/docker-hub-identity.md) | [Library reference: network identity and credential resolution](library/auth.md) | [Command reference: authentication and recovery](../specs/cli/auth.md) | 2026-12-07 |
-| Docker configuration identity-token refresh support | Planned | [#148](https://github.com/toddysm/regshape/issues/148) | [Proposed identity-token design](../specs/auth/docker-identitytoken-refresh.md); [design #282](https://github.com/toddysm/regshape/issues/282), awaiting owner approval | - | - | - |
-| Docker-free, macOS Keychain and Podman authentication guidance | In progress | [#86](https://github.com/toddysm/regshape/issues/86) | [Documentation requirements](https://github.com/toddysm/regshape/issues/86) | [Storage contract: authentication](library/auth.md) | [How-to: credential setup](guides/credential-setup.md), [Command reference: authentication](../specs/cli/auth.md) (pending documentation acceptance) | - |
+| Docker configuration identity-token refresh support | Planned | [#148](https://github.com/toddysm/regshape/issues/148) | [Reviewed identity-token design](../specs/auth/docker-identitytoken-refresh.md); [design #282](https://github.com/toddysm/regshape/issues/282), owner-authorized merge after green checks | - | - | - |
+| Docker-free, macOS Keychain and Podman authentication guidance | Implemented | [#86](https://github.com/toddysm/regshape/issues/86) | [Documentation requirements](https://github.com/toddysm/regshape/issues/86) | [Storage contract: authentication](library/auth.md) | [How-to: credential setup](guides/credential-setup.md), [Command reference: authentication](../specs/cli/auth.md) | 2026-12-07 |
 | Manifest retrieval, metadata, push, and deletion | Implemented | - | - | [API reference: manifests](../specs/operations/manifests.md) | [Command reference: manifests](../specs/cli/manifest.md) | - |
 | Blob retrieval/verification, monolithic and chunked upload, mounting, and deletion | Implemented | - | - | [API reference: blobs](../specs/operations/blobs.md) | [Command reference: blobs](../specs/cli/blob.md) | - |
 | Registry ping and catalog listing, including catalog pagination | Implemented | - | - | [API reference: catalog](../specs/operations/catalog.md) | [Command references: ping](../specs/cli/ping.md), [catalog](../specs/cli/catalog.md) | - |
