@@ -179,7 +179,7 @@ Click's usage format and exit 2.
    exact `auths` entry returns the informational "Not logged in" message.
 3. Do not probe or delete other Hub aliases. `auth logout -r docker.io` does
    **not** remove Docker's historical `https://index.docker.io/v1/` key or
-   `   Docker.IO`. Later reads can still authenticate using those entries.
+   `Docker.IO`. Later reads can still authenticate using those entries.
 
 The helper's **exit status is not checked**. If invocation/communication raises
 no exception, logout prints `Removing login credentials for <registry>.` and
