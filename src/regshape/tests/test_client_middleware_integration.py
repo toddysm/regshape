@@ -15,6 +15,7 @@ import pytest
 from unittest.mock import Mock, patch, call
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.transport.client import RegistryClient, TransportConfig
 from regshape.libs.transport.middleware import (
     BaseMiddleware, AuthMiddleware, LoggingMiddleware, 
@@ -85,10 +86,10 @@ class TestTransportConfigMiddleware:
 class TestRegistryClientMiddlewareSetup:
     """Test RegistryClient middleware pipeline setup."""
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     def test_client_with_middleware_disabled(self, mock_resolve):
         """Test client initialization with middleware disabled."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         
         config = TransportConfig("registry.example.com", enable_middleware=False)
         client = RegistryClient(config)
@@ -96,13 +97,13 @@ class TestRegistryClientMiddlewareSetup:
         assert client._pipeline is None
         assert client.config.enable_middleware is False
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     def test_client_middleware_setup_no_credentials(self, mock_resolve):
         """Test middleware setup when no credentials are resolved.
         
         AuthMiddleware is always added (for anonymous token flows).
         """
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         
         config = TransportConfig("registry.example.com")
         client = RegistryClient(config)
@@ -110,10 +111,10 @@ class TestRegistryClientMiddlewareSetup:
         assert client._pipeline is not None
         assert client._pipeline.get_middleware_count() == 1  # AuthMiddleware always present
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     def test_client_middleware_setup_with_credentials(self, mock_resolve):
         """Test middleware setup with resolved credentials."""
-        mock_resolve.return_value = ("testuser", "testpass")
+        mock_resolve.return_value = RegistryCredentials("testuser", "testpass")
         
         config = TransportConfig("registry.example.com")
         client = RegistryClient(config)
@@ -121,10 +122,10 @@ class TestRegistryClientMiddlewareSetup:
         assert client._pipeline is not None
         assert client._pipeline.get_middleware_count() == 1  # Auth middleware added
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     def test_client_middleware_setup_with_all_options(self, mock_resolve):
         """Test middleware setup with all built-in middleware enabled.""" 
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
         
         retry_config = RetryConfig(max_retries=2)
         custom_middleware = Mock(spec=BaseMiddleware)
@@ -147,11 +148,11 @@ class TestRegistryClientMiddlewareSetup:
 class TestRegistryClientRequestWithMiddleware:
     """Test RegistryClient request handling with middleware enabled."""
     
-    @patch('regshape.libs.transport.client.resolve_credentials')  
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_successful_request_with_middleware(self, mock_http_request, mock_resolve):
         """Test successful request through middleware pipeline."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         mock_response = _create_mock_response(200, {"Content-Type": "application/json"}, b'{"test": true}')
         mock_http_request.return_value = mock_response
         
@@ -165,11 +166,11 @@ class TestRegistryClientRequestWithMiddleware:
         assert client.last_response is mock_response
         mock_http_request.assert_called_once()
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_request_with_auth_middleware(self, mock_http_request, mock_resolve):
         """Test request with authentication middleware handling 401 challenge."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
         
         # First response: 401 with WWW-Authenticate challenge
         auth_response = Mock(spec=requests.Response)
@@ -204,11 +205,11 @@ class TestRegistryClientRequestWithMiddleware:
         retry_headers = mock_http_request.call_args_list[1][1]['headers']
         assert retry_headers['Authorization'] == 'Bearer a-bearer-token'
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_request_with_caching_middleware(self, mock_http_request, mock_resolve):
         """Test request with caching middleware."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         mock_response = _create_mock_response(200, {"Content-Type": "application/json"}, b'{"cached": true}')
         mock_http_request.return_value = mock_response
         
@@ -225,11 +226,11 @@ class TestRegistryClientRequestWithMiddleware:
         assert response2.status_code == 200
         assert mock_http_request.call_count == 1  # No additional HTTP call
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_request_with_custom_middleware(self, mock_http_request, mock_resolve):
         """Test request with custom middleware in the pipeline."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         mock_response = _create_mock_response(200, {}, b"response")
         mock_http_request.return_value = mock_response
         
@@ -259,11 +260,11 @@ class TestRegistryClientRequestWithMiddleware:
 class TestRegistryClientLegacyCompatibility:
     """Test RegistryClient backward compatibility with middleware disabled."""
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_legacy_request_without_middleware(self, mock_http_request, mock_resolve):
         """Test request handling with middleware disabled (legacy mode)."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         mock_response = _create_mock_response(200, {}, b"legacy response")
         mock_http_request.return_value = mock_response
         
@@ -277,13 +278,13 @@ class TestRegistryClientLegacyCompatibility:
         assert client.last_response is mock_response
         mock_http_request.assert_called_once()
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     @patch('regshape.libs.transport.client._normalize_www_authenticate')
     @patch('regshape.libs.auth.registryauth.authenticate')
     def test_legacy_auth_flow_401_handling(self, mock_authenticate, mock_normalize, mock_http_request, mock_resolve):
         """Test legacy 401/WWW-Authenticate flow when middleware is disabled."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
         
         # First response: 401 with WWW-Authenticate
         auth_response = _create_mock_response(401, {"WWW-Authenticate": 'Basic realm="test"'}, b"Unauthorized")
@@ -303,11 +304,11 @@ class TestRegistryClientLegacyCompatibility:
         assert mock_http_request.call_count == 2  # Initial request + retry with auth
         mock_authenticate.assert_called_once()
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_legacy_auth_error_no_www_authenticate(self, mock_http_request, mock_resolve):
         """Test legacy auth error handling when no WWW-Authenticate header."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         mock_response = _create_mock_response(401, {}, b"Unauthorized")
         mock_http_request.return_value = mock_response
         
@@ -321,11 +322,11 @@ class TestRegistryClientLegacyCompatibility:
 class TestRegistryClientConvenienceMethods:
     """Test that convenience methods work with both middleware and legacy modes."""
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_all_http_methods_with_middleware(self, mock_http_request, mock_resolve):
         """Test all convenience methods work with middleware enabled."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         mock_response = _create_mock_response(200, {}, b"ok")
         mock_http_request.return_value = mock_response
         
@@ -348,11 +349,11 @@ class TestRegistryClientConvenienceMethods:
             assert response.status_code == 200
             mock_http_request.assert_called_once()
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_all_http_methods_legacy_mode(self, mock_http_request, mock_resolve):
         """Test all convenience methods work with middleware disabled."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         mock_response = _create_mock_response(200, {}, b"legacy ok")
         mock_http_request.return_value = mock_response
         
@@ -379,10 +380,10 @@ class TestRegistryClientConvenienceMethods:
 class TestRegistryClientMiddlewareErrorHandling:
     """Test error handling in middleware integration."""
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     def test_auth_error_propagation_from_middleware(self, mock_resolve):
         """Test that AuthError from middleware is properly propagated."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         
         # Custom middleware that raises AuthError
         class FailingAuthMiddleware(BaseMiddleware):
@@ -398,10 +399,10 @@ class TestRegistryClientMiddlewareErrorHandling:
         with pytest.raises(AuthError, match="Test auth failure"):
             client.get("/v2/")
     
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     def test_generic_middleware_error_propagation(self, mock_resolve):
         """Test that other exceptions from middleware are propagated."""
-        mock_resolve.return_value = (None, None)
+        mock_resolve.return_value = RegistryCredentials(None, None)
         
         # Custom middleware that raises RuntimeError
         class FailingMiddleware(BaseMiddleware):
@@ -430,13 +431,13 @@ class TestAuthV2Fallback:
 
     # -- Middleware path ----------------------------------------------------
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_middleware_v2_fallback_authenticates_successfully(
         self, mock_http_request, mock_resolve,
     ):
         """Middleware: 401 without WWW-Authenticate falls back to /v2/ probe."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         # 1st call: original request → 401 *without* WWW-Authenticate
         no_challenge = Mock(spec=requests.Response)
@@ -491,13 +492,13 @@ class TestAuthV2Fallback:
         third_url = mock_http_request.call_args_list[2][1]["url"]
         assert "/v2/test/tags/list" in third_url
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_middleware_v2_fallback_probe_also_missing_challenge(
         self, mock_http_request, mock_resolve,
     ):
         """Middleware: raise AuthError when /v2/ probe also lacks WWW-Authenticate."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         # 1st call: original → 401 without WWW-Authenticate
         no_challenge = Mock(spec=requests.Response)
@@ -523,13 +524,13 @@ class TestAuthV2Fallback:
         with pytest.raises(AuthError, match="returned 401 without a WWW-Authenticate header"):
             client.get("/v2/test/tags/list")
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_middleware_v2_fallback_probe_returns_200(
         self, mock_http_request, mock_resolve,
     ):
         """Middleware: raise AuthError when /v2/ probe returns 200 (no challenge)."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         no_challenge = Mock(spec=requests.Response)
         no_challenge.status_code = 401
@@ -553,13 +554,13 @@ class TestAuthV2Fallback:
         with pytest.raises(AuthError, match="returned 401 without a WWW-Authenticate header"):
             client.get("/v2/test/tags/list")
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_middleware_no_fallback_when_challenge_present(
         self, mock_http_request, mock_resolve,
     ):
         """Middleware: normal 401 with WWW-Authenticate does not probe /v2/."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         challenge_401 = Mock(spec=requests.Response)
         challenge_401.status_code = 401
@@ -593,13 +594,13 @@ class TestAuthV2Fallback:
 
     # -- Legacy path --------------------------------------------------------
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_legacy_v2_fallback_authenticates_successfully(
         self, mock_http_request, mock_resolve,
     ):
         """Legacy: 401 without WWW-Authenticate falls back to /v2/ probe."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         no_challenge = _create_mock_response(401, {}, b"Unauthorized")
 
@@ -635,13 +636,13 @@ class TestAuthV2Fallback:
         v2_url = mock_http_request.call_args_list[1][0][0]
         assert v2_url.endswith("/v2/")
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_legacy_v2_fallback_probe_also_missing_challenge(
         self, mock_http_request, mock_resolve,
     ):
         """Legacy: raise AuthError when /v2/ probe also lacks WWW-Authenticate."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         no_challenge = _create_mock_response(401, {}, b"Unauthorized")
         v2_no_challenge = _create_mock_response(401, {}, b"Unauthorized")
@@ -654,13 +655,13 @@ class TestAuthV2Fallback:
         with pytest.raises(AuthError, match="returned 401 without a WWW-Authenticate header"):
             client.get("/v2/test/tags/list")
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_legacy_no_fallback_when_challenge_present(
         self, mock_http_request, mock_resolve,
     ):
         """Legacy: normal 401 with WWW-Authenticate does not probe /v2/."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         challenge = _create_mock_response(
             401,
@@ -689,13 +690,13 @@ class TestAuthV2Fallback:
 
     # -- Case-insensitive header matching -----------------------------------
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_middleware_title_case_www_authenticate_header(
         self, mock_http_request, mock_resolve,
     ):
         """Middleware: ACR-style 'Www-Authenticate' (title-case) is recognised."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         # ACR returns the header as "Www-Authenticate", not "WWW-Authenticate"
         challenge_401 = Mock(spec=requests.Response)
@@ -728,13 +729,13 @@ class TestAuthV2Fallback:
         # Only 2 calls — challenge found on first response, no /v2/ probe
         assert mock_http_request.call_count == 2
 
-    @patch('regshape.libs.transport.client.resolve_credentials')
+    @patch('regshape.libs.transport.client.resolve_auth_credentials')
     @patch('regshape.libs.transport.client.http_request')
     def test_middleware_v2_fallback_with_title_case_header(
         self, mock_http_request, mock_resolve,
     ):
         """Middleware: /v2/ fallback finds title-case 'Www-Authenticate'."""
-        mock_resolve.return_value = ("user", "pass")
+        mock_resolve.return_value = RegistryCredentials("user", "pass")
 
         # 1st: original → 401 with empty headers
         no_challenge = Mock(spec=requests.Response)

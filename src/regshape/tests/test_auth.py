@@ -29,6 +29,8 @@ from unittest.mock import MagicMock, patch
 
 from regshape.libs.auth import dockerconfig, dockercredstore, registryauth
 from regshape.libs.errors import AuthError, CredentialNotFoundError, IdentityTokenError
+from regshape.libs.auth.download import negotiate_download_token
+from regshape.tests.artifact_fixtures import StreamResponse
 
 
 # ---------------------------------------------------------------------------
@@ -59,6 +61,170 @@ def _popen_mock(stdout: bytes, returncode: int = 0):
     proc.communicate.return_value = (stdout, b'')
     proc.returncode = returncode
     return proc
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.parametrize("with_pair", [False, True])
+def test_identity_grant_direct_post_precedes_password(pooled: bool, with_pair: bool) -> None:
+    """All token entry points send only one bounded direct grant, preferring returned access_token."""
+    response = StreamResponse(b'{"token":"other-access","access_token":"selected-access"}')
+    username, password = ("user", "password-canary") if with_pair else (None, None)
+    challenge = _bearer_header(scope="repository:repo:pull")
+    with (
+        requests.Session() as session,
+        patch("regshape.libs.auth._token.http_request", return_value=response) as send,
+    ):
+        if pooled:
+            result = negotiate_download_token(
+                challenge, username, password, identity_token="identity-canary",
+                base_url="https://registry.example", scope="repository:repo:pull",
+                session=session, timeout=13,
+            ).authorization
+            assert result == "Bearer selected-access"
+        else:
+            assert registryauth.authenticate(
+                challenge, username, password, identity_token="identity-canary", timeout=13,
+            ) == "selected-access"
+    send.assert_called_once()
+    options = send.call_args.kwargs
+    assert options["method"] == "POST"
+    assert options["data"] == {
+        "grant_type": "refresh_token", "refresh_token": "identity-canary",
+        "client_id": "regshape", "service": "registry.example.com",
+        "scope": "repository:repo:pull",
+    }
+    assert options["headers"] == {"Accept-Encoding": "identity"}
+    assert options["suppress_implicit_auth"] is True
+    assert options["stream"] is True and options["allow_redirects"] is False
+    assert options["timeout"] == 13 and response.close_calls == 1
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.parametrize("body,status", [
+    (b'{"access_token":"access-canary"}', 401),
+    (b"secret-body-canary", 200), (b"[]", 200),
+    (b'{"token":"bad token"}', 200), (b'{"token":42}', 200),
+    (b'{"token":"\\u00ff"}', 200), (b'{"token":"\\u0000"}', 200),
+    (b'{"token":""}', 200), (b'{"token":"' + b"x" * 1_048_576 + b'"}', 200),
+    (b"[" * 1500, 200),
+])
+def test_identity_response_failures_close_without_fallback(
+    pooled: bool, body: bytes, status: int, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Bad grants fail sanitized with one exchange, including a password pair that must not downgrade."""
+    response = StreamResponse(body, status=status)
+    with (
+        requests.Session() as session,
+        patch("regshape.libs.auth._token.http_request", return_value=response) as send,
+        pytest.raises(AuthError) as caught,
+    ):
+        if pooled:
+            negotiate_download_token(
+                _bearer_header(), "user", "password-canary", identity_token="identity-canary",
+                base_url="https://registry.example", scope="", session=session, timeout=12,
+            )
+        else:
+            registryauth.authenticate(
+                _bearer_header(), "user", "password-canary", identity_token="identity-canary",
+            )
+    assert send.call_count == response.close_calls == 1
+    assert all(value not in str(caught.value) + caplog.text for value in (
+        "identity-canary", "password-canary", "secret-body-canary", "access-canary",
+    ))
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.parametrize("realm,base_url", [
+    ("http://tokens.example/token", None),
+    ("http://tokens.example/token", "https://registry.example"),
+    ("https://user:password-canary@tokens.example/token", "https://registry.example"),
+    ("https://tokens.example/token#fragment", "https://registry.example"),
+    ("https://tokens.example/token#", "https://registry.example"),
+    ("https://tokens.example/token\\path", "https://registry.example"),
+    ("https://tokens.example/token path", "https://registry.example"),
+    ("file:///token", "https://registry.example"),
+])
+def test_identity_unsafe_realms_never_dispatch(
+    pooled: bool, realm: str, base_url: str | None,
+) -> None:
+    """Identity credentials cannot reach unsafe realms or an implicit HTTP origin."""
+    with (
+        requests.Session() as session,
+        patch("regshape.libs.auth._token.http_request") as send,
+        pytest.raises(AuthError, match="realm"),
+    ):
+        if pooled:
+            negotiate_download_token(
+                _bearer_header(realm=realm), None, None, identity_token="identity-canary",
+                base_url=base_url or "https://registry.example",
+                scope="", session=session, timeout=12,
+            )
+        else:
+            registryauth.authenticate(
+                _bearer_header(realm=realm), identity_token="identity-canary", base_url=base_url,
+            )
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan"), True, 10**400])
+def test_identity_timeout_must_be_positive_finite(timeout: int) -> None:
+    """Invalid caller timeouts fail before any identity exchange."""
+    with patch("regshape.libs.auth._token.http_request") as send, pytest.raises(AuthError, match="timeout"):
+        registryauth.authenticate(_bearer_header(), identity_token="identity-canary", timeout=timeout)
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize("error", [
+    requests.exceptions.Timeout("secret-endpoint-canary"),
+    requests.exceptions.ConnectionError("secret-endpoint-canary"),
+    requests.exceptions.ContentDecodingError("secret-endpoint-canary"),
+])
+def test_identity_transport_errors_are_sanitized(error: requests.exceptions.RequestException) -> None:
+    """Requests failures expose neither endpoint nor identity values and never fall back."""
+    with (
+        patch("regshape.libs.auth._token.http_request", side_effect=error) as send,
+        pytest.raises(AuthError) as caught,
+    ):
+        registryauth.authenticate(_bearer_header(), identity_token="identity-canary")
+    assert send.call_count == 1
+    assert caught.value.__suppress_context__
+    assert "canary" not in str(caught.value)
+
+
+@pytest.mark.parametrize("extra_byte", [False, True])
+def test_identity_decoded_json_exact_byte_limit(extra_byte: bool) -> None:
+    """Exactly 1 MiB is accepted; the next decoded byte fails and closes the response."""
+    payload = b'{"token":"access"}'
+    response = StreamResponse(payload + b" " * (1_048_576 - len(payload) + extra_byte))
+    with patch("regshape.libs.auth._token.http_request", return_value=response):
+        if extra_byte:
+            with pytest.raises(AuthError, match="byte limit"):
+                registryauth.authenticate(_bearer_header(), identity_token="identity-canary")
+        else:
+            assert registryauth.authenticate(_bearer_header(), identity_token="identity-canary") == "access"
+    assert response.close_calls == 1
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_identity_only_basic_fails_but_real_pair_is_usable(pooled: bool) -> None:
+    """Separate identity material can never be encoded into Basic credentials."""
+    with requests.Session() as session:
+        for username, password in ((None, None), ("real-user", "real-password")):
+            def authenticate() -> str:
+                """Exercise the selected entry point with the same separate identity snapshot."""
+                if pooled:
+                    return negotiate_download_token(
+                        'Basic realm="registry"', username, password, identity_token="identity-canary",
+                        base_url="https://registry.example", scope="", session=session, timeout=12,
+                    ).authorization
+                return "Basic " + registryauth.authenticate(
+                    'Basic realm="registry"', username, password, identity_token="identity-canary",
+                )
+            if username is None:
+                with pytest.raises(AuthError, match="Basic"):
+                    authenticate()
+            else:
+                assert authenticate() == "Basic " + base64.b64encode(b"real-user:real-password").decode()
 
 
 # ===========================================================================

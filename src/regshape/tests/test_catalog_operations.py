@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.catalog.operations import (
     _parse_next_cursor,
     _raise_for_catalog_error,
@@ -315,7 +316,7 @@ class TestListCatalogAll:
             _make_response(["b/two"], status_code=second_status),
         ]
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
             patch("regshape.libs.transport.client.http_request", side_effect=responses) as http,
         ):
             client = RegistryClient(TransportConfig(

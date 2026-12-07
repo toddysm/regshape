@@ -25,6 +25,7 @@ import pytest
 import requests
 from click.testing import CliRunner, Result
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
 from regshape.libs.artifacts import (
@@ -164,7 +165,7 @@ def _invoke(
     """Run the actual registered command and clients, replacing HTTP/credentials and console only."""
     with (
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request", side_effect=registry.respond) as send,
         patch("requests.Session.request", side_effect=send),
         patch("regshape.cli.artifact.ProgressDisplay", side_effect=console.artifact_display),
@@ -252,7 +253,7 @@ def test_four_roots_exact_results_and_push_roundtrip(
         assert ("Packaging OCI archive ... done" in console.err.text) == (output_format == "oci-tar-gzip")
     assert "\x1b" not in console.out.text
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request", side_effect=registry.respond),
     ):
         pushed = runner.invoke(regshape, [
@@ -466,7 +467,7 @@ def test_limits_reject_bad_choices_before_credentials(
     runner: CliRunner, tmp_path: Path, limit: str, value: str,
 ) -> None:
     """Every exposed budget is a positive integer parsed before command, credentials or filesystem work."""
-    with patch("regshape.libs.transport.client.resolve_credentials") as credentials, patch("requests.request") as send:
+    with patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials, patch("requests.request") as send:
         result = runner.invoke(regshape, ["artifact", "pull", "-a", _SOURCE, "-o", str(tmp_path / "out"), limit, value])
     assert result.exit_code == 2
     credentials.assert_not_called()
@@ -490,7 +491,7 @@ def test_source_preflight_rejects_before_credentials(
     runner: CliRunner, tmp_path: Path, source: str,
 ) -> None:
     """Strict complete-pull grammar rejects unsafe/unsupported selectors without echoing URL credentials."""
-    with patch("regshape.libs.transport.client.resolve_credentials") as credentials, patch("requests.request") as send:
+    with patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials, patch("requests.request") as send:
         result = runner.invoke(regshape, ["artifact", "pull", "-a", source, "-o", str(tmp_path / "out")])
     assert result.exit_code == 2, result.exception
     assert "synthetic-secret" not in result.output
@@ -502,7 +503,7 @@ def test_source_preflight_rejects_before_credentials(
 @pytest.mark.parametrize("options", [[], ["-a", _SOURCE], ["-o", "out"], ["-a", _SOURCE, "-o", "out", "--format", "tar"]])
 def test_required_arguments_and_format_choices(runner: CliRunner, options: list[str]) -> None:
     """Missing required flags and unsupported formats are usage errors before credentials."""
-    with patch("regshape.libs.transport.client.resolve_credentials") as credentials, patch("requests.request") as send:
+    with patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials, patch("requests.request") as send:
         result = runner.invoke(regshape, ["artifact", "pull", *options])
     assert result.exit_code == 2
     credentials.assert_not_called()
@@ -531,7 +532,7 @@ def test_destination_preflight_before_credentials(
         output = parent / "out"
     else:
         output = tmp_path / "missing" / ".." / "out"
-    with patch("regshape.libs.transport.client.resolve_credentials") as credentials, patch("requests.request") as send:
+    with patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials, patch("requests.request") as send:
         result = runner.invoke(regshape, ["artifact", "pull", "-a", _SOURCE, "-o", str(output)])
     assert result.exit_code == 1, result.exception
     credentials.assert_not_called()
@@ -569,7 +570,7 @@ def test_repeated_pull_preserves_existing_output_and_reports_recovery(
     contents = {path.relative_to(tmp_path): path.read_bytes() for path in files}
     original = output.stat()
     with (
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("requests.request") as send,
         patch("requests.Session.request") as pooled_send,
         patch("regshape.cli.artifact.RegistryClient") as client,
@@ -606,7 +607,7 @@ def test_absent_log_output_alias_is_rejected_without_creating_either(
     monkeypatch.chdir(tmp_path)
     with (
         patch("regshape.cli.artifact.RegistryClient", wraps=RegistryClient) as client,
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request") as send,
     ):
         result = runner.invoke(regshape, [
@@ -637,7 +638,7 @@ def test_existing_destination_rejected_before_telemetry_opens_log(
     contents = {path.name: path.read_bytes() for path in output.iterdir()}
     original = output.stat()
     with (
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("requests.request") as send,
     ):
         result = runner.invoke(regshape, [
@@ -694,7 +695,7 @@ def test_unsupported_platform_fails_closed_before_credentials(
     """Windows is not presented as a supported native backend; real and simulated hosts reject before auth."""
     with (
         patch("sys.platform", "win32"),
-        patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+        patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("requests.request") as send,
     ):
         result = runner.invoke(regshape, [
@@ -1023,7 +1024,7 @@ def test_registry_external_token_realm_and_foreign_challenge_guard(
     console, output = ArtifactConsole(), tmp_path / "out"
     with (
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=("synthetic-user", "synthetic-pass")),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials("synthetic-user", "synthetic-pass")),
         patch("regshape.cli.telemetry.activate_reporting"),  # Legacy BaseAdapter fixture cannot observe reports.
         patch("regshape.cli.artifact.ProgressDisplay", side_effect=console.artifact_display),
     ):
@@ -1061,7 +1062,7 @@ def test_phase_callback_announces_actual_local_work_and_preserves_errors(
             raise primary
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request", side_effect=registry.respond) as send,
         patch("requests.Session.request", side_effect=send),
     ):
@@ -1094,7 +1095,7 @@ def test_preflight_validates_without_reserving_and_race_is_rejected(
     assert not list(tmp_path.iterdir())
     output.write_bytes(b"racing owner")
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request") as send,
         patch("requests.Session.request") as pooled_send,
     ):
@@ -1284,7 +1285,7 @@ def test_alias_and_sha512_insecure_command_contract(
     registry = ObjectRegistry(root, objects, "sha512")
     output = tmp_path / "out"
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request", side_effect=registry.respond) as send,
         patch("requests.Session.request", side_effect=send),
     ):
@@ -1299,7 +1300,7 @@ def test_alias_and_sha512_insecure_command_contract(
 
 def test_conflicting_aliases_do_not_construct_a_client(runner: CliRunner, tmp_path: Path) -> None:
     """A conflicting legacy/preferred selector fails before auth rather than choosing an arbitrary source."""
-    with patch("regshape.libs.transport.client.resolve_credentials") as credentials:
+    with patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials:
         result = runner.invoke(regshape, [
             "artifact", "pull", "-a", _SOURCE, "-i", _SOURCE + "different",
             "-o", str(tmp_path / "out"),
@@ -1392,7 +1393,7 @@ def test_signed_redirect_transport_failure_never_prints_query_credentials(
     console, output, log_path = ArtifactConsole(), tmp_path / "out", tmp_path / "telemetry.log"
     with (
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.telemetry.activate_reporting"),  # Keep timing/security checks on the legacy BaseAdapter.
         patch("regshape.cli.artifact.ProgressDisplay", side_effect=console.artifact_display),
     ):

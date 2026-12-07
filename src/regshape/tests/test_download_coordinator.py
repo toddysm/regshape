@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs._logging import emit_log
 from regshape.libs.artifacts.models import ArtifactProgress
 from regshape.libs.blobs import DownloadOptions
@@ -42,7 +43,7 @@ from regshape.tests.artifact_fixtures import address
 def client():
     """Borrow a base client with synthetic anonymous credentials, never Docker config."""
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None)
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)
     ):
         return RegistryClient(TransportConfig("registry.example"))
 

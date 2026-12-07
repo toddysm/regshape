@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, call, patch
 import pytest
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs._registry import _registry_host
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.client import RegistryClient, TransportConfig
@@ -52,13 +53,13 @@ def test_routing_preserves_authority_boundaries_and_safe_fork(
     """Only ASCII bare Hub aliases map; config spelling, resolver input and safe-fork support survive."""
     config = TransportConfig(authority, insecure=insecure, enable_middleware=middleware)
     with patch(
-        "regshape.libs.transport.client.resolve_credentials", return_value=(None, None),
+        "regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None),
     ) as resolve:
         client = RegistryClient(config)
     scheme = "http" if insecure else "https"
     assert client.base_url == f"{scheme}://{expected}"
     assert client.config is config and config.registry == authority
-    resolve.assert_called_once_with(authority, None, None)
+    resolve.assert_called_once_with(authority, None, None, identity_token=None)
     assert client.supports_download_fork()
 
 
@@ -99,8 +100,8 @@ def _client(insecure: bool = False, username: str = None, password: str = None):
         enable_middleware=False,  # Disable middleware for legacy tests
     )
     with patch(
-        "regshape.libs.transport.client.resolve_credentials",
-        return_value=(username, password),
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        return_value=RegistryCredentials(username, password),
     ):
         return RegistryClient(config)
 
@@ -156,22 +157,22 @@ class TestRegistryClientConstruction:
     def test_credentials_resolved_from_store_when_not_provided(self):
         config = TransportConfig(registry=REGISTRY, enable_middleware=False)
         with patch(
-            "regshape.libs.transport.client.resolve_credentials",
-            return_value=("alice", "secret"),
+            "regshape.libs.transport.client.resolve_auth_credentials",
+            return_value=RegistryCredentials("alice", "secret"),
         ) as mock_resolve:
             client = RegistryClient(config)
-        mock_resolve.assert_called_once_with(REGISTRY, None, None)
+        mock_resolve.assert_called_once_with(REGISTRY, None, None, identity_token=None)
         assert client._username == "alice"
         assert client._password == "secret"
 
     def test_explicit_credentials_bypass_store(self):
         config = TransportConfig(registry=REGISTRY, username="bob", password="pass", enable_middleware=False)
         with patch(
-            "regshape.libs.transport.client.resolve_credentials",
-            return_value=("bob", "pass"),
+            "regshape.libs.transport.client.resolve_auth_credentials",
+            return_value=RegistryCredentials("bob", "pass"),
         ) as mock_resolve:
             client = RegistryClient(config)
-        mock_resolve.assert_called_once_with(REGISTRY, "bob", "pass")
+        mock_resolve.assert_called_once_with(REGISTRY, "bob", "pass", identity_token=None)
         assert client._username == "bob"
 
 
@@ -254,7 +255,7 @@ class TestRegistryClientRequestNoAuth:
     def test_custom_timeout_in_config(self):
         ok = _make_response(200)
         config = TransportConfig(registry=REGISTRY, timeout=60, enable_middleware=False)
-        with patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)):
+        with patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)):
             client = RegistryClient(config)
         with patch("regshape.libs.transport.client.http_request", return_value=ok) as mock:
             client.get(PATH)

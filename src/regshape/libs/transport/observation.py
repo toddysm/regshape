@@ -832,10 +832,29 @@ def observed_http_request(
     method: str, url: str, *, session: requests.Session | None,
     headers: dict[str, str], **kwargs: Any,
 ) -> requests.Response:
-    """Use owned observed sessions only inside a report scope; reject unsupported borrowed adapters."""
+    """Observe dispatches and optionally suppress inherited auth for one identity-aware chain.
+
+    The internal suppress_implicit_auth option retains environment/proxy handling
+    and explicit request headers without changing a borrowed session's auth policy.
+    """
+    suppress_implicit_auth = kwargs.pop("suppress_implicit_auth", False)
+
+    def dispatch(owned: requests.Session) -> requests.Response:
+        """Use a request-local session view only when identity material requires isolation."""
+        if suppress_implicit_auth:
+            from regshape.libs.auth._token import _IdentityAuth, _identity_session
+
+            return _identity_session(owned).request(
+                method, url, headers=headers, **{**kwargs, "auth": _IdentityAuth(headers)},
+            )
+        return owned.request(method, url, headers=headers, **kwargs)
+
     if current_report_scope() is None:
         if session is not None:
-            return session.request(method, url, headers=headers, **kwargs)
+            return dispatch(session)
+        if suppress_implicit_auth:
+            with requests.Session() as owned:
+                return dispatch(owned)
         return requests.request(method, url, headers=headers, **kwargs)
     # Each wrapper invocation is a new orchestration boundary. Only Requests'
     # recursive Session.send calls, not HTTP calls made inside hooks, share hops.
@@ -854,9 +873,9 @@ def observed_http_request(
                 raise RequestReportError("report_coverage")
             if not isinstance(session.get_adapter(url), ObservedHTTPAdapter):
                 raise RequestReportError("report_coverage")
-            return session.request(method, url, headers=headers, **kwargs)
+            return dispatch(session)
         with _ObservedSession() as owned:
-            return owned.request(method, url, headers=headers, **kwargs)
+            return dispatch(owned)
     finally:
         _attempt.reset(token)
         if redirect_token is not None:

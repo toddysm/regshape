@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.artifacts import DownloadOptions as ArtifactOptions
 from regshape.libs.artifacts import pull_artifact
 from regshape.libs.blobs import DownloadOptions, get_blob
@@ -23,7 +24,7 @@ from regshape.tests.artifact_fixtures import Registry, address, document, edge
 
 def _client(**kwargs: object) -> RegistryClient:
     """Construct a real base client with one synthetic resolved credential snapshot."""
-    with patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)):
+    with patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)):
         return RegistryClient(TransportConfig("registry.example", **kwargs))
 
 
@@ -94,7 +95,7 @@ def test_subclass_middleware_and_instance_customization_rejected() -> None:
     class Custom(RegistryClient):
         """Unsupported custom transport without an explicit safe-fork contract."""
 
-    with patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)):
+    with patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)):
         subclass = Custom(TransportConfig("registry.example"))
     client = _client(middlewares=[Mock()])
     modified = _client()
@@ -130,7 +131,7 @@ def test_explicit_safe_fork_extension() -> None:
             return worker
 
     original = LockedMiddleware()
-    with patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)):
+    with patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)):
         client = Custom(TransportConfig("registry.example", middlewares=[original]))
     with DownloadTransport(client, DownloadOptions()) as worker:
         assert worker is not client and worker.custom_state == []

@@ -499,7 +499,7 @@ class TestPushImage:
             patch("regshape.libs.docker.operations.export_image", side_effect=_export_for_push),
             patch("regshape.libs.docker.operations.execute_layout_push") as execute,
             patch("regshape.libs.transport.client.RegistryClient") as construct,
-            patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+            patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         ):
             result = push_image(
                 "nginx:latest", f"{registry}/myrepo/nginx:v1",
@@ -524,7 +524,7 @@ class TestPushImage:
         with (
             patch("regshape.libs.docker.operations.export_image", side_effect=_export_for_push),
             patch("regshape.libs.docker.operations.execute_layout_push") as execute,
-            patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+            patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
             pytest.raises(ValueError, match="does not match"),
         ):
             push_image("nginx:latest", "registry.io/myrepo/nginx:v1", client=client)
@@ -552,7 +552,7 @@ class TestPushImage:
             patch("regshape.libs.docker.operations.export_image", side_effect=export),
             patch("regshape.libs.docker.operations.execute_layout_push") as execute,
             patch("regshape.libs.transport.client.RegistryClient") as construct,
-            patch("regshape.libs.transport.client.resolve_credentials") as credentials,
+            patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
             pytest.raises(error),
         ):
             push_image("nginx:latest", "registry.io/myrepo/nginx:v1", client=client)

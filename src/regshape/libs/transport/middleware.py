@@ -270,7 +270,7 @@ class MiddlewarePipeline:
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, Optional
@@ -378,6 +378,7 @@ class AuthMiddleware(BaseMiddleware):
     :param base_url: Configured registry origin for validating 401 issuers and
         probe redirects. When omitted, an absolute original request URL can
         supply the origin; relative requests cannot establish a trusted origin.
+    :param identity_token: Keyword-only separate identity snapshot, taking Bearer precedence.
     """
 
     def __init__(
@@ -386,10 +387,16 @@ class AuthMiddleware(BaseMiddleware):
         password: Optional[str] = None,
         registry: str = "<unknown>",
         base_url: Optional[str] = None,
+        *,
+        identity_token: str | None = None,
     ) -> None:
-        """Configure credentials and the trusted origin used for negotiation and challenge discovery."""
+        """Retain separate credential material and validate identity input before any dispatch."""
+        from regshape.libs.auth._token import _validate_identity_token
+
+        _validate_identity_token(identity_token)
         self._username = username
         self._password = password
+        self._identity_token = identity_token
         self._registry = registry
         self._base_url = base_url
 
@@ -405,10 +412,13 @@ class AuthMiddleware(BaseMiddleware):
         Off-origin successes still pass through. Every 401, including an auth
         retry or redirected probe, requires the configured issuer; a registry-
         issued external token realm remains valid. Rejected responses are closed.
+        Identity-aware requests/probes/retries suppress inherited HTTP credentials.
         """
         processed_request = request
         try:
             processed_request = self.process_request(request)
+            if self._identity_token is not None:
+                processed_request = replace(processed_request, suppress_implicit_auth=True)
             response = next_handler(processed_request)
         except Exception as exc:
             return self.handle_error(processed_request, exc)
@@ -449,9 +459,14 @@ class AuthMiddleware(BaseMiddleware):
         normalized_www_auth, normalized_scheme = _normalize_www_authenticate(
             www_auth
         )
-        auth_value = registryauth.authenticate(
-            normalized_www_auth, self._username, self._password
-        )
+        if self._identity_token is None:
+            auth_value = registryauth.authenticate(normalized_www_auth, self._username, self._password)
+        else:
+            auth_value = registryauth.authenticate(
+                normalized_www_auth, self._username, self._password,
+                identity_token=self._identity_token, base_url=origin,
+                timeout=processed_request.timeout if processed_request.timeout is not None else 30,
+            )
 
         # Build the retry request with the negotiated Authorization header.
         retry_headers = dict(processed_request.headers)
@@ -466,6 +481,7 @@ class AuthMiddleware(BaseMiddleware):
             timeout=processed_request.timeout,
             allow_redirects=processed_request.allow_redirects,
             response_hook=processed_request.response_hook,
+            suppress_implicit_auth=processed_request.suppress_implicit_auth,
         )
 
         authentication_retry()
@@ -532,6 +548,7 @@ class AuthMiddleware(BaseMiddleware):
             timeout=original_request.timeout,
             allow_redirects=original_request.allow_redirects,
             response_hook=original_request.response_hook,
+            suppress_implicit_auth=original_request.suppress_implicit_auth,
             stream=stream or original_request.response_hook is not None,
         )
         origin = base_url or original_request.url

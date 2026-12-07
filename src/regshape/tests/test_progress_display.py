@@ -20,6 +20,7 @@ import pytest
 import requests
 from click.testing import CliRunner
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.downloads import DownloadWarnings
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
@@ -483,7 +484,7 @@ def test_nested_upload_telemetry_cannot_finalize_failed_success(
         patch.object(terminal, "write", side_effect=write),
         patch.object(terminal, "flush", side_effect=flush),
         patch("regshape.cli.blob.ProgressDisplay", side_effect=display),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond) as http,
         patch("requests.Session.request", side_effect=http),
     ):
@@ -873,7 +874,7 @@ def test_real_download_observations_share_the_renderer(backend: str, tmp_path: P
         })
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request", side_effect=respond),
         patch("requests.Session.request", side_effect=respond),
         ProgressDisplay(stream=terminal, total_blobs=None, columns=lambda: 160) as display,
@@ -1294,7 +1295,7 @@ def test_blob_upload_real_library_consumption(
         patch("regshape.cli.blob.ProgressDisplay", side_effect=display),
         patch.object(ProgressDisplay, "observe", record),
         patch("regshape.libs.blobs.operations.os.fstat", side_effect=stat_source),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond) as http,
         patch("requests.Session.request", side_effect=http),
     ):
@@ -1409,7 +1410,7 @@ def test_blob_download_real_library_wiring(runner: CliRunner, disabled: bool) ->
         args.append("--no-progress")
     with (
         patch("regshape.cli.blob.ProgressDisplay", side_effect=display),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", return_value=response) as http,
         patch("requests.Session.request", side_effect=http),
     ):

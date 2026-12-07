@@ -39,6 +39,8 @@ class RegistryRequest:
         Defaults to True; False is preserved through authentication retries.
     :param response_hook: Optional Requests response hook, preserved through auth
         retries/probes. Runs before Requests can consume redirect bodies.
+    :param suppress_implicit_auth: Internal identity-aware request policy; retain explicit
+        request Authorization but suppress Session.auth/netrc and inherited headers.
     """
     method: str
     url: str
@@ -49,6 +51,7 @@ class RegistryRequest:
     timeout: Optional[int] = None
     allow_redirects: bool = True
     response_hook: Callable[..., requests.Response] | None = None
+    suppress_implicit_auth: bool = False
 
     def __post_init__(self) -> None:
         """Validate request fields."""

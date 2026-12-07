@@ -16,6 +16,7 @@ import logging
 import requests
 
 from regshape.libs.decorators.call_details import http_request
+from regshape.libs.auth._token import _access_token, _exchange_identity_token, _validate_identity_token
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.observation import observe_authentication
 from typing import Optional
@@ -74,7 +75,7 @@ def _split_auth_params(params_str: str) -> list:
         parts.append(''.join(current))
     return parts
 
-def _get_basic_auth(username: str, password: str) -> str:
+def _get_basic_auth(username: str | None, password: str | None) -> str:
     """
     Returns the basic authentication credentials as Base64 string.
     :param username: The username to use for authentication
@@ -91,7 +92,11 @@ def _get_basic_auth(username: str, password: str) -> str:
 def _get_auth_token(
         auth_header: dict[str, str],
         username: Optional[str] = None, 
-        password: Optional[str] = None
+        password: Optional[str] = None,
+        *,
+        identity_token: str | None = None,
+        base_url: str | None = None,
+        timeout: int = 30,
         ) -> str:
     """
     Signs into an OCI registry using the token authentication method. See
@@ -103,14 +108,20 @@ def _get_auth_token(
     :type username: str
     :param password: The password to use for authentication
     :type password: str
+    :param identity_token: Separate Docker identity token; takes Bearer precedence.
+    :param base_url: Trusted registry origin; absent it, identity realms must use HTTPS.
+    :param timeout: Positive finite identity-exchange timeout in seconds.
     :return: The bearer token string
     :rtype: str
 
-    Only the ACR sentinel username with a nonempty password enables the
+    Identity material uses a direct bounded refresh POST, without GET or Basic.
+    Otherwise only the ACR sentinel username with a nonempty password enables the
     refresh-token POST fallback. A failed fallback retains the GET rejection.
     Both exchanges use the shared HTTP path; report grouping is explicit and
     does not change ordinary Requests redirect or credential negotiation policy.
     """
+
+    _validate_identity_token(identity_token)
 
     # Ensure realm is present
     try:
@@ -146,6 +157,11 @@ def _get_auth_token(
 
     # Get the parameters from the authentication request
     query_params = {key: auth_header[key] for key in param_keys}
+
+    if identity_token is not None:
+        return _access_token(_exchange_identity_token(
+            realm, query_params, identity_token, base_url=base_url, timeout=timeout,
+        ))
 
     # Make a request to the `realm` with `service` and `scope` endpoint to get the token
     try:
@@ -239,23 +255,42 @@ def _try_refresh_token_exchange(
 def authenticate(
         auth_header: str,
         username: Optional[str] = None,
-        password: Optional[str] = None
+        password: Optional[str] = None,
+        *,
+        identity_token: str | None = None,
+        base_url: str | None = None,
+        timeout: int = 30,
         ) -> str:
     """
-    Authenticates the user based on the authentication header. The authentication 
-    header
+    Return Basic credentials or a Bearer access token from a registry challenge.
+
+    Identity tokens take Bearer precedence; Basic still requires a real pair.
+    Without identity material, password/anonymous and gated ACR behavior is unchanged.
 
     :param auth_header: The authentication header
     :type auth_header: str
+    :param username: Optional real username.
+    :param password: Optional real password.
+    :param identity_token: Separate identity material, never sent as Basic.
+    :param base_url: Trusted origin for identity realm TLS policy; HTTPS required if absent.
+    :param timeout: Positive finite identity-exchange timeout in seconds.
     :return: The authentication string to use in the request
     :rtype: str
     """
-    auth_header = _parse_auth_header(auth_header)
-    scheme = auth_header['scheme'].lower()
+    _validate_identity_token(identity_token)
+    parsed = _parse_auth_header(auth_header)
+    scheme = parsed['scheme'].lower()
     if scheme == 'basic':
+        if identity_token is not None and (username is None or password is None):
+            raise AuthError("Basic authentication requires real username/password credentials")
         return _get_basic_auth(username, password)
     elif scheme == 'bearer':
-        return _get_auth_token(auth_header, username, password)
+        if identity_token is not None:
+            return _get_auth_token(
+                parsed, username, password,
+                identity_token=identity_token, base_url=base_url, timeout=timeout,
+            )
+        return _get_auth_token(parsed, username, password)
     else:
-        log.error(f"Unknown authentication method: {auth_header['scheme']}")
-        raise AuthError(f"Unknown authentication method: {auth_header['scheme']}")
+        log.error(f"Unknown authentication method: {parsed['scheme']}")
+        raise AuthError(f"Unknown authentication method: {parsed['scheme']}")

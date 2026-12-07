@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import (
     TransferDirection,
     TransferPhase,
@@ -400,7 +401,7 @@ def test_real_client_preserves_live_download_streaming(
             assert not response._content_consumed
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.decorators.call_details.requests.request", return_value=response) as http,
         patch("requests.Session.request", side_effect=http),
         patch.object(response, "close", wraps=response.close) as close,
@@ -551,7 +552,7 @@ def test_real_client_retries_do_not_double_count_chunks(middleware: bool, failur
         return _response(status=201, headers={"Docker-Content-Digest": DIGEST})
 
     with (
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.libs.auth.registryauth.authenticate", return_value="synthetic-token"),
         patch("regshape.libs.decorators.call_details.requests.request", side_effect=respond) as http,
     ):

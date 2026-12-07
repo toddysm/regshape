@@ -185,10 +185,9 @@ The snapshot is not iterable or a drop-in tuple. Repr exclusion does not protect
 direct attribute access or serialization; never log credential values.
 Anonymous snapshots have all fields `None`. This resolver only reads material:
 it does not authenticate, verify, refresh, store, migrate or remove credentials.
-Client/ordinary/pooled identity-token authentication is the separate
-[#284](https://github.com/toddysm/regshape/issues/284) work item, not delivered by
-credential resolution alone. Existing clients still use the legacy resolver and
-report its token-bearing error until that integration lands.
+`RegistryClient` resolves the full snapshot once at construction. Ordinary
+middleware, non-middleware and pooled download requests use that same identity
+material; worker forks never reread configuration or helpers.
 
 Complete explicit username/password pairs retain precedence, including empty
 strings. Partial pairs are ignored, never merged with stored material. A nonempty
@@ -224,6 +223,59 @@ token-bearing object also raise that subtype. Resolution propagates it before
 ordinary helper-I/O fallback, so invalid identity material cannot silently select
 another password or become anonymous. Ordinary misses/faults retain the
 Hub/non-Hub policies above.
+
+## Identity-token authentication
+
+Python callers may supply a separate keyword-only token:
+
+```python
+from regshape.libs.transport import RegistryClient, TransportConfig
+from regshape.libs.auth.registryauth import authenticate
+
+client = RegistryClient(TransportConfig(
+    "registry.example.com", identity_token="synthetic-identity"
+))
+token = authenticate(
+    'Bearer realm="https://registry.example.com/token",service="registry"',
+    identity_token="synthetic-identity", timeout=30,
+)
+```
+
+Non-authentication CLI commands use stored material through the same client;
+no additional CLI credential flag is needed. A Bearer challenge with identity
+material sends one direct form POST containing `grant_type=refresh_token`,
+`refresh_token`, `client_id=regshape`, service and applicable scope. There is no
+preliminary token GET, username/password form field, or password/anonymous
+fallback after rejection. Only the returned access token authorizes registry
+requests. A real pair from the same selected source can serve Basic challenges;
+an identity token alone cannot.
+
+`authenticate`, `AuthMiddleware` and pooled negotiation accept keyword-only
+`identity_token`. Direct `authenticate` additionally accepts `base_url=None` and
+`timeout=30`. Identity realms must be credential-free HTTP(S) without fragments,
+backslashes, whitespace or control characters. HTTPS is required unless the
+caller explicitly supplies a trusted HTTP base origin; an HTTPS registry cannot
+downgrade. Redirects fail before their bodies are buffered. Exchanges use a
+positive finite timeout, bound decoded JSON to 1 MiB, close responses and report
+sanitized `AuthError`. `access_token` is preferred over `token`; the selected
+value must be nonempty ASCII without whitespace/control characters.
+
+Identity-aware resource requests, probes, retries, redirects and token POSTs
+suppress implicit Session authentication, netrc credentials and inherited
+Authorization headers without disabling proxies/environment handling or
+mutating a caller's session policy. Explicit negotiated same-origin headers
+remain usable; foreign redirects strip them.
+
+Pooled downloads retain per-scope single-flight negotiation, expiry validation
+and generation handling. Failed refreshes do not publish partial tokens or cache
+exceptions. Construct a new client to reload changed stored credentials; refresh
+tokens returned by a token endpoint are not persisted.
+
+Without identity material, ordinary password/anonymous Bearer GET behavior is
+unchanged. Only a GET 401 with the Azure Container Registry all-zero username
+and a nonempty password enables the existing refresh fallback; failed fallback
+retains the original rejection. The new bounded/sanitized identity policy does
+not claim to harden unrelated ordinary legacy GET behavior.
 
 ## `verify_credentials`
 

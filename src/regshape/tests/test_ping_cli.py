@@ -56,7 +56,7 @@ class TestPingCommand:
         """Helper failures cannot become successful authentication-required ping results."""
         error = AuthError("Credential lookup failed", "sanitized helper fault")
         with (
-            patch("regshape.libs.transport.client.resolve_credentials", side_effect=error),
+            patch("regshape.libs.transport.client.resolve_auth_credentials", side_effect=error),
             patch("regshape.cli.ping.ping_registry") as ping,
             patch("requests.request") as request,
         ):

@@ -19,6 +19,7 @@ import pytest
 import requests
 from click.testing import CliRunner
 
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.downloads import DownloadWarnings, separate_log_output
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
@@ -75,7 +76,7 @@ def _invoke(
 
     with (
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("requests.request", side_effect=respond) as send,
         patch("requests.Session.request", side_effect=send),
         patch("regshape.cli.components.ProgressDisplay", side_effect=console.artifact_display),
@@ -553,7 +554,7 @@ def test_loopback_download_controls_preserve_exact_bytes_and_drain_scratch(
     with (
         DownloadFixture(objects) as server,
         _console_streams(runner, console),
-        patch("regshape.libs.transport.client.resolve_credentials", return_value=(None, None)),
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
         patch("regshape.cli.components.ProgressDisplay", side_effect=console.artifact_display),
     ):
         source = f"{server.authority}/repo"
