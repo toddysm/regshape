@@ -264,9 +264,34 @@ Existing positional calls remain valid. **Security hardening:** the legacy
 `registry_path=True` keyword alone no longer authorizes unvalidated paths.
 Conflicting legacy/context hints raise
 `ValueError("Conflicting request-report URL context")`. Bare calls without
-context stay conservative. Built-in semantic/redirect context propagation is
-the separate [integration item #296](https://github.com/toddysm/regshape/issues/296);
-this library API does not claim that later integration is delivered.
+context stay conservative. Built-in manifest, blob, upload/mount, tag, catalog
+and referrer operations supply their known selectors independently of optional
+asset grouping. Download workers retain only their own request's evidence.
+Single-page tag/catalog calls treat an explicit `last` as a public selector;
+all-pages traversal discloses a Link cursor only when it equals an item in
+the current page. Empty pages and merely tag-shaped tokens do not prove a cursor.
+
+Low-level `RegistryClient.request` and its HTTP convenience methods accept
+`url_context=ReportURLContext(...)` for caller-owned semantic evidence.
+The client consumes it before middleware and callbacks; unrelated raw HTTP
+calls do not inherit that evidence. For example:
+
+```python
+context = ReportURLContext(
+    "registry", client.base_url, repository="team/app", reference="latest",
+)
+with client.get("/v2/team/app/manifests/latest", url_context=context) as response:
+    response.raise_for_status()
+```
+
+Observers resolve each Location against its actual prepared request URL and
+classify the target again. Foreign `/v2/` paths receive no registry trust;
+supported storage templates require the operation's known digest, including
+on the registry host. Original, physical, redirect, final and last URL fields
+retain matching evidence through collection. A proposed blocked target is
+not a dispatched row or a successful final endpoint. This metadata introduces
+no network actions and changes neither redirect authorization nor endpoint
+equality, transfer accounting or body ownership.
 
 `redact_header_value` and `redact_headers` also accept keyword-only `url_context`
 and `base_url`. For relative Location/Content-Location/Link targets, `base_url`

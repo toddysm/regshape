@@ -44,6 +44,7 @@ from regshape.libs.progress import (
 )
 from regshape.libs.refs import format_ref, is_digest, validate_digest
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import registry_request
 
 _MANIFEST_CHUNK_SIZE = 64 * 1024
 DEFAULT_MANIFEST_ACCEPT = ",".join(sorted(ALL_MANIFEST_MEDIA_TYPES))
@@ -121,7 +122,10 @@ def get_manifest(
     path = f"/v2/{repo}/manifests/{reference}"
     with PullReport("manifest get", client, repo, reference) as report, _ManifestProgress(progress_callback) as progress:
         stream_options = {"stream": True} if progress_callback is not None else {}
-        with ClosingResponse(client.get(path, headers={"Accept": accept}, **stream_options)) as response:
+        with ClosingResponse(registry_request(
+            client, "get", path, repository=repo, reference=reference, digest=known_digest(reference),
+            headers={"Accept": accept}, **stream_options,
+        )) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
             content_type = response.headers.get("Content-Type", "")
             digest = response.headers.get("Docker-Content-Digest", "")
@@ -169,7 +173,10 @@ def head_manifest(
     if accept is None:
         accept = DEFAULT_MANIFEST_ACCEPT
     path = f"/v2/{repo}/manifests/{reference}"
-    response = client.head(path, headers={"Accept": accept})
+    response = registry_request(
+        client, "head", path, repository=repo, reference=reference, digest=known_digest(reference),
+        headers={"Accept": accept},
+    )
     _raise_for_manifest_error(response, client.config.registry, repo, reference)
     digest = response.headers.get("Docker-Content-Digest", "")
     media_type = response.headers.get("Content-Type", "")
@@ -289,7 +296,9 @@ def push_manifest(
             repo=repo, expected_digest=expected_digest,
         )
         with ClosingResponse(binding.send(
-            client.put, path, headers={"Content-Type": content_type}, data=body,
+            registry_request, client, "put", path, repository=repo, reference=reference,
+            digest=expected_digest or known_digest(reference),
+            headers={"Content-Type": content_type}, data=body,
         )) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
             reported = response.headers.get("Docker-Content-Digest", "")
@@ -349,7 +358,9 @@ def delete_manifest(
     if strict:
         validate_manifest_digest(digest)
     path = f"/v2/{repo}/manifests/{digest}"
-    response = client.delete(path)
+    response = registry_request(
+        client, "delete", path, repository=repo, reference=digest, digest=known_digest(digest),
+    )
     _raise_for_manifest_error(response, client.config.registry, repo, digest)
 
 

@@ -38,6 +38,7 @@ from regshape.libs.progress import TransferDirection, TransferPhase, TransferPro
 from regshape.libs.transport._coordinator import _Job, _Status, _Worker
 from regshape.libs.transport.middleware import RetryMiddleware
 from regshape.libs.transport.models import RegistryResponse
+from regshape.libs.transport.observation import registry_request
 
 if TYPE_CHECKING:
     from regshape.libs.artifacts.storage import SafeDirectory
@@ -337,8 +338,10 @@ class _FullBlob:
                     if initial_response is not None:
                         response, initial_response = initial_response, None
                     else:
-                        response = client.get(
+                        response = registry_request(
+                            client, "get",
                             f"/v2/{self.repo}/blobs/{self.digest}",
+                            repository=self.repo, digest=self.digest,
                             stream=True,
                             headers={"Accept-Encoding": "identity"},
                             response_hook=_bounded_blob_redirect,

@@ -36,6 +36,7 @@ from regshape.libs.auth.credentials import resolve_auth_credentials
 # Preserve the existing module-level import API; clients use the full snapshot.
 from regshape.libs.auth.credentials import resolve_credentials as resolve_credentials
 from regshape.libs.decorators.call_details import http_request
+from regshape.libs.decorators.sanitization import ReportURLContext
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.body import _UploadBody
 from regshape.libs.transport.middleware import (
@@ -500,6 +501,8 @@ class RegistryClient:
         method: str,
         path: str,
         headers: Optional[dict] = None,
+        *,
+        url_context: ReportURLContext | None = None,
         **kwargs,
     ) -> requests.Response:
         """Issue an authenticated HTTP request to the registry.
@@ -522,6 +525,9 @@ class RegistryClient:
             (e.g. /v2/myrepo/manifests/latest).
         :param headers: Optional request headers. A shallow copy is taken so
             that the caller dict is never mutated.
+        :param url_context: Optional operation-owned public URL evidence for
+            reporting without asset bindings. Consumed before middleware;
+            it never changes transport or grants redirect permission.
         :param kwargs: Additional keyword arguments forwarded to the HTTP
             request (e.g. data, params, stream). ``allow_redirects=False``
             disables automatic redirects, including authentication probes

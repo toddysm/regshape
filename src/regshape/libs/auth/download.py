@@ -25,7 +25,7 @@ from regshape.libs.auth.registryauth import (
 )
 from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError
-from regshape.libs.transport.observation import observe_authentication
+from regshape.libs.transport.observation import authentication_url_context, observe_authentication
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,8 @@ def negotiate_download_token(
     refresh-token POST fallback; failures retain the original GET 401.
     Both exchanges request identity encoding and reject redirects in a response
     hook before redirect-body buffering; token JSON remains bounded to 1 MiB.
+    Validated scope and service supply request-local report URL evidence without
+    retaining token values or authorizing other origins.
 
     :param challenge: Registry-issued WWW-Authenticate value.
     :param username: Resolved credential snapshot, possibly anonymous.
@@ -109,6 +111,7 @@ def negotiate_download_token(
     params = {"service": service} if service else {}
     if scope:
         params["scope"] = scope
+    authentication_url_context(realm, service, scope)
     credentials = (username, password) if username is not None and password is not None else None
     if identity_token is not None:
         payload = _exchange_identity_token(

@@ -37,6 +37,7 @@ from regshape.libs.progress import (
 )
 from regshape.libs.refs import validate_digest
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import registry_request
 
 if TYPE_CHECKING:
     from regshape.libs.artifacts.storage import SafeDirectory
@@ -366,8 +367,10 @@ def _download_manifest_with_context(
         progress, _DownloadFile(path, output_dir_fd) as output,
     ):
         with ClosingResponse(
-            client.get(
+            registry_request(
+                client, "get",
                 f"/v2/{repo}/manifests/{reference}",
+                repository=repo, reference=reference, digest=requested or expected_digest,
                 headers={"Accept": accept, "Accept-Encoding": "identity"},
                 stream=True,
                 response_hook=reject_redirect,

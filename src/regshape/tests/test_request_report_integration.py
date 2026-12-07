@@ -23,21 +23,29 @@ import pytest
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blobs
+from regshape.libs.catalog import list_catalog, list_catalog_all
 from regshape.libs.decorators import (
     RequestReportCollector,
     TelemetryConfig,
     telemetry_session,
 )
 from regshape.libs.errors import RequestReportError
+from regshape.libs.decorators.call_details import http_request
 from regshape.libs.manifests import get_manifest
+from regshape.libs.referrers import list_referrers
+from regshape.libs.tags import list_tags, list_tags_all
+from regshape.libs.transport.observation import observe_transfer
 from regshape.tests.artifact_fixtures import address
 from regshape.tests.test_artifact_options import runner as runner
 from regshape.tests.test_pull_request_report import _registry
 from regshape.tests.test_request_observation import (
     _Network,
+    BASE,
+    PATH,
     _client,
     _result,
     network as network,
+    reports as reports,
 )
 from regshape.tests.test_request_report import _request
 from regshape.tests.test_request_report_cli import (
@@ -50,6 +58,139 @@ pytestmark = pytest.mark.skipif(
     sys.platform not in {"darwin", "linux"},
     reason="Native private report namespace required",
 )
+
+
+@pytest.mark.parametrize("kind", ["tags", "catalog"])
+@pytest.mark.parametrize("proven", [False, True])
+@pytest.mark.parametrize("empty", [False, True])
+def test_link_cursor_requires_current_page_evidence(reports, network, kind, proven, empty):
+    """Follow functional Link cursors unchanged but never promote tag-shaped opaque tokens."""
+    catalog = kind == "catalog"
+    item = "team/app" if catalog else "release-1"
+    cursor = item if proven else "opaque-cursor-canary"
+    route = "/v2/_catalog" if catalog else "/v2/repo/tags/list"
+    key = "repositories" if catalog else "tags"
+    page = {key: [] if empty else [item]}
+    final = {key: []}
+    if not catalog:
+        page["name"] = final["name"] = "repo"
+    raw = json.dumps(page).encode()
+    tail = json.dumps(final).encode()
+    link = f'<{route}?n=1&last={cursor}>; rel="next"'
+    network.routes = [
+        (200, {"Content-Length": str(len(raw)), "Link": link}, raw),
+        (200, {"Content-Length": str(len(tail))}, tail),
+    ]
+    with reports.operation("list", "pull"):
+        if catalog:
+            result = list_catalog_all(_client(), page_size=1).repositories
+        else:
+            result = list_tags_all(_client(), "repo", page_size=1).tags
+    _, rows, calls = _result(reports, network)
+    assert result == ([] if empty else [item])
+    assert len(network.ledger) == len(rows) == len(calls) == 2
+    assert cursor in network.ledger[1][1] or cursor.replace("/", "%2F") in network.ledger[1][1]
+    shown = cursor.replace("/", "%2F") if proven and not empty else "<redacted:unclassified>"
+    expected = BASE + route + "?n=1&last=" + shown
+    assert rows[0].endpoint == BASE + route + "?n=1"
+    assert rows[1].endpoint == calls[1].original_endpoint == calls[1].final_endpoint == expected
+    assert b"opaque-cursor-canary" not in reports._store.path.read_bytes()
+
+
+@pytest.mark.parametrize("catalog", [False, True])
+def test_explicit_pagination_selector_is_public_without_an_asset_binding(reports, network, catalog):
+    """A public single-page selector supplies evidence even without optional transfer attribution."""
+    payload = b'{"repositories":[]}' if catalog else b'{"name":"repo","tags":[]}'
+    network.routes = [(200, {"Content-Length": str(len(payload))}, payload)]
+    with reports.operation("list", "pull"):
+        if catalog:
+            list_catalog(_client(), page_size=3, last="team/app")
+        else:
+            list_tags(_client(), "repo", page_size=3, last="release-1")
+    _, [row], [call] = _result(reports, network)
+    route = "/v2/_catalog" if catalog else "/v2/repo/tags/list"
+    last = "team%2Fapp" if catalog else "release-1"
+    assert row.endpoint == call.original_endpoint == call.last_endpoint == (
+        BASE + route + "?n=3&last=" + last
+    )
+
+
+@pytest.mark.parametrize("semantic", [False, True])
+@pytest.mark.parametrize("worker", [False, True])
+def test_operation_context_is_not_inherited_by_reentrant_or_later_http(
+    reports, network, semantic, worker,
+):
+    """Reentrant semantic calls use their own evidence; raw calls never inherit an active worker's."""
+    network.routes = [
+        (200, {"Content-Length": "2"}, b"{}"),
+        (200, {"Content-Length": "2"}, b"ok"),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+
+    def hook(response, **kwargs):
+        """Perform an independently classified call during Requests' active response-hook boundary."""
+        if semantic:
+            assert get_manifest(_client(), "other", "nested")[0] == "ok"
+        else:
+            assert http_request(BASE + PATH).content == b"ok"
+
+    def middleware(request, next_handler):
+        """Inject a hook without bypassing the real semantic operation or client observer."""
+        request.response_hook = hook
+        return next_handler(request)
+
+    def receive():
+        """Exercise either ordinary logical allocation or the coordinator's worker wrapper."""
+        return get_manifest(_client(middlewares=[middleware]), "repo", "moving")
+
+    with reports.operation("manifest and unrelated HTTP", "pull"):
+        assert (observe_transfer(receive)() if worker else receive())[0] == "{}"
+        assert http_request(BASE + PATH).content == b"ok"
+    _, rows, calls = _result(reports, network)
+    rows.sort(key=lambda row: row.sequence)
+    assert rows[0].endpoint == BASE + "/v2/repo/manifests/moving"
+    if semantic:
+        assert rows[1].endpoint == BASE + "/v2/other/manifests/nested"
+    else:
+        assert rows[1].endpoint == rows[2].endpoint
+    assert "/repo/" not in rows[2].endpoint and "a" * 64 not in rows[2].endpoint
+    assert len({call.id for call in calls}) == 3
+
+
+def test_referrer_subject_and_selected_type_survive_collection_without_group_binding(reports, network):
+    """Referrer provenance retains the exact selected subject/type without an optional asset binding."""
+    digest = "sha256:" + "a" * 64
+    payload = b'{"schemaVersion":2,"manifests":[]}'
+    network.routes = [(200, {"Content-Length": str(len(payload))}, payload)]
+    with reports.operation("referrers", "pull"):
+        assert not list_referrers(
+            _client(), "repo", digest, artifact_type="application/example.sbom",
+        ).manifests
+    _, [row], [call] = _result(reports, network)
+    expected = BASE + "/v2/repo/referrers/" + digest + "?artifactType=application%2Fexample.sbom"
+    assert row.endpoint == call.original_endpoint == call.final_endpoint == call.last_endpoint == expected
+
+
+@pytest.mark.parametrize("by_digest", [False, True])
+def test_manifest_storage_redirect_uses_only_preexisting_operation_digest(reports, network, by_digest):
+    """A tag alone cannot authorize a storage object even when the response advertises its digest."""
+    payload = b"{}"
+    digest = address(payload)
+    hexadecimal = digest.split(":")[1]
+    target = f"https://storage.example/download/private-capability/{hexadecimal}"
+    network.routes = [
+        (307, {"Content-Length": "0", "Location": target, "Docker-Content-Digest": digest}, b""),
+        (200, {"Content-Length": "2"}, payload),
+    ]
+    with reports.operation("manifest", "pull"):
+        assert get_manifest(_client(), "repo", digest if by_digest else "moving")[0] == "{}"
+    _, [first, final], [call] = _result(reports, network)
+    suffix = (
+        f"/download/<redacted:path-credential>/{hexadecimal}" if by_digest
+        else "/" + "/".join(["<redacted:unclassified-segment>"] * 3)
+    )
+    expected = "https://storage.example" + suffix
+    assert first.redirect_target == final.endpoint == call.final_endpoint == expected
 
 
 @pytest.mark.parametrize("command", ["artifact", "config", "layer", "blob", "manifest"])

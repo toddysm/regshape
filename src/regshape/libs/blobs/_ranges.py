@@ -33,6 +33,7 @@ from regshape.libs.progress import TransferPhase
 from regshape.libs.transport._coordinator import (
     _Coordinator, _DownloadCancelled, _Job, _Status, _StrategyFallback, _Worker,
 )
+from regshape.libs.transport.observation import registry_request
 
 _CONTENT_RANGE = re.compile(
     r"bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\*)", re.IGNORECASE,
@@ -407,8 +408,10 @@ class _RangePart:
             retry_response: requests.Response | None = None
             try:
                 self.receiving = True
-                response = worker.client.get(
+                response = registry_request(
+                    worker.client, "get",
                     f"/v2/{blob.full.repo}/blobs/{blob.full.digest}",
+                    repository=blob.full.repo, digest=blob.full.digest,
                     stream=True, headers=headers, response_hook=_bounded_blob_redirect,
                 )
                 self.receiving = False

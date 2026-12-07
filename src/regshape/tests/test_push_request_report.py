@@ -140,6 +140,15 @@ def test_upload_facades_keep_opaque_session_chunks_and_exact_acknowledgements(
     assert group.kind == "blob" and group.digest_source == "requested"
     assert {call.group_id for call in calls} == {group.id}
     assert len({call.upload_id for call in calls}) == 1 and calls[0].upload_id is not None
+    base = "https://registry.example/v2/repo/blobs/uploads/"
+    expected_endpoints = [
+        base,
+        *([base + "<redacted:upload-session>?state=<redacted:session>"] * chunks),
+        base + "<redacted:upload-session>?state=<redacted:session>&digest=" + digest.replace(":", "%3A"),
+    ]
+    assert [row.endpoint for row in rows] == expected_endpoints
+    assert [call.original_endpoint for call in calls] == expected_endpoints
+    assert [call.final_endpoint for call in calls] == expected_endpoints
     assert [call.chunk_index for call in calls[1:-1]] == list(range(chunks))
     expected_ranges = [
         (start, min(len(raw), start + 3) - 1) for start in range(0, len(raw), 3)
@@ -322,6 +331,8 @@ def test_mount_outcome_never_invents_fallback(monkeypatch, reports, network, fac
     assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0
     assert report.summary.assets_already_present == int(accepted)
     assert report.operation.outcome == ("succeeded" if accepted else "failed")
+    expected = "https://registry.example/v2/repo/blobs/uploads/?from=source&mount=" + digest.replace(":", "%3A")
+    assert row.endpoint == call.original_endpoint == call.final_endpoint == expected
 
 
 @pytest.mark.parametrize("facade", [mount_blob, mount_blob_result])

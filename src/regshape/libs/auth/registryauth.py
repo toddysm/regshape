@@ -20,7 +20,7 @@ from regshape.libs.auth._token import (
     _TOKEN_CLIENT_ID, _access_token, _exchange_identity_token, _validate_identity_token,
 )
 from regshape.libs.errors import AuthError
-from regshape.libs.transport.observation import observe_authentication
+from regshape.libs.transport.observation import authentication_url_context, observe_authentication
 from typing import Optional
 
 log = logging.getLogger(__name__)
@@ -120,6 +120,8 @@ def _get_auth_token(
     refresh-token POST fallback. A failed fallback retains the GET rejection.
     Both exchanges use the shared HTTP path; report grouping is explicit and
     does not change ordinary Requests redirect or credential negotiation policy.
+    Parsed service/repository scope supplies only this authentication call's
+    URL disclosure evidence; the realm and credentials are not retained there.
     """
 
     _validate_identity_token(identity_token)
@@ -158,6 +160,7 @@ def _get_auth_token(
 
     # Get the parameters from the authentication request
     query_params = {key: auth_header[key] for key in param_keys}
+    authentication_url_context(realm, auth_header["service"], auth_header.get("scope", ""))
 
     if identity_token is not None:
         return _access_token(_exchange_identity_token(

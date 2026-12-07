@@ -131,6 +131,10 @@ def test_nested_shared_subject_platforms_keep_every_reference(
     assert len(references[shared.digest]) == 3
     assert {ref.ordinal for ref in references[shared.digest] if ref.role == "content"} == {1}
     assert {call.group_id for call in calls} == {group.id for group in groups.values()}
+    assert [row.endpoint for row in sorted(rows, key=lambda row: row.sequence)] == [
+        url for _, url in network.ledger
+    ]
+    assert all(call.original_endpoint == call.final_endpoint == call.last_endpoint for call in calls)
     if concurrency < 2:
         assert network.reads == 14
         assert report.summary.remote_elapsed_s == 56
@@ -187,7 +191,34 @@ def test_unknown_buffered_root_does_not_invent_kind_digest_or_verification(repor
     assert report.summary.verified_download_bytes == 0
     assert network.reads == 2
     assert row.headers_s == 2 and row.full_response_s == 8
+    assert row.endpoint == call.original_endpoint == call.final_endpoint == call.last_endpoint == (
+        "https://registry.example/v2/repo/manifests/moving"
+    )
     assert report.summary.operation_elapsed_s == report.summary.remote_elapsed_s == 8
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_blob_storage_redirect_retains_digest_after_worker_scope_restores(reports, network, pooled):
+    """Both receivers preserve object routes at streamed completion without extra requests or reads."""
+    payload = b"verified blob"
+    digest = address(payload)
+    hexadecimal = digest.split(":")[1]
+    target = f"https://storage.example/download/private-capability/{hexadecimal}?sig=private-signature"
+    network.routes = [
+        (307, {"Content-Length": "0", "Location": target}, b""),
+        (200, {"Content-Length": str(len(payload))}, payload),
+    ]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        get_blob(
+            _client(), "repo", digest,
+            download_options=DownloadOptions(concurrency=1) if pooled else DownloadOptions.legacy(),
+        )
+    report, [first, final], [call] = _result(reports, network)
+    expected = f"https://storage.example/download/<redacted:path-credential>/{hexadecimal}?sig=<redacted:signature>"
+    assert first.endpoint == call.original_endpoint == f"https://registry.example/v2/repo/blobs/{digest}"
+    assert first.redirect_target == final.endpoint == call.final_endpoint == call.last_endpoint == expected
+    assert report.summary.verified_download_bytes == len(payload)
+    assert len(network.ledger) == 2 and network.reads == 3
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -336,6 +367,7 @@ def test_retry_retains_attempts_but_counts_verified_entity_once(
     assert report.summary.verified_download_bytes == len(payload)
     assert report.summary.received_body_bytes == len(payload)
     assert report.summary.operation_elapsed_s == report.summary.remote_elapsed_s == 10
+    assert [row.endpoint for row in rows] == [url for _, url in network.ledger]
 
 
 def test_etag_restart_keeps_discarded_range_and_all_network_bytes(
