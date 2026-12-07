@@ -15,12 +15,11 @@ import requests
 
 from regshape.libs._http import ClosingResponse
 from regshape.libs.auth._token import (
-    _access_token, _exchange_identity_token, _reject_token_redirect, _token_payload,
+    _TOKEN_CLIENT_ID, _access_token, _exchange_identity_token, _reject_token_redirect, _token_payload,
     _validate_identity_token, _validate_token_realm,
 )
 from regshape.libs.auth.registryauth import (
     _ACR_REFRESH_TOKEN_USERNAME,
-    _TOKEN_CLIENT_ID,
     _get_basic_auth,
     _parse_auth_header,
 )

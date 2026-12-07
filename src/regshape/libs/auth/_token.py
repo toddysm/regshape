@@ -11,6 +11,8 @@ from regshape.libs._http import ClosingResponse, close_response
 from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError, IdentityTokenError, ManifestError
 
+_TOKEN_CLIENT_ID = "regshape"
+
 
 class _IdentityAuth(requests.auth.AuthBase):
     """Disable Session.auth/netrc and retain only explicit per-request Authorization."""
@@ -172,7 +174,7 @@ def _exchange_identity_token(
                 data={
                     "grant_type": "refresh_token",
                     "refresh_token": identity_token,
-                    "client_id": "regshape",
+                    "client_id": _TOKEN_CLIENT_ID,
                     **params,
                 },
                 headers={"Accept-Encoding": "identity"},

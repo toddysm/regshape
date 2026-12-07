@@ -16,7 +16,9 @@ import logging
 import requests
 
 from regshape.libs.decorators.call_details import http_request
-from regshape.libs.auth._token import _access_token, _exchange_identity_token, _validate_identity_token
+from regshape.libs.auth._token import (
+    _TOKEN_CLIENT_ID, _access_token, _exchange_identity_token, _validate_identity_token,
+)
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.observation import observe_authentication
 from typing import Optional
@@ -24,7 +26,6 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 _ACR_REFRESH_TOKEN_USERNAME = "00000000-0000-0000-0000-000000000000"
-_TOKEN_CLIENT_ID = "regshape"
 
 def _parse_auth_header(auth_header: str) -> dict:
     """

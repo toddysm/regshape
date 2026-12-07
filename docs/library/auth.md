@@ -260,6 +260,9 @@ positive finite timeout (scalar seconds or a `(connect, read)` pair), bound deco
 JSON to 1 MiB, close responses and report
 sanitized `AuthError`. `access_token` is preferred over `token`; the selected
 value must be nonempty ASCII without whitespace/control characters.
+In non-middleware clients, an explicit `timeout=None` on a resource request
+leaves that request unbounded but uses `TransportConfig.timeout` for the
+identity-token exchange.
 
 Identity-aware resource requests, probes, retries, redirects and token POSTs
 suppress implicit Session authentication, netrc credentials and inherited

@@ -401,7 +401,7 @@ class RegistryClient:
         method: str, 
         url: str, 
         req_headers: dict, 
-        timeout: float | tuple[float, float],
+        timeout: float | tuple[float, float] | None,
         **kwargs
     ) -> requests.Response:
         """Validate 401 issuers before legacy negotiation, disposing owned challenges and probes.
@@ -410,6 +410,8 @@ class RegistryClient:
         no-challenge fallback. Valid external token realms remain registry policy.
         Successful off-origin responses are unchanged; rejected retry responses
         are closed while valid final responses remain caller-owned.
+        An explicit None resource timeout retains the configured finite timeout
+        for identity exchanges without changing resource/probe timeout semantics.
         """
         if self._session is not None:
             kwargs["session"] = self._session
@@ -476,7 +478,8 @@ class RegistryClient:
         else:
             auth_value = registryauth.authenticate(
                 normalized_www_auth, self._username, self._password,
-                identity_token=self._identity_token, base_url=self.base_url, timeout=timeout,
+                identity_token=self._identity_token, base_url=self.base_url,
+                timeout=timeout if timeout is not None else self.config.timeout,
             )
         req_headers["Authorization"] = f"{normalized_scheme} {auth_value}"
 

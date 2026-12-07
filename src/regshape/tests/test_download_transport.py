@@ -235,6 +235,30 @@ def test_real_identity_snapshot_authenticates_and_workers_never_resolve(
     assert set(state.headers) == {None, "Bearer refresh-1"}
 
 
+@pytest.mark.parametrize("configured_timeout", [7, (1, 5)])
+def test_legacy_identity_none_timeout_uses_config_for_exchange(
+    server, configured_timeout: float | tuple[float, float],
+) -> None:
+    """Unbounded legacy resource requests retain the configured finite identity-exchange timeout."""
+    from regshape.libs.decorators.call_details import http_request
+
+    authority, state = server
+    client = RegistryClient(TransportConfig(
+        authority, insecure=True, enable_middleware=False, timeout=configured_timeout,
+        identity_token="identity-canary",
+    ))
+    with patch("regshape.libs.auth._token.http_request", wraps=http_request) as exchange, patch(
+        "regshape.libs.transport.client.http_request", wraps=http_request,
+    ) as resource:
+        with client.get("/v2/repo/blobs/opaque", timeout=None, stream=True) as response:
+            assert response.content == state.payload
+    exchange.assert_called_once()
+    assert exchange.call_args.kwargs["timeout"] == configured_timeout
+    assert resource.call_count == 2
+    assert all(call.kwargs["timeout"] is None for call in resource.call_args_list)
+    assert state.token_posts == 1 and state.token_calls == []
+
+
 def test_identity_middleware_mutation_rejects_unsafe_fork() -> None:
     """Changing middleware identity material invalidates the strict safe-fork credential comparison."""
     client = RegistryClient(TransportConfig("registry.example", identity_token="identity-canary"))
