@@ -251,6 +251,32 @@ def test_sanitized_platform_expansion_freezes_coverage_without_aborting_operatio
             assert "x=y" not in json.dumps(_json(report))
 
 
+@pytest.mark.parametrize("action", ["add", "describe", "reorder"])
+def test_sanitized_group_name_expansion_freezes_coverage_without_aborting_operation(tmp_path, action):
+    """All group-label paths retain bounded metadata and report lost coverage without interrupting callers."""
+    label = "https://registry.example/v2/?" + "&".join(["x=y"] * 800)
+    assert len(label) < 4096 and len(sanitize_report_url(label)) > 32768
+    with pytest.raises(RequestReportError, match="report_coverage"):
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            with reports.operation("pull", "pull") as scope:
+                if action == "add":
+                    scope.add_group(label, kind="layer")
+                elif action == "describe":
+                    group = scope.add_group("Layer", kind="unknown")
+                    scope.describe_group(group, kind="layer", name=label)
+                else:
+                    scope.add_group("Layer", kind="layer", digest=DIGEST, order=1)
+                    scope.add_group(label, kind="layer", digest=DIGEST, order=0)
+                group = scope.add_group("Blob")
+                _request(scope, group)
+            [report] = reports.iter_reports()
+            assert report.operation.outcome == "succeeded"
+            assert not report.collection.complete
+            assert report.collection.failure.code == "report_coverage"
+            assert report.summary.request_attempt_count == report.collection.missing_request_count == 1
+            assert len(json.dumps(_json(report))) < 32768
+
+
 def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(reports):
     """Each later export reads stored safe provenance, not whichever telemetry configuration is active."""
     assert reports.url_redaction == "safe"

@@ -525,6 +525,17 @@ def test_scoped_ipv6_origins_remain_valid_context_and_url_authority(origin):
     ), url_context=context)
 
 
+def test_scoped_ipv6_zone_case_is_preserved_and_distinguishes_disclosure_origins():
+    """Case-sensitive zone names cannot inherit another interface's public operation evidence."""
+    origin = "https://[FE80::1%25ETH0]"
+    context = ReportURLContext("registry", origin, repository="team/app", reference="latest")
+    url = origin + "/v2/team/app/manifests/latest"
+    shown = "https://[fe80::1%25ETH0]/v2/team/app/manifests/latest"
+    assert sanitize_report_url(url, url_context=context) == shown
+    assert sanitize_report_url(shown, url_context=context) == shown
+    assert "team/app" not in sanitize_report_url(url.replace("%25ETH0", "%25eth0"), url_context=context)
+
+
 def test_huge_secrets_markers_userinfo_and_encoded_paths_do_not_bypass_redaction():
     """Discarded components have no raw-input cap and marker-like input grants no public span."""
     context = ReportURLContext("registry", _REGISTRY, repository="team/app", reference="latest")
@@ -567,6 +578,20 @@ def test_relative_url_headers_preserve_significant_empty_path_segments(name):
 def test_relative_url_resolution_does_not_strip_leading_controls(name):
     """Resolving before validation must not turn a rejected header target into a trusted path."""
     assert redact_header_value(name, "\x00../manifests/latest", base_url=_REGISTRY + "/v2/blobs/old") == (
+        "<redacted:unclassified>"
+    )
+
+
+@pytest.mark.parametrize("name", ["Location", "Content-Location"])
+@pytest.mark.parametrize("control", ["\r", "\n", "\t"])
+@pytest.mark.parametrize("relative", [False, True])
+def test_url_headers_reject_embedded_controls_before_resolution(name, control, relative):
+    """Reference parsing cannot strip a control into a context-authorized resource selector."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", reference="latest")
+    target = "/v2/team/app/manifests/la" + control + "test"
+    if not relative:
+        target = _REGISTRY + target
+    assert redact_header_value(name, target, url_context=context, base_url=_REGISTRY + "/v2/") == (
         "<redacted:unclassified>"
     )
 

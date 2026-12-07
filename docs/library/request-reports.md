@@ -511,6 +511,8 @@ collection freezes as `report_coverage`, without preventing the operation body
 or changing its primary exception. No oversized operation label is retained.
 An oversized sanitized descriptor platform is omitted with the same explicit
 coverage failure, not allowed to abort the underlying transfer.
+Expanded group names use the same bounded-marker/coverage policy for creation,
+description updates and reordered shared-digest declarations.
 
 Native secure storage currently requires **Linux/macOS**, a compatible filesystem,
 trusted effective-user/administrator ownership, no symlink path components or

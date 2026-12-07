@@ -413,6 +413,14 @@ class _Invocation:
         if self.failure is None:
             self.failure = RequestReportError(error.code, error.stage)
 
+    def label(self, value: str) -> str:
+        """Sanitize a caller label, freezing coverage with a bounded marker if expansion exceeds records."""
+        shown = sanitize_report_text(value)
+        if len(shown) > 32768:
+            self.freeze(RequestReportError("report_coverage"))
+            return "<redacted:oversized-metadata>"
+        return shown
+
     def get(self, kind: str, key: str) -> tuple[str, str] | None:
         """Resolve detail without a Python cache; read failure freezes observation too."""
         if self.failure is not None:
@@ -542,6 +550,7 @@ class ReportScope:
         selection ordinal for groups declared by concurrent workers.
         For a shared digest, the earliest supplied ordinal and its label/kind win.
         Repeated declarations strengthen verification but never weaken it.
+        Oversized sanitized names freeze collection coverage without rejecting the operation.
         """
         if order is not None:
             _count(order)
@@ -567,7 +576,7 @@ class ReportScope:
                             if proposed < ordering:
                                 ordering = proposed
                                 record = replace(record,
-                                                 name=sanitize_report_text(name), kind=kind)
+                                                 name=self._inv.label(name), kind=kind)
                             if verified and not record.verified:
                                 record = replace(
                                     record, verified=True,
@@ -582,7 +591,7 @@ class ReportScope:
                 if existing:
                     return discovery
             identity = "discovery" if category == "discovery" else self._inv.identity("group")
-            group = Group(identity, category, sanitize_report_text(name), kind, digest,
+            group = Group(identity, category, self._inv.label(name), kind, digest,
                           digest_source, verified)
             ordinal = self._inv.next_id if order is None else order
             ordering = ("1" if category == "discovery" else "2") + f"{ordinal:020}"
@@ -705,7 +714,7 @@ class ReportScope:
             self._inv.put("reference:" + group_id, identity, f"{self._inv.next_id:020}", reference)
 
     def describe_group(self, group_id: str, *, kind: GroupKind, name: str | None = None) -> None:
-        """Resolve an asset's interpretation from operation metadata, without inventing a digest."""
+        """Describe an asset without inventing a digest; expanded names freeze coverage, not the operation."""
         if kind not in {"unknown", "index", "manifest", "config", "layer", "content", "blob"}:
             raise ValueError("Invalid request-report group kind")
         with self._inv.collector._store.lock:
@@ -718,7 +727,7 @@ class ReportScope:
                 ordering, raw = current
                 record = _decode(Group, raw)
                 self._inv.put("group", group_id, ordering, replace(
-                    record, name=record.name if name is None else sanitize_report_text(name), kind=kind,
+                    record, name=record.name if name is None else self._inv.label(name), kind=kind,
                 ))
 
     def record_verified_download(self, digest: str, size: int) -> None:

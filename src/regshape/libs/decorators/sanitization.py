@@ -90,6 +90,12 @@ _SIGNED_HEADERS = {
 }
 
 
+def _normalized_host(host: str) -> str:
+    """Normalize address/DNS case without conflating case-sensitive IPv6 zone identifiers."""
+    address, separator, zone = host.partition("%")
+    return address.lower() + separator + zone
+
+
 def _endpoint(value: str) -> tuple[SplitResult, str]:
     """Parse HTTP/scoped-IPv6 authorities without silently accepting stripped controls or bracket suffixes."""
     if (
@@ -117,7 +123,7 @@ def _endpoint(value: str) -> tuple[SplitResult, str]:
         parsed.netloc.rsplit("@", 1)[-1], re.IGNORECASE,
     ) is None:
         raise ValueError("Invalid request-report endpoint")
-    host = host.lower()
+    host = _normalized_host(host)
     authority = f"[{host}]" if ":" in host else host
     if port is not None:
         authority += f":{port}"
@@ -125,8 +131,8 @@ def _endpoint(value: str) -> tuple[SplitResult, str]:
 
 
 def _origin(parsed: SplitResult) -> tuple[str, str | None, int]:
-    """Compare normalized schemes, hosts and effective ports, never path spelling."""
-    return (parsed.scheme.lower(), parsed.hostname.lower() if parsed.hostname else None,
+    """Compare normalized origins with case-sensitive IPv6 zones, never path spelling."""
+    return (parsed.scheme.lower(), _normalized_host(parsed.hostname) if parsed.hostname else None,
             parsed.port if parsed.port is not None else (443 if parsed.scheme.lower() == "https" else 80))
 
 
@@ -566,7 +572,9 @@ def _header_attribute(value: str, *, allow_flag: bool = False) -> tuple[str, str
 
 def _header_url(value: str, context: ReportURLContext | None, base: str | None) -> str:
     """Resolve against the actual request URL without collapsing path segments or stripping controls."""
-    if not value or ord(value[0]) <= 0x20:
+    if not value or ord(value[0]) <= 0x20 or any(
+        unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value
+    ):
         raise ValueError("Invalid URL header")
     if base is not None:
         from regshape.libs.transport.urls import _resolve_reference
