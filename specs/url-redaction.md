@@ -2,7 +2,7 @@
 
 <!-- doc-type: reference -->
 
-- Status: **Proposal revision 3 - review clarifications incorporated;
+- Status: **Proposal revision 4 - review clarifications incorporated;
   not implemented.**
 - Tracking: [#290](https://github.com/toddysm/regshape/issues/290).
 - Planning format: full product requirements and engineering design.
@@ -17,6 +17,9 @@ and requested this document as a pull request for full design review.
 Revision 2 added an explicitly selected mode with **no URL redaction**.
 Revision 3 closes review gaps in provenance, header/error disclosure, storage
 cleanup, compatibility, measurable acceptance and delivery dependencies.
+Revision 4 extends error protection to upload sessions and echoed registry
+payloads, and requires a security-preserving rollback rather than an unchanged
+older release with known diagnostic bypasses.
 Sections describing redaction apply
 to the default mode; sections 7B and D7 define the explicit exception. This is
 an additional requested obligation, not a rewrite of #290's frozen body.
@@ -737,6 +740,22 @@ or retain a raw transport exception as its cause/context. Translate after the
 raw exception handler has exited, rather than merely hiding its traceback
 while leaving a raw chained cause. The same safe error contract applies in
 unsafe mode; complete URLs belong only in the explicitly selected URL fields.
+Apply this error-disclosure contract to all affected registry/storage failure
+helpers and CLI handlers, not only authentication. In particular,
+`_raise_for_upload_error` currently includes the upload session in its 404
+message; blob/manifest error helpers and the analogous tag/catalog/referrer
+helpers propagate server-controlled OCI messages/details or response text.
+Do not echo any of those free-form strings or session identifiers in exception
+messages, diagnostic cause/context text, console errors, JSON errors or logs.
+Use fixed operation/status classifications; preserve existing exception classes,
+structured status information, safe codes and failure precedence. For example,
+an upload 404 may display `Upload session not found (HTTP 404).`, never its
+session ID; a manifest rejection may display
+`Manifest request failed (HTTP 400).`, never an echoed signed URL.
+Retain only independently proven public context when adding resource metadata.
+Raw Requests exceptions caught at affected CLI boundaries must not be printed
+unchanged. This is safe error construction/output, not an attempt to sanitize
+arbitrary server prose, and it applies in both disclosure modes.
 Existing authentication body suppression
 must remain, not be relaxed by the more useful token URL.
 
@@ -957,6 +976,7 @@ credential-free and R8 is the explicit URL-only disclosure exception.
 | Retry, cancellation, concurrent workers | Existing invocation-local attribution, synchronization and failure precedence; no new resend. |
 | Unsafe collector/configuration mismatch | Raise the exact `ValueError` in D7 before dispatch/capture; use matching settings as in its Python example. |
 | Failed token request | D5's fixed safe AuthError message, fields and cause/context; auth-login stderr and logs contain no raw realm or transport exception. |
+| Upload/registry failure | Preserve error class/status/code; use D5's fixed safe operation/status text, never an upload session or server-provided message/detail/body that could echo a credential-bearing URL. |
 | Unsafe orphan storage | Warn before capture; publish exact owned directory/owner, create private non-secret marker, and follow section 11's liveness/ownership-checked targeted cleanup. |
 | Unsafe flag with verbosity zero | Existing telemetry-off behavior wins; no raw capture, warning or URL emission. |
 
@@ -1042,22 +1062,32 @@ must be checked before upgrading or rolling back an installation.
 
 ### N. Rollback
 
-Revert the runtime/diagnostic change and accompanying documentation in a
-reviewed follow-up package. Conservative old redaction returns, and new
-exports from the old package use version 1 again; existing version 2 exports
+Rollback means a **reviewed security-preserving build**, not installation of
+an unchanged older release. Revert the useful-URL/unsafe-mode additions as
+needed, but retain D5's header/body/error hardening. If a rollback cannot retain
+an affected diagnostic emitter safely, disable that emitter and use fixed safe
+failure output with the original nonzero exit semantics. Never restore raw
+debug URLs, Location headers, session-bearing errors or server-prose echoes.
+An unchanged older release has those known bypasses and is **not safe-only**,
+even after removing the new options or turning off debug output.
+
+The reviewed rollback returns conservative report redaction; if it restores
+the old writer, new exports use version 1 again. Existing version 2 exports
 remain version 2 and potentially unsafe. No private-spool migration or
-retroactive sanitization is offered.
+retroactive sanitization is offered. Validate the rollback build with the same
+default-mode URL/header/body/session/error canaries before release.
 
 Caller recovery is explicit rather than a silent compatibility shim:
 
-- An old CLI rejects scripts still passing `--unsafe-urls` with Click's
+- A rollback CLI without the flag rejects scripts passing `--unsafe-urls` with Click's
   `No such option: --unsafe-urls` usage error (exit 2) before the operation.
-  Remove the flag to accept safe-only diagnostics, or pin/reinstall a reviewed
-  version supporting it. Do not retry a successful transfer just for visibility.
-- Old Python constructors reject `url_redaction="unsafe"` (or `"safe"`) with
+  Remove the flag to accept the **reviewed rollback's** conservative diagnostics,
+  or pin/reinstall a reviewed version supporting it. Do not retry a successful
+  transfer just for visibility.
+- Rollback Python constructors without the setting reject `url_redaction="unsafe"` (or `"safe"`) with
   `TypeError` for an unexpected keyword argument. Remove the keyword from both
-  collector and configuration when accepting the old safe-only behavior, or
-  pin a compatible version. Also remove reads of new provenance/path accessors.
+  collector and configuration when accepting the reviewed rollback behavior,
+  or pin a compatible reviewed version. Also remove reads of new provenance/path accessors.
   Do not catch TypeError and automatically resend an operation in another mode.
 - Readers must keep support for already exported version 2 and its required
   mode, or fail explicitly on it. Do not rewrite `schema_version` to 1 or
@@ -1078,15 +1108,15 @@ One reviewed pull request per item after the implementation gate.
 | --- | --- | --- | --- |
 | 1 | Library URL policy and contextual collection | Approved design | Implement D1-D4/D6 with exact examples, proven public cursors, safe markers, idempotency, finite Link attributes, unknown-field fallback and no raw secret in default-mode stored/exported records; introduce safe-mode schema 2 provenance. |
 | 2 | Physical/semantic operation and redirect integration | 1 | Built-in registry/auth/worker paths provide provenance, including Link-followed pagination without trusting tag-shaped secrets; preserve ordinary resources, two different same-host storage hops and relative Locations; match the independent dispatch ledger and unchanged counts/timing/identity; rejected targets never become dispatched rows. |
-| 3 | Related debug/log and authentication-error safety | 1, 2 | Apply D5 at shared formatting/logging boundaries, including direct calls, structured header attributes/media parameters, body-preview suppression and fixed safe auth messages/causes; secret canaries absent from default text/JSON/logs and failed auth-login stderr. No dependency on unsafe mode. |
+| 3 | Related debug/log and operation-error safety | 1, 2 | Apply D5 at shared formatting/logging boundaries, including direct calls, structured header attributes/media parameters, body-preview suppression and fixed safe auth/upload/registry messages/causes; preserve error classes/status/codes while preventing session/server-prose echoes at actual console/JSON/log sinks. No dependency on unsafe mode. |
 | 4 | Explicit unsafe URL mode and CLI parameter | 1, 2, 3 | Implement 7B/D7 in library and shared leaf options; preserve every URL component across capture/text/JSON/export/logs; persist/export the mode; exact mismatch error/example, warnings, owned-spool discovery/marker/cleanup, no implicit enablement and safe isolation; retain header/body/error protections. Pass section 10's safe and unsafe performance gates. File R8 as this linked immutable obligation before implementation. |
-| 5 | Final user and library documentation | 1, 2, 3, 4 | Update guide, command reference, library/schema/privacy guidance, original policy reconciliation and exact examples; document schema 2 migration, private unsafe rerun, synthetic issue reporting, orphan discovery/cleanup, caller rollback recovery and reduced raw debug detail. |
+| 5 | Final user and library documentation | 1, 2, 3, 4 | Update guide, command reference, library/schema/privacy guidance, original policy reconciliation and exact examples; document schema 2 migration, private unsafe rerun, synthetic issue reporting, orphan discovery/cleanup, security-preserving rollback/caller recovery and reduced raw debug/error detail. |
 
 Provisional engineering estimates, not dates or delivery commitments:
 policy/collector 1-2 days implementation + 1 day tests;
 operation/observer integration 1-2 days + 1 day tests;
 unsafe capture/CLI selection 0.5-1 day + 0.5-1 day tests;
-debug/log handling 1 day + 0.5-1 day tests;
+debug/log/error handling 1-2 days + 1 day tests;
 documentation 0.5 day + 0.5 day example/link review;
 combined release/rollback preparation 0.5 day. Storage/provider coverage and
 debug-header classification are the principal uncertainty. No new team
@@ -1132,6 +1162,11 @@ Add focused cases in existing tests, not a new test framework:
   canaries, including secret parameter names. Test connection/timeout/request
   failures with a secret-bearing auth realm and raw exception text; scan actual
   auth-login stderr, both log formats and exposed error fields/cause/context.
+  Add upload-404 session and blob/manifest/tag/catalog/referrer error-body
+  signed-URL canaries at the corresponding CLI/JSON/log sinks, with direct
+  library exception-class/status assertions. Include the same default-mode
+  canaries in the reviewed rollback validation; an unchanged older release
+  must not be advertised as safe.
   Scan actual output sinks, not merely an already sanitized in-memory object.
 - Apply section 10's fixed synthetic performance comparisons before accepting
   item 4. Record all reference/candidate measurements and threshold decisions;
