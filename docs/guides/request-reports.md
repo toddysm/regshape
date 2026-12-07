@@ -42,16 +42,19 @@ The following table projects selected schema-2 fields from a **synthetic
 successful blob pull**, not a replacement console/JSON format. `D` denotes
 one full known blob digest. In an actual report it is printed in full.
 Every row shown is a physical dispatch; the grouped console shows Authentication
-first even though the asset challenge happened earlier.
+first even though the asset challenge happened earlier. These examples use the
+current built-in observers, which do not yet supply operation-owned URL context.
+The authentication GET supplies `service` and `scope`; both storage URLs use
+a one-segment path and a `sig` query parameter.
 
 | Sequence | Group | Method | Sanitized endpoint | Status | Attempt / hop |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Blob - D | GET | `https://registry.example/<redacted-path>` | 401 | asset attempt 1 / 0 |
-| 2 | Authentication | GET | `https://auth.example/token?<redacted>` | 401 | token GET attempt 1 / 0 |
+| 1 | Blob - D | GET | `https://registry.example/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 401 | asset attempt 1 / 0 |
+| 2 | Authentication | GET | `https://auth.example/token?service=<redacted:unclassified>&scope=<redacted:unclassified>` | 401 | token GET attempt 1 / 0 |
 | 3 | Authentication | POST | `https://auth.example/token` | 200 | token fallback attempt 2 / 0 |
-| 4 | Blob - D | GET | `https://registry.example/<redacted-path>` | 302 | asset attempt 2 / 0 |
-| 5 | Blob - D | GET | `https://storage.example/<redacted-path>?<redacted>` | 307 | asset attempt 2 / 1 |
-| 6 | Blob - D | GET | `https://cdn.example/<redacted-path>?<redacted>` | 200 | asset attempt 2 / 2 |
+| 4 | Blob - D | GET | `https://registry.example/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 302 | asset attempt 2 / 0 |
+| 5 | Blob - D | GET | `https://storage.example/<redacted:unclassified-segment>?sig=<redacted:signature>` | 307 | asset attempt 2 / 1 |
+| 6 | Blob - D | GET | `https://cdn.example/<redacted:unclassified-segment>?sig=<redacted:signature>` | 200 | asset attempt 2 / 2 |
 
 Here `request_attempt_count=6`, `logical_call_count=2`,
 `authentication_request_count=2`, `redirect_hop_count=2` and
@@ -81,15 +84,20 @@ A synthetic chunked blob upload can have these schema-2 projections:
 
 | Method | Sanitized path | Status | Call annotation / meaning |
 | --- | --- | --- | --- |
-| HEAD | `/<redacted-path>` | 404 | `missing_blob`; normal prerequisite, not a failed push |
-| POST | `/<redacted-path>` | 202 | Upload initiation |
-| PATCH | `/<redacted-path>` | 202 | `chunk_index=0`, inclusive range 0-2 |
-| PUT | `/<redacted-path>?<redacted>` | 201 | Acknowledged commit of the three-byte entity |
+| HEAD | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 404 | `missing_blob`; normal prerequisite, not a failed push |
+| POST | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/` | 202 | Upload initiation |
+| PATCH | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 202 | `chunk_index=0`, inclusive range 0-2 |
+| PUT | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>?digest=<redacted:unclassified>` | 201 | Acknowledged commit of the three-byte entity |
 
 Four physical requests use three unique paths if PATCH and PUT use the same
 actual upload-session path. POST actually targets `/v2/team/app/blobs/uploads/`;
 built-in observers conservatively redact all these paths. Location rotation to
 a new path would increase the unique count even when displays look identical.
+The display preserves each slash and query-pair position, not the unproven
+resource names. Callers explicitly supplying
+[matching URL context](../library/request-reports.md#url-context-for-explicit-observers)
+can retain the approved public components; these context-free examples do not
+promise that automatic propagation is already available.
 The upload ID is an
 invocation-local scope ID, not that session secret.
 An acknowledged unique asset counts once in `assets_uploaded` and contributes
