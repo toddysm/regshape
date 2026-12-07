@@ -275,7 +275,8 @@ Low-level `RegistryClient.request` and its HTTP convenience methods accept
 `url_context=ReportURLContext(...)` for caller-owned semantic evidence.
 The client consumes it before middleware and callbacks and lends it only to
 terminal dispatches. Unrelated raw HTTP calls, including middleware calls
-before or after its continuation, do not inherit that evidence or call identity.
+before or after its continuation or reentry from a diagnostic output stream,
+do not inherit that evidence or call identity.
 For example:
 
 ```python
@@ -289,7 +290,9 @@ with client.get("/v2/team/app/manifests/latest", url_context=context) as respons
 Observers resolve each Location against its actual prepared request URL and
 classify the target again. Foreign `/v2/` paths receive no registry trust;
 supported storage templates require the operation's known digest, including
-on the registry host. Original, physical, redirect, final and last URL fields
+on the registry host. A manifest push can use its already-computed submitted
+payload identity even without strict acknowledgement checks.
+Original, physical, redirect, final and last URL fields
 retain matching evidence through collection. A proposed blocked target is
 not a dispatched row or a successful final endpoint. This metadata introduces
 no network actions and changes neither redirect authorization nor endpoint

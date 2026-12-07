@@ -266,6 +266,26 @@ def test_standalone_manifest_keeps_alias_request_methods_and_acknowledgement(
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_tag_manifest_push_redirect_uses_already_verified_payload_digest(reports, network, strict):
+    """Legacy and strict tag PUTs recognize only the already-computed submitted object."""
+    raw = document(children=[])
+    digest = address(raw)
+    target = "https://storage.example/download/private-capability/" + digest.split(":")[1]
+    network.routes = [
+        (307, {"Content-Length": "0", "Location": target}, b""),
+        (201, {"Content-Length": "0", "Docker-Content-Digest": digest}, b""),
+    ]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        assert push_manifest(
+            _client(), "repo", "release", raw, expected_digest=digest if strict else None,
+        ) == digest
+    _, [first, final], [call] = _result(reports, network)
+    expected = target.replace("private-capability", "<redacted:path-credential>")
+    assert first.redirect_target == final.endpoint == call.final_endpoint == expected
+    assert [method for method, _ in network.ledger] == ["PUT", "PUT"]
+
+
 @pytest.mark.parametrize("confirmation", ["different", "invalid", "empty", "sha512", "missing"])
 def test_legacy_manifest_acknowledgement_requires_consistent_digest_evidence(reports, network, confirmation):
     """Keep legacy header returns but count only absent or payload-verified confirmation digests."""

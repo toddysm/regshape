@@ -971,6 +971,8 @@ def observed_http_request(
 
     The internal suppress_implicit_auth option retains environment/proxy handling
     and explicit request headers without changing a borrowed session's auth policy.
+    Only the terminal wrapper restores its consumed dispatch capability; debug
+    output can reenter after this observer returns but before that wrapper exits.
     """
     suppress_implicit_auth = kwargs.pop("suppress_implicit_auth", False)
 
@@ -1003,7 +1005,7 @@ def observed_http_request(
         or (not logical.authentication and logical is not _registry_dispatch.get())
     ):
         logical_token = _logical.set(_LogicalCall(scope))
-    dispatch_token = _registry_dispatch.set(None)
+    _registry_dispatch.set(None)
     token = _attempt.set(None)
     try:
         if session is not None:
@@ -1019,7 +1021,6 @@ def observed_http_request(
             return dispatch(owned)
     finally:
         _attempt.reset(token)
-        _registry_dispatch.reset(dispatch_token)
         if redirect_token is not None:
             _redirect_chain.reset(redirect_token)
         if logical_token is not None:

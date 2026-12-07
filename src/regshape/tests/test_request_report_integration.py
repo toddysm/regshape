@@ -202,6 +202,44 @@ def test_operation_context_is_not_inherited_by_reentrant_or_later_http(
     assert len({call.id for call in calls}) == 3
 
 
+@pytest.mark.parametrize("format_", ["text", "json"])
+def test_debug_output_reentry_cannot_reuse_consumed_registry_dispatch(
+    reports, network, monkeypatch, format_,
+):
+    """A telemetry sink's raw HTTP remains independent after the outer physical send finishes."""
+    payload = b'{"name":"repo","tags":[]}'
+    network.routes = [
+        (200, {"Content-Length": str(len(payload))}, payload),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    output = io.StringIO()
+    write = output.write
+    dispatched = False
+    raw_url = BASE + "/v2/repo/tags/list?n=3&last=release-canary"
+
+    def reentrant_write(text):
+        """Reenter exactly once while debug_call still owns the returned registry response."""
+        nonlocal dispatched
+        if not dispatched:
+            dispatched = True
+            assert http_request(raw_url).content == b"ok"
+        return write(text)
+
+    monkeypatch.setattr(output, "write", reentrant_write)
+    with reports.operation("debug output reentry", "pull"):
+        with telemetry_session(TelemetryConfig(
+            debug_calls_enabled=True, output_format=format_, output=output,
+        )):
+            assert list_tags(_client(), "repo", page_size=3, last="release-canary").tags == []
+    _, rows, calls = _result(reports, network)
+    rows.sort(key=lambda row: row.sequence)
+    assert dispatched and rows[0].endpoint == raw_url
+    assert "release-canary" not in rows[1].endpoint
+    assert rows[1].endpoint.endswith("last=<redacted:unclassified>")
+    assert len({call.id for call in calls}) == 2
+    assert all(row.attempt == 1 for row in rows)
+
+
 def test_referrer_subject_and_selected_type_survive_collection_without_group_binding(reports, network):
     """Referrer provenance retains the exact selected subject/type without an optional asset binding."""
     digest = "sha256:" + "a" * 64

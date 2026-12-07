@@ -265,7 +265,9 @@ def push_manifest(
     Opt-in reporting identifies submitted bytes, preserves separate alias PUTs,
     and counts only a 201 PUT carrying that payload with consistent digest
     evidence as acknowledged. Report-only header verification never tightens
-    legacy returns/errors. It never probes or rolls back a lost publication.
+    legacy returns/errors. Its precomputed payload identity also supplies URL
+    evidence for storage redirects without requiring strict mode. It never
+    probes or rolls back a lost publication.
     """
     from regshape.libs.manifests.download import _digest_algorithm, _validate_inputs
 
@@ -297,7 +299,7 @@ def push_manifest(
         )
         with ClosingResponse(binding.send(
             registry_request, client, "put", path, repository=repo, reference=reference,
-            digest=expected_digest or known_digest(reference),
+            digest=expected_digest or known_digest(reference) or identity,
             headers={"Content-Type": content_type}, data=body,
         )) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
