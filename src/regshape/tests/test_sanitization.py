@@ -526,6 +526,34 @@ def test_link_preserves_only_finite_relations_and_omits_secret_extension_names()
     assert redact_header_value("Link", f'<{target}>; rel="next secret-canary"', url_context=context) == f"<{target}>"
 
 
+@pytest.mark.parametrize("public_last", [None, "latest"])
+def test_link_redaction_preserves_targets_and_relations_across_repeated_sanitization(public_last):
+    """Finite URL markers remain structural URL content, not nested Link brackets."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", public_last=public_last)
+    value = (
+        f'<{_REGISTRY}/v2/team/app/tags/list?n=3&last=latest&sig=header-canary&header-canary=private>; rel="next", '
+        f'<{_REGISTRY}/private/header-canary>; rel="last"'
+    )
+    cursor = public_last or "<redacted:unclassified>"
+    expected = (
+        f'<{_REGISTRY}/v2/team/app/tags/list?n=3&last={cursor}&sig=<redacted:signature>&'
+        '<redacted:parameter-name>=<redacted:unclassified>>; rel="next", '
+        f'<{_REGISTRY}/<redacted:unclassified-segment>/<redacted:unclassified-segment>>; rel="last"'
+    )
+    shown = redact_header_value("Link", value, url_context=context)
+    assert shown == expected
+    assert redact_header_value("Link", shown, url_context=context) == expected
+
+
+@pytest.mark.parametrize("nested", [
+    "<private-canary>", "<redacted:private-canary>", "<redacted:<redacted:signature>>",
+])
+def test_link_redaction_does_not_accept_arbitrary_nested_brackets(nested):
+    """Recognizing our finite markers never authorizes malformed nested URI brackets."""
+    value = f'<https://host/{nested}>; rel="next"'
+    assert redact_header_value("Link", value) == "<redacted:unclassified>"
+
+
 @pytest.mark.parametrize("name,value", [
     ("Link", '<https://host/private>; rel="next'),
     ("Link", '<https://host/private>; extension="'),

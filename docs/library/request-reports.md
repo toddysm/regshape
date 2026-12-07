@@ -484,7 +484,9 @@ uses a per-invocation keyed fingerprint; the key is destroyed on close.
 Before accepting any report records, private store metadata persists the
 immutable `"safe"` mode. Every report view/export reads that stored provenance,
 not the current telemetry configuration; missing/unsupported stored provenance
-raises `RequestReportError("spool_read")`. Text reports display
+raises `RequestReportError("spool_read")`. A report's failed provenance read marks
+its collection incomplete even if the caller catches the exception; collector
+context exit still raises the collection failure. Text reports display
 `URL disclosure: safe` immediately below the title. The schema-2 change is
 intentional and requires consumer upgrades; previously discarded secrets cannot
 be reconstructed.

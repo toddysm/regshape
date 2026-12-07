@@ -251,20 +251,31 @@ def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(repo
 
 
 @pytest.mark.parametrize("stored", [None, "unknown", "unsafe"])
-def test_missing_or_unsupported_stored_provenance_is_not_silently_labeled_safe(reports, stored):
-    """This safe-only writer rejects corrupted/unsupported metadata before writing a schema-2 envelope."""
-    with reports.operation("local", "pull"):
-        pass
-    [report] = reports.iter_reports()
-    if stored is None:
-        reports._store.db.execute("DELETE FROM metadata WHERE key='url_redaction'")
-    else:
-        reports._store.db.execute("UPDATE metadata SET value=? WHERE key='url_redaction'", (stored,))
-    reports._store.db.commit()
-    output = io.StringIO()
+@pytest.mark.parametrize("view", ["property", "export"])
+def test_missing_or_unsupported_stored_provenance_is_not_silently_labeled_safe(tmp_path, stored, view):
+    """Caught provenance failures freeze collection, leave output empty and still fail collector exit."""
     with pytest.raises(RequestReportError, match="spool_read"):
-        report.write_json(output)
-    assert output.getvalue() == ""
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            with reports.operation("local", "pull"):
+                pass
+            [report] = reports.iter_reports()
+            if stored is None:
+                reports._store.db.execute("DELETE FROM metadata WHERE key='url_redaction'")
+            else:
+                reports._store.db.execute(
+                    "UPDATE metadata SET value=? WHERE key='url_redaction'", (stored,),
+                )
+            reports._store.db.commit()
+            output = io.StringIO()
+            with pytest.raises(RequestReportError, match="spool_read"):
+                if view == "export":
+                    report.write_json(output)
+                else:
+                    _ = report.url_redaction
+            assert output.getvalue() == ""
+            assert report.operation.outcome == "succeeded"
+            assert not report.collection.complete
+            assert report.collection.failure.code == "spool_read"
 
 
 def test_telemetry_borrows_collector_and_nested_operations_keep_parent(reports):

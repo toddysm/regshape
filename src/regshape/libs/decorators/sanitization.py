@@ -72,6 +72,11 @@ _QUERY_REASONS = {
         "_state", "state", "session", "session_id", "sessionid", "upload_id", "uploadid",
     ), "session"),
 }
+_URL_REDACTION_MARKER = re.compile(
+    r"<redacted:(?:" + "|".join(sorted(set(_QUERY_REASONS.values()) | {
+        "upload-session", "path-credential", "unclassified-segment", "unclassified", "parameter-name",
+    })) + r")>"
+)
 _PUBLIC_QUERY_NAMES = {
     "service", "scope", "grant_type", "offline_token", "n", "last", "digest", "mount",
     "from", "artifacttype", "x-amz-algorithm", "x-amz-date", "x-amz-expires",
@@ -493,11 +498,14 @@ def sanitize_report_url(
 
 
 def _header_parts(value: str, separator: str) -> list[str]:
-    """Split structured headers outside quoted strings and URI brackets; reject malformed syntax."""
+    """Split outside quotes/URI brackets, allowing only finite redaction markers inside targets."""
     parts = []
     start = 0
+    marker_end = 0
     quoted = escaped = bracket = False
     for index, char in enumerate(value):
+        if index < marker_end:
+            continue
         if unicodedata.category(char) in {"Cc", "Cf", "Cs"}:
             raise ValueError("Invalid URL header")
         if escaped:
@@ -509,7 +517,11 @@ def _header_parts(value: str, separator: str) -> list[str]:
         elif not quoted:
             if char == "<":
                 if bracket:
-                    raise ValueError("Invalid URL header")
+                    marker = _URL_REDACTION_MARKER.match(value, index)
+                    if marker is None:
+                        raise ValueError("Invalid URL header")
+                    marker_end = marker.end()
+                    continue
                 bracket = True
             elif char == ">":
                 if not bracket:

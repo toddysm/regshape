@@ -1277,9 +1277,14 @@ class RequestReport:
 
     @property
     def url_redaction(self) -> Literal["safe"]:
-        """Return the store's immutable disclosure provenance, independent of telemetry."""
+        """Read stored provenance; failed reads freeze collection before propagating."""
         self._inv.collector._check()
-        return self._inv.collector.url_redaction
+        with self._inv.collector._store.lock:
+            try:
+                return self._inv.collector.url_redaction
+            except RequestReportError as error:
+                self._inv.freeze(error)
+                raise
 
     @property
     def collection(self) -> Collection:
