@@ -1181,17 +1181,23 @@ class _OperationContext(AbstractContextManager[ReportScope]):
         self, collector: RequestReportCollector, name: str, direction: Direction,
         source: str | None, destination: str | None, independent: bool,
     ) -> None:
-        """Retain sanitized labels now; defer scope allocation until operation entry."""
+        """Bound sanitized operation labels; oversized expansion becomes explicit lost coverage on entry."""
         self.collector = collector
         self.name = sanitize_report_text(name)
         self.direction = direction
         self.source = sanitize_report_location(source)
         self.destination = sanitize_report_location(destination)
+        self.coverage_lost = False
+        for field in ("name", "source", "destination"):
+            value = getattr(self, field)
+            if value is not None and len(value) > 32768:
+                setattr(self, field, "<redacted:oversized-metadata>")
+                self.coverage_lost = True
         self.independent = independent
         self.binding: _ScopeBinding
 
     def __enter__(self) -> ReportScope:
-        """Attach to the active same-collector parent, or allocate an independent root."""
+        """Attach or allocate a root, freezing oversized-label coverage without blocking the operation."""
         with self.collector._store.lock:
             self.collector._check()
             parent = _active_scope.get()
@@ -1216,6 +1222,8 @@ class _OperationContext(AbstractContextManager[ReportScope]):
                     invocation.freeze(RequestReportError("spool_write"))
                 self.collector._next_operation = ordinal
                 self.collector._invocations[ordinal] = invocation
+            if self.coverage_lost:
+                invocation.freeze(RequestReportError("report_coverage"))
             identity = invocation.identity("scope")
             record = Scope(identity, parent_id,
                            self.name,

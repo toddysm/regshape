@@ -229,6 +229,41 @@ def test_expanded_sanitized_urls_do_not_prevent_actual_dispatch_or_redirect(repo
     assert shown in output.getvalue()
 
 
+@pytest.mark.parametrize("field", ["name", "source", "destination"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_expanded_operation_metadata_freezes_collection_without_blocking_dispatch(
+    tmp_path, network, field, fails,
+):
+    """Oversized sanitized labels stay bounded while real operations and primary errors retain precedence."""
+    url = BASE + PATH + "?" + "&".join(["x=y"] * 800)
+    assert len(url) < 4096 and len(sanitize_report_url(url)) > 32768
+    arguments = {"name": "download", "direction": "pull", field: url}
+    primary = _ImmutableError("primary-canary") if fails else None
+    network.routes = [primary if fails else (204, {}, b"")]
+    with pytest.raises(RequestReportError, match="report_coverage"):
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            if fails:
+                with pytest.raises(_ImmutableError) as caught:
+                    with reports.operation(**arguments):
+                        _client().get(PATH, stream=True)
+                assert caught.value is primary
+            else:
+                with reports.operation(**arguments):
+                    with _client().get(PATH, stream=True) as response:
+                        assert response.status_code == 204
+            [report] = reports.iter_reports()
+            assert network.ledger == [("GET", BASE + PATH)]
+            assert report.summary.request_attempt_count == report.collection.missing_request_count == 1
+            assert not report.collection.complete
+            assert report.collection.failure.code == "report_coverage"
+            assert getattr(report.operation, field) == "<redacted:oversized-metadata>"
+            assert report.operation.outcome == ("failed" if fails else "succeeded")
+            output = io.StringIO()
+            report.write_json(output)
+            assert len(output.getvalue()) < 32768
+            assert "x=y" not in output.getvalue()
+
+
 @pytest.mark.parametrize("redirect", [False, True])
 def test_digest_adapter_resends_are_authentication_attempts(reports, network, redirect):
     """Requests' adapter-level Digest resend starts an attempt, retaining any subsequent redirect."""

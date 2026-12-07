@@ -503,6 +503,10 @@ into redaction markers must not prevent a transport-accepted request from being
 dispatched. Unsupported observed metadata can
 freeze collection as `report_coverage` without aborting a completed transfer;
 the collector still raises its collection failure on exit.
+If a sanitized operation name, source or destination expands beyond the
+32,768-character record limit, it becomes `<redacted:oversized-metadata>` and
+collection freezes as `report_coverage`, without preventing the operation body
+or changing its primary exception. No oversized operation label is retained.
 
 Native secure storage currently requires **Linux/macOS**, a compatible filesystem,
 trusted effective-user/administrator ownership, no symlink path components or

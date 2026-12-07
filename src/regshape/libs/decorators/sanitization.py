@@ -92,7 +92,10 @@ _SIGNED_HEADERS = {
 
 def _endpoint(value: str) -> tuple[SplitResult, str]:
     """Parse an HTTP endpoint without silently accepting stripped controls or unsafe authority."""
-    if not isinstance(value, str) or value != value.lstrip() or any(c in value for c in "\r\n\t"):
+    if (
+        not isinstance(value, str) or (value and ord(value[0]) <= 0x20)
+        or value != value.lstrip() or any(c in value for c in "\r\n\t")
+    ):
         raise ValueError("Invalid request-report endpoint")
     parsed = None
     host = None
@@ -352,9 +355,12 @@ def _public_query(name: str, value: str, route: str, context: ReportURLContext |
 
 
 def _url_query(query: str, route: str, context: ReportURLContext | None) -> str:
-    """Preserve pair order, duplicates and approved encoding while removing unknown names/values."""
+    """Preserve empty slots, pair order, duplicates and approved encoding; redact unknown names/values."""
     result = []
     for pair in query.split("&"):
+        if not pair:
+            result.append("")
+            continue
         raw_name, _, raw_value = pair.partition("=")
         name, value = _decoded(raw_name), _decoded(raw_value)
         key = "" if name is None else name.lower()
@@ -488,13 +494,15 @@ def sanitize_report_url(
     if not matches:
         context = None
     path, route = _url_path(parsed.path or "/", context)
-    query = _url_query(parsed.query, route, context) if "?" in value.split("#", 1)[0] else ""
+    has_query = "?" in value.split("#", 1)[0]
+    query = _url_query(parsed.query, route, context) if has_query else ""
     path = "".join(
         f"\\u{ord(char):04x}"
         if unicodedata.category(char) in {"Cc", "Cf", "Cs"} else char
         for char in path
     )
-    return urlunsplit((parsed.scheme.lower(), authority, path, query, ""))
+    shown = urlunsplit((parsed.scheme.lower(), authority, path, query, ""))
+    return shown + "?" if has_query and not query else shown
 
 
 def _header_parts(value: str, separator: str) -> list[str]:

@@ -379,6 +379,9 @@ def test_public_cursor_requires_endpoint_grammar_and_current_operation_evidence(
 
 
 @pytest.mark.parametrize("query,expected", [
+    ("", ""),
+    ("&&", "&&"),
+    ("n=3&&last=latest&", "n=3&&last=latest&"),
     ("n=3&n=5&last=latest", "n=3&n=5&last=latest"),
     ("n=0&last=secret-canary", "n=<redacted:unclassified>&last=<redacted:unclassified>"),
     ("n=1%2500", "n=<redacted:unclassified>"),
@@ -387,7 +390,7 @@ def test_public_cursor_requires_endpoint_grammar_and_current_operation_evidence(
     ("username=secret-canary&_state=secret-canary",
      "username=<redacted:identity>&_state=<redacted:session>"),
     ("%2573ig=secret-canary&secret-canary=value&=secret-canary&&",
-     "&".join(["<redacted:parameter-name>=<redacted:unclassified>"] * 5)),
+     "&".join(["<redacted:parameter-name>=<redacted:unclassified>"] * 3) + "&&"),
     ("n=%0a123&last=latest%26token%3Dsecret-canary",
      "n=<redacted:unclassified>&last=<redacted:unclassified>"),
     ("n=%zz&last=%FF", "n=<redacted:unclassified>&last=<redacted:unclassified>"),
@@ -492,6 +495,17 @@ def test_malformed_endpoint_errors_are_fixed_and_never_echo_raw_input(url):
     with pytest.raises(ValueError, match="^Invalid request-report endpoint$") as caught:
         sanitize_report_url(url)
     assert caught.value.__cause__ is caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("prefix", ["\x00", "\x01", "\x00\x01", "\x1f", " "])
+def test_leading_controls_cannot_be_silently_stripped_from_endpoints_or_origins(prefix):
+    """URL parsing must reject leading C0 controls before urllib can discard them."""
+    url = prefix + _REGISTRY + "/v2/"
+    with pytest.raises(ValueError, match="^Invalid request-report endpoint$") as caught:
+        sanitize_report_url(url)
+    assert caught.value.__cause__ is caught.value.__context__ is None
+    with pytest.raises(ValueError, match="^Invalid request-report URL context$"):
+        ReportURLContext("registry", prefix + _REGISTRY)
 
 
 def test_huge_secrets_markers_userinfo_and_encoded_paths_do_not_bypass_redaction():
