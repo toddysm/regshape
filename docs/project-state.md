@@ -205,7 +205,9 @@ corrections merged through [#268](https://github.com/toddysm/regshape/pull/268),
 [command reference](../specs/cli/auth.md) document network identity, credential
 precedence, helper failures and recovery. This records unreleased 0.2 delivery,
 not live-registry certification. Separate identity-token support
-[#148](https://github.com/toddysm/regshape/issues/148) remains Planned.
+[#148](https://github.com/toddysm/regshape/issues/148) is **In progress** through
+credential resolution [#283](https://github.com/toddysm/regshape/issues/283);
+client integration and final workflow documentation remain pending.
 
 Docker-free, macOS Keychain and Podman authentication guidance is **Implemented**
 under [#86](https://github.com/toddysm/regshape/issues/86), reconciled on
