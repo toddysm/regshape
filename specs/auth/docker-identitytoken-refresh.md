@@ -467,7 +467,7 @@ Explicit SDK input        Selected Docker config/helper
 | Component | Change and existing-feature impact |
 | --- | --- |
 | [credentials.py](../../src/regshape/libs/auth/credentials.py), [auth exports](../../src/regshape/libs/auth/__init__.py) | R1/R2/R4: introduce typed full resolution; legacy wrapper shares that engine. Reuse helper selection, config decoding and aliases instead of maintaining two lookup chains. |
-| [dockercredstore.py](../../src/regshape/libs/auth/dockercredstore.py) | R1/R5: retain standard helper execution/miss and Username/Secret validation. Preserve additional token fields for resolver validation; no helper storage/protocol rewrite. |
+| [dockercredstore.py](../../src/regshape/libs/auth/dockercredstore.py) | R1/R5: retain standard helper execution/miss. Validate all declared identity fields before ordinary Username/Secret checks using the shared internal validator, then preserve them for resolution; no helper storage/protocol rewrite. |
 | [errors.py](../../src/regshape/libs/errors.py) | R5: introduce a sanitized `IdentityTokenError` subtype of `AuthError` so malformed standard/explicit identity material cannot be caught as an ordinary helper fallback. Existing AuthError callers remain compatible. |
 | [TransportConfig/RegistryClient](../../src/regshape/libs/transport/client.py) | R3/R4/R6: append keyword-only explicit token configuration, resolve once, carry private token state, update pipeline/direct calls and safe-fork guards. |
 | [AuthMiddleware](../../src/regshape/libs/transport/middleware.py) | R3/R5: accept separate keyword-only token and pass trusted origin/timeout to identity-aware negotiation. Retain 401 origin validation and retry construction. |
@@ -514,15 +514,30 @@ valid explicit token field is present.
 
 Validate recognized explicit token fields/conflicts in the common resolver
 outside the exception handler that implements non-Hub helper-I/O fallback;
-these invalid material errors must propagate. Standard helper sentinel
-material needs the same protection: `Username: "<token>"` with any present
-non-string `Secret`, including null, must raise `IdentityTokenError` inside
-`dockercredstore.get` before its generic field-type check. The resolver
-rethrows that subtype before its existing ordinary `AuthError` fallback,
-for both Hub and non-Hub registries. Explicit token type/conflict errors use
-the same subtype. A valid additional field does not excuse a malformed
-declared token representation. Missing/empty string sentinel Secret remains
-the documented empty-result case.
+these invalid material errors must propagate. Resolver-only validation is
+insufficient because `dockercredstore.get` can reject ordinary fields before
+returning the response. Put the shared internal `_validate_identity_token_fields`
+validator in `dockercredstore.py` and reuse it at both the helper boundary and
+resolver, avoiding duplicated checks or a circular import. Config resolution
+passes only its recognized identity field; helper responses include both
+explicit fields and the sentinel representation.
+
+Immediately after parsing a helper response object, run that validator before
+any generic Username/Secret field checks. A present non-string explicit
+`IdentityToken`/`identitytoken`, conflicting declared representations, or
+`Username: "<token>"` with a present non-string `Secret` must raise sanitized
+`IdentityTokenError` even when ordinary fields are also malformed. For example,
+`{"Username": null, "IdentityToken": null}` must not reach ordinary helper
+fallback. A valid additional field does not excuse another malformed declared
+token representation. Missing/empty string sentinel Secret remains the
+documented empty-result case.
+
+If a nonempty valid identity is selected but a remaining ordinary field check
+fails, surface it as `IdentityTokenError` too rather than downgrade a recognized
+identity to stored passwords/anonymous access. Ordinary field-type fallback
+remains applicable when no nonempty identity was selected and no identity
+validation failed. The resolver rethrows the subtype before its existing
+ordinary `AuthError` fallback for both Hub and non-Hub registries.
 
 Existing ordinary helper-process, ordinary Username/Secret-type and genuine
 miss handling keeps its documented Hub/non-Hub policy. This subtype and catch
@@ -654,8 +669,10 @@ Both entry points use the common engine, including typed/sanitized failures.
 Resolution/configuration input errors use `AuthError`, with no secret values.
 `IdentityTokenError`, exported from `regshape.libs.errors`, subclasses
 `AuthError` for malformed declared identity material, including sentinel
-Secret type errors. The helper boundary and resolver must preserve that type
-and rethrow it before ordinary non-Hub helper-fault fallback.
+Secret type errors. The helper boundary validates explicit/sentinel identity
+fields before generic ordinary-field checks, including mixed malformed fields.
+The resolver must preserve that type and rethrow it before ordinary non-Hub
+helper-fault fallback.
 
 Add `identity_token: str | None` to `TransportConfig` as
 `field(default=None, repr=False, kw_only=True)`. Do not insert a new positional
@@ -882,7 +899,7 @@ evidence of identity-token interoperability.
 
 | Level | Focused cases |
 | --- | --- |
-| Resolver/helper unit | Config token-only and token+pair; sentinel and explicit helper fields; equal/conflicting forms; invalid/null/empty types, including sentinel Secret errors propagated for non-Hub helpers; explicit bypass/mixed input; aliases/source precedence; pair projection/errors; no writes or repr leakage |
+| Resolver/helper unit | Config token-only and token+pair; sentinel and explicit helper fields; equal/conflicting forms; invalid/null/empty types, including sentinel Secret errors and malformed/conflicting explicit identity fields combined with malformed ordinary helper fields; valid identity plus invalid ordinary fields cannot downgrade; propagation for non-Hub helpers; explicit bypass/mixed input; aliases/source precedence; pair projection/errors; no writes or repr leakage |
 | Auth unit | Direct POST only, exact form fields/client_id/scope, returned access token not refresh token, identity versus ACR selection, missing/invalid access token, Basic-only failure |
 | Client/middleware integration | Both middleware settings, explicit token-only config, trusted-origin/timeout threading, old positional parameters, existing ACR and anonymous paths |
 | Pooled loopback | Client/worker snapshot identity, no repeated lookup, successful per-scope single-flight, expiry re-POST, failed refresh generation, strict built-in/custom fork checks |
