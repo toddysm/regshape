@@ -154,6 +154,7 @@ a release announcement. For just one config or layer, use the
 
 ### Guides
 
+- [Docker-free Credentials, macOS Keychain and Podman Interoperability](docs/guides/credential-setup.md)
 - [Installed Version, Build Identity and Known-target Upgrade Verification](docs/guides/version-reporting.md)
 - [Homebrew Installation and Verification Boundaries](docs/guides/homebrew-install.md)
 - [Complete Artifact Download and Round-trip](docs/guides/artifact-pull.md)

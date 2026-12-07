@@ -17,7 +17,11 @@ examples; blob-only progress support does not establish manifest support.
   `registry.example.com/team/example` below with that destination.
 - For private registries, authenticate with
   [`regshape auth login`](../../specs/cli/auth.md). Other commands resolve the
-  stored credentials automatically.
+  stored credentials automatically. Registry transfers and existing-layout
+  pushes do not require Docker Desktop or a daemon; see
+  [Docker-free credentials, Keychain and Podman setup](credential-setup.md).
+  Keep an isolated `DOCKER_CONFIG` exported for subsequent commands; an
+  auth-command `--docker-config` file flag does not persist that choice.
 - Use an empty working directory for the example files.
 - Output files can contain sensitive artifact metadata. Standalone manifest/blob
   `--output` can overwrite files, and failed writes are not rolled back.

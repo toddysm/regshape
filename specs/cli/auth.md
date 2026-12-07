@@ -13,6 +13,12 @@ the CLI handles input and presentation.
 This reference describes unreleased 0.2 development behavior. Check installed
 command help before using these examples with an older release.
 
+Registry authentication does not require Docker Desktop or a Docker daemon.
+Docker-compatible configuration, standalone credential helpers and the engine
+are separate components. For isolated configuration, macOS Keychain, Podman
+sharing, migration and stale Desktop-helper recovery, follow
+[Docker-free credential setup](../../docs/guides/credential-setup.md).
+
 Registry commands resolve credentials automatically using the
 [credential resolution chain](#credential-resolution). There are no global
 `--username` / `--password` options, and non-auth commands do not accept them.
@@ -48,6 +54,9 @@ regshape auth logout [OPTIONS] --registry <registry>
 | `--time-methods`    |       | flag   | false          | Print execution time for individual method calls |
 | `--time-scenarios`  |       | flag   | false          | Print execution time for multi-step workflows |
 | `--debug-calls`     |       | flag   | false          | Print request/response headers for each HTTP call |
+| `--telemetry-verbosity` | `-tv` | integer 0–2 | 1 | Telemetry verbosity; 0 disables telemetry |
+| `--telemetry-format` | | choice | text | Telemetry format: `text` or `json`; does not change auth result output |
+| `--metrics` | | flag | false | Display aggregate performance metrics |
 
 ### Behavior
 
@@ -77,7 +86,9 @@ regshape auth logout [OPTIONS] --registry <registry>
 5. After successful verification, store only the exact requested key using its
    `credHelpers` entry, global `credsStore`, or Docker config `auths` fallback.
    Failed preflight or verification never attempts storage. Base64 `auths`
-   encoding is not encryption.
+   encoding is not encryption. Complete explicit credentials do not bypass
+   the configured persistence helper; if that executable is unavailable,
+   storage fails without falling back to file storage.
 6. Print `Login succeeded.`. The CLI retains responsibility for input and
    error rendering; it makes no HTTP requests itself.
 
@@ -87,11 +98,21 @@ Complete explicit credentials skip resolution, **not** login's configuration
 preflight. Keep the configuration stable during login; no cross-process locking
 is provided. A final `/v2/` success does not prove repository pull/push scope.
 
+The helper `store` wrapper does **not check its exit status**. If the helper
+launches and communication completes without an exception, login can print
+`Login succeeded.` even when the helper rejected the write. Confirm the intended
+native-store entry without revealing its secret and verify a later authenticated
+repository operation; do not treat this message alone as proof of persistence.
+File-backed writes apply mode `0600` after writing on macOS/Linux, but Base64
+and permissions are not equivalent to native encrypted storage. Changing a
+helper setting does not migrate or remove old `auths` entries; follow
+[verification and cleanup](../../docs/guides/credential-setup.md#5-migrate-and-clean-up-deliberately).
+
 ### Exit Codes
 
 | Code | Meaning |
 |------|---------|
-| 0    | Login successful |
+| 0    | Verification and storage invocation completed; helper write exit status unchecked |
 | 1    | Preflight, resolution, verification, connection or storage failed, or input aborted (including exhausted stdin) |
 | 2    | Invalid command usage |
 
@@ -142,6 +163,9 @@ Click's usage format and exit 2.
 | `--time-methods`  |       | flag   | false    | Print execution time for individual method calls |
 | `--time-scenarios`|       | flag   | false    | Print execution time for multi-step workflows |
 | `--debug-calls`   |       | flag   | false    | Print request/response headers for each HTTP call |
+| `--telemetry-verbosity` | `-tv` | integer 0–2 | 1 | Telemetry verbosity; 0 disables telemetry |
+| `--telemetry-format` | | choice | text | Telemetry format: `text` or `json`; does not change auth result output |
+| `--metrics` | | flag | false | Display aggregate performance metrics |
 
 ### Behavior
 
@@ -239,6 +263,16 @@ A missing override can fall through; it is not an isolated config namespace.
 Other registry commands use the environment/default selection, not an auth
 command's prior `--docker-config` flag.
 
+`DOCKER_CONFIG` names a directory; `--docker-config` names a file and exists
+only on the auth commands. Create the intended configuration file without
+overwriting any existing content before relying on isolation, then keep
+`DOCKER_CONFIG` exported for later operations and future shells. If none of
+the candidates exists, file-backed storage creates the default
+`~/.docker/config.json`, even when an absent override was requested. RegShape
+does not automatically discover Podman's `auth.json` or honor
+`REGISTRY_AUTH_FILE`; use the
+[explicit shared-file workflow](../../docs/guides/credential-setup.md#4-optionally-share-credentials-with-podman).
+
 If the selected file cannot be read or contains invalid JSON, the loader logs
 at debug level and treats it as no configuration; it does **not** retry the
 next file. Without a complete explicit pair, resolution returns `(None, None)`
@@ -334,6 +368,7 @@ Do not assume legacy storage errors or all debug logs are safe to share.
 
 ## Related documentation
 
+- [Docker-free setup, macOS Keychain, Podman and migration](../../docs/guides/credential-setup.md)
 - [SDK authentication, signatures and lifecycle](../../docs/library/auth.md)
 - [SDK client setup](../../docs/library/README.md#client-setup)
 - [Manifest command and explicit artifact references](manifest.md#artifact-reference-format)

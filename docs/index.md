@@ -51,6 +51,7 @@ to build your own tools. The CLI tool is built on top of the libraries and uses
 - [Request-report collector, schema and lifetime](library/request-reports.md) (unreleased 0.2 development API)
 - [Request-report compatibility and measured resource limits](library/request-report-validation.md)
 - [Library credential verification and login](library/auth.md) (unreleased 0.2 development API)
+- [Set up Docker-free credentials, macOS Keychain and Podman interoperability](guides/credential-setup.md)
 - [CLI authentication, Docker Hub credential aliases and safe recovery](../specs/cli/auth.md)
 - [Manifest defaults and tag-to-digest resolution](library/manifests.md) (unreleased 0.2 development API)
 - [Registry ping SDK and authentication-required results](library/ping.md) (unreleased 0.2 development API)
