@@ -162,6 +162,7 @@ even if its parent is still active.
 | --- | --- |
 | `collector.iter_reports()` | Completed top-level reports in invocation order; active operations are omitted. |
 | `report.operation`, `report.summary`, `report.collection` | Immutable typed records; operation success and collection completeness are separate. |
+| `collector.url_redaction`, `report.url_redaction` | Read-only persisted disclosure mode, currently `"safe"`; available only during collector lifetime. |
 | `report.iter_scopes()` | Parent-first immutable scope intervals. |
 | `report.iter_groups()` | Authentication first, discovery if present, then assets in deterministic selection order. |
 | `report.iter_references(group_id)` | Every descriptor occurrence for that group, including shared roles and zero-based ordinals. Python `Group` has no references array. |
@@ -180,7 +181,108 @@ secondary collection/cleanup failures use type-only diagnostics. Output exceptio
 propagate unchanged; short writes raise `RequestReportError("report_export")`.
 Do not retry a broken sink. A partially written JSON document is not valid evidence.
 
-## Schema version 1
+## URL context for explicit observers
+
+The library exports the immutable `ReportURLContext` from
+`regshape.libs.decorators` and from
+[the sanitizer module](../../src/regshape/libs/decorators/sanitization.py).
+Its constructor is:
+
+```text
+ReportURLContext(
+    kind: Literal["registry", "authentication", "storage"],
+    origin: str,
+    repository: str | None = None,
+    reference: str | None = None,
+    digest: str | None = None,
+    service: str | None = None,
+    mount_from: str | None = None,
+    artifact_type: str | None = None,
+    public_last: str | None = None,
+)
+sanitize_report_url(
+    value: str, *, registry_path: bool = False,
+    url_context: ReportURLContext | None = None,
+)
+```
+
+`origin` must contain only an HTTP/HTTPS origin, without userinfo, trailing
+slash, query or fragment. Registry references require a validated repository.
+Storage context requires a complete supported SHA-256/SHA-512 digest and accepts
+no registry/authentication fields. Authentication context accepts repository and
+service, not registry selectors. Registry context does not accept `service`;
+mount source requires repository and digest, and selected artifact type requires
+repository. Invalid fields/combinations raise
+`ValueError("Invalid request-report URL context")` without echoing input.
+Supply only independently known **public** operation metadata, never a token,
+session identifier, raw signed URL or a value inferred from its readable shape.
+
+`ReportScope.start_call`, `start_request`, `finish_request`, `record_redirect`
+and `finish_call` accept the same optional **keyword-only** `url_context`.
+Pass it at every applicable boundary; it is not automatically inherited or
+persisted. For example, an explicit observer recording an actual manifest call
+can use:
+
+```python
+from regshape.libs.decorators import ReportURLContext
+from regshape.libs.decorators.sanitization import sanitize_report_url
+
+context = ReportURLContext(
+    "registry", "https://registry.example",
+    repository="team/app", reference="latest",
+)
+endpoint = sanitize_report_url(
+    "https://registry.example/v2/team/app/manifests/latest",
+    url_context=context,
+)
+assert endpoint == "https://registry.example/v2/team/app/manifests/latest"
+```
+
+Context authorizes only a matching scheme/host/effective port and endpoint.
+A foreign origin does not inherit registry trust. Storage context can preserve
+the two supported Docker object templates or `/download/<capability>/<digest>`
+only for the known digest; the capability is always replaced. Unknown paths
+retain separators and proven digest segments, with
+`<redacted:unclassified-segment>` for everything unproven.
+The [approved policy](../../specs/url-redaction.md#d1-components-retained)
+defines the complete finite path/query rules.
+
+Query pair order, duplicates and approved percent encoding remain unchanged.
+Authentication service/repository scope, pagination size, selected referrer
+type and mount/commit metadata require matching context. Signing metadata is
+eligible only on a recognized storage object template. `last` additionally
+requires `public_last` equality **and** tag/catalog endpoint grammar.
+`public_last` must come from an explicit public selector or an actual relevant
+current-page item, never from a followed Link's continuation value. Carry only
+that scalar and issue no diagnostic-only requests to prove it.
+Unknown parameter names become `<redacted:parameter-name>`; invalid or unknown
+values become `<redacted:unclassified>`. Credential, signature, identity and
+session values use the corresponding reason markers. Userinfo and fragments
+are removed. Sanitization with the same context is idempotent.
+
+Existing positional calls remain valid. **Security hardening:** the legacy
+`registry_path=True` keyword alone no longer authorizes unvalidated paths.
+Conflicting legacy/context hints raise
+`ValueError("Conflicting request-report URL context")`. Bare calls without
+context stay conservative. Built-in semantic/redirect context propagation is
+the separate [integration item #296](https://github.com/toddysm/regshape/issues/296);
+this library API does not claim that later integration is delivered.
+
+`redact_header_value` and `redact_headers` also accept keyword-only `url_context`
+and `base_url`. For relative Location/Content-Location/Link targets, `base_url`
+must be the **actual prepared request URL**, not a guessed origin.
+Resolution preserves significant empty path segments and explicitly empty
+queries, including those inherited from the base by fragment-only targets;
+it must not turn a different resource into an authorized public path.
+Malformed URL/structured headers are replaced wholly. Link retains only
+`rel` lists containing `next`, `prev`, `first`, `last`; all other attribute
+names and values are omitted. WWW-Authenticate retains a recognized scheme,
+sanitized realm and context-validated service/scope. Existing credential
+header suppression remains, including API-key/token-specific headers.
+Broader debug payload/error hardening is a separate implementation item;
+these helpers are not an arbitrary payload scrubber.
+
+## Schema version 2
 
 Every listed field is emitted, including explicit nullable fields. Counts are
 nonnegative integers; `attempt` and `sequence` start at 1, while `hop`, descriptor
@@ -190,14 +292,21 @@ nonnegative numbers rounded to microseconds; no NaN or Infinity is emitted.
 timestamp, not the clock used for durations. IDs are invocation-local opaque
 strings, not credentials or stable cross-run identities.
 
-Version 1 permits additive fields. Readers should ignore unknown fields and
-handle unknown enum values safely; removals, changed types/meanings and breaking
-enum changes require a new schema version. The private SQLite layout has no
-public reader, migration or recovery contract.
+Version 2 requires top-level `url_redaction` provenance. Current writers collect
+and export only `"safe"`; unsafe collection/CLI selection is not implemented by
+this item. The complete schema-2 mode vocabulary is `"safe"` / `"unsafe"`;
+missing/unknown modes are invalid, not implicitly safe. Version-1-only readers
+must reject version 2 until upgraded. Legacy version 1 has unspecified
+provenance and must not be certified safe by adding a default.
+Readers must treat unsafe or unspecified-provenance input as potentially
+credential-bearing. Removing its mode/warning does not sanitize it.
+Other additive fields may be ignored; changed meanings/types require version
+review. The private SQLite layout has no public reader, migration or recovery
+contract; no old-spool import or backfill is provided.
 
 | Object | Required fields |
 | --- | --- |
-| Top level | `type` = `request_report`, `schema_version` = `1`, `operation`, `scopes`, `groups`, `calls`, `requests`, `summary`, `collection`. |
+| Top level | `type` = `request_report`, `schema_version` = `2`, required `url_redaction` (currently `"safe"`), `operation`, `scopes`, `groups`, `calls`, `requests`, `summary`, `collection`. |
 | Operation | `id`, `name`, `direction` (`pull`/`push`), nullable `source`, nullable `destination`, `outcome` (`succeeded`/`failed`/`cancelled`), nullable `failure`, `started_at`. |
 | Scope | `id`, nullable `parent_id`, `name`, `started_offset_s`, nullable `finished_offset_s`. |
 | Group | `id`, `category` (`authentication`/`discovery`/`asset`), `name`, nullable `kind` (`unknown`/`index`/`manifest`/`config`/`layer`/`content`/`blob`), nullable `digest`, nullable `digest_source` (`requested`/`descriptor`/`response_header`/`verified`), `verified` (boolean), `references` (array). |
@@ -223,12 +332,14 @@ or null. An existence HEAD 404 is not necessarily a failed push.
 ### Complete JSON example
 
 Synthetic successful buffered manifest receive, with illustrative times and
-an advertised, unverified digest:
+an advertised, unverified digest. Its explicit observer supplies the matching
+manifest `ReportURLContext` at original, physical and terminal URL boundaries:
 
 ```json
 {
   "type": "request_report",
-  "schema_version": 1,
+  "schema_version": 2,
+  "url_redaction": "safe",
   "operation": {
     "id": "op-1", "name": "manifest get", "direction": "pull",
     "source": "registry.example/team/app:latest", "destination": null,
@@ -254,9 +365,9 @@ an advertised, unverified digest:
     {"id": "call-3", "scope_id": "scope-1", "group_id": "group-2",
      "attempt": 1, "reason": "initial", "related_call_id": null,
      "related_call_attempt": null, "range": null,
-     "original_endpoint": "https://registry.example/<redacted-path>",
-     "final_endpoint": "https://registry.example/<redacted-path>",
-     "last_endpoint": "https://registry.example/<redacted-path>",
+     "original_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "final_endpoint": "https://registry.example/v2/team/app/manifests/latest",
+     "last_endpoint": "https://registry.example/v2/team/app/manifests/latest",
      "chain_state": "complete", "redirect_response_s": 0,
      "chain_headers_s": 0.03, "chain_elapsed_s": 0.04,
      "upload_id": null, "chunk_index": null, "annotation": null}
@@ -264,7 +375,7 @@ an advertised, unverified digest:
   "requests": [
     {"sequence": 1, "call_id": "call-3", "attempt": 1, "hop": 0,
      "method": "GET",
-     "endpoint": "https://registry.example/<redacted-path>",
+     "endpoint": "https://registry.example/v2/team/app/manifests/latest",
      "status": 200, "failure": null, "started_offset_s": 0.005,
      "headers_s": 0.03, "full_response_s": 0.04, "elapsed_s": 0.04,
      "body_state": "complete", "sent_body_bytes": 0,
@@ -366,15 +477,22 @@ never include exception messages. For worked examples, see
 ## Privacy, limits and compatibility
 
 Sanitization happens **before retention**: no payloads, header values, cookies,
-tokens, URL userinfo/fragments/query contents, or raw exception messages are
-stored. Queries display `?<redacted>`, unproven opaque paths display
-`/<redacted-path>`. Built-in physical observers do not opt into registry-path
-preservation, so automatic reports redact manifest/blob/upload paths too, even
-when their asset identity is known. Explicit observers with validated registry
-metadata can request path preservation; those upload paths replace session IDs
-with `<session>`. Local/unrecognized source paths are redacted wholly; validated
+tokens, URL userinfo/fragments, or raw exception messages are stored. Only the
+finite approved public URL components described above may be retained.
+Upload-route suffixes become `<redacted:upload-session>`; unknown path segments
+and query fields receive reason-bearing markers. A known asset grouping alone
+does not authorize resource disclosure. Local/unrecognized source paths are redacted wholly; validated
 registry references can retain repository/tag/digest metadata. Endpoint equality
 uses a per-invocation keyed fingerprint; the key is destroyed on close.
+Before accepting any report records, private store metadata persists the
+immutable `"safe"` mode. Every report view/export reads that stored provenance,
+not the current telemetry configuration; missing/unsupported stored provenance
+raises `RequestReportError("spool_read")`. A report's failed provenance read marks
+its collection incomplete even if the caller catches the exception; collector
+context exit still raises the collection failure. Text reports display
+`URL disclosure: safe` immediately below the title. The schema-2 change is
+intentional and requires consumer upgrades; previously discarded secrets cannot
+be reconstructed.
 Safe metadata can still identify a registry, repository or artifact: protect
 exported files and apply your own retention policy. Debug events are a separate
 stream, not this metadata-only contract.
@@ -382,9 +500,20 @@ stream, not this metadata-only contract.
 Terminal controls and bidirectional characters are escaped. Individual labels
 are limited to 4,096 input characters; oversized retained metadata fails
 explicitly rather than being silently truncated. Discarded query/fragment data
-does not consume the retained-label limit. Unsupported observed metadata can
+does not consume the retained-label limit. Sanitized URL fields use the spool
+budget instead of the generic record string limit: expanding many URL components
+into redaction markers must not prevent a transport-accepted request from being
+dispatched. Unsupported observed metadata can
 freeze collection as `report_coverage` without aborting a completed transfer;
 the collector still raises its collection failure on exit.
+If a sanitized operation name, source or destination expands beyond the
+32,768-character record limit, it becomes `<redacted:oversized-metadata>` and
+collection freezes as `report_coverage`, without preventing the operation body
+or changing its primary exception. No oversized operation label is retained.
+An oversized sanitized descriptor platform is omitted with the same explicit
+coverage failure, not allowed to abort the underlying transfer.
+Expanded group names use the same bounded-marker/coverage policy for creation,
+description updates and reordered shared-digest declarations.
 
 Native secure storage currently requires **Linux/macOS**, a compatible filesystem,
 trusted effective-user/administrator ownership, no symlink path components or

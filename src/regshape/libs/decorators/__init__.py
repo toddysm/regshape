@@ -36,6 +36,7 @@ from regshape.libs.decorators.request_report import (
 )
 from regshape.libs.errors import RequestReportError
 from regshape.libs.decorators.streams import TextOutput
+from regshape.libs.decorators.sanitization import ReportURLContext
 
 
 @dataclass
@@ -249,6 +250,7 @@ __all__ = [
     'RequestReportCollector',
     'RequestReportError',
     'ReportScope',
+    'ReportURLContext',
     'request_report_scope',
     'PerformanceMetrics',
     'TextOutput',

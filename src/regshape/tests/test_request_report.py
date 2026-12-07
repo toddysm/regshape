@@ -16,7 +16,7 @@ import pytest
 import requests
 
 from regshape.libs.decorators import (
-    RequestReportCollector, RequestReportError, TelemetryConfig,
+    ReportURLContext, RequestReportCollector, RequestReportError, TelemetryConfig,
     get_telemetry_config, request_report_scope, telemetry_session,
 )
 from regshape.libs.decorators.request_report import (
@@ -126,12 +126,13 @@ def test_empty_report_exact_schema_unknowns_and_borrowed_lifetime(reports):
         pass
     report = next(reports.iter_reports())
     data = _json(report)
-    assert set(data) == {"type", "schema_version", "operation", "scopes", "groups",
+    assert set(data) == {"type", "schema_version", "url_redaction", "operation", "scopes", "groups",
                          "calls", "requests", "summary", "collection"}
     for key, record in (("operation", Operation), ("summary", Summary), ("collection", Collection)):
         assert set(data[key]) == {field.name for field in fields(record)}
     assert data["type"] == "request_report"
-    assert data["schema_version"] == 1
+    assert data["schema_version"] == 2
+    assert data["url_redaction"] == "safe"
     assert data["operation"]["source"] is data["operation"]["destination"] is None
     assert data["operation"]["outcome"] == "succeeded"
     assert data["operation"]["failure"] is None
@@ -154,6 +155,179 @@ def test_empty_report_exact_schema_unknowns_and_borrowed_lifetime(reports):
     assert _json(report, 2) == data
     with pytest.raises(FrozenInstanceError):
         report.operation.name = "changed"
+
+
+def test_contextual_url_fields_are_sanitized_before_each_live_spool_write(reports):
+    """Original, physical, proposed, final and last URLs never persist raw or encoded credentials."""
+    registry = ReportURLContext(
+        "registry", "https://registry.example", repository="team/app", digest=DIGEST,
+    )
+    storage = ReportURLContext("storage", "https://storage.example", digest=DIGEST)
+    original = (
+        "https://user:spool-canary@registry.example/v2/team/app/blobs/uploads/spool-canary"
+        "?_state=spool%2Dcanary&digest=sha256%3A" + "a" * 64 + "#spool-canary"
+    )
+    redirected = (
+        "https://user:spool-canary@storage.example/download/spool-canary/" + "a" * 64
+        + "?sig=spool%2Dcanary&spool%2Dcanary=private#spool-canary"
+    )
+
+    def assert_private():
+        """Scan exported/model bytes and every live owned spool file at each observation boundary."""
+        for path in reports._store.path.parent.iterdir():
+            if path.is_file():
+                content = path.read_bytes()
+                assert b"spool-canary" not in content and b"spool%2Dcanary" not in content
+
+    with reports.operation("upload", "push", source=original, destination=redirected) as scope:
+        group = scope.add_group("Blob", kind="blob", digest=DIGEST)
+        call = scope.start_call(group, original, url_context=registry)
+        assert_private()
+        first = scope.start_request(call, original, "POST", url_context=registry)
+        assert_private()
+        scope.record_headers(first, 307)
+        scope.record_redirect(first, redirected, url_context=storage)
+        assert_private()
+        scope.finish_request(first, body_state="complete", sent_body_bytes=0, received_body_bytes=0,
+                             redirect_target=redirected, url_context=storage)
+        assert_private()
+        second = scope.start_request(call, redirected, "GET", hop=1, url_context=storage)
+        scope.record_redirect(first, sanitize_report_url(redirected, url_context=storage),
+                              next_sequence=second, url_context=storage)
+        scope.record_headers(second, 200)
+        scope.finish_request(second, body_state="complete", sent_body_bytes=0, received_body_bytes=7)
+        scope.finish_call(call, 1, state="complete", final_url=redirected, last_url=redirected,
+                          url_context=storage)
+        assert_private()
+    [report] = reports.iter_reports()
+    [retained_call] = report.iter_calls()
+    first_request, second_request = report.iter_requests()
+    assert retained_call.original_endpoint == sanitize_report_url(original, url_context=registry)
+    assert retained_call.final_endpoint == retained_call.last_endpoint == second_request.endpoint
+    assert first_request.endpoint == retained_call.original_endpoint
+    assert first_request.redirect_target == second_request.endpoint
+    assert first_request.redirect_to_sequence == second_request.sequence
+    assert "/blobs/uploads/<redacted:upload-session>" in first_request.endpoint
+    assert "/download/<redacted:path-credential>/" in second_request.endpoint
+    assert report.summary.request_attempt_count == report.summary.unique_endpoint_count == 2
+    assert report.summary.redirect_hop_count == 1
+    exported = json.dumps(_json(report))
+    assert "spool-canary" not in exported and "spool%2Dcanary" not in exported
+    assert_private()
+
+
+def test_unproven_public_shaped_cursor_never_enters_report_storage(reports):
+    """Neither endpoint grammar nor earlier public cursor use authorizes a later unproven continuation."""
+    context = ReportURLContext("registry", "https://registry.example", repository="team/app")
+    url = "https://registry.example/v2/team/app/tags/list?n=100&last=release-canary"
+    with reports.operation("tags", "pull") as scope:
+        group = scope.add_group("Discovery", category="discovery")
+        call = scope.start_call(group, url, url_context=context)
+        sequence = scope.start_request(call, url, "GET", url_context=context)
+        scope.finish_request(sequence, body_state="complete", sent_body_bytes=0, received_body_bytes=0)
+        scope.finish_call(call, 1, state="complete", final_url=url, last_url=url, url_context=context)
+    [report] = reports.iter_reports()
+    assert "release-canary" not in json.dumps(_json(report))
+    assert b"release-canary" not in reports._store.path.read_bytes()
+    assert next(report.iter_requests()).endpoint.endswith("?n=100&last=<redacted:unclassified>")
+
+
+def test_sanitized_platform_expansion_freezes_coverage_without_aborting_operation(tmp_path):
+    """A valid input platform that expands past the record cap cannot escape the observed-coverage handler."""
+    platform = "https://registry.example/v2/?" + "&".join(["x=y"] * 800)
+    assert len(platform) < 4096 and len(sanitize_report_url(platform)) > 32768
+    verified = False
+    with pytest.raises(RequestReportError, match="report_coverage"):
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            with reports.operation("pull", "pull") as scope:
+                group = scope.add_group("Layer", kind="layer")
+                scope.add_reference(group, Reference(None, 0, "layer", platform))
+            [report] = reports.iter_reports()
+            assert report.operation.outcome == "succeeded"
+            assert not report.collection.complete
+            assert report.collection.failure.code == "report_coverage"
+            assert list(report.iter_references(group)) == []
+            assert "x=y" not in json.dumps(_json(report))
+            verified = True
+    assert verified
+
+
+@pytest.mark.parametrize("action", ["add", "describe", "reorder"])
+def test_sanitized_group_name_expansion_freezes_coverage_without_aborting_operation(tmp_path, action):
+    """All group-label paths retain bounded metadata and report lost coverage without interrupting callers."""
+    label = "https://registry.example/v2/?" + "&".join(["x=y"] * 800)
+    assert len(label) < 4096 and len(sanitize_report_url(label)) > 32768
+    verified = False
+    with pytest.raises(RequestReportError, match="report_coverage"):
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            with reports.operation("pull", "pull") as scope:
+                if action == "add":
+                    scope.add_group(label, kind="layer")
+                elif action == "describe":
+                    group = scope.add_group("Layer", kind="unknown")
+                    scope.describe_group(group, kind="layer", name=label)
+                else:
+                    scope.add_group("Layer", kind="layer", digest=DIGEST, order=1)
+                    scope.add_group(label, kind="layer", digest=DIGEST, order=0)
+                group = scope.add_group("Blob")
+                _request(scope, group)
+            [report] = reports.iter_reports()
+            assert report.operation.outcome == "succeeded"
+            assert not report.collection.complete
+            assert report.collection.failure.code == "report_coverage"
+            assert report.summary.request_attempt_count == report.collection.missing_request_count == 1
+            assert len(json.dumps(_json(report))) < 32768
+            verified = True
+    assert verified
+
+
+def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(reports):
+    """Each later export reads stored safe provenance, not whichever telemetry configuration is active."""
+    assert reports.url_redaction == "safe"
+    assert reports._store.db.execute("SELECT key,value FROM metadata").fetchall() == [
+        ("url_redaction", "safe"),
+    ]
+    assert reports._store.db.execute("SELECT count(*) FROM records").fetchone() == (0,)
+    with pytest.raises(AttributeError):
+        reports.url_redaction = "unsafe"
+    with reports.operation("local", "pull"):
+        pass
+    [report] = reports.iter_reports()
+    with pytest.raises(AttributeError):
+        report.url_redaction = "unsafe"
+    with telemetry_session(TelemetryConfig(output_format="json")):
+        assert report.url_redaction == _json(report)["url_redaction"] == "safe"
+
+
+@pytest.mark.parametrize("stored", [None, "unknown", "unsafe"])
+@pytest.mark.parametrize("view", ["property", "export"])
+def test_missing_or_unsupported_stored_provenance_is_not_silently_labeled_safe(tmp_path, stored, view):
+    """Caught provenance failures freeze collection, leave output empty and still fail collector exit."""
+    verified = False
+    with pytest.raises(RequestReportError, match="spool_read"):
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            with reports.operation("local", "pull"):
+                pass
+            [report] = reports.iter_reports()
+            if stored is None:
+                reports._store.db.execute("DELETE FROM metadata WHERE key='url_redaction'")
+            else:
+                reports._store.db.execute(
+                    "UPDATE metadata SET value=? WHERE key='url_redaction'", (stored,),
+                )
+            reports._store.db.commit()
+            output = io.StringIO()
+            with pytest.raises(RequestReportError, match="spool_read"):
+                if view == "export":
+                    report.write_json(output)
+                else:
+                    _ = report.url_redaction
+            assert output.getvalue() == ""
+            assert report.operation.outcome == "succeeded"
+            assert not report.collection.complete
+            assert report.collection.failure.code == "spool_read"
+            verified = True
+    assert verified
 
 
 def test_telemetry_borrows_collector_and_nested_operations_keep_parent(reports):
@@ -356,10 +530,11 @@ def test_exact_endpoint_identity_is_not_sanitized_display(reports):
             _request(scope, asset, url=url)
     [report] = reports.iter_reports()
     assert report.summary.unique_endpoint_count == 4
+    hidden_path = "/<redacted:unclassified-segment>/<redacted:unclassified-segment>"
     assert {request.endpoint for request in report.iter_requests()} == {
-        "https://storage.example:443/<redacted-path>?<redacted>",
-        "https://storage.example/<redacted-path>?<redacted>",
-        "https://storage.example/<redacted-path>",
+        "https://storage.example:443" + hidden_path + "?secret=<redacted:credential>",
+        "https://storage.example" + hidden_path + "?<redacted:parameter-name>=<redacted:unclassified>",
+        "https://storage.example" + hidden_path,
     }
     raw = json.dumps(_json(report))
     for secret in ("canary", "secret-one", "secret-two", "different", "frag"):
@@ -1415,8 +1590,10 @@ def test_controls_upload_identifiers_and_unknown_root_reconciliation(reports):
     assert "\x1b" not in report.operation.name and "\u202e" not in report.operation.name
     [_, group] = report.iter_groups()
     assert group.digest_source == "response_header" and not group.verified
-    assert sanitize_report_url("https://host/v2/repo/blobs/uploads/session", registry_path=True).endswith(
-        "/blobs/uploads/<session>")
+    assert sanitize_report_url(
+        "https://host/v2/repo/blobs/uploads/session", registry_path=True,
+        url_context=ReportURLContext("registry", "https://host", repository="repo"),
+    ).endswith("/blobs/uploads/<redacted:upload-session>")
 
 
 @pytest.mark.parametrize("scheme", ["HTTP", "HTTPS", "HtTpS"])
@@ -1432,7 +1609,7 @@ def test_embedded_mixed_case_urls_are_sanitized_before_all_label_retention(repor
     for secret in ("report-password", "opaque-secret", "report-token", "fragment"):
         assert secret not in data
         assert secret.encode() not in raw
-    assert "<redacted-path>" in report.operation.name
+    assert "<redacted:unclassified-segment>" in report.operation.name
 
 
 @pytest.mark.parametrize("module", [

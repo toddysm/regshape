@@ -85,6 +85,30 @@ exit behavior extend the supported commands as described below. The adapter uses
 `restore_config=False` so existing outer result/warning scopes retain access
 to the command configuration after the owned log closes.
 
+### URL-valued debug headers
+
+The shared header sanitizer also applies to `--debug-calls` text/JSON output,
+its log-file copy and middleware header logging. This is intentionally more
+conservative than the former header display, even without request reporting:
+
+- Relative `Location`, `Content-Location` and `Link` targets become
+  `<redacted:unclassified>` when no actual prepared request URL is supplied.
+  Current debug formatters and middleware do not supply that base or public
+  operation context; they do not guess an origin.
+- Absolute targets retain their origin but unproven path/query components
+  receive reason-bearing markers. Upload session paths are not public evidence.
+- `Link` keeps only the finite public `rel` values `next`, `prev`, `first` and
+  `last`; unknown extension names and values are omitted.
+- `WWW-Authenticate` retains a recognized scheme and sanitized realm.
+  `service`/`scope` values without matching public authentication context are
+  redacted, and other attributes, including `error`, are omitted.
+
+Increasing telemetry verbosity does not restore discarded header values.
+These shared header protections do not certify all debug output as safe:
+request-line URLs, body previews and exception diagnostics are separate
+surfaces. Broader debug-surface hardening remains later work; see the
+[request-report privacy contract](request-reports.md#privacy-limits-and-compatibility).
+
 ### Automatic command-line request reports
 
 Supported leaves automatically print a plain-text **Pull request report** or

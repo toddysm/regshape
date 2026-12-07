@@ -19,6 +19,7 @@ from urllib3.response import HTTPResponse
 from regshape.libs._http import ClosingResponse
 from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
 from regshape.libs.decorators.call_details import http_request
+from regshape.libs.decorators.sanitization import sanitize_report_url
 from regshape.libs.errors import AuthError, RequestReportError
 from regshape.libs.transport import RegistryClient, RetryConfig, TransportConfig
 from regshape.libs.transport.download import DownloadTransport
@@ -199,6 +200,84 @@ def test_invalid_range_metadata_does_not_reject_transport_request(reports, netwo
     _, [row], [call] = _result(reports, network)
     assert row.status == 416 and call.range is None
     assert "Unrepresentable byte range omitted from HTTP report" in caplog.text
+
+
+@pytest.mark.parametrize("suffix", [
+    pytest.param("?" + "&".join(["x=y"] * 800), id="many-query-pairs"),
+    pytest.param("/" + "p/" * 1200, id="many-path-segments"),
+])
+def test_expanded_sanitized_urls_do_not_prevent_actual_dispatch_or_redirect(reports, network, suffix):
+    """Marker expansion beyond scalar limits preserves all five URL fields and actual request behavior."""
+    path = PATH + suffix
+    url = BASE + path
+    shown = sanitize_report_url(url)
+    assert len(url) < 4096 and len(shown) > 32768
+    network.routes = [
+        (307, {"Content-Length": "0", "Location": url}, b""),
+        (204, {}, b""),
+    ]
+    with reports.operation("download", "pull"):
+        with _client().get(path, stream=True) as response:
+            assert response.status_code == 204
+    report, [first, second], [call] = _result(reports, network)
+    assert network.ledger == [("GET", url), ("GET", url)]
+    assert call.original_endpoint == call.final_endpoint == call.last_endpoint == shown
+    assert first.endpoint == first.redirect_target == second.endpoint == shown
+    assert report.summary.redirect_hop_count == 1
+    output = io.StringIO()
+    report.write_json(output)
+    assert shown in output.getvalue()
+
+
+@pytest.mark.parametrize("field", ["name", "source", "destination"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_expanded_operation_metadata_freezes_collection_without_blocking_dispatch(
+    tmp_path, network, field, fails,
+):
+    """Oversized sanitized labels stay bounded while real operations and primary errors retain precedence."""
+    url = BASE + PATH + "?" + "&".join(["x=y"] * 800)
+    assert len(url) < 4096 and len(sanitize_report_url(url)) > 32768
+    arguments = {"name": "download", "direction": "pull", field: url}
+    primary = _ImmutableError("primary-canary") if fails else None
+    network.routes = [primary if fails else (204, {}, b"")]
+    verified = False
+    with pytest.raises(RequestReportError, match="report_coverage"):
+        with RequestReportCollector(spool_dir=tmp_path) as reports:
+            if fails:
+                with pytest.raises(_ImmutableError) as caught:
+                    with reports.operation(**arguments):
+                        _client().get(PATH, stream=True)
+                assert caught.value is primary
+            else:
+                with reports.operation(**arguments):
+                    with _client().get(PATH, stream=True) as response:
+                        assert response.status_code == 204
+            [report] = reports.iter_reports()
+            assert network.ledger == [("GET", BASE + PATH)]
+            assert report.summary.request_attempt_count == report.collection.missing_request_count == 1
+            assert not report.collection.complete
+            assert report.collection.failure.code == "report_coverage"
+            assert getattr(report.operation, field) == "<redacted:oversized-metadata>"
+            assert report.operation.outcome == ("failed" if fails else "succeeded")
+            output = io.StringIO()
+            report.write_json(output)
+            assert len(output.getvalue()) < 32768
+            assert "x=y" not in output.getvalue()
+            verified = True
+    assert verified
+
+
+@pytest.mark.parametrize("origin", ["http://[fe80::1%25eth0]", "http://[fe80::1%25eth0]:5000"])
+def test_scoped_ipv6_reporting_does_not_prevent_prepared_request_dispatch(reports, network, origin):
+    """Reporting accepts the scoped authority that Requests actually prepares and dispatches."""
+    url = origin + "/v2/"
+    network.routes = [(204, {}, b"")]
+    with reports.operation("scoped registry", "pull"):
+        with http_request(url, "GET", stream=True) as response:
+            assert response.status_code == 204
+    _, [row], [call] = _result(reports, network)
+    assert network.ledger == [("GET", url)]
+    assert row.endpoint == call.original_endpoint == call.final_endpoint == url
 
 
 @pytest.mark.parametrize("redirect", [False, True])
@@ -1008,7 +1087,7 @@ def test_long_query_does_not_change_real_dispatch_or_endpoint_identity(reports, 
     assert state.requests == report.summary.request_attempt_count == len(rows) == 2
     assert report.summary.unique_endpoint_count == 1
     assert all(row.body_state == "complete" for row in rows)
-    assert rows[1].endpoint == rows[0].endpoint + "?<redacted>"
+    assert rows[1].endpoint == rows[0].endpoint + "?sig=<redacted:signature>"
     assert "private-query-canary" not in repr(rows) + repr(list(report.iter_calls()))
 
 

@@ -112,7 +112,8 @@ def render_text(report: RequestReport, output: TextOutput) -> None:
 
     All descriptor occurrences are shown, including shared roles and zero-based
     ordinals. Nullable facts remain Unknown. Sink/storage errors propagate; the
-    caller owns flushing and failure precedence.
+    caller owns flushing and failure precedence. URL disclosure is read from
+    persisted library provenance, never inferred from the current CLI options.
     """
     operation = report.operation
     summary = report.summary
@@ -121,6 +122,7 @@ def render_text(report: RequestReport, output: TextOutput) -> None:
     if not collection.complete:
         suffix += " - COLLECTION INCOMPLETE"
     _line(output, f"{operation.direction.title()} request report{suffix}")
+    _line(output, f"URL disclosure: {report.url_redaction}")
     if operation.failure is not None and operation.failure.publication_uncertain:
         _line(output, "Publication is uncertain. Verify the destination before retrying. No rollback was performed.")
     if summary.request_attempt_count == 0:

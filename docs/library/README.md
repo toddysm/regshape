@@ -50,7 +50,7 @@ for the distinction between absent credentials and a broken configured helper.
 - **Request reports:** `RequestReportCollector` in `regshape.libs.decorators`
   collects opt-in transfer metadata without a CLI context. See
   [collection, export and failure inspection](request-reports.md),
-  [the versioned schema](request-reports.md#schema-version-1) and
+  [the versioned schema](request-reports.md#schema-version-2) and
   [compatibility/resource evidence](request-report-validation.md).
 - **Authentication:** `verify_credentials` and `login` in `regshape.libs.auth`
   verify explicit credentials, with optional persistence through login.

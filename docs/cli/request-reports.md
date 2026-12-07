@@ -47,7 +47,7 @@ Root `--log-file` goes **before** the command group.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--telemetry-verbosity 0\|1\|2`, `-tv` | `1` | Zero disables automatic report collection/output and other telemetry without acquiring a collector. Levels 1 and 2 retain every request, not a sample. |
-| `--telemetry-format text\|json` | `text` | Text report or one consolidated schema-v1 `request_report` JSON event per top-level library invocation on stderr/enabled log. |
+| `--telemetry-format text\|json` | `text` | Text report or one consolidated schema-2 `request_report` JSON event per top-level library invocation on stderr/enabled log, with required `url_redaction: "safe"` provenance. |
 | `--no-progress` | Off, where offered | Suppresses animation only; the report remains enabled. |
 | `--json` | Off, where offered | Selects the existing command-result schema on stdout; does not select/suppress the report. |
 | Root `--log-file PATH` | None | Appends enabled diagnostics and the report to a log as well as stderr, in the selected telemetry format. No report-specific file flag is added. |
@@ -84,6 +84,12 @@ ordinary warnings/errors can also appear on stderr. Do not load an entire
 append log as one standalone JSON document or assume every stderr line is JSON.
 Use [direct Python export](../library/request-reports.md#collect-and-export-from-python)
 when a standalone report document is needed.
+
+Text reports label `URL disclosure: safe` immediately below the title.
+Version-1-only report consumers must reject schema 2 until upgraded; missing
+or unknown version-2 disclosure mode is invalid, not implicitly safe. See the
+[schema and migration contract](../library/request-reports.md#schema-version-2).
+Unsafe collection/CLI selection is not part of this safe-policy implementation.
 
 Logs must not alias download outputs or upload sources, including symlinks/hard
 links. Directory layout pushes, including dry runs, require logs outside the
