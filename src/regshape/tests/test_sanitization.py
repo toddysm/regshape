@@ -7,9 +7,8 @@
     module:: test_sanitization
     :platform: Unix, Windows
     :synopsis: Tests for ``regshape.libs.decorators.sanitization``.
-               Covers all branches of ``redact_header_value`` and
-               ``redact_headers``, with emphasis on security-critical
-               edge cases.
+               Covers header credentials, contextual URL disclosure,
+               structured URL headers and secret-bearing edge cases.
     moduleauthor:: ToddySM <toddysm@gmail.com>
 
 Test categories:
@@ -18,12 +17,16 @@ Test categories:
   - TestRedactHeaders          — whole-dict redaction convenience function
 """
 
+from dataclasses import FrozenInstanceError, replace
+
 import pytest
 
+from regshape.libs.decorators import ReportURLContext
 from regshape.libs.decorators.sanitization import (
     SENSITIVE_HEADERS,
     redact_header_value,
     redact_headers,
+    sanitize_report_url,
 )
 
 
@@ -264,3 +267,294 @@ class TestRedactHeaders:
         result = redact_headers(headers)
         assert result["AUTHORIZATION"] == "Bearer <redacted>"
         assert result["COOKIE"] == "<redacted>"
+
+
+_HEX = "0123456789abcdef" * 4
+_DIGEST = "sha256:" + _HEX
+_REGISTRY = "https://registry.example"
+_STORAGE_PATH = f"/docker/registry/v2/blobs/sha256/01/{_HEX}/data"
+
+
+@pytest.mark.parametrize("context,url,expected", [
+    (
+        ReportURLContext("authentication", "https://auth.example",
+                         repository="team/app", service="registry.example"),
+        "https://demo:example-password@auth.example/token?"
+        "service=registry.example&scope=repository%3Ateam%2Fapp%3Apull&account=demo&access_token=example-token",
+        "https://auth.example/token?service=registry.example&scope=repository%3Ateam%2Fapp%3Apull"
+        "&account=<redacted:identity>&access_token=<redacted:credential>",
+    ),
+    (
+        ReportURLContext("registry", _REGISTRY, repository="team/app", reference="latest"),
+        _REGISTRY + "/v2/team/app/manifests/latest",
+        _REGISTRY + "/v2/team/app/manifests/latest",
+    ),
+    (
+        ReportURLContext("registry", _REGISTRY, repository="team/app", reference=_DIGEST),
+        _REGISTRY + "/v2/team/app/manifests/" + _DIGEST,
+        _REGISTRY + "/v2/team/app/manifests/" + _DIGEST,
+    ),
+    (
+        ReportURLContext("registry", _REGISTRY, repository="team/app", public_last="v1.9.0"),
+        _REGISTRY + "/v2/team/app/tags/list?n=100&last=v1.9.0",
+        _REGISTRY + "/v2/team/app/tags/list?n=100&last=v1.9.0",
+    ),
+    (
+        ReportURLContext("registry", _REGISTRY, repository="team/app", digest=_DIGEST),
+        _REGISTRY + "/v2/team/app/blobs/" + _DIGEST,
+        _REGISTRY + "/v2/team/app/blobs/" + _DIGEST,
+    ),
+    (
+        ReportURLContext("storage", "https://storage.example", digest=_DIGEST),
+        "https://storage.example" + _STORAGE_PATH + "?X-Amz-Expires=300"
+        "&X-Amz-Credential=example-key-scope&X-Amz-Signature=example-signature&X-Amz-Security-Token=example-session",
+        "https://storage.example" + _STORAGE_PATH + "?X-Amz-Expires=300"
+        "&X-Amz-Credential=<redacted:credential>&X-Amz-Signature=<redacted:signature>"
+        "&X-Amz-Security-Token=<redacted:credential>",
+    ),
+    (
+        ReportURLContext("registry", _REGISTRY, repository="team/app", digest=_DIGEST),
+        _REGISTRY + "/v2/team/app/blobs/uploads/example-private-session?"
+        "_state=example-state&digest=sha256%3A" + _HEX,
+        _REGISTRY + "/v2/team/app/blobs/uploads/<redacted:upload-session>?"
+        "_state=<redacted:session>&digest=sha256%3A" + _HEX,
+    ),
+    (
+        ReportURLContext("storage", "https://cdn.example", digest=_DIGEST),
+        f"https://cdn.example/download/example-capability/{_HEX}",
+        f"https://cdn.example/download/<redacted:path-credential>/{_HEX}",
+    ),
+    (
+        None,
+        "https://cdn.example/custom/example-opaque-value/file?continuation=example-cursor",
+        "https://cdn.example/" + "/".join(["<redacted:unclassified-segment>"] * 3)
+        + "?<redacted:parameter-name>=<redacted:unclassified>",
+    ),
+])
+def test_contextual_url_examples_are_exact_and_idempotent(context, url, expected):
+    """The approved examples retain useful public metadata without recovering discarded secrets."""
+    assert sanitize_report_url(url, url_context=context) == expected
+    assert sanitize_report_url(expected, url_context=context) == expected
+
+
+@pytest.mark.parametrize("fields", [
+    {"kind": "unknown"}, {"origin": "https://user:context-canary@registry.example"},
+    {"origin": "https://registry.example/"}, {"origin": "https://registry.example?"},
+    {"origin": "https://registry.example/#fragment"}, {"origin": "file://registry.example"},
+    {"origin": "https://registry.example:bad"}, {"origin": "https://registry.example\n"},
+    {"origin": "https://[::1]authority-canary"},
+    {"repository": "../context-canary"}, {"repository": 123}, {"reference": "latest"},
+    {"digest": "sha256:context-canary"}, {"service": "registry.example"},
+    {"mount_from": "team/other"}, {"artifact_type": "application/json"},
+    {"public_last": "context-canary/../private"},
+    {"kind": "storage"}, {"kind": "storage", "digest": _DIGEST, "repository": "team/app"},
+    {"kind": "authentication", "reference": "latest", "repository": "team/app"},
+    {"kind": "authentication", "digest": _DIGEST},
+])
+def test_context_rejects_invalid_origins_fields_and_combinations_without_echo(fields):
+    """No malformed context becomes disclosure authority or appears in its fixed error."""
+    values = {"kind": "registry", "origin": _REGISTRY, **fields}
+    with pytest.raises(ValueError, match="^Invalid request-report URL context$"):
+        ReportURLContext(**values)
+
+
+def test_public_cursor_requires_endpoint_grammar_and_current_operation_evidence():
+    """A tag-shaped Link secret stays hidden without separate public-item evidence or on another route."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app")
+    url = _REGISTRY + "/v2/team/app/tags/list?n=100&last=release-canary"
+    hidden = _REGISTRY + "/v2/team/app/tags/list?n=100&last=<redacted:unclassified>"
+    assert sanitize_report_url(url, url_context=context) == hidden
+    proven = replace(context, public_last="release-canary")
+    assert sanitize_report_url(url, url_context=proven) == url
+    assert sanitize_report_url(url, url_context=context) == hidden
+    assert "release-canary" not in sanitize_report_url(
+        url.replace("team/app", "other/repo"), url_context=proven,
+    )
+    with pytest.raises(FrozenInstanceError):
+        proven.public_last = "different"
+    catalog = ReportURLContext("registry", _REGISTRY, public_last="team/app")
+    assert sanitize_report_url(
+        _REGISTRY + "/v2/_catalog?n=5&last=team%2Fapp", url_context=catalog,
+    ) == _REGISTRY + "/v2/_catalog?n=5&last=team%2Fapp"
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("n=3&n=5&last=latest", "n=3&n=5&last=latest"),
+    ("n=0&last=secret-canary", "n=<redacted:unclassified>&last=<redacted:unclassified>"),
+    ("n=1%2500", "n=<redacted:unclassified>"),
+    ("AcCeSs_%54oken=secret-canary&%73ig=secret-canary",
+     "AcCeSs_%54oken=<redacted:credential>&%73ig=<redacted:signature>"),
+    ("username=secret-canary&_state=secret-canary",
+     "username=<redacted:identity>&_state=<redacted:session>"),
+    ("%2573ig=secret-canary&secret-canary=value&=secret-canary&&",
+     "&".join(["<redacted:parameter-name>=<redacted:unclassified>"] * 5)),
+    ("n=%0a123&last=latest%26token%3Dsecret-canary",
+     "n=<redacted:unclassified>&last=<redacted:unclassified>"),
+    ("n=%zz&last=%FF", "n=<redacted:unclassified>&last=<redacted:unclassified>"),
+])
+def test_query_aliases_duplicates_empty_pairs_and_ambiguous_values(query, expected):
+    """Classification decodes once without normalizing approved pair spelling or leaking unknown names."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", public_last="latest")
+    base = _REGISTRY + "/v2/team/app/tags/list?"
+    result = sanitize_report_url(base + query + "#fragment-canary", url_context=context)
+    assert result == base + expected
+    assert sanitize_report_url(result, url_context=context) == result
+
+
+@pytest.mark.parametrize("name,value,retained", [
+    ("X-Amz-Algorithm", "AWS4-HMAC-SHA256", True),
+    ("X-Goog-Algorithm", "GOOG4-RSA-SHA256", True),
+    ("X-Amz-Date", "20261207T120000Z", True),
+    ("X-Goog-Date", "20261307T120000Z", False),
+    ("X-Amz-Expires", "604800", True), ("X-Goog-Expires", "604801", False),
+    ("X-Amz-SignedHeaders", "host%3Bcontent-type", True),
+    ("X-Goog-SignedHeaders", "host%3Bheader-canary", False),
+    ("sv", "2026-12-07", True), ("sv", "2026-02-31", False),
+    ("st", "2026-12-07T12%3A00%3A00Z", True),
+    ("se", "2026-12-07T12%3A00%3A00%2B01%3A00", True),
+    ("se", "2026-12-07T25%3A00%3A00Z", False),
+    ("sp", "r", True), ("sp", "read-canary", False),
+    ("sr", "b", True), ("sr", "resource-canary", False),
+    ("spr", "https%2Chttp", True), ("spr", "ftp", False),
+])
+def test_signing_metadata_requires_valid_values_and_a_matching_storage_template(name, value, retained):
+    """A familiar signing field is not public on an unsupported object path or foreign origin."""
+    context = ReportURLContext("storage", "https://storage.example", digest=_DIGEST)
+    url = "https://storage.example/registry-v2" + _STORAGE_PATH + f"?{name}={value}"
+    assert sanitize_report_url(url, url_context=context).endswith(
+        f"?{name}=" + (value if retained else "<redacted:unclassified>"),
+    )
+    for changed in (
+        url.replace("/blobs/sha256/01/", "/blobs/sha256/ff/"),
+        url.replace("storage.example", "foreign.example"),
+        url.replace("/data?", "/unclassified?"),
+    ):
+        assert sanitize_report_url(changed, url_context=context).endswith(f"?{name}=<redacted:unclassified>")
+
+
+def test_upload_mount_referrers_and_authentication_query_metadata_is_context_bound():
+    """Selected digest/source/media type and auth permissions remain; unrelated names/values do not."""
+    context = ReportURLContext(
+        "registry", _REGISTRY, repository="team/app", digest=_DIGEST,
+        mount_from="team/source", artifact_type="application/example",
+    )
+    query = "mount=sha256%3A" + _HEX + "&from=team%2Fsource"
+    url = _REGISTRY + "/v2/team/app/blobs/uploads/?" + query
+    assert sanitize_report_url(url, url_context=context) == url
+    referrers = _REGISTRY + "/v2/team/app/referrers/" + _DIGEST + "?artifactType=application%2Fexample"
+    assert sanitize_report_url(referrers, url_context=context) == referrers
+    assert sanitize_report_url(
+        referrers, url_context=replace(context, digest=None, mount_from=None, reference=_DIGEST),
+    ) == referrers
+    auth = ReportURLContext("authentication", "https://auth.example",
+                            repository="team/app", service="registry.example")
+    url = "https://auth.example/oauth2/token?service=registry.example&scope=repository%3Ateam%2Fapp%3Apull%2Cpush"
+    assert sanitize_report_url(url, url_context=auth) == url
+    assert "scope=<redacted:unclassified>" in sanitize_report_url(
+        url.replace("team%2Fapp", "other%2Frepo"), url_context=auth,
+    )
+    assert "service=<redacted:unclassified>" in sanitize_report_url(
+        url.replace("service=registry.example", "service=secret-canary"), url_context=auth,
+    )
+    assert "mount=<redacted:unclassified>" in sanitize_report_url(
+        url + "&mount=secret-canary", url_context=auth,
+    )
+
+
+def test_legacy_hint_does_not_authorize_paths_and_conflicts_fail_safely():
+    """Only explicit matching context can disclose a resource; default ports compare by effective origin."""
+    url = _REGISTRY + "/v2/team/app/manifests/latest"
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", reference="latest")
+    assert "team" not in sanitize_report_url(url, registry_path=True)
+    assert sanitize_report_url(url, registry_path=True, url_context=context) == url
+    assert sanitize_report_url(url.replace(".example", ".example:443"), url_context=context).endswith(
+        "/v2/team/app/manifests/latest",
+    )
+    foreign = url.replace("registry.example", "foreign.example")
+    assert "team" not in sanitize_report_url(foreign, url_context=context)
+    with pytest.raises(ValueError, match="^Conflicting request-report URL context$"):
+        sanitize_report_url(foreign, registry_path=True, url_context=context)
+    with pytest.raises(ValueError, match="^Conflicting request-report URL context$"):
+        sanitize_report_url("https://auth.example/token", registry_path=True, url_context=ReportURLContext(
+            "authentication", "https://auth.example",
+        ))
+
+
+@pytest.mark.parametrize("url", [
+    "https://host:invalid/endpoint-canary", "https://[broken/endpoint-canary",
+    "ftp://host/endpoint-canary", "https:///endpoint-canary",
+    " https://host/endpoint-canary", "https://host\n/endpoint-canary",
+    "https://host\\bad/endpoint-canary", "https://host:/endpoint-canary",
+    "https://[::1]authority-canary/endpoint-canary",
+])
+def test_malformed_endpoint_errors_are_fixed_and_never_echo_raw_input(url):
+    """Parsing failures cannot leak an unclassified URL through exception messages."""
+    with pytest.raises(ValueError, match="^Invalid request-report endpoint$") as caught:
+        sanitize_report_url(url)
+    assert caught.value.__cause__ is caught.value.__context__ is None
+
+
+def test_huge_secrets_markers_userinfo_and_encoded_paths_do_not_bypass_redaction():
+    """Discarded components have no raw-input cap and marker-like input grants no public span."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", reference="latest")
+    url = "https://username-canary@registry.example/%73ecret-canary/<redacted:signature>secret-canary"
+    result = sanitize_report_url(url + "?token=" + "credential-canary" * 10000, url_context=context)
+    assert result == _REGISTRY + "/<redacted:unclassified-segment>/<redacted:unclassified-segment>?token=<redacted:credential>"
+    assert "canary" not in result
+    assert sanitize_report_url(result, url_context=context) == result
+
+
+@pytest.mark.parametrize("name", ["Location", "Content-Location"])
+def test_relative_url_headers_require_actual_prepared_url_for_resolution(name):
+    """Relative paths resolve before classification, not against a guessed context origin."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", reference="latest")
+    assert redact_header_value(name, "../manifests/latest?sig=header-canary", url_context=context,
+                               base_url=_REGISTRY + "/v2/team/app/blobs/old") == (
+        _REGISTRY + "/v2/team/app/manifests/latest?sig=<redacted:signature>"
+    )
+    assert redact_header_value(name, "../private/header-canary", url_context=context) == "<redacted:unclassified>"
+    assert redact_header_value(name, "", url_context=context, base_url=_REGISTRY) == "<redacted:unclassified>"
+
+
+def test_link_preserves_only_finite_relations_and_omits_secret_extension_names():
+    """Well-formed extension attributes are not evidence of public data, even in attribute names."""
+    context = ReportURLContext("registry", _REGISTRY, repository="team/app", public_last="latest")
+    target = _REGISTRY + "/v2/team/app/tags/list?n=3&last=latest"
+    value = f'<{target}>; rel="next last"; header-canary="secret,with;delimiters"; title="private"'
+    assert redact_header_value("Link", value, url_context=context) == f'<{target}>; rel="next last"'
+    assert redact_header_value("Link", value + "; flag-canary", url_context=context) == f'<{target}>; rel="next last"'
+    assert redact_header_value("Link", f'<{target}>; rel="next secret-canary"', url_context=context) == f"<{target}>"
+
+
+@pytest.mark.parametrize("name,value", [
+    ("Link", '<https://host/private>; rel="next'),
+    ("Link", '<https://host/private>; extension="'),
+    ("Link", '<https://host/private>,'),
+    ("WWW-Authenticate", 'Bearer realm="https://host/private'),
+    ("Location", "https://host:invalid/private"),
+])
+def test_malformed_structured_headers_are_redacted_wholly(name, value):
+    """Broken syntax never falls back to echoing a remote header."""
+    assert redact_header_value(name, value + "header-canary") == "<redacted:unclassified>"
+
+
+def test_authentication_header_realm_service_and_scope_share_the_url_policy():
+    """Only the recognized scheme and sanitized URL/public context attributes survive."""
+    context = ReportURLContext("authentication", "https://auth.example",
+                               repository="team/app", service="registry.example")
+    value = (
+        'Bearer realm="https://user:header-canary@auth.example/token?access_token=header-canary", '
+        'service="registry.example", scope="repository:team/app:pull,push", header-canary="private"'
+    )
+    assert redact_header_value("WWW-Authenticate", value, url_context=context) == (
+        'Bearer realm="https://auth.example/token?access_token=<redacted:credential>", '
+        'service="registry.example", scope="repository:team/app:pull,push"'
+    )
+
+
+@pytest.mark.parametrize("name", [
+    "X-API-Key", "x-AuTh-ToKeN", "X-Registry-Auth", "X-Amz-Security-Token", "X-Goog-API-Key",
+])
+def test_additional_credential_headers_are_fully_redacted(name):
+    """Credential-specific headers have no safe scheme prefix or partial value."""
+    assert redact_header_value(name, "Basic header-canary") == "<redacted>"

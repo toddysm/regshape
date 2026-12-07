@@ -1008,7 +1008,7 @@ def test_long_query_does_not_change_real_dispatch_or_endpoint_identity(reports, 
     assert state.requests == report.summary.request_attempt_count == len(rows) == 2
     assert report.summary.unique_endpoint_count == 1
     assert all(row.body_state == "complete" for row in rows)
-    assert rows[1].endpoint == rows[0].endpoint + "?<redacted>"
+    assert rows[1].endpoint == rows[0].endpoint + "?sig=<redacted:signature>"
     assert "private-query-canary" not in repr(rows) + repr(list(report.iter_calls()))
 
 

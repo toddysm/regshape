@@ -31,7 +31,7 @@ import requests
 from regshape.libs._http import report_secondary_failure
 from regshape.libs.decorators._request_report_store import ReportStore
 from regshape.libs.decorators.sanitization import (
-    sanitize_report_location, sanitize_report_text, sanitize_report_url,
+    ReportURLContext, sanitize_report_location, sanitize_report_text, sanitize_report_url,
 )
 from regshape.libs.decorators.streams import TextOutput
 from regshape.libs.errors import ArtifactError, RegShapeError, RequestReportError
@@ -313,7 +313,7 @@ def _plain(value: object) -> object:
 
 
 def _decode(kind: type[_T], raw: str) -> _T:
-    """Read owned schema-v1 records, ignoring additive fields for forward compatibility."""
+    """Read owned records, ignoring additive fields within the current private layout."""
     data = json.loads(raw)
     if data.get("failure") is not None:
         data["failure"] = Failure(**data["failure"])
@@ -760,14 +760,20 @@ class ReportScope:
         related_call_attempt: int | None = None, byte_range: Range | None = None,
         registry_path: bool = False,
         upload_id: str | None = None, chunk_index: int | None = None,
+        url_context: ReportURLContext | None = None,
     ) -> str:
-        """Allocate an attempt before dispatch; retry ids and causal attempt pairs are explicit."""
+        """Allocate an attempt before dispatch with explicit retry/cause and URL provenance.
+
+        ``url_context`` authorizes only matching public endpoint components and
+        is discarded before storage. Legacy ``registry_path`` alone grants no
+        resource-path trust; conflicting hints raise a fixed ValueError.
+        """
         _count(attempt, minimum=1)
         if chunk_index is not None:
             _count(chunk_index)
         if reason not in {"initial", "authentication", "retry", "range_restart"}:
             raise ValueError("Invalid request-report retry reason")
-        endpoint = sanitize_report_url(url, registry_path=registry_path)
+        endpoint = sanitize_report_url(url, registry_path=registry_path, url_context=url_context)
         with self._inv.collector._store.lock:
             self._check()
             group_id = self._inv.resolve_group(group_id)
@@ -830,8 +836,13 @@ class ReportScope:
         final_url: str | None = None, last_url: str | None = None,
         redirect_response_s: float | None = None, chain_headers_s: float | None = None,
         chain_elapsed_s: float | None = None, registry_path: bool = False,
+        url_context: ReportURLContext | None = None,
     ) -> None:
-        """Retain terminal chain facts; never infer a destination from a redirect target."""
+        """Retain terminal facts, sanitizing final/last URLs with their supplied origin context.
+
+        A proposed redirect never implies a dispatched or successful final
+        endpoint. Context is not retained and cannot change endpoint equality.
+        """
         if state not in {"complete", "blocked", "failed", "cancelled", "incomplete"}:
             raise ValueError("Invalid request-report chain state")
         with self._inv.collector._store.lock:
@@ -847,9 +858,9 @@ class ReportScope:
             self._inv.put("call", key, ordering, replace(
                 record, chain_state=state,
                 final_endpoint=None if final_url is None else sanitize_report_url(
-                    final_url, registry_path=registry_path),
+                    final_url, registry_path=registry_path, url_context=url_context),
                 last_endpoint=None if last_url is None else sanitize_report_url(
-                    last_url, registry_path=registry_path),
+                    last_url, registry_path=registry_path, url_context=url_context),
                 redirect_response_s=redirect_response_s, chain_headers_s=chain_headers_s,
                 chain_elapsed_s=chain_elapsed_s,
             ))
@@ -857,6 +868,7 @@ class ReportScope:
     def start_request(
         self, call_id: str, url: str, method: str, *, attempt: int = 1, hop: int = 0,
         registry_path: bool = False, observed_at: float | None = None,
+        url_context: ReportURLContext | None = None,
     ) -> int:
         """Number dispatches under lock, counting failed/interrupted recording as missing detail.
 
@@ -864,13 +876,15 @@ class ReportScope:
         HTTP method tokens are retained verbatim without an arbitrary length cap.
         ``observed_at`` is a captured perf_counter timestamp; omitted timestamps
         are sampled at entry, before metadata locking/persistence.
+        ``url_context`` affects only the persisted display, never the keyed
+        fingerprint computed from the actual prepared URL below.
         """
         now = _timestamp(observed_at)
         _count(attempt, minimum=1)
         _count(hop)
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", method):
             raise ValueError("Invalid request-report method")
-        endpoint = sanitize_report_url(url, registry_path=registry_path)
+        endpoint = sanitize_report_url(url, registry_path=registry_path, url_context=url_context)
         parsed = urlsplit(url)
         host = parsed.hostname
         if host is None:
@@ -951,11 +965,14 @@ class ReportScope:
         error: BaseException | None = None, stage: Stage = "body",
         redirect_to_sequence: int | None = None, redirect_target: str | None = None,
         registry_path: bool = False, observed_at: float | None = None,
+        url_context: ReportURLContext | None = None,
     ) -> None:
         """Observe completion once, rejecting invalid metadata before mutating accounting.
 
         ``observed_at`` is the captured perf_counter terminal boundary, sampled
         at entry when omitted; later locking/persistence does not inflate it.
+        A redirect target must already be resolved against the actual prepared
+        URL; its own context is applied before any accounting or storage.
         """
         now = _timestamp(observed_at)
         _count(sequence, minimum=1)
@@ -968,7 +985,7 @@ class ReportScope:
             _count(redirect_to_sequence, minimum=1)
         failure = None if error is None else Failure.from_exception(error, stage)
         target = None if redirect_target is None else sanitize_report_url(
-            redirect_target, registry_path=registry_path)
+            redirect_target, registry_path=registry_path, url_context=url_context)
         with self._inv.collector._store.lock:
             self._check()
             invocation = self._inv
@@ -1003,13 +1020,16 @@ class ReportScope:
     def record_redirect(
         self, sequence: int, target: str, *, next_sequence: int | None = None,
         registry_path: bool = False,
+        url_context: ReportURLContext | None = None,
     ) -> None:
         """Attach a sanitized target and, only after dispatch, the actual next hop.
 
         Redirect bodies may have reached EOF before the next dispatch; linking
         them must not move their already measured terminal time.
+        Supply an absolute resolved target and provenance for that target's
+        origin, not inherited registry trust for a foreign destination.
         """
-        target = sanitize_report_url(target, registry_path=registry_path)
+        target = sanitize_report_url(target, registry_path=registry_path, url_context=url_context)
         if next_sequence is not None:
             _count(next_sequence, minimum=1)
         with self._inv.collector._store.lock:
@@ -1256,6 +1276,12 @@ class RequestReport:
         return self._inv.operation
 
     @property
+    def url_redaction(self) -> Literal["safe"]:
+        """Return the store's immutable disclosure provenance, independent of telemetry."""
+        self._inv.collector._check()
+        return self._inv.collector.url_redaction
+
+    @property
     def collection(self) -> Collection:
         """Return exact missing-dispatch accounting and the first sanitized detail failure."""
         self._inv.collector._check()
@@ -1327,7 +1353,7 @@ class RequestReport:
             }
 
     def write_json(self, output: TextOutput, *, indent: int | None = None) -> None:
-        """Stream a complete schema-v1 document, borrowing the output without flush/close.
+        """Stream a schema-2 document with persisted, required URL disclosure provenance.
 
         Accept the shared writable-text protocol, including coordinating proxies.
         Export can be repeated until collector close. Sink exceptions propagate
@@ -1338,7 +1364,8 @@ class RequestReport:
         if indent is not None and (type(indent) is not int or not 0 <= indent <= 8):
             raise ValueError("Invalid request-report JSON indentation")
         _write_json(output, {
-            "type": "request_report", "schema_version": 1, "operation": self.operation,
+            "type": "request_report", "schema_version": 2, "url_redaction": self.url_redaction,
+            "operation": self.operation,
             "scopes": _Array(self.iter_scopes()), "groups": _Array(self._groups_json()),
             "calls": _Array(self.iter_calls()), "requests": _Array(self.iter_requests()),
             "summary": self.summary, "collection": self.collection,
@@ -1370,6 +1397,12 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
         """Reject all report/observer access after close."""
         if self._closed:
             raise RuntimeError("Request-report collector is closed")
+
+    @property
+    def url_redaction(self) -> Literal["safe"]:
+        """Read stored safe-mode provenance while the collector is live; no setter is provided."""
+        self._check()
+        return self._store.url_redaction
 
     def __enter__(self) -> RequestReportCollector:
         """Borrow this live collector; acquisition already happened at construction."""

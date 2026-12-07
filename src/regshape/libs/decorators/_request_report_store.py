@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 import threading
 from collections.abc import Iterator, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from regshape.libs._http import report_secondary_failure
 from regshape.libs.errors import ArtifactError, RequestReportError
@@ -68,6 +68,8 @@ class ReportStore:
             self.db.execute("PRAGMA cache_spill=OFF")
             self.db.execute("PRAGMA temp_store=MEMORY")
             self.write([
+                ("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)", ()),
+                ("INSERT INTO metadata VALUES ('url_redaction','safe')", ()),
                 ("CREATE TABLE records (operation INTEGER, kind TEXT, key TEXT, "
                  "ordering TEXT, data TEXT, group_id TEXT, PRIMARY KEY(operation,kind,key))", ()),
                 ("CREATE INDEX record_order ON records(operation,kind,ordering,key)", ()),
@@ -87,6 +89,25 @@ class ReportStore:
             if failure is error:
                 raise
             raise failure from None
+
+    @property
+    def url_redaction(self) -> Literal["safe"]:
+        """Read persisted disclosure provenance; missing/unsupported modes fail explicitly.
+
+        This writer supports safe collection only. Metadata is established
+        before accepting records and has no mutation API. Export must not infer
+        a mode from current telemetry settings or silently label unknown data safe.
+        """
+        with self.lock:
+            try:
+                row = self._connection().execute(
+                    "SELECT value FROM metadata WHERE key='url_redaction'",
+                ).fetchone()
+            except (sqlite3.Error, OSError, ArtifactError):
+                raise RequestReportError("spool_read") from None
+            if row != ("safe",):
+                raise RequestReportError("spool_read")
+            return "safe"
 
     def move_group_details(self, operation: int, source: str, destination: str) -> None:
         """Move canonical grouping in <=256-key transactions without materializing shared details.

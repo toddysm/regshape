@@ -21,11 +21,13 @@ from regshape.cli.request_report import render_text, request_reporting
 from regshape.cli.telemetry import telemetry_options
 from regshape.libs.blobs import DownloadStats, DownloadStatus
 from regshape.libs.decorators import (
+    ReportURLContext,
     RequestReportCollector,
     TelemetryConfig,
     configure_telemetry,
     get_telemetry_config,
     request_report_scope,
+    telemetry_session,
     track_scenario,
     track_time,
 )
@@ -103,17 +105,44 @@ def test_pull_leaves_keep_stdout_and_report_actual_requests(
     if format_ == "json":
         [report] = map(json.loads, result.stderr.splitlines())
         assert report["type"] == "request_report"
+        assert report["schema_version"] == 2 and report["url_redaction"] == "safe"
         assert report["summary"]["request_attempt_count"] == len(network.ledger)
         assert sorted(row["sequence"] for row in report["requests"]) == list(range(1, len(network.ledger) + 1))
         assert all(row["method"] == "GET" for row in report["requests"])
         assert report["collection"]["complete"]
     else:
-        assert result.stderr.startswith("Pull request report\n")
+        assert result.stderr.startswith("Pull request report\nURL disclosure: safe\n")
         for sequence in range(1, len(network.ledger) + 1):
             assert f"#{sequence}  GET " in result.stderr
         assert f"Requests attempted: {len(network.ledger)}\n" in result.stderr
         assert "Time to full response: 8.000000 s" in result.stderr
         assert "Authentication" in result.stderr and "\x1b" not in result.stderr
+
+
+def test_text_and_json_use_stored_disclosure_provenance_and_library_url_strings(tmp_path):
+    """The renderer labels the library's mode and never re-redacts contextual endpoints."""
+    context = ReportURLContext("registry", "https://registry.example",
+                               repository="repo", reference="moving")
+    with RequestReportCollector(spool_dir=tmp_path) as collector:
+        with collector.operation("manifest", "pull") as scope:
+            group = scope.add_group("Manifest", kind="manifest")
+            call = scope.start_call(group, URL, url_context=context)
+            sequence = scope.start_request(call, URL, "GET", url_context=context)
+            scope.record_headers(sequence, 200)
+            scope.finish_request(sequence, body_state="complete", sent_body_bytes=0, received_body_bytes=1)
+            scope.finish_call(call, 1, state="complete", final_url=URL, last_url=URL, url_context=context)
+        [report] = collector.iter_reports()
+        text, structured = io.StringIO(), io.StringIO()
+        with telemetry_session(TelemetryConfig()):
+            render_text(report, text)
+            report.write_json(structured)
+        data = json.loads(structured.getvalue())
+        assert text.getvalue().splitlines()[:2] == ["Pull request report", "URL disclosure: safe"]
+        assert data["schema_version"] == 2 and data["url_redaction"] == report.url_redaction == "safe"
+        assert data["requests"][0]["endpoint"] == URL
+        assert f"GET {URL}" in text.getvalue()
+        assert f"Original: {URL}" in text.getvalue()
+        assert f"Final: {URL}" in text.getvalue()
 
 
 @pytest.mark.parametrize("command", ["manifest", "blob", "chunked", "mount", "layout", "docker"])

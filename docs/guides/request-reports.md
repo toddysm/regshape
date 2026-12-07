@@ -38,7 +38,7 @@ This workflow sends only requests needed by the operation, never diagnostic prob
 
 ### Successful pull: authentication and multiple redirects
 
-The following table projects selected schema-v1 fields from a **synthetic
+The following table projects selected schema-2 fields from a **synthetic
 successful blob pull**, not a replacement console/JSON format. `D` denotes
 one full known blob digest. In an actual report it is printed in full.
 Every row shown is a physical dispatch; the grouped console shows Authentication
@@ -77,7 +77,7 @@ Embedded objects may be verified without any network row.
 
 ### Successful push: all dispatched methods, not just GET
 
-A synthetic chunked blob upload can have these schema-v1 projections:
+A synthetic chunked blob upload can have these schema-2 projections:
 
 | Method | Sanitized path | Status | Call annotation / meaning |
 | --- | --- | --- | --- |
