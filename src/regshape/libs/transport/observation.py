@@ -47,6 +47,9 @@ _attribution: ContextVar[AssetBinding | None] = ContextVar("report_call_attribut
 _operation_url: ContextVar[tuple[object, ReportURLContext | None] | None] = ContextVar(
     "report_operation_url", default=None,
 )
+_registry_dispatch: ContextVar[_LogicalCall | None] = ContextVar(
+    "report_registry_dispatch", default=None,
+)
 
 
 def registry_request(
@@ -279,16 +282,35 @@ def observe_registry_call(
             and _attempt.get() is None
             else _LogicalCall(scope)
         )
-        previous = logical.url_context
+        previous, worker = logical.url_context, logical.worker
         logical.url_context = context
+        logical.worker = False
         token = _logical.set(logical)
         context_token = _operation_url.set(None)
         try:
             return function(client, *args, **kwargs)
         finally:
             logical.url_context = previous
+            logical.worker = worker
             _operation_url.reset(context_token)
             _logical.reset(token)
+    return wrapped
+
+
+def observe_registry_dispatch(function: Callable[P, T]) -> Callable[P, T]:
+    """Lend the active registry identity only to its next terminal HTTP invocation.
+
+    Middleware retains retry/authentication state but unrelated raw calls cannot
+    use it. The HTTP observer consumes this capability before Requests callbacks.
+    """
+    @wraps(function)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
+        """Restore the dispatch capability on success or an unchanged primary failure."""
+        token = _registry_dispatch.set(_logical.get())
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _registry_dispatch.reset(token)
     return wrapped
 
 
@@ -962,7 +984,8 @@ def observed_http_request(
             )
         return owned.request(method, url, headers=headers, **kwargs)
 
-    if current_report_scope() is None:
+    scope = current_report_scope()
+    if scope is None:
         if session is not None:
             return dispatch(session)
         if suppress_implicit_auth:
@@ -974,8 +997,13 @@ def observed_http_request(
     enclosing = _attempt.get()
     logical_token = None
     redirect_token = _redirect_chain.set(None) if enclosing is not None else None
-    if enclosing is not None and _logical.get() is enclosing.logical:
-        logical_token = _logical.set(_LogicalCall(enclosing.scope))
+    logical = _logical.get()
+    if logical is not None and (
+        (enclosing is not None and logical is enclosing.logical)
+        or (not logical.authentication and logical is not _registry_dispatch.get())
+    ):
+        logical_token = _logical.set(_LogicalCall(scope))
+    dispatch_token = _registry_dispatch.set(None)
     token = _attempt.set(None)
     try:
         if session is not None:
@@ -991,6 +1019,7 @@ def observed_http_request(
             return dispatch(owned)
     finally:
         _attempt.reset(token)
+        _registry_dispatch.reset(dispatch_token)
         if redirect_token is not None:
             _redirect_chain.reset(redirect_token)
         if logical_token is not None:

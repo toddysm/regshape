@@ -117,6 +117,51 @@ def test_explicit_pagination_selector_is_public_without_an_asset_binding(reports
 
 @pytest.mark.parametrize("semantic", [False, True])
 @pytest.mark.parametrize("worker", [False, True])
+def test_middleware_http_before_and_after_continuation_has_independent_provenance(
+    reports, network, semantic, worker,
+):
+    """Only terminal dispatches borrow operation evidence, even outside active adapter attempts."""
+    payload = b'{"name":"repo","tags":[]}'
+    network.routes = [(200, {"Content-Length": str(len(payload))}, payload)] * 3
+    raw_url = BASE + "/v2/repo/tags/list?n=3&last=release-canary"
+
+    def unrelated():
+        """Use independent semantic evidence or raw HTTP that matches the outer public selector."""
+        if semantic:
+            assert list_tags(_client(), "other", page_size=3, last="nested").tags == []
+        else:
+            assert http_request(raw_url).content == payload
+
+    def middleware(request, next_handler):
+        """Exercise both sides of the continuation, where no physical attempt is active."""
+        unrelated()
+        response = next_handler(request)
+        unrelated()
+        return response
+
+    def receive():
+        """Keep the original worker identity available for the intended registry request."""
+        return list_tags(
+            _client(middlewares=[middleware]), "repo", page_size=3, last="release-canary",
+        )
+
+    with reports.operation("middleware isolation", "pull"):
+        assert (observe_transfer(receive)() if worker else receive()).tags == []
+    _, rows, calls = _result(reports, network)
+    rows.sort(key=lambda row: row.sequence)
+    unclassified = "<redacted:unclassified>"
+    unrelated_endpoint = (
+        BASE + "/v2/other/tags/list?n=3&last=nested" if semantic else
+        BASE + "/" + "/".join(["<redacted:unclassified-segment>"] * 4)
+        + f"?n={unclassified}&last={unclassified}"
+    )
+    assert [row.endpoint for row in rows] == [unrelated_endpoint, raw_url, unrelated_endpoint]
+    assert len({call.id for call in calls}) == 3
+    assert all(row.attempt == 1 for row in rows)
+
+
+@pytest.mark.parametrize("semantic", [False, True])
+@pytest.mark.parametrize("worker", [False, True])
 def test_operation_context_is_not_inherited_by_reentrant_or_later_http(
     reports, network, semantic, worker,
 ):

@@ -273,8 +273,10 @@ the current page. Empty pages and merely tag-shaped tokens do not prove a cursor
 
 Low-level `RegistryClient.request` and its HTTP convenience methods accept
 `url_context=ReportURLContext(...)` for caller-owned semantic evidence.
-The client consumes it before middleware and callbacks; unrelated raw HTTP
-calls do not inherit that evidence. For example:
+The client consumes it before middleware and callbacks and lends it only to
+terminal dispatches. Unrelated raw HTTP calls, including middleware calls
+before or after its continuation, do not inherit that evidence or call identity.
+For example:
 
 ```python
 context = ReportURLContext(
