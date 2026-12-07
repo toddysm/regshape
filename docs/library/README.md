@@ -55,10 +55,15 @@ for the distinction between absent credentials and a broken configured helper.
 - **Authentication:** `verify_credentials` and `login` in `regshape.libs.auth`
   verify explicit credentials, with optional persistence through login.
   `validate_login_configuration` checks Hub read/write-helper consistency
-  before an application collects input; `resolve_credentials` in
-  `regshape.libs.auth.credentials` reads existing Docker credentials.
-  See
-  [credential verification](auth.md#verify_credentials) and [login](auth.md#login).
+  before an application collects input. `RegistryCredentials` and
+  [`resolve_auth_credentials`](auth.md#resolve_auth_credentials) carry stored
+  username/password and Docker identity-token material separately.
+  `RegistryClient` owns automatic ordinary/pooled negotiation; use
+  [`TransportConfig.identity_token`](auth.md#identity-token-authentication)
+  for an explicit in-memory token. The legacy `resolve_credentials` tuple API
+  supports password/anonymous results and rejects identity-bearing snapshots.
+  See [credential verification](auth.md#verify_credentials), [login](auth.md#login)
+  and [identity-token recovery](../guides/credential-setup.md#identity-token-recovery).
 - **Manifests:** `regshape.libs.manifests` owns
   [protocol defaults](manifests.md#protocol-defaults) and `resolve_digest` for
   [tag-to-digest resolution before listing referrers](manifests.md#resolve-a-tag-and-list-referrers).

@@ -230,6 +230,39 @@ private, avoid shared/synchronized locations, and never commit this file.
 
 ## 3. Log in and verify
 
+### Reuse an existing identity-token login
+
+If your trusted Docker/provider login tool has already populated the selected
+configuration/helper, try a normal private-repository operation first; no
+RegShape login or credential copy is required:
+
+```bash
+regshape tag list --artifact registry.example.com/team/example --n 1
+```
+
+Keep the intended `DOCKER_CONFIG` exported. The auth command's `--docker-config`
+file flag does not select configuration for this command. A successful exit
+and expected tags (or an authorized empty list) verify the read, not push
+permission; a public repository does not prove credentials were used.
+
+The library recognizes config `identitytoken`, standard helper
+`Username: "<token>"`/`Secret` and explicit helper `IdentityToken`/`identitytoken`.
+An identity token is an opaque **refresh credential**: the library exchanges it
+for an access token after a Bearer challenge. It is not a password, not a
+username to type at login, and not the resulting access token. Do not paste it
+into `--password` or manually copy helper output. Source/key precedence,
+validation and the distinction from a provider's password-style personal access
+token are documented in the
+[library reference](../library/auth.md#credential-and-token-types).
+
+Ordinary and pooled operations negotiate automatically without changing the
+stored credentials or persisting replacement refresh tokens. If identity
+authentication is rejected, they do not retry another password or anonymous
+access. For renewal and Basic-only registries, follow
+[identity-token recovery](#identity-token-recovery).
+
+### Choose password-based login deliberately
+
 For a first login without stored credentials:
 
 ```bash
@@ -239,7 +272,9 @@ regshape auth login --registry registry.example.com
 The command prompts for a username and hides password input. If a stored pair
 exists, it can reuse it instead. A lone `--username` does **not** force a new
 identity: partial explicit pairs are ignored in favor of a complete stored
-pair, or both fields are prompted again.
+pair, or both fields are prompted again. A selected identity token (even with a
+stored pair) instead causes a sanitized error before prompting, verification or
+storage. It is not silently discarded to show a password prompt.
 
 To deliberately re-login with a new pair, use hidden Bash input and stdin,
 not a password literal in command arguments/history:
@@ -260,6 +295,11 @@ not a password literal in command arguments/history:
 The subshell discards the unexported secret variable on exit and retains the
 pipeline's failure status. Do not enable tracing in the parent shell either.
 RegShape trims surrounding whitespace from password-stdin input.
+Supply a real registry password or a provider-documented password-style token,
+**not** an identity/refresh token. The complete pair bypasses stored credential
+lookup, but not configuration preflight or persistence-helper selection.
+After verification it can replace the exact stored identity entry. Use this
+only when you intend that change; it is not identity-token renewal or migration.
 
 Illustrative success output:
 
@@ -393,12 +433,49 @@ rejection or a helper-read failure before verification.
 | Invalid/unreadable selected config, anonymous read, or misleading `Not logged in` | Validate the selected file privately; current loading treats a failed parse/read as empty rather than trying another candidate. Do not login or infer removal until repaired. |
 | Keychain access denied/locked, or success without a retained entry | Respect macOS prompts and unlock your own store. Check the intended entry without showing its secret and repeat verification. Unchecked helper write/erase status can produce a success message despite native-store failure. |
 | Registry/authentication `401`/`403` or token-endpoint error | Check credential validity, endpoint and repository permissions. These are distinct from missing-helper persistence errors; status alone does not prove expiry. `/v2/` success does not guarantee repository access. |
+| `Stored credentials include an identity token` before login prompts | Use the existing identity for normal operations, renew it with the original tool, or deliberately supply a complete real username/password pair. See identity-token recovery below; a lone username is insufficient. |
+| Identity-token rejection, invalid/conflicting identity fields, or Basic-only challenge | Do not copy tokens to password flags or remove them to force anonymous fallback. Check the selected source and follow identity-token recovery below. |
 | Podman login works but RegShape cannot authenticate | Check whether Podman wrote its native auth file rather than the selected Docker-compatible file, and whether `DOCKER_CONFIG` is still exported. `REGISTRY_AUTH_FILE` does not select RegShape's config. |
+
+### Identity-token recovery
+
+1. Run the [discovery check](#check-discovery-without-printing-credentials) in
+   the environment invoking RegShape. Validate the first existing file privately;
+   unreadable/invalid JSON can look like absent credentials without trying the
+   next candidate. Check the intended helper's availability and access.
+2. Distinguish invalid stored fields from provider rejection. Non-string token
+   fields (including JSON `null`) or conflicting helper token representations
+   fail on **every** registry; a valid stored identity outranks a password in
+   the same entry for Bearer authentication. Do not delete it merely to try the
+   password. Consult the [field rules](../library/auth.md#resolve_auth_credentials)
+   without printing values or changing unrelated entries.
+3. If identity material was revoked, expired or rejected, use the trusted
+   provider/Docker tool that obtained it to renew the intended config/helper
+   entry, then rerun the normal private read in a fresh command. An existing
+   Python client keeps its original snapshot, so construct a new one. Network,
+   unsafe/redirected endpoint and malformed-response errors also fail without
+   password/anonymous fallback; fix their cause rather than disabling HTTPS.
+4. For a Basic-only registry, obtain a real username/password pair supported
+   by that registry. Identity-only credentials cannot authenticate with Basic.
+   If deliberately replacing stored identity material with a pair, use the
+   complete hidden-input/stdin login in [step 3](#3-log-in-and-verify).
+   `auth login` offers no identity-token/device-code flow and does not persist
+   identity or replacement refresh tokens.
+5. To remove an entry deliberately, use `auth logout` with the exact key and
+   selected config. This neither removes other Hub aliases nor revokes provider
+   tokens or clears an existing client's snapshot. Account for unchecked helper
+   erase status and obsolete file entries as in
+   [migration and cleanup](#5-migrate-and-clean-up-deliberately).
 
 Share only sanitized error categories, command/help versions, and whether the
 expected config/helper was selected. Paths and registry/repository names may
 also be private. Never attach complete config files, secrets, helper `get`
-results or unreviewed debug logs.
+results, token POST bodies or unreviewed debug logs. New identity-token failures
+omit raw token responses and credential values; HTTP diagnostics redact
+Authorization headers and request reports retain authentication metadata, not
+token payloads. These protections do not sanitize your own prints or serialized
+credential objects. For explicit in-memory Python token configuration, use the
+[library example](../library/auth.md#identity-token-authentication), not CLI flags.
 
 ## Applicability and related references
 

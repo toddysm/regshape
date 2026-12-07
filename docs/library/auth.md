@@ -10,6 +10,19 @@ prompts. Credential resolution and prompting remain separate concerns. Use
 These interfaces and Docker Hub behavior target unreleased 0.2 development
 builds, not necessarily the published 0.1.1 package.
 
+## Credential and token types
+
+| Material | Purpose |
+| --- | --- |
+| Username/password pair | Ordinary password authentication. A provider may document a personal access token as the password; that does not make it an identity token. |
+| Docker identity token | Opaque refresh credential from config `identitytoken`, a helper, or explicit Python `identity_token`. Exchanged at a Bearer token endpoint, never sent as a Basic password or directly as registry Authorization. |
+| Returned access token | Short-lived Bearer authorization for registry requests. It is not the stored identity token; RegShape does not persist it or any replacement refresh token returned alongside it. |
+
+RegShape does not inspect token contents or infer token type from an ordinary
+password. Renew identity material with the trusted provider/Docker login tool
+that obtained it; RegShape provides neither device-code login nor identity-token
+storage or rotation. Ordinary operations read credentials without rewriting them.
+
 ## Docker Hub network identity
 
 `RegistryClient` and the built-in pooled download transport distinguish a
@@ -60,7 +73,8 @@ isolation. Inspect the selected file privately when diagnosing precedence.
 If that selected file cannot be read or contains invalid JSON,
 `dockerconfig.load_config()` logs at debug level and returns `None`; it does
 **not** try the next file. Without a complete explicit pair, resolution then
-returns `(None, None)` rather than reporting a configuration error. No helper
+returns an anonymous `RegistryCredentials()` (or `(None, None)` through the
+legacy resolver) rather than reporting a configuration error. No helper
 is selected, so Hub helper-fault checks are never reached and anonymous
 negotiation can proceed. Validate the selected file's JSON and readability
 privately before treating anonymous resolution as evidence of absent credentials.
@@ -149,6 +163,22 @@ or logout. Download workers reuse the client's resolved credential snapshot
 without additional configuration or helper lookups. Credential-key aliases do
 not expand trusted authentication-challenge origins.
 
+## `RegistryCredentials`
+
+```python
+RegistryCredentials(
+    username: str | None = None,
+    password: str | None = None,
+    identity_token: str | None = None,
+)
+```
+
+Import from `regshape.libs.auth`. This frozen, non-iterable data class carries
+material from one selected source/key; it does not resolve or validate inputs
+itself. Use the resolver below to select and validate credentials. All fields
+are excluded from repr, including when a real pair and an identity token coexist.
+Direct attributes and serialization still expose secrets: never log them.
+
 ## `resolve_auth_credentials`
 
 Import `RegistryCredentials` and `resolve_auth_credentials` from
@@ -226,23 +256,43 @@ Hub/non-Hub policies above.
 
 ## Identity-token authentication
 
-Python callers may supply a separate keyword-only token:
+For automatic stored-credential negotiation, construct `RegistryClient` with
+only the registry, as in the [Docker Hub example](#docker-hub-network-identity).
+It selects the full credential snapshot; applications do not need to call the
+resolver or token endpoint themselves.
+
+Python callers may instead supply a separate keyword-only token in memory,
+without reading or writing a credential store:
 
 ```python
-from regshape.libs.transport import RegistryClient, TransportConfig
-from regshape.libs.auth.registryauth import authenticate
+from getpass import getpass
 
-client = RegistryClient(TransportConfig(
-    "registry.example.com", identity_token="synthetic-identity"
-))
-token = authenticate(
-    'Bearer realm="https://registry.example.com/token",service="registry"',
-    identity_token="synthetic-identity", timeout=30,
+from regshape.libs.errors import AuthError
+from regshape.libs.manifests import get_manifest
+from regshape.libs.transport import RegistryClient, TransportConfig
+
+config = TransportConfig(
+    registry="registry.example.com",
+    identity_token=getpass("Provider identity token: "),
+    timeout=30,
 )
+try:
+    client = RegistryClient(config)
+    body, media_type, digest = get_manifest(client, "team/example", "latest")
+except AuthError as error:
+    raise SystemExit(f"Authentication failed: {error}") from None
+print("Manifest received.")
 ```
 
+Replace the registry/repository with a private resource you may access and
+supply an identity token obtained through a trusted provider flow, not an
+ordinary password or returned access token. A successful read prints
+`Manifest received.`; failures exit without that message. No token is printed
+or persisted. Renew rejected stored material and construct a **new client**;
+changing `config.identity_token` after construction does not reload credentials.
+
 Non-authentication CLI commands use stored material through the same client;
-no additional CLI credential flag is needed. A Bearer challenge with identity
+there is no new CLI identity-token flag. A Bearer challenge with identity
 material sends one direct form POST containing `grant_type=refresh_token`,
 `refresh_token`, `client_id=regshape`, service and applicable scope. There is no
 preliminary token GET, username/password form field, or password/anonymous
@@ -250,9 +300,29 @@ fallback after rejection. Only the returned access token authorizes registry
 requests. A real pair from the same selected source can serve Basic challenges;
 an identity token alone cannot.
 
-`authenticate`, `AuthMiddleware` and pooled negotiation accept keyword-only
-`identity_token`. Direct `authenticate` additionally accepts `base_url=None` and
-`timeout=30`. Identity realms must be credential-free HTTP(S) without fragments,
+For integrations handling a challenge directly, import from
+`regshape.libs.auth.registryauth`:
+
+```python
+authenticate(
+    auth_header: str,
+    username: str | None = None,
+    password: str | None = None,
+    *,
+    identity_token: str | None = None,
+    base_url: str | None = None,
+    timeout: float | tuple[float, float] = 30,
+) -> str
+```
+
+For Bearer challenges this returns the access token **without** the `Bearer `
+prefix; for Basic it returns the encoded pair without the `Basic ` prefix.
+Do not print either result. Unlike explicit resolver/transport configuration,
+this low-level function can receive a real pair and identity token together:
+Bearer uses the identity token, while Basic requires the real pair.
+`AuthMiddleware` and pooled negotiation also accept keyword-only `identity_token`.
+
+Identity realms must be credential-free HTTP(S) without fragments,
 backslashes, whitespace or control characters. HTTPS is required unless the
 caller explicitly supplies a trusted HTTP base origin; an HTTPS registry cannot
 downgrade. Redirects fail before their bodies are buffered. Exchanges use a
@@ -276,10 +346,29 @@ exceptions. Construct a new client to reload changed stored credentials; refresh
 tokens returned by a token endpoint are not persisted.
 
 Without identity material, ordinary password/anonymous Bearer GET behavior is
-unchanged. Only a GET 401 with the Azure Container Registry all-zero username
+unchanged. Only a GET 401 with the Azure Container Registry (ACR) all-zero username
 and a nonempty password enables the existing refresh fallback; failed fallback
 retains the original rejection. The new bounded/sanitized identity policy does
 not claim to harden unrelated ordinary legacy GET behavior.
+
+### Identity-token failures and recovery
+
+| Failure | Result and recovery |
+| --- | --- |
+| Invalid/conflicting identity fields or mixed explicit token/pair | `IdentityTokenError`, an `AuthError` subtype, before fallback or token dispatch. Fix the selected entry/helper output privately; use either explicit token or explicit pair in the resolver/configuration. |
+| Identity-only credentials with a Basic challenge | `AuthError`; no token-as-password conversion. Obtain a real pair accepted by that registry, or use its supported Bearer endpoint. |
+| Rejected grant, unsafe/redirected realm, timeout or malformed/oversized token response | Sanitized `AuthError`; no password/anonymous retry, even if the snapshot also has a pair. Confirm the selected configuration and provider/endpoint, renew credentials with their original tool, then start a new client/operation. Do not disable HTTPS to work around rejection. |
+| Legacy tuple resolver selects identity material | `AuthError` with migration guidance, even when a real pair coexists. Use `resolve_auth_credentials` for reads or a complete explicit pair for password-based login. |
+
+These are not all proof of expiry: distinguish credential rejection from a
+configuration, helper, network or protocol problem. New identity exchange
+errors omit credential values, raw helper output and response bodies.
+Authorization headers are redacted in HTTP call diagnostics; request-report
+authentication events describe metadata, not token payloads. This does not make
+arbitrary application logs, serialized snapshots or legacy storage errors safe.
+Review diagnostics before sharing; never attach config files, helper output,
+token POST bodies or unreviewed debug logs. See the
+[credential recovery workflow](../guides/credential-setup.md#identity-token-recovery).
 
 ## `verify_credentials`
 
@@ -436,18 +525,28 @@ does **not** remove `https://index.docker.io/v1/`, other Hub aliases or
 case-variant keys. Later reads can still find those credentials. RegShape does
 not migrate keys or perform alias-wide logout; manage other entries deliberately
 with the credential store's own tools. Identity-token refresh remains separate
-work in [#148](https://github.com/toddysm/regshape/issues/148); an
-`identitytoken`-only entry is not a supported username/password pair here.
+from password storage: an `identitytoken`-only entry is supported by
+[`resolve_auth_credentials`](#resolve_auth_credentials), not as a password
+pair for `login` or `store_credentials`. Explicit password login can replace the
+exact entry, including its identity material; it is a deliberate write, never
+automatic token migration. Logout removes the selected exact entry regardless
+of whether it contains a pair or identity token, subject to the helper caveats
+above. It does not revoke a token at its provider or invalidate an existing
+client's in-memory snapshot.
 
 ## Helper faults and safe recovery
 
-No supported stored pair means `(None, None)` and permits anonymous negotiation;
-it does not establish access to a private repository. A configured Hub helper
+No supported stored material means an anonymous snapshot (`(None, None)` through
+the legacy resolver) and permits anonymous negotiation; it does not establish
+access to a private repository. Invalid identity material instead fails for
+**all** registries; see [identity recovery](#identity-token-failures-and-recovery).
+A configured Hub helper
 fault is different: `resolve_credentials` raises `AuthError` immediately rather
 than switching helpers, decoding `auths` or trying anonymously, even for public
 content. This applies to `use_aliases=False` as well. A helper's nonstandard
 nonzero missing-credential message is a fault, not the typed miss described
-above. Existing non-Hub logged fallback behavior is unchanged.
+above. Existing non-Hub logged fallback for ordinary helper faults is unchanged;
+it never swallows `IdentityTokenError`.
 
 1. Locate the selected configuration using the file search order above.
    Validate its JSON and readability privately: an unreadable or invalid-JSON
@@ -464,7 +563,9 @@ above. Existing non-Hub logged fallback behavior is unchanged.
    RegShape does not edit these settings for you. See the
    [CLI conflict example](../../specs/cli/auth.md#helper-faults-and-recovery).
 4. Retry the same explicit registry/repository operation. If credentials are
-   absent or expired, log in deliberately after fixing helper selection.
+   absent or expired, renew them deliberately after fixing helper selection.
+   For identity material use the original provider/Docker tool, not a password
+   prompt; alternatively choose a complete explicit real pair for `auth login`.
    `regshape auth login` may prompt when only alias-key credentials exist: the
    CLI resolves the exact key only and never copies a pair from another key.
    SDK `login()` accepts explicit credentials and never resolves or prompts.

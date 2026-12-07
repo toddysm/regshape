@@ -77,7 +77,10 @@ regshape auth logout [OPTIONS] --registry <registry>
    otherwise stdin has already been consumed and the username prompt hits
    end-of-file, printing `Username for <registry>:Aborted!` and exiting 1
    instead of collecting credentials. Supply `-u` with `--password-stdin`
-   for a complete explicit pair in unattended login.
+   for a complete explicit pair in unattended login. If exact-key lookup
+   selects identity material (alone or alongside a pair), exit 1 **before
+   prompting, verification or storage** instead of discarding it. A partial
+   pair does not bypass this error; see [identity-token recovery](#identity-tokens-and-recovery).
 4. Delegate verification and persistence to
    [`regshape.libs.auth.login`](../../docs/library/auth.md#login).
    The library repeats preflight, then uses `RegistryClient` for `GET /v2/`,
@@ -188,8 +191,9 @@ logout can instead print `Not logged in to <registry>.` and exit 0 without
 invoking the intended helper or removing its credentials. Validate configuration
 before interpreting this message; see [configuration selection](#credential-resolution).
 There is no alias-wide logout or automatic migration. Manage other keys
-deliberately using the store's own tools. Identity-token refresh remains separately tracked in
-[#148](https://github.com/toddysm/regshape/issues/148).
+deliberately using the store's own tools. Exact-key removal also applies to
+identity-token entries. Logout does not revoke tokens at the provider or clear
+an existing Python client's in-memory snapshot.
 
 ### Exit Codes
 
@@ -229,10 +233,16 @@ exact-key-only lookup; logout does not resolve credentials.
 
 | Priority | Source | Notes |
 |----------|--------|-------|
-| 1 | Complete explicit pair | Available through SDK arguments and auth-login input, not global flags |
+| 1 | Explicit material | Complete username/password pair through Python software development kit (SDK) arguments or auth-login input; separate Python `identity_token` cannot be combined with either explicit pair field |
 | 2 | One configured helper | First nonempty `credHelpers` in candidate-key order, otherwise global `credsStore` |
-| 3 | Docker config `auths` | Candidate-key order; for Hub, after helper misses or logged empty/incomplete successful results; other registries also fall back after logged helper `AuthError` |
-| 4 | Anonymous | `(None, None)` only when no supported pair is found without a Hub helper fault |
+| 3 | Docker config `auths` | Candidate-key order; for Hub, after helper misses or logged empty/incomplete successful results; other registries also fall back after logged ordinary helper `AuthError`, never an identity-material error |
+| 4 | Anonymous | Empty credential snapshot only when no supported material is found without a Hub helper fault or an identity-material error |
+
+Non-auth commands use the library's full `RegistryCredentials` snapshot;
+`auth login` uses the legacy pair projection, which rejects identity material.
+This adds no CLI flags or global authentication options. Partial explicit pairs
+are ignored rather than merged with stored material; source/key precedence is
+the same for passwords and identity tokens.
 
 For **bare** `docker.io`, `index.docker.io` and `registry-1.docker.io`
 (ASCII case-insensitive), both ordinary and pooled transports contact
@@ -254,8 +264,9 @@ entry does not outrank an aliased helper.
 
 Explicit ports (`docker.io:443`, `docker.io:5000`), trailing dots, whitespace,
 paths, user information and lookalike hosts are not normalized into Hub aliases.
-Other authorities retain exact-key reads and existing logged helper-error
-fallback. Credential aliases do not expand trusted authentication origins.
+Other authorities retain exact-key reads and existing logged ordinary helper-error
+fallback. Invalid identity material always propagates, including on non-Hub
+hosts. Credential aliases do not expand trusted authentication origins.
 
 The first existing configuration file wins: the auth command's `--docker-config`
 file, then `$DOCKER_CONFIG/config.json`, then `~/.docker/config.json`.
@@ -275,8 +286,9 @@ does not automatically discover Podman's `auth.json` or honor
 
 If the selected file cannot be read or contains invalid JSON, the loader logs
 at debug level and treats it as no configuration; it does **not** retry the
-next file. Without a complete explicit pair, resolution returns `(None, None)`
-and can proceed anonymously without a configuration error. No helper is
+next file. Without explicit material, resolution returns an anonymous snapshot
+(`(None, None)` through the login resolver) and can proceed anonymously without
+a configuration error. No helper is
 selected, so the Hub helper-fault checks do not run. Logout also treats the
 failed load as empty configuration, returns `False` from `erase_credentials`,
 and prints `Not logged in to <registry>.` with exit 0 without invoking the
@@ -299,6 +311,61 @@ do not shorten the reference to `ubuntu:latest`. The command prints manifest
 JSON, not credentials. It may also work anonymously for public content after
 genuine misses; repository permissions, service availability and rate limits
 still apply.
+
+## Identity tokens and recovery
+
+Ordinary commands also reuse an existing Docker/provider identity-token login
+without calling `regshape auth login` first. The selected config may contain
+`auths[registry].identitytoken`; helpers may return the standard
+`Username: "<token>"` plus `Secret`, or explicit `IdentityToken`/`identitytoken`
+fields. These are refresh credentials, **not** ordinary passwords or the access
+tokens returned by a registry. A helper's `<token>` marker is not a username
+to enter at a password prompt. See the library's
+[field validation and precedence](../../docs/library/auth.md#resolve_auth_credentials)
+for empty, malformed and conflicting declarations; helpers still outrank
+`auths`, and fields are never combined across keys or sources.
+
+The library handles Bearer challenges using a direct refresh-token POST and
+uses only the returned access token for registry requests. Ordinary requests
+(with or without middleware) and pooled downloads use the same selected
+identity; workers do not reread helpers. Non-auth commands never rewrite the
+store. Expiring access tokens can be renegotiated in the pooled path, but
+replacement refresh tokens are not stored. Without identity material, ordinary
+password authentication and the Azure Container Registry (ACR) all-zero-username
+refresh fallback remain unchanged.
+
+A rejected or invalid identity token fails rather than falling back to a
+stored password or anonymous access, even for public content. Identity-only
+credentials cannot satisfy Basic authentication; a real pair from the same
+selected snapshot can satisfy Basic, but is never a fallback after a rejected
+Bearer identity exchange. Renew credentials with the original trusted
+provider/Docker tool using the intended config/helper, then retry in a fresh
+command. Python callers must construct a new client after renewal. Check
+endpoint, permissions, configuration and helper health before assuming expiry.
+Do not weaken HTTPS or copy the identity token into `--password`.
+
+`auth login` intentionally verifies and persists a **username/password pair**,
+not an identity token. With token-bearing exact-key credentials and no complete
+explicit pair, it reports this error on stderr and exits 1 with no prompt,
+verification, write or success message:
+
+```text
+Error [registry.example.com]: Stored credentials include an identity token; use resolve_auth_credentials, or supply explicit username/password for auth login
+```
+
+For a read, use the normal registry command or the identity-aware Python API.
+For deliberate password re-login, supply a complete real pair with
+`--username` and `--password-stdin`, following the
+[hidden-input workflow](../../docs/guides/credential-setup.md#3-log-in-and-verify).
+A provider-documented personal access token may be a password; a Docker identity
+token is not. A lone `--username` or stdin without `--username` does not bypass
+stored-token lookup. Configuration preflight and persistence-helper checks still
+apply to a complete pair. Successful explicit login can replace the exact
+stored identity entry; that is a chosen write, not automatic migration.
+
+There is no device-code login, identity-token persistence/rotation or
+alias-wide logout. Follow [safe recovery](../../docs/guides/credential-setup.md#identity-token-recovery)
+for configuration selection, rejected grants and redacted diagnostics.
 
 ## Helper faults and recovery
 
@@ -363,8 +430,12 @@ do not bypass this guard. Fix the selected configuration, then retry the same
 operation. Do not delete the whole Docker config or unrelated credentials as
 a workaround.
 
-The new helper-read/preflight messages omit credentials and helper suffixes.
-Do not assume legacy storage errors or all debug logs are safe to share.
+The new helper-read/preflight and identity-token errors omit credential values
+and raw helper/token-response bodies; helper-read/preflight messages also omit
+helper suffixes. HTTP call diagnostics redact Authorization headers, and request
+reports contain authentication metadata rather than token payloads. Do not
+assume legacy storage errors or all debug logs are safe to share. Never post
+complete configs, helper `get` output, token POST bodies or unreviewed logs.
 
 ## Related documentation
 
