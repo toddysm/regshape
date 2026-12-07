@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from regshape.libs.auth.credentials import RegistryCredentials
+from regshape.libs.auth import registryauth
 from regshape.cli.main import regshape
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blobs
 from regshape.libs.catalog import list_catalog, list_catalog_all
@@ -203,11 +204,12 @@ def test_operation_context_is_not_inherited_by_reentrant_or_later_http(
 
 
 @pytest.mark.parametrize("format_", ["text", "json"])
+@pytest.mark.parametrize("authentication", [False, True])
 def test_debug_output_reentry_cannot_reuse_consumed_registry_dispatch(
-    reports, network, monkeypatch, format_,
+    reports, network, monkeypatch, format_, authentication,
 ):
-    """A telemetry sink's raw HTTP remains independent after the outer physical send finishes."""
-    payload = b'{"name":"repo","tags":[]}'
+    """A telemetry sink cannot reuse registry or authentication evidence after the send finishes."""
+    payload = b'{"token":"token-canary"}' if authentication else b'{"name":"repo","tags":[]}'
     network.routes = [
         (200, {"Content-Length": str(len(payload))}, payload),
         (200, {"Content-Length": "2"}, b"ok"),
@@ -215,7 +217,10 @@ def test_debug_output_reentry_cannot_reuse_consumed_registry_dispatch(
     output = io.StringIO()
     write = output.write
     dispatched = False
-    raw_url = BASE + "/v2/repo/tags/list?n=3&last=release-canary"
+    raw_url = BASE + (
+        "/token?service=registry&scope=repository%3Arepo%3Apull" if authentication else
+        "/v2/repo/tags/list?n=3&last=release-canary"
+    )
 
     def reentrant_write(text):
         """Reenter exactly once while debug_call still owns the returned registry response."""
@@ -230,12 +235,18 @@ def test_debug_output_reentry_cannot_reuse_consumed_registry_dispatch(
         with telemetry_session(TelemetryConfig(
             debug_calls_enabled=True, output_format=format_, output=output,
         )):
-            assert list_tags(_client(), "repo", page_size=3, last="release-canary").tags == []
+            if authentication:
+                assert registryauth._get_auth_token({
+                    "realm": BASE + "/token", "service": "registry", "scope": "repository:repo:pull",
+                }) == "token-canary"
+            else:
+                assert list_tags(_client(), "repo", page_size=3, last="release-canary").tags == []
     _, rows, calls = _result(reports, network)
     rows.sort(key=lambda row: row.sequence)
     assert dispatched and rows[0].endpoint == raw_url
     assert "release-canary" not in rows[1].endpoint
-    assert rows[1].endpoint.endswith("last=<redacted:unclassified>")
+    final_parameter = "scope" if authentication else "last"
+    assert rows[1].endpoint.endswith(final_parameter + "=<redacted:unclassified>")
     assert len({call.id for call in calls}) == 2
     assert all(row.attempt == 1 for row in rows)
 

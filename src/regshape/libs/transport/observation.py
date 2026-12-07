@@ -298,7 +298,7 @@ def observe_registry_call(
 
 
 def observe_registry_dispatch(function: Callable[P, T]) -> Callable[P, T]:
-    """Lend the active registry identity only to its next terminal HTTP invocation.
+    """Lend a registry/authentication identity only to its next terminal HTTP invocation.
 
     Middleware retains retry/authentication state but unrelated raw calls cannot
     use it. The HTTP observer consumes this capability before Requests callbacks.
@@ -1002,7 +1002,7 @@ def observed_http_request(
     logical = _logical.get()
     if logical is not None and (
         (enclosing is not None and logical is enclosing.logical)
-        or (not logical.authentication and logical is not _registry_dispatch.get())
+        or logical is not _registry_dispatch.get()
     ):
         logical_token = _logical.set(_LogicalCall(scope))
     _registry_dispatch.set(None)

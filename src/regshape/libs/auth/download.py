@@ -25,7 +25,9 @@ from regshape.libs.auth.registryauth import (
 )
 from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError
-from regshape.libs.transport.observation import authentication_url_context, observe_authentication
+from regshape.libs.transport.observation import (
+    authentication_url_context, observe_authentication, observe_registry_dispatch,
+)
 
 
 @dataclass(frozen=True)
@@ -151,9 +153,10 @@ def _password_token_payload(
     username: str | None, password: str | None, session: requests.Session,
     timeout: float | tuple[float, float],
 ) -> dict:
-    """Retain bounded password/anonymous GET and the original gated ACR fallback rejection."""
+    """Keep bounded GET/ACR fallback semantics, lending report evidence only to each exchange."""
+    send = observe_registry_dispatch(http_request)
     try:
-        with ClosingResponse(http_request(
+        with ClosingResponse(send(
             realm, "GET", session=session, params=params, auth=credentials,
             headers={"Accept-Encoding": "identity"},
             timeout=timeout, stream=True, allow_redirects=False,
@@ -167,7 +170,7 @@ def _password_token_payload(
                 payload = _token_payload(response)
         if refresh:
             try:
-                with ClosingResponse(http_request(
+                with ClosingResponse(send(
                     realm, "POST", session=session,
                     headers={"Accept-Encoding": "identity"},
                     data={

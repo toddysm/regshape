@@ -437,7 +437,7 @@ class RegistryClient:
                 probe_options = {
                     key: kwargs[key] for key in ("session", "suppress_implicit_auth") if key in kwargs
                 }
-                v2_resp = observe_authentication(http_request)(
+                v2_resp = observe_authentication(observe_registry_dispatch(http_request))(
                     v2_url, "GET", headers={}, timeout=timeout, **probe_options,
                 )
                 if v2_resp.status_code == 401:
