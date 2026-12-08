@@ -21,6 +21,10 @@
   request on 2026-12-08. Publish this document, navigation and the Planned
   inventory row using normal hosted checks. Experience approval and design
   publication do not authorize implementation, merge, benchmarks or release.
+- Review follow-up: on 2026-12-08 the owner authorized addressing all review
+  comments, per-thread fix replies/resolution, merge once checks are green,
+  and then filing/linking the implementation breakdown under #289. This does
+  not authorize runtime implementation, benchmarks or release.
 
 The locked experience is normative. The engineering proposal below explains how
 to implement it without moving verification into the terminal renderer. It
@@ -46,6 +50,13 @@ verification and publication without mistaking a full download bar for success.
 Python integrators receive the same facts through optional typed observations;
 the CLI only chooses how to present them.
 
+**Why now:** complete-artifact and parallel-download support are already
+available, and #289 demonstrates that a real all-platform pull can outgrow
+the current viewport before entering an unobserved local verification pass.
+Fix that concrete usability gap before expanding the progress presentation
+further; this is an operational-readiness driver, not evidence of widespread
+demand, a release deadline or a claim that validation is the main cost.
+
 ### 2. Problem and evidence
 
 The owner reported a pull of `docker.io/library/python:3.14` that appeared stuck
@@ -67,6 +78,17 @@ Current source confirms two separate visibility gaps:
 > NOTE: Evidence is one named requesting operator, Todd, the captured issue and
 > inspected source. Independent customer organizations, demand frequency and
 > measured time savings have not been established.
+
+Related issue evidence is narrower than a second validation incident:
+[#141](https://github.com/toddysm/regshape/issues/141) requested readable,
+aligned download rows, [#145](https://github.com/toddysm/regshape/issues/145)
+required truthful interleaved rows, and
+[#161](https://github.com/toddysm/regshape/issues/161) recorded operator
+confusion about local finalization wording after a Python-image pull. They
+support clear activity/completion semantics, but do not establish how often
+large pulls stall or independently report recursive-validation demand.
+A scoped issue search on 2026-12-08 found no additional stuck-validation
+incident beyond #289; it is not a user survey or a complete support dataset.
 
 ### 3. Customer scenarios
 
@@ -92,18 +114,20 @@ or `Cancelled`; a full read count does not become `Completed` if final checks
 fail. A failing pull does not publish an incomplete artifact. He diagnoses the
 named object, fixes the cause and retries explicitly; no resume is implied.
 
-**S4 - Integrate without a terminal.** A Python integrator needs local progress
+**S4 - Integrate without a terminal (architecture-derived).** A Python integrator needs local progress
 in a notebook, service or custom interface. The integrator subscribes to
 library observations without importing Click or CLI modules. Script users keep
 existing stdout/results, and suppressed or noninteractive CLI runs acquire no
 animation. A callback error remains an explicit failure, not a successful result.
+This is a required consequence of the library-first SDK/CLI boundary in
+section 1, not a separately reported integrator request or demand signal.
 
 ### 4. Outcomes, priorities and scope
 
 | ID | Priority | Required outcome |
 | --- | --- | --- |
 | R1 | Must | Preserve one logical row identity/ordinal per unique object while switching its bar from receipt to local validation. |
-| R2 | Must | Preserve existing aligned object/digest/20-cell-bar/byte/status columns and encoding-aware bar glyphs; replace the single trailing status through `Downloading`, `Downloaded`, `Validating`, `Completed`. Keep cyan download, yellow validation, green completion and explicit failure/cancellation colors. |
+| R2 | Must | Preserve existing aligned object/digest/20-cell-bar/byte/status columns and encoding-aware fill fallback; intentionally use `-` empty cells in the scoped mode and omit its rate/estimate suffixes. Replace the single trailing status through `Downloading`, `Downloaded`, `Validating`, `Completed`. Add cyan download, yellow validation, green completion and explicit failure/cancellation colors to currently neutral bars/statuses. |
 | R3 | Must | Show an additional aggregate validation summary and partial-file byte observations; use known totals only and distinguish bytes processed from checks passed. |
 | R4 | Must | Keep ongoing transfer/validation visible beyond terminal height and across resizing, without scrolling through every waiting object. |
 | R5 | Must | Cover complete-artifact pulls, recursive directory/archive validation and materially expensive local preparation through shared typed SDK observations. |
@@ -111,6 +135,15 @@ animation. A callback error remains an explicit failure, not a successful result
 | R7 | Must | Preserve result schemas/stdout, noninteractive output and telemetry controls; honor progress suppression and add it to standalone recursive validation. |
 | R8 | Must | Profile real passes and overhead, stream bounded data, avoid progress-only scans, and test the measurable behavior and edge cases. |
 | R9 | Must | Deliver design, SDK reference, CLI reference and worked user guidance, including validation cost and failure recovery. |
+
+All R1-R9 are required for the first complete delivery: they implement the
+original #289 obligations or preserve safety/compatibility. There is no
+optional requirement hidden behind a Must. W2-W5 can merge incrementally with
+CLI mode disabled, but do not launch a partial command surface or close #289
+without W1-W8, the operator acceptance exercise and the performance gate.
+If profiling or viewport work overruns, revise the schedule, not the integrity,
+coverage or documentation scope. A narrower delivery needs explicit owner
+approval and separately tracked remaining obligations, not a silent deferral.
 
 Scope is the local validation performed by `artifact pull` and
 `layout validate --recursive`. Indexes and non-image content are included.
@@ -157,7 +190,7 @@ These are successive renderings of the **same logical object row**:
 3. `Validating`: replace `Downloaded`, reset the same bar to zero and fill it
    in yellow from this pass's actual local bytes. Do not add a second label.
 4. `Completed`: replace `Validating`; full green bar only after required
-   object checks pass.
+   object checks pass in the command's designated object-acceptance pass.
 5. On error/interruption, replace the same trailing status with `Failed` in
    red or `Cancelled` in yellow; preserve the actual bar position.
 
@@ -166,6 +199,29 @@ artifact pull. Keep existing labels such as `Index 1`, `Manifest 1`,
 `Blob 48 (layer)` and `Blob 49 (config)`, their digest shortening, and ordinals.
 Do not rename a row to `Layer` or `Config` when validation begins.
 Unclassified content remains `Blob`; unresolved root identity remains stable.
+
+The four words describe the normal receipt-to-final-acceptance path, not every
+receive substate. Existing receive-time statuses remain in the same trailing
+column until the designated local pass starts:
+
+| Receive status | Meaning and transition |
+| --- | --- |
+| `Preparing` | Receipt setup; may become `Downloading` or a non-network storing status. |
+| `Retrying (...)` | Existing attempt/source details on wide rows; a retry resets receipt work, not local validation. |
+| `Verifying` | Receive-time checks only; summary names receipt activity. It is not the new local `Validating` pass and does not reset a local bar. |
+| `Skipped` | Existing acquisition skip; does not exempt reachable content from required local checks. |
+| `Storing (...)` / `Stored (...)` | Existing non-network receipt/source labels, not a fictitious download. |
+| `Downloaded` | Network receipt/storage is complete; waiting for designated object acceptance, not whole-command success. |
+
+Use the established receipt event facts, not a full byte counter, to enter
+`Downloaded`/`Stored (...)`. Legacy deferred `verifying` observations that
+merely await graph checks must not suggest an active receive check once
+receipt/storage completion is established. Start `Validating` only on a typed
+event for the designated object-acceptance pass. Tiny operations need not
+display every intermediate state or delay to make it visible. Receipt retries
+may revisit receipt states; **`Completed` never returns to `Validating`**.
+Discovery-only checks and subsequent archive packing use the summary, as D3
+specifies, rather than replaying a completed row's lifecycle.
 
 The wide row retains this exact column order and existing invocation-wide
 padding/right-alignment:
@@ -180,12 +236,17 @@ outside the object row. Reuse existing width calculations and column positions;
 reserve enough trailing status width for all four words so a transition does
 not move the digest, bar or byte column.
 
-Colors apply to the **activity/status and bar**, not the entire row. Existing
-kind/digest colors remain: index magenta, manifest cyan, config yellow and
-layer/content blue. A green bar is an integrity result, not a signature/trust
+Colors are **new** on the activity/status and bar; these are neutral today.
+Existing kind/digest colors remain: index bright magenta, manifest bright cyan,
+config bright yellow and layer/content bright blue. Phase colors use bright
+cyan, bright yellow, bright green and bright red respectively. Manifest labels
+therefore share download cyan, and config labels share validation yellow;
+position and the explicit trailing word, not color alone, distinguish them.
+A green bar is an integrity result, not a signature/trust
 endorsement. Nonempty `NO_COLOR` removes styling, not status text. Use the same
 square fill `■` throughout all phases with `-` for unfilled cells as in the
-approved examples. Retain existing encoding/ambiguous-width-aware ASCII
+approved examples. This intentionally changes Unicode empty cells from the
+current `□` to `-` only in this opted-in mode. Retain existing encoding/ambiguous-width-aware ASCII
 fallback (`=` fill and `-` empty); do not change fill characters by phase.
 Unicode squares in this document deliberately reproduce the owner's examples.
 Other commands keep their existing glyph selection.
@@ -199,11 +260,13 @@ summary supplies the separate local bytes checked. Thus a partial validation
 bar alongside full receipt bytes is intentional, not restarted downloading.
 Receipt data stays in internal state, not a persistent `Downloaded` label.
 This design adds no validation rate or estimated time remaining, and no
-overall download-plus-validation percentage. Download rates/estimates must not
-be appended after the final status or displace the preserved columns.
+overall download-plus-validation percentage. Existing `_with_rate` download
+rate/estimate suffixes are intentionally omitted for scoped artifact-pull
+object rows, not moved elsewhere. They must not be appended after the final
+status or displace the preserved columns. Other renderer modes keep them.
 
 `Completed` means this object's own bytes and applicable document checks passed
-in the indicated pass. Later edge/graph, archive membership, publication,
+in its designated acceptance pass, not merely discovery or receipt. Later edge/graph, archive membership, packing, publication,
 cleanup or diagnostics can still fail the command. Do not equate every object
 having a green bar with command success.
 
@@ -222,6 +285,12 @@ rules require, while retaining a single trailing status. Do not introduce
 combined receipt/validation labels in compact mode either. At a one-line height
 combine the summary and current activity; no format can promise multiple
 visible rows then.
+For the existing `width < 23` seven-character status field, use `Validate`
+for `Validating`, `Done` for `Completed`, and `Copying` unchanged. Preserve
+existing `Pulling`, `Stored`, `Prepare`, `Verify`, `Retry` and `Cancel` receipt/
+error abbreviations; `Verify` remains receipt-time, `Validate` local acceptance.
+Reserve the field width before clipping other detail. At widths that cannot
+fit even ordinal plus status, existing explicit elision still applies.
 An exceptionally narrow terminal may elide text, but must never wrap or claim
 that a hidden activity has completed. No color-only meaning is allowed.
 
@@ -393,14 +462,25 @@ of claiming rollback. Standalone validation never prints a publication claim.
 
 | Outcome | Baseline | Acceptance gate and measurement |
 | --- | --- | --- |
-| Recognizable phase/receipt (R1-R3) | Download rows lack partial local hashing observations. | Before renderer delivery, deterministic frames preserve aligned columns/glyph selection through the four single trailing statuses, with the same identity/ordinal, all kinds and both color modes. |
+| Recognizable phase/receipt (R1-R3) | Download rows lack partial local hashing observations. | Before renderer delivery, deterministic frames preserve aligned columns and the scoped glyph policy through the four single trailing statuses, with the same identity/ordinal, all kinds and both color modes. |
 | Visible ongoing work (R4) | First-in viewport can hide later transfers. | Before integration acceptance, a height-limited fixture with 120 objects keeps the current hash/download visible; oversubscribed working rows rotate without starvation. |
 | Truthful integrity/output (R5-R7) | Existing safety and result tests. | Every existing relevant contract stays green; injected failures at full byte count never produce `Completed`, operation success or an early public artifact. |
-| Bounded observation cost (R8) | No paired validation-progress measurement exists. | Profiling item records current passes, bytes, wall time, process CPU, storage I/O and peak memory; comparison adds zero content reads/scans purely for progress. |
+| Bounded observation cost (R8) | No paired validation-progress measurement exists. | Zero content reads/scans purely for progress and at most 5% median no-op callback wall-time overhead under section 10's paired protocol; W1/W7 retain raw samples, CPU/I/O/memory and rendered-cost evidence. Over-budget or inconclusive evidence blocks acceptance. |
 | Usable SDK and guidance (R5/R9) | No shared local-validation callback. | Fresh-process import isolation, direct Python examples and final documented CLI samples pass before close-out. |
+| Operator understands ongoing work (S1) | Todd reported the Blob 48 display as apparently stuck; no prior usability score. | W7 runs the short-terminal 120-object exercise below with Todd before close-out; all three recognition tasks must pass without coaching, and feedback/evidence is recorded. |
 
-These are implementation acceptance gates, not measured customer time savings.
-No adoption target, launch date or performance success is fabricated.
+The operator exercise presents a bounded, reproducible artifact with active
+work beyond the viewport and a deliberately long runnable hash, first in color
+and then with `NO_COLOR`. Without internal logs or coaching, Todd must identify
+(1) whether the current work is network receipt or local hashing, (2) which
+visible object is advancing despite earlier waiting rows, and (3) why a full
+download bar is not permission to use an unpublished artifact. Pass requires
+all three answers in both modes and no false report of a completed command
+during active hashing. Record fixture, candidate revision, transcript/capture,
+answers and any remaining confusion. Failed tasks require a fix and repeat;
+if owner participation is unavailable, the gate remains pending, not passed
+by renderer tests. This is single-operator validation, not population adoption
+or time-savings evidence; post-release feedback can corroborate it.
 
 ### 9. Pricing
 
@@ -419,14 +499,25 @@ bounded per-object identity/counter state, not content buffers or event history.
 Avoid a per-frame scan/sort of every waiting object: maintain working/waiting
 groups as events arrive and draw only the visible subset.
 
-Proposed engineering budget, **not an owner-approved measured result**: compare
-no callback, no-op callback and rendered callback on identical fixtures; aim
-for at most 5% median validation wall-time overhead for the no-op observer.
-Record sample distributions rather than asserting a percentile from one run.
-If profiling cannot support this target, bring the evidence for review rather
-than weakening checks or silently changing the threshold.
-Use existing 100 ms redraw coalescing; no guaranteed progress during a blocked
-read and no background heartbeat thread. Phase/final states bypass coalescing.
+The design's required implementation acceptance threshold is **at most 5%
+median validation wall-time overhead for a no-op callback**, not a claim that
+it has been achieved. On each agreed bounded fixture/path, collect at least
+seven paired no-callback/no-op samples with alternating order and controlled,
+recorded filesystem/cache conditions. Compute
+`100 * (median(no_op_seconds) / median(no_callback_seconds) - 1)`.
+Retain raw distributions, timer resolution and run conditions; if samples are
+too short/noisy to support a decision, increase bounded repetitions within
+approved resource limits or report inconclusive. Do not select only fast
+fixtures. Compare rendered callbacks separately and record their cost; no
+rendered 5% guarantee is asserted. Both observer modes must add zero
+progress-only content reads/scans and no content-sized buffering.
+W1 establishes the reproducible baseline/protocol, not a new threshold; W7
+must meet this gate. Exceeding it or inconclusive evidence blocks close-out
+until corrected or a documented owner-approved design amendment changes the
+budget. Never weaken checks or silently change the threshold.
+Use existing 100 ms redraw coalescing; phase/final states bypass coalescing.
+There is no background heartbeat thread or progress guarantee during a blocked
+read. The stall limitation and operator action are explicit in section 11.
 
 ### 11. Observability and troubleshooting
 
@@ -441,6 +532,19 @@ explicitly disabling progress; it is not content corruption.
 No new default diagnostic summary or remote request is introduced. Existing
 scenario timings and request reports retain their semantics. In particular,
 local validation byte counts must not inflate network bytes or request duration.
+
+**Stalled counters are last-observed work, not proof of liveness.** This design
+fixes hidden runnable transfers and unreported runnable hashing; it cannot
+distinguish a blocked filesystem read from a deadlock using synchronous byte
+observations alone. The visible phase/digest identify the last observed work
+but do not diagnose the cause. No synthetic advancing bar, heartbeat or timeout
+claims it is healthy. If counters stop, check destination/source storage space
+and device/network-filesystem health externally; use existing explicitly
+selected diagnostics on a retry for context, not as proof of liveness.
+Interrupt with Ctrl-C if necessary and allow existing cleanup; a kernel-blocked
+read may also delay interrupt handling. Do not consume an unpublished pull
+destination or assume resume. W8 must state this limitation, and W7 must show
+that a paused read leaves counters unchanged without falsely completing.
 
 ### 12. Security
 
@@ -469,7 +573,7 @@ certification change is claimed.
 | Snapshot/archive cost wrongly called network delay | Medium / high | Profiling implementer separates actual phases; documentation never substitutes assumed timings. |
 
 Open evidence: exact runtime/storage overhead, representative validation
-timings and the final benchmark budget. The experience is locked; these
+timings and operator exercise results against the stated gates. The experience is locked; these
 measurements gate implementation acceptance, not a redesign by inference.
 
 ### 14. Rollout and milestones
@@ -488,6 +592,10 @@ measurements gate implementation acceptance, not a redesign by inference.
 > not a regional cloud-service deployment. Do not manufacture a general
 > availability promise from design approval.
 
+Scheduling is deliberately deferred until engineering-design approval and W1
+profiling refine the estimate. At that point the owner assigns a target version
+and dates before build/release planning; the present merge does not assign one.
+
 ## Part II - Engineering design
 
 ### A. Abstract
@@ -500,7 +608,9 @@ receipt and publication callbacks keep their contracts. The CLI subscribes to
 both channels and combines them into the existing aligned logical object row:
 the single trailing status changes from cyan `Downloading`/`Downloaded` to
 yellow `Validating` and green `Completed`. Local validation resets the same
-bar without changing its glyphs or received-byte column. A separate summary exposes
+bar without changing its phase-to-phase glyphs or received-byte column. The
+opted-in mode changes empty squares to `-`, omits download rate/estimate
+suffixes and adds colors to previously neutral bars/statuses. A separate summary exposes
 whole-validation work while an activity-prioritized viewport prevents waiting
 rows from hiding ongoing work. Library code owns counting, deduplication,
 validation results and safe completion boundaries; CLI code owns colors,
@@ -608,7 +718,7 @@ Paths labeled **new** are proposed files, not existing implementations.
 | SDK: [artifacts/archive.py](../src/regshape/libs/artifacts/archive.py) | Observe existing compressed-input reads, expansion, preflight activity, member copies, stored hashing, packing integrity and cleanup. Keep compressed/expanded/hash work separate. | Treating tar seek offsets as physical read counts or gzip size fields as trusted expanded totals. |
 | SDK: [layout/operations.py](../src/regshape/libs/layout/operations.py) | Add optional recursive validation callback and forward it to snapshot selection. Emit no new deep-validation behavior in shallow mode. | Reimplementing traversal or constructing a display. |
 | SDK: [artifacts/models.py](../src/regshape/libs/artifacts/models.py), [artifacts/__init__.py](../src/regshape/libs/artifacts/__init__.py) | Document the separate validation channel alongside unchanged receipt/result/phase contracts. Keep existing exports and serialized result shape. | Adding local phases to the old `ArtifactPhase` enum or relabeling old `stored` events. |
-| CLI: [progress.py](../src/regshape/cli/progress.py) | Consume both channels; retain logical row identity, separate receipt/validation state and existing column padding/glyph selection; replace the single trailing status and phase colors, switch only bar work to validation, render aggregate summary, prioritize/rotate visible work and reflow/suppress/coordinate diagnostics. | Reading source content, checking digests, graph traversal, deduplicating actual SDK work or deciding validation success. |
+| CLI: [progress.py](../src/regshape/cli/progress.py) | Consume both channels; retain logical row identity, separate receipt/validation state and existing column padding/fill fallback; use scoped `-` empty cells, omit rate/estimate suffixes and add bar/status phase colors. Switch only bar work to designated acceptance, render other passes in the summary, prioritize/rotate visible work and reflow/suppress/coordinate diagnostics. | Reading source content, checking digests, graph traversal, deduplicating actual SDK work or deciding validation success. |
 | CLI: [artifact.py](../src/regshape/cli/artifact.py) | Enable validation display mode, connect the new callback via `_ArtifactObservers`, retain callback-failure provenance and existing post-publication result/report order. | New validation algorithms or result schemas. |
 | CLI: [layout.py](../src/regshape/cli/layout.py) | Add `--no-progress`, construct the shared display for recursive validation, forward the callback and retain existing success/error/exit behavior. | Creating a second renderer or making shallow mode recursive. |
 
@@ -653,7 +763,8 @@ Current `_observe_row` ignores keys already in `_finished`, and early document
 separate **receipt retirement** from **validation retirement**. Keep compact
 identity/receipt records for completed objects; remove them from the live block,
 not the invocation registry. An authoritative validation event can reactivate
-the same row for a new pass. Do not globally remove the finished-event guard
+the same received row for its designated acceptance pass, but cannot reopen a
+row already shown as `Completed`. Do not globally remove the finished-event guard
 or replay stale receipt events, and do not duplicate final rows for repeated
 snapshots within the same pass.
 
@@ -662,21 +773,28 @@ a local bar: they can describe receive-time checks. Only the typed validation
 channel establishes the active local pass. Likewise old `stored` callbacks do
 not establish whole-artifact success.
 
-Parallel final validation can revisit documents already checked in discovery.
-Show the new pass in the summary, reset its local counters/bar and replace the
-row's previous status with `Validating`; preserve receipt byte fields.
+Parallel discovery can check documents before the final graph pass. Expose
+discovery's real bytes/results in the summary/SDK observations only; keep
+received object rows `Downloaded`/`Stored (...)`, not `Completed`, during those
+preliminary checks. The final stored graph hash is the parallel pull's
+designated object-acceptance pass. Reactivate the received row then, reset its
+local counter/bar and replace its waiting status with `Validating`, preserving
+receipt bytes. Once accepted it becomes `Completed` exactly once.
 Sequential pulls can alternate downloading and validation across objects;
-render the real sequence, not a synthetic final phase. Archive packing can
-revisit verified objects under the explicit `Packaging OCI archive` activity;
-if a local integrity bar is shown there, name the packing pass and keep it
-separate from graph-validation totals.
+their interleaved graph check is the designated acceptance pass, so render the
+real sequence, not a synthetic extra scan. For recursive local validation the
+snapshot's graph hash is the designated acceptance pass after `Copying`.
+Archive packing can revisit verified objects under `Packaging OCI archive`,
+but renders its bytes/current digest in the aggregate/activity summary only.
+It does not reactivate green object rows or show another object `Validating`
+lifecycle. Keep packing counters separate from graph-validation totals.
 
 For archive output, packing integrity uses a **new validation scope/ID** on the
 same optional callback after the graph-validation scope has passed. Its pass
 starts before packing reads and can pass only after the packed stream closes
 and required integrity checks succeed, before publication is attempted.
-The CLI correlates its objects to the same retained receipt rows within this
-command. Do not send new work under a scope that already emitted `passed`;
+The CLI can correlate object identities for summary context, but leaves their
+completed rows retired. Do not send new work under a scope that already emitted `passed`;
 the earlier graph-validation result is not proof of packing success.
 
 #### D4. Counters, totals and events
@@ -764,8 +882,8 @@ proposed field contract; enum members below have string values.
 | `total_bytes` | Nonnegative `int \| None`; trusted comparable pass total, not a budget. |
 | `object_bytes_completed` | `int \| None`; actual current-object work; required for object scope. |
 | `object_total_bytes` | `int \| None`; descriptor-known size for that object/activity, otherwise unknown. |
-| `objects_verified` | Nonnegative `int`; distinct objects whose own checks passed in the graph-validation pass, not references or copied files. |
-| `total_objects` | Nonnegative `int \| None`; trusted unique graph total when known. |
+| `objects_verified` | Nonnegative `int`; distinct objects accepted by the current verification `pass_id`, including that packing pass's completed per-object integrity checks, never a count inherited from an earlier pass. Zero for copying, decompression or other non-verification passes. |
+| `total_objects` | Nonnegative `int \| None`; trusted unique object total for the current verification pass when known; `None` for non-verification activities. |
 | `expanded_bytes_completed` | `int \| None`; actual expanded bytes written during decompression, separate from compressed `bytes_completed`. Absent for other activities. |
 
 `ValidationProgressCallback = Callable[[ValidationProgress], None]`.
@@ -776,6 +894,11 @@ Object-scope events require a digest; non-object events may include the current
 digest as context. A scope `passed` event is not inferred from constructor
 counter validation: only the operation owner can establish that outcome.
 There is no payload, path, request URL or exception-message field.
+Every new verification pass, including packing under a new `validation_id`,
+starts `objects_verified` at zero and deduplicates within its own pass only.
+Parent-scope snapshots carry the active/last pass's counters and `pass_id`,
+not a sum across passes. Thus graph `120/120` followed by packing `0/120` is
+two labeled results, never `120` previously accepted packing objects.
 
 Add a keyword-only
 `validation_callback: ValidationProgressCallback | None = None` without changing
@@ -802,9 +925,15 @@ presentation. It does not need to parse terminal text or import Click.
 
 Existing `progress_callback`, `phase_callback`, `ArtifactProgress`,
 `ArtifactPhase`, results, exception types and return values remain unchanged.
-New snapshots are in-process typed values, not a persisted/wire schema; version
-them through the package's additive API evolution, with no serialization
-promise or new schema-version field. No REST, queue or storage migration.
+New snapshots are in-process typed values, not a persisted/wire schema; there
+is no serialization promise or schema-version field. `ValidationScope`,
+`ValidationState` and `ValidationPhase` are closed enums for a compatible
+release line. Adding, removing or reinterpreting a member is a **breaking API
+change** for exhaustive consumers, just as expanding `ArtifactPhase` would be.
+Such a change requires the repository's breaking-release/version policy and
+migration guidance, not an ordinary additive release. Only changes that do not
+expand or alter those closed sets may use compatible additive evolution.
+No REST, queue or storage migration is introduced.
 
 Observers do not request retries or repair failed content. A callback failure
 propagates unchanged after required cleanup; disable that observer before
@@ -851,7 +980,7 @@ they are trusted application code, not an isolation boundary.
 | Byte total reached, digest/parse/identity check fails | Keep the row non-verified until failure; fail validation and preserve original exception. |
 | Source changes, unsafe path, unsupported filesystem, missing object | Existing domain/filesystem exception and safe cleanup; no fallback/rescan that weakens trust or integrity. |
 | Resource limits, archive framing/extra members, disk full | Label the actual phase, propagate failure; no successful snapshot or early publication claim. |
-| Keyboard interruption or process cancellation exception | Mark `Cancelled` when notification is safe, drain/clean under current contracts, preserve exception and exit behavior; no new cancellation-latency guarantee. |
+| Keyboard interruption or process cancellation exception | Attempt one terminal `cancelled` observation under the precise rules below; drain/clean under current contracts and preserve exception/exit behavior. No cancellation-latency guarantee. |
 | Callback raises, including during failure notification | Disable failing sink; propagate sole callback error unchanged, or preserve/report against an existing primary error. No silent catch or success fallback. |
 | Output/telemetry failure after publication | Nonzero/error per existing contract; do not claim the output was removed or that all verification failed. |
 | Small/fast objects | Forced start/final observations; intermediate frames may not be visible. No artificial delay. |
@@ -861,6 +990,21 @@ they are trusted application code, not an isolation boundary.
 No new automatic retry/backoff, repair, resume, overwrite, timeout or
 idempotency behavior. Progress observes the existing operation, including
 irreversible successful publication.
+
+Cancellation notification is safe only after control has returned to the
+invoking thread, outside an in-flight observer call, with an enabled observer
+that has not failed and a scope that has not emitted a terminal state. Notify
+once before releasing that scope's progress state, then perform/preserve
+required cleanup under existing primary/secondary exception policy. Do not
+reenter a callback interrupted while running: disable it and preserve that
+exception. Skip notification after a sink failure, a prior terminal event,
+forced process termination, or while a blocked call has not returned control.
+If the cancellation notification itself raises, disable the sink and report
+the secondary failure without masking the original interrupt. The CLI must
+not redraw a failed output stream; S3's `Cancelled` row is guaranteed only
+when the observer/display remains usable and control returns normally.
+W2/W6/W7 test both notified cancellation and these explicit exceptions; normal
+`Aborted!`/exit/cleanup contracts do not depend on receiving a final frame.
 
 ### E. Risk identification and assessment
 
@@ -879,9 +1023,16 @@ irreversible successful publication.
 
 No intended supported SDK/result/exit-code breaking change. Interactive scoped
 commands preserve existing row columns/alignment, object labels, digest
-shortening and encoding-aware bar fill. They intentionally gain replacing
-trailing statuses, phase colors, receipt retirement and validation
-reactivation, without added row suffixes or phase-specific glyphs. Document
+shortening and encoding-aware bar fill fallback. Intentional scoped changes are:
+Unicode empty cells `□` -> `-` (ASCII fallback remains `=`/`-`); removal of
+existing download rate/remaining-time suffixes with no replacement location;
+new colors on previously neutral bars/statuses; replacing trailing statuses;
+receipt retirement and reactivation for designated acceptance only. Completed
+rows never reopen; discovery and packing remain summary-only. Other commands,
+including `blob get`, retain current empty squares, neutral bars/statuses and
+optional network suffixes. No phase-specific glyph or extra object suffix is
+introduced. W8 must update both progress references' currently neutral-color
+statements and explain the command-scoped glyph/suffix differences. Document
 these as human presentation changes, not machine-output contracts.
 Existing `ArtifactPhase` is not expanded, avoiding
 breaking exhaustive consumers. Regression coverage includes shared renderer
@@ -948,7 +1099,7 @@ shared host without a reviewed resource scope.
 | Storage and graph | Exact bytes, dedup, mutations, malformed documents, limits/cycles, zero bytes, all existing integrity/namespace tests. |
 | Pull and snapshots | Parallel/sequential/legacy receipt invariants, safe output, directory/archive lifecycle, sole/secondary callback failure, cleanup failures. |
 | Archive reader/writer | Framing/profile/limits and exact member closure; real compressed/copy/hash units; packing reread checks stay intact. |
-| Progress renderer | Existing mode unchanged; new row transition/colors, old completed document reactivation, partial-object updates, viewport rotation/resizing and diagnostics coordination. |
+| Progress renderer | Existing mode unchanged; new row transition/colors, received-document reactivation without reopening `Completed`, summary-only discovery/packing, partial-object updates, viewport rotation/resizing and diagnostics coordination. |
 | CLI/telemetry | Existing text/JSON stdout, exit codes, requested telemetry/log behavior and request-report order; no local bytes counted as network. |
 
 The library-first rollout remains usable at each merge because the CLI opts in
@@ -995,14 +1146,17 @@ parts; profiling may refine estimates but cannot silently change locked scope.
 
 Acceptance: cover all six path rows in C; report observed passes, bytes and
 timings separately from source-derived expectations; bound fixtures/resources;
-retain reproducible commands/raw samples and settle the overhead budget.
+retain reproducible commands/raw samples and establish section 10's paired
+protocol for the fixed 5% no-op overhead gate. Unmeasured/inconclusive is not a pass.
 Do not run the original multi-gigabyte/live image as an implicit benchmark.
 Proposed new driver: `src/regshape/tests/benchmark_validation_progress.py`.
 
 #### W2 - Deliver framework-neutral observations
 
 Acceptance: implement the exact reviewed API, invalid-input/callback/final-event
-semantics and no-callback fast path; prove fresh-process SDK import isolation.
+semantics, closed-enum compatibility and no-callback fast path; prove
+fresh-process SDK import isolation. Test per-pass packing object counts and
+cancellation both outside callbacks and inside/following a failed sink.
 New focused tests: `src/regshape/tests/test_validation_progress.py`.
 Extend the existing import-isolation parameterization in
 [test_telemetry_log_file.py](../src/regshape/tests/test_telemetry_log_file.py).
@@ -1028,15 +1182,20 @@ cleanup coverage, without rewriting the archive parser.
 
 #### W5 - Deliver same-row state and bounded visible work
 
-Acceptance: exact locked cyan/yellow/green transitions, unchanged aligned
-object/digest/bar/byte/status columns and square/ASCII fallback fills across
+Acceptance: exact locked new bar/status cyan/yellow/green transitions,
+unchanged aligned object/digest/bar/byte/status columns and square/ASCII fallback fills across
 phases; only the single trailing status changes through
 `Downloading` -> `Downloaded` -> `Validating` -> `Completed`. Preserve receipt
 bytes while the validation bar resets/advances; do not append or combine
-labels. Original IDs/ordinals/labels survive completed document rows, role
-discovery and pass changes; aggregate work is distinct from object bars;
+labels. Explicitly test scoped Unicode `-` empty cells versus old-mode `□`,
+omitted network rate/estimate suffixes versus preserved old-mode suffixes,
+and new phase styling versus unchanged kind/digest styling.
+Original IDs/ordinals/labels survive received document rows and role discovery;
+discovery cannot finalize them and packing cannot reopen `Completed` rows.
+Aggregate work is distinct from object bars;
 working rows cannot starve behind 120 waiting objects. Cover `NO_COLOR`, ASCII,
-narrow/one-line terminals, live resizing and invalid/control-bearing labels.
+narrow/one-line terminals (seven-character statuses `Validate`, `Done`,
+`Copying`), live resizing and invalid/control-bearing labels.
 Extend [renderer tests](../src/regshape/tests/test_progress_display.py) and
 [artifact-frame tests](../src/regshape/tests/test_artifact_pull_cli.py).
 
@@ -1056,6 +1215,11 @@ late failure positions, repeated content and more rows than the viewport;
 compare disabled/no-op/rendered outcomes and actual read counts; no
 progress-only rescans, unbounded payload memory or modified integrity checks.
 Retain exact commands, fixture sizes, candidate revision and platform results.
+Meet section 10's 5% paired no-op overhead gate with conclusive samples and
+zero progress-only reads in both observed modes. Complete section 8's
+uncoached owner exercise in color and monochrome; record all three answers
+and fix/repeat failures. Verify a paused read cannot fabricate progress or
+liveness, and exercise the cancellation-notification exceptions.
 Add `src/regshape/tests/test_validation_progress_integration.py` only for
 cross-module behavior not naturally covered by the existing focused files.
 Update explicit CI selectors for any new file; do not rely solely on test
@@ -1071,6 +1235,17 @@ Update [transfer-progress reference](../docs/library/transfer-progress.md),
 and [artifact workflow](../docs/guides/artifact-pull.md).
 Include captured in-progress/success/failure/no-color samples, unknown/empty
 behavior, snapshot/disk cost, packing rereads and integrity-versus-trust limits.
+Replace the guide's "bars, bytes and statuses remain neutral" statement and the
+matching library renderer description with command-scoped rules: byte/padding
+fields stay neutral; artifact-pull/recursive-validation bars and statuses gain
+phase colors; other commands retain neutral bars/statuses. Explain the
+intentional `□` -> `-` empty-cell change and omitted download rate/estimate
+suffixes only in scoped mode, unchanged label colors (including overlapping
+manifest-cyan/config-yellow), receive substates and narrow status forms.
+Document forward-only `Completed`, discovery/packing summary-only passes,
+per-pass object counters, stalled-read limitations and when a `Cancelled`
+frame cannot be emitted. Do not rewrite current runtime guides before these
+behavior changes are implemented.
 Check links and API examples against implementation; no runtime unit tests are
 required solely for prose. Update navigation and the capability inventory,
 but do not mark Implemented until all required delivery/close-out gates pass.
@@ -1087,10 +1262,10 @@ static type checker; do not claim a type-check command ran.
 | --- | --- |
 | Unit: contract/recorder | Valid/invalid typed fields, monotonic absolute counts, known/unknown/zero totals, same-pass dedup, new-pass reset, forced first/final events, callback failure identity and secondary-error precedence. |
 | Unit: existing loops | At least one real partial observation with `0 < count < size` for copy/hash; no extra content reads with a callback; full read count plus mismatch never emits object pass. |
-| Unit: frames | Same ID/ordinal/labels and aligned column starts through all four single trailing statuses; same encoding-aware glyphs across phases and correct foreground colors; unchanged receipt byte column during hash progress; no combined labels, appended percentages/rates or suffixes; correct transitions without color; waiting rows hidden before working rows; stable oversubscribed rotation; resize within dimensions. |
+| Unit: frames | Same ID/ordinal/labels and aligned column starts through all four single trailing statuses; scoped `-` empties/fill fallback and new phase colors versus unchanged old-mode glyph/color/rate snapshots; unchanged receipt bytes during hashing; no combined labels/percentages/rates/suffixes; narrow `Validate`/`Done`/`Copying`; receive substates; no discovery `Completed` or packing reopening; correct monochrome transitions; waiting rows hidden before working rows; stable rotation; resize within dimensions. |
 | Integration | Parallel and serial/legacy pull, directory/archive recursive validate, archive packing, shared docs/configs/layers, zero content, graph/extra-member/cleanup failures, cancellation and callback/write errors. |
 | Compatibility | Old callback shapes/results, normal and JSON stdout, all suppression cases, requested telemetry/log/report behavior, import isolation and other shared-renderer callers. |
-| Resource | Paired disabled/no-op/rendered runs, controlled cache/filesystem conditions, exact read/write/hash bytes, callback/frame counts, wall/CPU/memory distributions; agree any changed budget explicitly. |
+| Resource/operator | Section 10's at-least-seven-pair per-fixture protocol and 5% no-op gate; controlled cache/filesystem conditions, exact read/write/hash bytes, rendered cost and wall/CPU/memory distributions; section 8's owner recognition exercise and frozen blocked-read counters. Budget changes require explicit design amendment. |
 
 During implementation, run only the smallest relevant existing-file selectors
 for each item, then the integrated set. After those pass, existing full-suite
@@ -1116,9 +1291,12 @@ still requires its own selection.
 The owner reviews the engineering proposal, exact API and dependency breakdown
 in the design-only pull request. Native design/implementation/documentation
 sub-issue filing remains a separate authorized planning step; W1-W8 are not
-filed issues. Keep review status in the designated tracking state comment/
+filed issues in this document; the owner's subsequent request authorizes
+filing/linking that breakdown after review fixes and the green-check merge.
+Keep review status in the designated tracking state comment/
 checkpoint without rewriting #289's frozen body. Do not infer permission to
-build or merge from experience approval or the request to publish the design.
+build from experience approval, design publication, merge or breakdown filing.
+Merge authorization is the explicit subsequent instruction recorded above.
 
 Required launch gates are the implementation/tests in PM-6/PM-7, final user
 documentation W8, current-head required checks/reviews under the selected
