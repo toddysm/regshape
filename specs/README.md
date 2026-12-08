@@ -17,6 +17,14 @@ and release-availability boundaries.
 
 ## CLI feature designs
 
+- [Validation progress](validation-progress.md) -
+  locked same-row download/validation experience and proposed SDK/CLI
+  implementation for [#289](https://github.com/toddysm/regshape/issues/289).
+  Preserves existing aligned rows with replacing trailing statuses and phase
+  colors; defines aggregate/viewport behavior, typed
+  observations, file ownership, profiling and the dependency-aware breakdown.
+  Engineering review and implementation authorization remain pending.
+
 - [Push/pull request reporting](request-reporting.md) -
   owner-approved locked design for [#254](https://github.com/toddysm/regshape/issues/254):
   automatic text, existing telemetry suppression/format/log controls, every
