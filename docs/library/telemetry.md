@@ -148,7 +148,9 @@ logs do not retain raw realms or Requests details; pooled-download connection/
 timeout failures keep their retryable Requests classes and the existing fixed
 `Download token transport failed` message. A failed Azure Container Registry
 refresh fallback still retains the original GET rejection. CLI handlers classify
-raw Requests errors rather than printing their original message.
+raw Requests errors rather than printing their original message; their error
+exits also discard active exception context rather than exposing it through
+`SystemExit`.
 
 ### Automatic command-line request reports
 

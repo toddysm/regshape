@@ -3,8 +3,10 @@
 """Tests for :mod:`regshape.cli.formatting`."""
 
 import json
+import traceback
 
 import pytest
+import requests
 
 from regshape.cli.formatting import (
     emit_error,
@@ -84,6 +86,27 @@ class TestEmitText:
 
 
 class TestEmitError:
+    @pytest.mark.parametrize("exit_code", [1, 2])
+    def test_request_error_exit_has_no_raw_context(self, capsys, exit_code):
+        """Safe output and either exit code must not retain an active URL-bearing Requests chain."""
+        raw = requests.ConnectionError(
+            "https://storage.example/private-canary?sig=signature-canary",
+            request=requests.Request("GET", "https://example/?sig=request-canary").prepare(),
+        )
+        raw.__cause__ = ValueError("cause-canary")
+        with pytest.raises(SystemExit) as caught:
+            try:
+                raise raw
+            except requests.RequestException as error:
+                emit_error("registry/repo:tag", error, exit_code=exit_code)
+        assert caught.value.code == exit_code
+        assert caught.value.__cause__ is caught.value.__context__ is None
+        rendered = "".join(traceback.format_exception(caught.value))
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err == "Error [registry/repo:tag]: Registry request failed: connection error.\n"
+        assert "canary" not in captured.err + rendered
+
     def test_format_and_exit(self, capsys):
         with pytest.raises(SystemExit) as exc_info:
             emit_error("registry/repo:tag", "manifest not found")

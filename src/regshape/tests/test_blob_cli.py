@@ -49,6 +49,23 @@ _UPLOAD_RESULT = BlobUploadResult(DIGEST, SIZE, _RESULT_LOCATION)
 _MOUNT_RESULT = BlobMountResult(DIGEST, _RESULT_LOCATION)
 
 
+def test_head_request_failure_does_not_survive_in_cli_exit_context(runner):
+    """A raw SDK transport failure cannot be recovered through Click's captured SystemExit chain."""
+    raw = requests.ConnectionError(
+        "https://storage.example/private-canary?sig=signature-canary",
+        request=requests.Request("GET", "https://example/?sig=request-canary").prepare(),
+    )
+    raw.__cause__ = ValueError("cause-canary")
+    with (
+        patch("regshape.cli.blob.RegistryClient"),
+        patch("regshape.cli.blob.head_blob", side_effect=raw),
+    ):
+        result = runner.invoke(regshape, ["blob", "head", "--repo", REPO, "--digest", DIGEST])
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert result.exception.__cause__ is result.exception.__context__ is None
+    assert "connection error" in result.stderr and "canary" not in result.stderr
+
+
 @pytest.mark.parametrize("output_format", ["text", "json"])
 def test_upload_404_actual_diagnostics_hide_session_and_echoed_urls(runner, tmp_path, output_format, caplog):
     """A real upload workflow scans console, JSON report/debug and enabled log bytes."""

@@ -66,7 +66,7 @@ def emit_text(content: str, output_path: Optional[str] = None, err: bool = False
 
 
 def emit_error(reference: str, reason: str | BaseException, exit_code: int = 1) -> None:
-    """Print a standardized error and exit, classifying raw Requests failures safely.
+    """Print a standardized error and exit without retaining an active exception chain.
 
     :param reference: Context identifier displayed in brackets.
     :param reason: Safe description or original error; Requests messages are never echoed.
@@ -74,7 +74,11 @@ def emit_error(reference: str, reason: str | BaseException, exit_code: int = 1) 
     """
     message = safe_error_message(reason) if isinstance(reason, BaseException) else reason
     click.echo(f"Error [{reference}]: {message}", err=True)
-    sys.exit(exit_code)
+    try:
+        sys.exit(exit_code)
+    except SystemExit as error:
+        error.__context__ = None
+        raise
 
 
 def reference_error_context(reference: str, error: BaseException, *, option: str) -> str:

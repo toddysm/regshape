@@ -57,13 +57,17 @@ def ping(ctx, registry, as_json):
     results are rendered as reachable with a login hint and exit code 0,
     except raw HTTP 403 responses retain the legacy error output and exit 1.
     Local credential-construction failures exit 1, not reachable/auth-required.
+    Error exits occur after handlers finish so raw failure chains are not retained.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
+    failure: str | None = None
     try:
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
     except AuthError as exc:
-        _error(registry, str(exc), as_json)
+        failure = str(exc)
+    if failure is not None:
+        _error(registry, failure, as_json)
         sys.exit(1)
 
     try:
@@ -71,10 +75,11 @@ def ping(ctx, registry, as_json):
     except AuthError as exc:
         result = PingResult.from_auth_error(exc)
     except PingError as exc:
-        _error(registry, exc.detail, as_json)
-        sys.exit(1)
+        failure = exc.detail
     except requests.exceptions.RequestException as exc:
-        _error(registry, safe_error_message(exc), as_json)
+        failure = safe_error_message(exc)
+    if failure is not None:
+        _error(registry, failure, as_json)
         sys.exit(1)
 
     if not result.reachable or result.status_code == 403:
