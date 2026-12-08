@@ -721,7 +721,7 @@ def _url_header(
     name: str, value: str, context: ReportURLContext | None, base: str | None,
     url_redaction: URLRedaction,
 ) -> str:
-    """Apply selected URL disclosure while protecting non-URL attributes and malformed structure."""
+    """Apply URL disclosure while protecting opaque realm labels, other attributes and malformed structure."""
     if value == "<redacted:unclassified>":
         return value
     try:
@@ -752,6 +752,8 @@ def _url_header(
         for attribute in _header_parts(attributes, ",", unsafe=url_redaction == "unsafe"):
             key, item = _header_attribute(attribute)
             if key == "realm":
+                if url_redaction == "unsafe" and re.match(r"https?://", item, re.IGNORECASE) is None:
+                    item = "<redacted:unclassified>"
                 shown_attributes.append('realm="' + _header_url(item, context, base, url_redaction) + '"')
             elif key in {"service", "scope"}:
                 safe = (

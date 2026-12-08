@@ -30,7 +30,8 @@ from regshape.libs.decorators.metrics import PerformanceMetrics
 
 @pytest.mark.parametrize("output_format", ["text", "json"])
 @pytest.mark.parametrize("direct", [False, True])
-def test_unsafe_debug_preserves_url_components_not_other_secrets(output_format, direct):
+@pytest.mark.parametrize("url_realm", [False, True])
+def test_unsafe_debug_preserves_url_components_not_other_secrets(output_format, direct, url_realm):
     """URL/header/log values are raw only on explicit selection; bodies and opaque credentials stay hidden."""
     import requests
     from regshape.libs.decorators.call_details import debug_call, format_curl_debug, format_curl_debug_json
@@ -41,7 +42,7 @@ def test_unsafe_debug_preserves_url_components_not_other_secrets(output_format, 
         "Location": url,
         "Content-Location": "../private?sig=relative-signature#relative-fragment",
         "Link": f'<{url}>; rel="next"; private-extension="hidden-extension"',
-        "WWW-Authenticate": f'Bearer realm="{url}", nonce="hidden-nonce"',
+        "WWW-Authenticate": f'Bearer realm="{url if url_realm else "hidden-opaque-realm"}", nonce="hidden-nonce"',
         "Authorization": "Bearer hidden-authorization",
         "Cookie": "hidden-cookie",
         "X-Custom": "hidden-opaque",
@@ -429,7 +430,10 @@ def test_middleware_logs_do_not_capture_raw_failures(caplog, mode) -> None:
     middleware = LoggingMiddleware("regshape.safety-test")
     request = RegistryRequest(
         "GET", "https://registry.example/private-canary?sig=signature-canary",
-        headers={"X-Custom": "header-canary", "Content-Type": "application/json; name-canary=value-canary"},
+        headers={
+            "X-Custom": "header-canary", "Content-Type": "application/json; name-canary=value-canary",
+            "WWW-Authenticate": 'Basic realm="customer realm-canary private-password"',
+        },
     )
     raw = requests.ConnectionError("error-canary")
     caplog.set_level(logging.INFO, logger="regshape.safety-test")
@@ -447,6 +451,7 @@ def test_middleware_logs_do_not_capture_raw_failures(caplog, mode) -> None:
     recorded = caplog.text + repr([vars(record) for record in caplog.records])
     assert "error-canary" not in recorded and "header-canary" not in recorded
     assert "name-canary" not in recorded and "value-canary" not in recorded
+    assert "realm-canary" not in recorded and "private-password" not in recorded
     assert ("signature-canary" in recorded) == (mode == "unsafe")
 
 

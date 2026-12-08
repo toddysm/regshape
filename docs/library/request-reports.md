@@ -378,7 +378,8 @@ it must not turn a different resource into an authorized public path.
 Malformed URL/structured headers are replaced wholly. Link retains only
 `rel` lists containing `next`, `prev`, `first`, `last`; all other attribute
 names and values are omitted. WWW-Authenticate retains a recognized scheme,
-sanitized realm and context-validated service/scope. Existing credential
+sanitized realm and context-validated service/scope. Unsafe mode preserves
+HTTP/HTTPS URL-valued realms but keeps opaque realm labels redacted. Existing credential
 header suppression remains, including API-key/token-specific headers.
 Debug text/JSON and enabled logs now use the same URL policy, finite validated
 header metadata and metadata-only response diagnostics. Operation errors omit

@@ -133,6 +133,7 @@ reduces legacy debug detail, even without request reporting:
 - `Link` keeps only the finite public `rel` values `next`, `prev`, `first` and
   `last`; unknown extension names and values are omitted.
 - `WWW-Authenticate` retains a recognized scheme and sanitized realm.
+  Unsafe mode discloses HTTP/HTTPS URL-valued realms, not opaque realm labels.
   `service`/`scope` values without matching public authentication context are
   redacted, and other attributes, including `error`, are omitted.
 - Other header values retain only validated Host, media types, Content-Length,

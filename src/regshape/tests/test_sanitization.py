@@ -707,6 +707,21 @@ def test_malformed_structured_headers_are_redacted_wholly(name, value):
     assert redact_header_value(name, value + "header-canary") == "<redacted:unclassified>"
 
 
+@pytest.mark.parametrize("realm,expected", [
+    ("customer alice private-password", "<redacted:unclassified>"),
+    ("/private-realm", "<redacted:unclassified>"),
+    ("https://user:password@auth.example/private?sig=example#fragment",
+     "https://user:password@auth.example/private?sig=example#fragment"),
+])
+def test_unsafe_authentication_realms_disclose_urls_not_opaque_labels(realm, expected):
+    """Unsafe opt-in preserves explicit HTTP URL realms, never opaque labels resolved against a base."""
+    value = f'Basic realm="{realm}"'
+    assert redact_header_value(
+        "WWW-Authenticate", value, base_url="https://registry.example/v2/",
+        url_redaction="unsafe",
+    ) == f'Basic realm="{expected}"'
+
+
 def test_authentication_header_realm_service_and_scope_share_the_url_policy():
     """Only the recognized scheme and sanitized URL/public context attributes survive."""
     context = ReportURLContext("authentication", "https://auth.example",
