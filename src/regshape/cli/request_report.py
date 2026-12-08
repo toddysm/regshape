@@ -21,7 +21,7 @@ from regshape.cli.downloads import _DownloadOutput, _same_output_sink
 from regshape.cli.layout_inspect import _FailedFlushStream
 from regshape.cli.progress import _redirect_stderr_handlers, _restore_stderr_handlers
 from regshape.libs._http import report_secondary_failure
-from regshape.libs.decorators import TelemetryConfig
+from regshape.libs.decorators import TelemetryConfig, configure_telemetry, get_telemetry_config
 from regshape.libs.decorators.request_report import (
     Call,
     Failure,
@@ -424,11 +424,12 @@ class _CommandReport:
         return False
 
 
-def activate_reporting(config: TelemetryConfig) -> None:
-    """Enable only a marked command with nonzero existing telemetry verbosity."""
+def activate_reporting(config: TelemetryConfig) -> bool:
+    """Activate eligible reporting and indicate whether its outer adapter owns context restoration."""
     reporting = _active.get()
     if reporting is not None and config.verbosity > 0:
         reporting.activate(config)
+    return reporting is not None
 
 
 def bind_reporting_log(config: TelemetryConfig) -> None:
@@ -450,7 +451,11 @@ def request_reporting(function: Callable[..., _R]) -> Callable[..., _R]:
     """Wrap outside telemetry and deferred result/warning decorators; add no command options."""
     @wraps(function)
     def wrapper(*args: Any, **kwargs: Any) -> _R:
-        """Run one supported leaf with invocation-local diagnostic ownership."""
-        with _CommandReport():
-            return function(*args, **kwargs)
+        """Restore caller policy after all deferred output, including early Click exits."""
+        previous_config = get_telemetry_config()
+        try:
+            with _CommandReport():
+                return function(*args, **kwargs)
+        finally:
+            configure_telemetry(previous_config)
     return wrapper

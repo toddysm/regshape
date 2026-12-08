@@ -82,10 +82,11 @@ not in the library. It maps the existing six
 and root `--log-file` value into a library session. Option names, defaults,
 output formats are unchanged; automatic request reporting and sole-report-failure
 exit behavior extend the supported commands as described below. The adapter uses
-`restore_config=False` so existing outer result/warning scopes retain access
-to the command configuration after the owned log closes.
-Click restores the invoking library configuration when the leaf context closes,
-after deferred results, errors and reports, including on failure.
+`restore_config=False` for marked reporting commands so outer result/warning
+scopes retain access to the command configuration after the owned log closes.
+The outer report adapter restores the invoking library configuration after
+deferred results, errors and reports, including early Click exits. Unmarked
+commands use the library session's normal context restoration.
 
 The additional leaf flag `--unsafe-urls` selects
 `TelemetryConfig(url_redaction="unsafe")` and a matching collector mode.

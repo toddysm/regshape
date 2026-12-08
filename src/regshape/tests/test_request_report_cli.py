@@ -266,8 +266,8 @@ def test_unsafe_flag_does_not_add_debug_only_coverage_or_enable_diagnostics(runn
 
 
 @pytest.mark.parametrize("reporting", [False, True])
-@pytest.mark.parametrize("fails", [False, True])
-def test_embedded_unsafe_leaf_restores_outer_policy_after_deferred_output(network, runner, reporting, fails):
+@pytest.mark.parametrize("failure", [None, "error", "exit"])
+def test_embedded_unsafe_leaf_restores_outer_policy_after_deferred_output(network, runner, reporting, failure):
     """Success/error and report/debug-only leaves cannot change a caller's subsequent disclosure."""
     from regshape.libs.decorators.call_details import http_request
     from regshape.libs.decorators.output import UNSAFE_URL_WARNING
@@ -283,19 +283,21 @@ def test_embedded_unsafe_leaf_restores_outer_policy_after_deferred_output(networ
         assert get_telemetry_config().url_redaction == "unsafe"
         with request_report_scope("embedded", "pull"):
             http_request(url).close()
-        if fails:
+        if failure == "error":
             raise click.ClickException("embedded failure")
+        if failure == "exit":
+            click.get_current_context().exit(1)
         click.echo("unchanged")
 
     command = click.command()(request_reporting(callback) if reporting else callback)
     with telemetry_session(outer):
         result = runner.invoke(command, ["--unsafe-urls", "--debug-calls"])
-        assert result.exit_code == (1 if fails else 0), (result.stderr, result.exception)
+        assert result.exit_code == (1 if failure else 0), (result.stderr, result.exception)
         assert "embedded-secret" in result.stderr
         assert result.stderr.count(UNSAFE_URL_WARNING) == 1
         if reporting:
             assert "URL disclosure: unsafe (credentials may be present)" in result.stderr
-            if fails:
+            if failure == "error":
                 assert result.stderr.index("Error: embedded failure") < result.stderr.index("Pull request report")
         assert get_telemetry_config() is outer
         assert outer_output.getvalue() == ""

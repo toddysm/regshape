@@ -11,9 +11,7 @@ from regshape.cli.request_report import (
     bind_reporting_log,
     reporting_telemetry_failed,
 )
-from regshape.libs.decorators import (
-    TelemetryConfig, configure_telemetry, get_telemetry_config, telemetry_session,
-)
+from regshape.libs.decorators import TelemetryConfig, telemetry_session
 
 _R = TypeVar("_R")
 
@@ -27,8 +25,8 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
     Keep the command configuration active for outer result/warning cleanup.
     Marked request-report commands retain a collector outside result/warning
     cleanup; telemetry log ownership and pre-result finalization are unchanged.
-    Restore the caller's configuration when Click closes the command context,
-    after deferred results, errors and reports have finished.
+    Restore the caller's configuration at the outer command boundary; marked
+    commands delegate restoration to the reporting adapter after deferred output.
 
     :param func: Command callback, which need not accept telemetry options.
     :returns: Callback with the unchanged option names, defaults and help text.
@@ -93,8 +91,6 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
     ) -> _R:
         """Map flags into a managed config and expose suppressed cleanup failures to reports."""
         ctx = click.get_current_context()
-        previous_config = get_telemetry_config()
-        ctx.call_on_close(lambda: configure_telemetry(previous_config))
         enabled = telemetry_verbosity > 0
         config = TelemetryConfig(
             time_methods_enabled=enabled and time_methods,
@@ -106,10 +102,10 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
             log_file_path=ctx.obj.get("log_file") if ctx.obj else None,
             url_redaction="unsafe" if enabled and unsafe_urls else "safe",
         )
-        activate_reporting(config)
+        reporting_owns_context = activate_reporting(config)
         callback_error: BaseException | None = None
         try:
-            with telemetry_session(config, restore_config=False):
+            with telemetry_session(config, restore_config=not reporting_owns_context):
                 bind_reporting_log(config)
                 try:
                     return func(*args, **kwargs)
