@@ -348,6 +348,33 @@ def test_unsafe_urls_preserve_all_fields_and_later_export_provenance(tmp_path):
         _ = collector.spool_directory
 
 
+def test_unsafe_operation_urls_use_spool_budget_not_retained_python_labels(tmp_path):
+    """Completed and overflowed operations cannot retain unbounded source/destination URLs outside storage."""
+    with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=io.StringIO())):
+        collector = RequestReportCollector(spool_dir=tmp_path, max_spool_bytes=512 * 1024, url_redaction="unsafe")
+        try:
+            for index in range(12):
+                url = f"https://storage.example/{index}?sig=" + "x" * 100000
+                with collector.operation("metadata", "pull", source=url, destination=url):
+                    pass
+            reports = list(collector.iter_reports())
+            expected = "https://storage.example/0?sig=" + "x" * 100000
+            assert reports[0].operation.source == reports[0].operation.destination == expected
+            assert any(not report.collection.complete for report in reports)
+            assert all(
+                report.collection.failure.code == "spool_limit"
+                for report in reports if not report.collection.complete
+            )
+            assert sum(
+                len(invocation.operation.source or "") + len(invocation.operation.destination or "")
+                for invocation in collector._invocations.values()
+            ) == 0
+            assert sum(path.stat().st_size for path in Path(collector.spool_directory).iterdir()) <= 512 * 1024
+        finally:
+            collector.close()
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("mode", ["", "unknown", None, True])
 def test_unknown_url_mode_rejected_before_allocation(tmp_path, mode):
     """Neither configuration nor collector substitutes safe mode for an unsupported value."""

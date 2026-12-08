@@ -65,7 +65,10 @@ def url_diagnostic(message: str, *, warning: bool = False) -> None:
 
 
 def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO | None = None) -> None:
-    """Write a telemetry line to *out* and optionally to the log file.
+    """Write a complete newline-terminated line atomically to each selected destination.
+
+    Keeping the newline in the same write lets worker bridges preserve JSON
+    event boundaries when different producers' fragments arrive interleaved.
 
     :param line: Text to write (newline appended automatically).
     :param out: Primary output stream (defaults to stderr).
@@ -73,9 +76,9 @@ def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO | Non
     """
     if out is None:
         out = sys.stderr
-    print(line, file=out)
+    out.write(line + "\n")
     if log_file is not None:
-        print(line, file=log_file)
+        log_file.write(line + "\n")
 
 
 def _format_row(indent: str, label: str, name: str, elapsed: float) -> str:

@@ -151,6 +151,57 @@ def test_long_unsafe_url_diagnostics_cross_bounded_worker_bridge(client, caplog,
         assert f"> Location: {url}\n" in output.getvalue()
 
 
+def test_concurrent_fragmented_json_diagnostics_remain_complete_lines(client):
+    """Forced interleaving cannot splice another worker's JSON into a URL or its terminating newline."""
+    import json
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+
+    output, log = io.StringIO(), io.StringIO()
+    barrier, lock = threading.Barrier(2), threading.Lock()
+    first_fragments = set()
+    urls = {"https://storage.example/" + name * 8000 + "?sig=" + name for name in ("a", "b")}
+
+    def task(worker):
+        """Publish a full diagnostic event through actual concurrent worker streams."""
+        config = get_telemetry_config()
+        name = worker.job.transfer_id
+        url = "https://storage.example/" + name * 8000 + "?sig=" + name
+        format_curl_debug_json(
+            "GET", url, {}, 200, "", {}, config.output,
+            log_file=config.log_file, url_redaction="unsafe",
+        )
+        return name
+
+    with telemetry_session(TelemetryConfig(
+        url_redaction="unsafe", output_format="json", output=output, log_file=log,
+    )), DownloadTransport(client, DownloadOptions(concurrency=2)) as root:
+        with _Coordinator(root._download_context) as coordinator:
+            put = coordinator.queue.put
+
+            def interleaved_put(record, **kwargs):
+                """Ensure both workers enqueue a JSON prefix before either can finish its event."""
+                result = put(record, **kwargs)
+                wait = False
+                if isinstance(record.payload, _Text) and record.payload.destination == "output":
+                    if record.payload.text is not None and len(record.payload.text) >= 4096:
+                        with lock:
+                            if record.task not in first_fragments:
+                                first_fragments.add(record.task)
+                                wait = True
+                if wait:
+                    barrier.wait(timeout=10)
+                return result
+
+            with patch.object(coordinator.queue, "put", side_effect=interleaved_put):
+                coordinator.run([[_job(name, task)] for name in ("a", "b")], on_result=lambda value: None)
+    assert len(first_fragments) == 2
+    for text in (output.getvalue(), log.getvalue()):
+        rows = [json.loads(line) for line in text.splitlines()]
+        assert len(rows) == 3 and sum(row["type"] == "warning" for row in rows) == 1
+        assert {row["request"]["url"] for row in rows if "request" in row} == urls
+
+
 def test_round_robin_and_global_cap(client):
     """A third ready blob gets a turn before an early blob's next range."""
     options = DownloadOptions(concurrency=2, ranges_per_blob=1)

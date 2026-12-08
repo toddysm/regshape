@@ -153,10 +153,11 @@ class _Observation:
 
 @dataclass(frozen=True)
 class _Text:
-    """One bounded write/flush for either of the borrowed telemetry destinations."""
+    """One bounded write fragment or flush; final marks a complete atomic sink write."""
 
     destination: Literal["output", "log"]
     text: str | None
+    final: bool = True
 
 
 @dataclass(frozen=True)
@@ -190,7 +191,8 @@ class _QueuedOutput(io.StringIO):
     def write(self, text: str) -> int:
         """Split writes into bounded representation-safe pieces without truncation or sink access."""
         for offset in range(0, max(1, len(text)), _TEXT_CHUNK_CHARACTERS):
-            self.worker.emit(_Text(self.destination, text[offset:offset + _TEXT_CHUNK_CHARACTERS]))
+            end = offset + _TEXT_CHUNK_CHARACTERS
+            self.worker.emit(_Text(self.destination, text[offset:end], end >= len(text)))
         return len(text)
 
     def flush(self) -> None:
@@ -334,7 +336,7 @@ class _Outcome(Generic[T]):
 
 @dataclass
 class _Pending(Generic[T]):
-    """Caller-owned reservation and current fragmented log, retained until consumption/joined cleanup."""
+    """Caller-owned reservation and fragmented diagnostics, retained until consumption/joined cleanup."""
 
     number: int
     job: _Job[T]
@@ -343,6 +345,7 @@ class _Pending(Generic[T]):
     merged: bool = False
     delivered_records: int = 0
     log_parts: list[str] = field(default_factory=list)
+    text_parts: dict[Literal["output", "log"], list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -776,6 +779,14 @@ class _Coordinator:
         pending.delivered_records += 1
         pending.stats = record.stats
         payload = record.payload
+        if isinstance(payload, _Text) and payload.text is not None:
+            if not payload.final or payload.destination in pending.text_parts:
+                parts = pending.text_parts.setdefault(payload.destination, [])
+                parts.append(payload.text)
+                if not payload.final:
+                    return
+                payload = _Text(payload.destination, "".join(parts))
+                del pending.text_parts[payload.destination]
         if isinstance(payload, _LogPart):
             pending.log_parts.append(payload.text)
             if not payload.final:

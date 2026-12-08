@@ -146,6 +146,9 @@ configured transport loggers also receive it before raw URLs, repeated at higher
 severity when needed for error-only handlers. Explicit unsafe collection/export
 with telemetry verbosity zero raises `ValueError` before allocation/output rather
 than hiding mandatory notices; automatic CLI diagnostics remain disabled.
+Full unsafe operation source/destination URLs live in the budgeted store, not
+retained Python labels. Budget exhaustion remains an explicit incomplete
+collection; URLs are not shortened to make storage appear successful.
 Before raw records,
 the library publishes the exact owned directory/PID and creates private
 `report-owner.json` containing `url_redaction`, `pid`, `process_start_identity`

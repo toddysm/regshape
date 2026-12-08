@@ -110,9 +110,10 @@ def test_safe_reentry_cannot_borrow_unsafe_parent_storage(tmp_path, network):
 
 
 @pytest.mark.parametrize("entry", ["wrapper", "session"])
-@pytest.mark.parametrize("mode,verbosity", [("safe", 1), ("unsafe", 0)])
+@pytest.mark.parametrize("mode,verbosity", [("safe", 1), ("unsafe", 0), ("safe-own", 1)])
 def test_same_session_hook_suspends_unsafe_parent_attempt(tmp_path, network, entry, mode, verbosity):
     """Disabled/safe hook reentry cannot borrow an in-flight unsafe adapter/redirect attempt."""
+    from contextlib import nullcontext
     from regshape.libs.transport.observation import _ObservedSession
 
     nested_url = "https://storage.example/private?sig=example-nested-secret"
@@ -123,15 +124,20 @@ def test_same_session_hook_suspends_unsafe_parent_attempt(tmp_path, network, ent
         (200, {"Content-Length": "2"}, b"ok"),
         (200, {"Content-Length": "2"}, b"ok"),
     ]
-    with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+    with (
+        RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector,
+        RequestReportCollector(spool_dir=tmp_path) as safe,
+    ):
         with telemetry_session(TelemetryConfig(
             url_redaction="unsafe", request_report_collector=collector, output=io.StringIO(),
         )), collector.operation("parent", "pull"), _ObservedSession() as session:
             def reenter(response, **kwargs):
                 """Reuse the actual in-flight session with a distinct safe or disabled invocation."""
                 with telemetry_session(TelemetryConfig(
-                    url_redaction=mode, verbosity=verbosity, output=io.StringIO(),
-                )):
+                    url_redaction="safe" if mode == "safe-own" else mode,
+                    verbosity=verbosity, output=io.StringIO(),
+                    request_report_collector=safe if mode == "safe-own" else None,
+                )), (safe.operation("safe hook", "pull") if mode == "safe-own" else nullcontext()):
                     nested = (
                         http_request(nested_url, session=session) if entry == "wrapper"
                         else session.get(nested_url)
@@ -147,6 +153,11 @@ def test_same_session_hook_suspends_unsafe_parent_attempt(tmp_path, network, ent
         assert report.summary.request_attempt_count == 2 and report.summary.redirect_hop_count == 0
         assert [row.endpoint for row in report.iter_requests()] == [BASE + PATH, BASE + PATH]
         assert b"example-nested" not in collector._store.path.read_bytes()
+        if mode == "safe-own":
+            [safe_report] = safe.iter_reports()
+            assert safe_report.collection.complete and safe_report.summary.request_attempt_count == 2
+            assert safe_report.url_redaction == "safe"
+            assert b"example-nested" not in safe._store.path.read_bytes()
 
 
 @pytest.mark.parametrize("mode", ["safe", "unsafe"])

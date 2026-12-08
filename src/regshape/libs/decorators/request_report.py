@@ -389,11 +389,13 @@ class _Invocation:
         self, collector: RequestReportCollector, ordinal: int, name: str,
         direction: Direction, source: str | None, destination: str | None,
     ) -> None:
-        """Retain pre-sanitized operation identity and create a private endpoint key."""
+        """Retain bounded operation identity; unsafe URL locations live only in budgeted storage."""
         self.collector = collector
         self.ordinal = ordinal
         self.operation = Operation(
-            f"op-{ordinal}", name, direction, source, destination,
+            f"op-{ordinal}", name, direction,
+            source if collector._url_redaction == "safe" else None,
+            destination if collector._url_redaction == "safe" else None,
             "succeeded", None, datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         )
         self.started = time.perf_counter()
@@ -1251,9 +1253,15 @@ class _OperationContext(AbstractContextManager[ReportScope]):
                 invocation = _Invocation(self.collector, ordinal, self.name, self.direction,
                                          self.source, self.destination)
                 try:
+                    data = (
+                        json.dumps(_plain(replace(
+                            invocation.operation, source=self.source, destination=self.destination,
+                        )), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+                        if self.collector._url_redaction == "unsafe" else "{}"
+                    )
                     self.collector._store.write([(
                         "INSERT INTO records(operation,kind,key,ordering,data) VALUES (?,?,?,?,?)",
-                        (ordinal, "invocation", "root", "0", "{}"),
+                        (ordinal, "invocation", "root", "0", data),
                     )])
                 except RequestReportError as error:
                     invocation.freeze(error)
@@ -1261,6 +1269,7 @@ class _OperationContext(AbstractContextManager[ReportScope]):
                     invocation.freeze(RequestReportError("spool_write"))
                 self.collector._next_operation = ordinal
                 self.collector._invocations[ordinal] = invocation
+            self.source = self.destination = None
             if self.coverage_lost:
                 invocation.freeze(RequestReportError("report_coverage"))
             identity = invocation.identity("scope")
@@ -1320,9 +1329,23 @@ class RequestReport:
 
     @property
     def operation(self) -> Operation:
-        """Return the sanitized actual operation outcome, not collection success."""
+        """Combine actual outcome with budget-retained unsafe locations, without a Python URL cache.
+
+        Failed retention leaves locations unknown and collection incomplete.
+        Persisted-read failures propagate under the existing frozen-detail policy.
+        """
         self._inv.collector._check()
-        return self._inv.operation
+        operation = self._inv.operation
+        if self._inv.collector._url_redaction == "unsafe":
+            retained = next(self._inv.rows("invocation", Operation), None)
+            if retained is None:
+                if self._inv.failure is None:
+                    error = RequestReportError("spool_read")
+                    self._inv.freeze(error)
+                    raise error
+            else:
+                operation = replace(operation, source=retained.source, destination=retained.destination)
+        return operation
 
     @property
     def url_redaction(self) -> URLRedaction:

@@ -953,6 +953,10 @@ def send_observed(
     if scope is None:
         with _without_observation_attempt():
             return send(request, **kwargs)
+    enclosing = _attempt.get()
+    if enclosing is not None and enclosing.logical.scope is not scope:
+        with _without_observation_attempt():
+            return send_observed(session, request, kwargs, send)
     if not isinstance(session.get_adapter(request.url), ObservedHTTPAdapter):
         raise RequestReportError("report_coverage")
     if _attempt.get() is not None:
