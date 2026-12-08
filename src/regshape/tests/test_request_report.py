@@ -627,6 +627,7 @@ def test_unsafe_marker_or_publication_failure_precedes_capture(tmp_path, monkeyp
     """Marker and diagnostic failures remove the owned namespace rather than accepting raw records."""
     from regshape.libs.artifacts.storage import SafeDirectory
     from regshape.libs.decorators import output
+    from regshape.libs.decorators import _request_report_store
 
     create = SafeDirectory.create_file
     publish = output.url_diagnostic
@@ -645,12 +646,12 @@ def test_unsafe_marker_or_publication_failure_precedes_capture(tmp_path, monkeyp
 
     def no_process_identity(*args, **kwargs):
         """Simulate an unavailable owner-start identity, never substituting a made-up value."""
-        raise subprocess.CalledProcessError(1, ["ps"])
+        raise OSError("synthetic process identity unavailable")
 
     monkeypatch.setattr(SafeDirectory, "create_file", fail_marker)
     monkeypatch.setattr(output, "url_diagnostic", fail_publication)
     if failure == "process_identity":
-        monkeypatch.setattr(subprocess, "check_output", no_process_identity)
+        monkeypatch.setattr(_request_report_store, "_process_start_identity", no_process_identity)
     with pytest.raises(RequestReportError, match="spool_allocation"):
         RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe")
     assert list(tmp_path.iterdir()) == []
