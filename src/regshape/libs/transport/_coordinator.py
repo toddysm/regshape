@@ -31,6 +31,7 @@ from regshape.libs.decorators import (
 )
 from regshape.libs.decorators.metrics import PerformanceMetrics, metrics_collector
 from regshape.libs.decorators.request_report import ReportScope, current_report_scope
+from regshape.libs.decorators.streams import diagnostic_notice
 from regshape.libs.progress import TransferDirection, TransferPhase, TransferProgress
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.download import (
@@ -153,11 +154,12 @@ class _Observation:
 
 @dataclass(frozen=True)
 class _Text:
-    """One bounded write fragment or flush; final marks a complete atomic sink write."""
+    """Bounded write/flush; final frames writes and mandatory notices survive job cancellation."""
 
     destination: Literal["output", "log"]
     text: str | None
     final: bool = True
+    mandatory: bool = False
 
 
 @dataclass(frozen=True)
@@ -192,12 +194,14 @@ class _QueuedOutput(io.StringIO):
         """Split writes into bounded representation-safe pieces without truncation or sink access."""
         for offset in range(0, max(1, len(text)), _TEXT_CHUNK_CHARACTERS):
             end = offset + _TEXT_CHUNK_CHARACTERS
-            self.worker.emit(_Text(self.destination, text[offset:end], end >= len(text)))
+            self.worker.emit(_Text(
+                self.destination, text[offset:end], end >= len(text), diagnostic_notice.get(),
+            ))
         return len(text)
 
     def flush(self) -> None:
         """Queue a flush; no external stream method executes on the worker."""
-        self.worker.emit(_Text(self.destination, None))
+        self.worker.emit(_Text(self.destination, None, mandatory=diagnostic_notice.get()))
 
 
 class _Timings(list[tuple[str, float]]):
@@ -785,7 +789,7 @@ class _Coordinator:
                 parts.append(payload.text)
                 if not payload.final:
                     return
-                payload = _Text(payload.destination, "".join(parts))
+                payload = _Text(payload.destination, "".join(parts), mandatory=payload.mandatory)
                 del pending.text_parts[payload.destination]
         if isinstance(payload, _LogPart):
             pending.log_parts.append(payload.text)
@@ -793,9 +797,9 @@ class _Coordinator:
                 return
             payload = LogMessage(**json.loads("".join(pending.log_parts)))
             pending.log_parts.clear()
-        if discard or (
+        if (discard or (
             pending.job.cancelled is not None and pending.job.cancelled.is_set()
-        ):
+        )) and not (isinstance(payload, _Text) and payload.mandatory):
             if isinstance(payload, LogMessage):
                 logger = logging.getLogger(payload.name)
                 if id(logger) not in self.failed_observers:

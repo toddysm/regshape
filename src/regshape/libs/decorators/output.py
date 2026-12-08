@@ -22,7 +22,7 @@ import sys
 from datetime import datetime, timezone
 from typing import IO, Optional
 
-from regshape.libs.decorators.streams import TextOutput
+from regshape.libs.decorators.streams import TextOutput, diagnostic_notice
 
 _BLOCK_WIDTH = 66
 _LABEL_COL = 12        # "  scenario  " / "    method  "
@@ -45,9 +45,9 @@ def _require_url_diagnostics(verbosity: int) -> None:
 def url_diagnostic(message: str, *, warning: bool = False) -> None:
     """Publish non-secret URL-mode/owned-spool notices to diagnostics and the enabled log.
 
-    JSON sessions retain their newline-delimited event format. Sink failures
-    propagate before unsafe storage/output can begin. Telemetry verbosity zero
-    rejects explicit unsafe diagnostics rather than suppressing mandatory notices.
+    JSON sessions retain their newline-delimited event format. Direct sink
+    failures propagate; queued invocation-owned notices survive task cancellation.
+    Telemetry verbosity zero rejects unsafe diagnostics instead of hiding notices.
     """
     from regshape.libs.decorators import get_telemetry_config
 
@@ -58,14 +58,18 @@ def url_diagnostic(message: str, *, warning: bool = False) -> None:
             {"type": "warning" if warning else "diagnostic", "message": message},
             ensure_ascii=True, separators=(",", ":"),
         )
-    telemetry_write(message, config.output, config.log_file)
-    config.output.flush()
-    if config.log_file is not None:
-        config.log_file.flush()
+    token = diagnostic_notice.set(True)
+    try:
+        telemetry_write(message, config.output, config.log_file)
+        config.output.flush()
+        if config.log_file is not None:
+            config.log_file.flush()
+    finally:
+        diagnostic_notice.reset(token)
 
 
 def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO | None = None) -> None:
-    """Write a complete newline-terminated line atomically to each selected destination.
+    """Write a complete newline-terminated line in one write to each selected destination.
 
     Keeping the newline in the same write lets worker bridges preserve JSON
     event boundaries when different producers' fragments arrive interleaved.

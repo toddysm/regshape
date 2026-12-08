@@ -348,6 +348,44 @@ def test_unsafe_urls_preserve_all_fields_and_later_export_provenance(tmp_path):
         _ = collector.spool_directory
 
 
+@pytest.mark.parametrize("verbosity", [0, 1])
+def test_delayed_unsafe_operation_revalidates_current_invocation_before_storage(tmp_path, verbosity):
+    """A retained operation cannot bypass telemetry-off rejection or a later invocation's warning."""
+    from unittest.mock import patch
+
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    config = TelemetryConfig(url_redaction="unsafe", output=io.StringIO())
+    with telemetry_session(config):
+        collector = RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe")
+        delayed = collector.operation("delayed", "pull", source="https://registry.example/?sig=delayed-secret")
+    config.output, config.verbosity = io.StringIO(), verbosity
+    store_write = collector._store.write
+
+    def write(records):
+        """Assert the renewed warning has reached its sink before any operation records are retained."""
+        assert config.output.getvalue().startswith(UNSAFE_URL_WARNING + "\n")
+        return store_write(records)
+
+    try:
+        with telemetry_session(config), patch.object(collector._store, "write", side_effect=write):
+            if verbosity == 0:
+                with pytest.raises(ValueError, match="Unsafe URL diagnostics require verbosity greater than zero"):
+                    with delayed:
+                        pass
+                assert list(collector.iter_reports()) == []
+                assert b"delayed-secret" not in collector._store.path.read_bytes()
+                assert config.output.getvalue() == ""
+            else:
+                with delayed:
+                    pass
+                [report] = collector.iter_reports()
+                assert report.operation.source == "https://registry.example/?sig=delayed-secret"
+                assert config.output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    finally:
+        collector.close()
+
+
 def test_unsafe_operation_urls_use_spool_budget_not_retained_python_labels(tmp_path):
     """Completed and overflowed operations cannot retain unbounded source/destination URLs outside storage."""
     with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=io.StringIO())):

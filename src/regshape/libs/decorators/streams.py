@@ -1,6 +1,9 @@
-"""Minimal writable-text contract for telemetry destinations and coordinating proxies."""
+"""Borrowed telemetry text contract and invocation-owned notice marking for worker bridges."""
 
+from contextvars import ContextVar
 from typing import Protocol
+
+diagnostic_notice: ContextVar[bool] = ContextVar("telemetry_diagnostic_notice", default=False)
 
 
 class TextOutput(Protocol):

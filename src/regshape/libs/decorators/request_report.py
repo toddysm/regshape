@@ -1238,7 +1238,9 @@ class _OperationContext(AbstractContextManager[ReportScope]):
         self.binding: _ScopeBinding
 
     def __enter__(self) -> ReportScope:
-        """Attach or allocate a root, freezing oversized-label coverage without blocking the operation."""
+        """Revalidate invocation disclosure before attaching or allocating budgeted operation records."""
+        self.collector._check()
+        self.collector._warn_unsafe_urls()
         with self.collector._store.lock:
             self.collector._check()
             parent = _active_scope.get()

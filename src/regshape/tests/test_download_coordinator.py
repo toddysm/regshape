@@ -799,6 +799,73 @@ def test_fallback_reason_survives_cleanup_or_reset_failure(client, first_reason,
     assert not any(event.status.event == "fallback" for event in statuses)
 
 
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_fallback_retains_invocation_warning_before_replacement_raw_output(client, output_format):
+    """Task cancellation discards ordinary text, not the invocation's already-queued unsafe notices."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    output, log = io.StringIO(), io.StringIO()
+    cancelled = threading.Event()
+    url = "https://storage.example/?sig=example-secret"
+    original_submit = ThreadPoolExecutor.submit
+
+    def submit(function, *args):
+        """Backlog only the first task; replacement diagnostics use the normal bounded worker pump."""
+        if cancelled.is_set():
+            return original_submit(coordinator.executor, function, *args)
+        future = Future()
+        future.set_result(function(*args))
+        return future
+
+    def stopped(worker):
+        """Originate the shared warning, queue task-local text, then force a range fallback."""
+        config = get_telemetry_config()
+        config.warn_unsafe_urls()
+        config.output.write("cancelled-task-body\n")
+        config.log_file.write("cancelled-task-body\n")
+        raise _StrategyFallback("etag_changed")
+
+    def replacement(worker):
+        """Emit raw URLs without a new warning because the invocation already owns the original."""
+        config = get_telemetry_config()
+        formatter = format_curl_debug_json if output_format == "json" else format_curl_debug
+        formatter("GET", url, {}, 200, "", {}, config.output,
+                  log_file=config.log_file, url_redaction="unsafe")
+        return "verified"
+
+    def fallback(reason):
+        """Require both invocation notices to reach the caller before replacement dispatch."""
+        assert reason == "etag_changed" and cancelled.is_set()
+        assert output.getvalue().count(UNSAFE_URL_WARNING) == log.getvalue().count(UNSAFE_URL_WARNING) == 1
+        assert "cancelled-task-body" not in output.getvalue() + log.getvalue()
+        return [_job("a", replacement, attempt=2, terminal=True)]
+
+    with (
+        telemetry_session(TelemetryConfig(
+            url_redaction="unsafe", output_format=output_format, output=output, log_file=log,
+        )),
+        patch("regshape.libs.transport._coordinator.ThreadPoolExecutor.submit", side_effect=submit),
+        DownloadTransport(client, DownloadOptions(concurrency=2)) as root,
+        _Coordinator(root._download_context) as coordinator,
+    ):
+        coordinator.run([[replace(
+            _job("a", stopped), strategy="ranged", cancelled=cancelled, fallback=fallback,
+        )]], on_result=lambda value: None)
+    assert output.getvalue() == log.getvalue()
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    if output_format == "json":
+        import json
+
+        warning, event = map(json.loads, output.getvalue().splitlines())
+        assert warning["message"] == UNSAFE_URL_WARNING and event["request"]["url"] == url
+    else:
+        assert output.getvalue().startswith(UNSAFE_URL_WARNING + "\n") and url in output.getvalue()
+
+
 def test_fallback_drains_queued_logs_before_releasing_old_job(client, caplog):
     """Stopped fallback jobs retain reservations until all diagnostics reach the caller once."""
     logger = logging.getLogger("regshape.tests.fallback.drain")
