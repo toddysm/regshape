@@ -156,6 +156,7 @@ class TelemetryConfig:
     _unsafe_warning: _UnsafeURLWarning = field(default_factory=_UnsafeURLWarning, repr=False, compare=False)
     _warning_owner: object = field(default_factory=object, init=False, repr=False, compare=False)
     _session_depth: int = field(default=0, init=False, repr=False, compare=False)
+    _session_lock: RLockType = field(default_factory=RLock, init=False, repr=False, compare=False)
     _request_report_lock: LockType = field(default_factory=Lock, init=False, repr=False, compare=False)
     cleanup_failed: bool = field(default=False, init=False, repr=False)
 
@@ -241,7 +242,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
                 "log_file=None before entering another telemetry session."
             )
         warning = self.config._unsafe_warning
-        with warning:
+        with warning, self.config._session_lock:
             self._previous_config = get_telemetry_config()
             if self.config.log_file_path and self.config.log_file is None:
                 self._owned_log_file = open(self.config.log_file_path, "a")
@@ -289,7 +290,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
             _telemetry_config.reset(token)
             if self.restore_config:
                 _telemetry_config.set(self._previous_config)
-            with self.config._unsafe_warning:
+            with self.config._session_lock:
                 self.config._session_depth -= 1
         return False
 

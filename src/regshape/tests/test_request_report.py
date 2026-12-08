@@ -406,6 +406,58 @@ def test_delayed_unsafe_operation_revalidates_current_invocation_before_storage(
         collector.close()
 
 
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+@pytest.mark.parametrize("verbosity", [0, 1])
+def test_retained_unsafe_scope_revalidates_current_invocation_before_storage(tmp_path, mode, verbosity):
+    """Every URL observer rejects disabled capture or warns on the new sink before writing."""
+    from unittest.mock import patch
+
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=io.StringIO())):
+        with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+            with collector.operation("retained", "pull") as scope:
+                group = scope.add_group("blob")
+                call = scope.start_call(group, "https://registry.example/original")
+                request = scope.start_request(call, "https://registry.example/original", "GET")
+                before = list(collector._store.db.execute("SELECT * FROM records"))
+                diagnostics = io.StringIO()
+                config = TelemetryConfig(url_redaction=mode, verbosity=verbosity, output=diagnostics)
+                raw_url = "https://storage.example/retained?sig=retained-secret"
+                actions = (
+                    lambda: scope.start_call(group, raw_url),
+                    lambda: scope.start_request(call, raw_url, "GET", hop=1),
+                    lambda: scope.finish_call(call, 1, state="complete", final_url=raw_url, last_url=raw_url),
+                    lambda: scope.finish_request(request, body_state="complete", redirect_target=raw_url),
+                    lambda: scope.record_redirect(request, raw_url),
+                )
+                original_write = collector._store.write
+
+                def write(*args, **kwargs):
+                    """Require actual current-sink warning acceptance before any observer write."""
+                    assert diagnostics.getvalue().count(UNSAFE_URL_WARNING) == 1
+                    return original_write(*args, **kwargs)
+
+                with telemetry_session(config), patch.object(collector._store, "write", side_effect=write):
+                    for action in actions:
+                        if verbosity == 0:
+                            with pytest.raises(ValueError, match="Unsafe URL diagnostics require verbosity"):
+                                action()
+                        else:
+                            action()
+                    if verbosity == 0:
+                        assert list(collector._store.db.execute("SELECT * FROM records")) == before
+                        assert b"retained-secret" not in collector._store.path.read_bytes()
+                        assert (scope._inv.calls, scope._inv.requests, scope._inv.active_requests) == (1, 1, 1)
+                        assert diagnostics.getvalue() == ""
+                    else:
+                        scope.finish_request(2, body_state="complete")
+                        assert b"retained-secret" in collector._store.path.read_bytes()
+                        assert diagnostics.getvalue().count(UNSAFE_URL_WARNING) == 1
+                if verbosity == 0:
+                    scope.finish_request(request, body_state="complete")
+
+
 def test_unsafe_operation_urls_use_spool_budget_not_retained_python_labels(tmp_path):
     """Completed and overflowed operations cannot retain unbounded source/destination URLs outside storage."""
     with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=io.StringIO())):

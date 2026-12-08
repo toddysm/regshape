@@ -530,6 +530,8 @@ class ReportScope:
     copied across workers. Observer methods serialize only metadata writes.
     All children contribute to their root exactly once; scope/result objects
     are not added to existing operation result types.
+    URL-recording methods revalidate current unsafe diagnostic eligibility and
+    deliver any renewed warning before acquiring the metadata lock.
     """
 
     def __init__(self, invocation: _Invocation, record: Scope) -> None:
@@ -545,6 +547,11 @@ class ReportScope:
             raise RuntimeError("Request-report scope is complete")
         if self._inv.finished is not None:
             raise RuntimeError("Request-report operation is complete")
+
+    def _prepare_url_capture(self) -> None:
+        """Check lifetime and current unsafe warning/verbosity before metadata locking."""
+        self._check()
+        self._inv.collector._warn_unsafe_urls()
 
     def bind(self) -> AbstractContextManager[ReportScope]:
         """Bind this live scope in a worker and restore its prior context on exit.
@@ -801,6 +808,7 @@ class ReportScope:
             _count(chunk_index)
         if reason not in {"initial", "authentication", "retry", "range_restart"}:
             raise ValueError("Invalid request-report retry reason")
+        self._prepare_url_capture()
         endpoint = sanitize_report_url(
             url, registry_path=registry_path, url_context=url_context,
             url_redaction=self._inv.collector._url_redaction,
@@ -876,6 +884,7 @@ class ReportScope:
         """
         if state not in {"complete", "blocked", "failed", "cancelled", "incomplete"}:
             raise ValueError("Invalid request-report chain state")
+        self._prepare_url_capture()
         with self._inv.collector._store.lock:
             self._check()
             if self._inv.failure is not None:
@@ -918,6 +927,7 @@ class ReportScope:
         _count(hop)
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", method):
             raise ValueError("Invalid request-report method")
+        self._prepare_url_capture()
         endpoint = sanitize_report_url(
             url, registry_path=registry_path, url_context=url_context,
             url_redaction=self._inv.collector._url_redaction,
@@ -1024,6 +1034,7 @@ class ReportScope:
                 _count(count)
         if redirect_to_sequence is not None:
             _count(redirect_to_sequence, minimum=1)
+        self._prepare_url_capture()
         failure = None if error is None else Failure.from_exception(error, stage)
         target = None if redirect_target is None else sanitize_report_url(
             redirect_target, registry_path=registry_path, url_context=url_context,
@@ -1071,6 +1082,7 @@ class ReportScope:
         Supply an absolute resolved target and provenance for that target's
         origin, not inherited registry trust for a foreign destination.
         """
+        self._prepare_url_capture()
         target = sanitize_report_url(
             target, registry_path=registry_path, url_context=url_context,
             url_redaction=self._inv.collector._url_redaction,

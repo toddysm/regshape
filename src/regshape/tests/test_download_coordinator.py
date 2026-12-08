@@ -346,6 +346,45 @@ def test_worker_warning_reentry_never_waits_on_its_producer_lock(client, callbac
     assert entered and not watchdog_fired.is_set()
 
 
+def test_nested_caller_session_exit_does_not_wait_on_worker_notice(client):
+    """A session entered before worker emission can unwind its own depth while acknowledgment is pending."""
+    from regshape.libs.decorators import telemetry_session
+
+    start, enqueued = threading.Event(), threading.Event()
+    config = TelemetryConfig(url_redaction="unsafe", output=io.StringIO())
+
+    def task(worker):
+        """Let the progress callback enter first, then hold the warning lock until caller acceptance."""
+        _progress(worker)
+        assert start.wait(5)
+        get_telemetry_config().warn_unsafe_urls()
+
+    def progress(event):
+        """Exit a valid nested session after emission begins without re-entering the warning itself."""
+        with telemetry_session(config):
+            start.set()
+            assert enqueued.wait(5)
+        assert config._session_depth == 1
+
+    with (
+        telemetry_session(config),
+        DownloadTransport(client, DownloadOptions.sequential()) as root,
+        _Coordinator(root._download_context, progress_callback=progress) as coordinator,
+    ):
+        put = coordinator.queue.put
+
+        def signal_notice(record, **kwargs):
+            """Release session teardown only once the real worker owns the warning boundary."""
+            result = put(record, **kwargs)
+            if isinstance(record.payload, _Text) and record.payload.mandatory:
+                enqueued.set()
+            return result
+
+        with patch.object(coordinator.queue, "put", side_effect=signal_notice):
+            coordinator.run([[_job("nested-session", task)]], on_result=lambda value: None)
+    assert config._session_depth == 0
+
+
 def test_concurrent_fragmented_json_diagnostics_remain_complete_lines(client):
     """Forced interleaving cannot splice another worker's JSON into a URL or its terminating newline."""
     import json

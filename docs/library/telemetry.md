@@ -103,6 +103,8 @@ Worker text and structured logs cross the existing bounded queue in pieces,
 without shortening URLs; complete structured entries are reconstructed only on
 the invoking thread. Explicit unsafe library capture/export at verbosity zero
 raises `ValueError` rather than suppressing mandatory credential warnings.
+Retained report scopes recheck this before each URL observation; a new telemetry
+invocation receives its own warning before those scopes can persist new URLs.
 See [unsafe Python usage and targeted orphan cleanup](request-reports.md#explicit-unsafe-url-diagnosis).
 
 ### Safe debug metadata and operation errors
