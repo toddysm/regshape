@@ -31,7 +31,9 @@ from regshape.libs.decorators import (
 )
 from regshape.libs.decorators.metrics import PerformanceMetrics, metrics_collector
 from regshape.libs.decorators.request_report import ReportScope, current_report_scope
-from regshape.libs.decorators.streams import diagnostic_notice, write_notice
+from regshape.libs.decorators.streams import (
+    diagnostic_consumer, diagnostic_notice, write_notice,
+)
 from regshape.libs.progress import TransferDirection, TransferPhase, TransferProgress
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.download import (
@@ -702,6 +704,7 @@ class _Coordinator:
 
     def _bound_task(self, number: int, job: _Job[T]) -> _Outcome[T]:
         """Run with isolated metrics/timing and queued diagnostics, sharing only report storage."""
+        diagnostic_consumer.set(False)
         worker = _Worker(self, number, job)
         timings = _Timings()
         collector = PerformanceMetrics()
@@ -968,6 +971,16 @@ class _Coordinator:
                     raise errors[0]
 
     def run(
+        self, sources: Sequence[Iterable[_Job[T]]], *, on_result: Callable[[T], None],
+    ) -> _Stats:
+        """Run bounded ordered sources under a caller role, preserving immutable operation exceptions."""
+        token = diagnostic_consumer.set(True)
+        try:
+            return self._run(sources, on_result=on_result)
+        finally:
+            diagnostic_consumer.reset(token)
+
+    def _run(
         self,
         sources: Sequence[Iterable[_Job[T]]],
         *,

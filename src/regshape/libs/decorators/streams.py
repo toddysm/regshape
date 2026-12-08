@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from typing import Protocol
 
 diagnostic_notice: ContextVar[bool] = ContextVar("telemetry_diagnostic_notice", default=False)
+diagnostic_consumer: ContextVar[bool] = ContextVar("telemetry_diagnostic_consumer", default=False)
 
 
 def write_notice(destination: "TextOutput", text: str) -> None:

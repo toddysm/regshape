@@ -50,6 +50,25 @@ class _UnsafeURLWarning:
     owner: object | None = None
     generation: object = field(default_factory=object)
 
+    def __enter__(self) -> None:
+        """Serialize producers, but reject reentry/caller waits that would prevent worker acknowledgment."""
+        from regshape.libs.decorators.streams import diagnostic_consumer, diagnostic_notice
+
+        blocking = not (diagnostic_notice.get() or diagnostic_consumer.get())
+        if not self.lock.acquire(blocking=blocking):
+            raise RuntimeError("Unsafe URL warning output is reentrant.")
+        if self.state == "emitting":
+            self.lock.release()
+            raise RuntimeError("Unsafe URL warning output is reentrant.")
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> Literal[False]:
+        """Release the warning lock without annotating/replacing immutable sink or operation exceptions."""
+        self.lock.release()
+        return False
+
     def emit(self, logger: logging.Logger | None, log_level: int) -> None:
         """Publish before capture, repeating logger notices only at higher emitted severity.
 
@@ -59,14 +78,7 @@ class _UnsafeURLWarning:
         """
         from regshape.libs._logging import emit_log
         from regshape.libs.decorators.output import UNSAFE_URL_WARNING, url_diagnostic
-        from regshape.libs.decorators.streams import diagnostic_notice
-
-        # Caller-side notice callbacks must not wait on their producing worker's lock.
-        if diagnostic_notice.get() and self.state == "emitting":
-            raise RuntimeError("Unsafe URL warning output is reentrant.")
-        with self.lock:
-            if self.state == "emitting":
-                raise RuntimeError("Unsafe URL warning output is reentrant.")
+        with self:
             level = max(logging.WARNING, log_level)
             needs_log = logger is not None and self.log_levels.get(logger.name, -1) < level
             if self.state == "emitted" and not needs_log:
@@ -150,7 +162,7 @@ class TelemetryConfig:
     def __post_init__(self) -> None:
         """Validate explicit policy before any configuration can initiate diagnostics."""
         self.validate_url_mode()
-        with self._unsafe_warning.lock:
+        with self._unsafe_warning:
             if self._unsafe_warning.owner is None:
                 self._unsafe_warning.owner = self._warning_owner
 
@@ -229,9 +241,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
                 "log_file=None before entering another telemetry session."
             )
         warning = self.config._unsafe_warning
-        with warning.lock:
-            if warning.state == "emitting":
-                raise RuntimeError("Unsafe URL warning output is reentrant.")
+        with warning:
             self._previous_config = get_telemetry_config()
             if self.config.log_file_path and self.config.log_file is None:
                 self._owned_log_file = open(self.config.log_file_path, "a")
@@ -279,7 +289,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
             _telemetry_config.reset(token)
             if self.restore_config:
                 _telemetry_config.set(self._previous_config)
-            with self.config._unsafe_warning.lock:
+            with self.config._unsafe_warning:
                 self.config._session_depth -= 1
         return False
 

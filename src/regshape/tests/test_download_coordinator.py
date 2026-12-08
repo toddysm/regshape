@@ -6,6 +6,7 @@ cleanup assertions run after their producers have stopped.
 
 import io
 import logging
+import sys
 import threading
 from concurrent.futures import Future
 from dataclasses import FrozenInstanceError, replace
@@ -199,6 +200,8 @@ def test_worker_short_unsafe_notice_write_cancels_before_raw_delivery(client, ch
     ("warning", "output", False), ("warning", "log", True),
     ("spool", "output", True), ("spool", "log", False),
 ])
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"},
+                    reason="Native private-namespace safety primitives unavailable")
 def test_worker_unsafe_capture_waits_for_actual_notice_acceptance(client, tmp_path, stage, channel, fail):
     """Worker allocation/metadata cannot outrun blocked or failing caller-owned warning/spool sinks."""
     from concurrent.futures import ThreadPoolExecutor
@@ -259,6 +262,88 @@ def test_worker_unsafe_capture_waits_for_actual_notice_acceptance(client, tmp_pa
             future.result(timeout=5)
             assert captured.is_set()
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("callback,entry", [
+    ("progress", "emit"), ("write", "session"), ("flush", "clone"),
+])
+def test_worker_warning_reentry_never_waits_on_its_producer_lock(client, callback, entry):
+    """Caller progress and sink callbacks fail explicitly instead of deadlocking acknowledgment/config locks."""
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    enqueued, watchdog_fired = threading.Event(), threading.Event()
+    entered = False
+
+    def reenter():
+        """Run the selected public configuration operation only while its producer owns the warning lock."""
+        nonlocal entered
+        if entered:
+            return
+        entered = True
+        assert enqueued.wait(5)
+        config = get_telemetry_config()
+        if entry == "emit":
+            config.warn_unsafe_urls()
+        elif entry == "session":
+            with telemetry_session(config):
+                pass
+        else:
+            replace(config)
+
+    class CallbackSink(io.StringIO):
+        """Reenter from actual caller-side warning write/flush, never worker enqueue."""
+
+        def write(self, text):
+            """Invoke the selected write callback once before accepting its warning."""
+            if callback == "write" and UNSAFE_URL_WARNING in text:
+                reenter()
+            return super().write(text)
+
+        def flush(self):
+            """Invoke the selected flush callback only after the producer queued its warning."""
+            if callback == "flush" and enqueued.is_set():
+                reenter()
+            return super().flush()
+
+    def task(worker):
+        """Queue progress before holding the warning lock and waiting for caller acceptance."""
+        if callback == "progress":
+            _progress(worker)
+        get_telemetry_config().warn_unsafe_urls()
+
+    def cancel_deadlock():
+        """Bound a regressed cross-thread lock wait so failures cannot hang the test runner."""
+        watchdog_fired.set()
+        coordinator.cancel()
+
+    with (
+        telemetry_session(TelemetryConfig(url_redaction="unsafe", output=CallbackSink())),
+        DownloadTransport(client, DownloadOptions.sequential()) as root,
+        _Coordinator(
+            root._download_context,
+            progress_callback=(lambda event: reenter()) if callback == "progress" else None,
+        ) as coordinator,
+    ):
+        put = coordinator.queue.put
+
+        def signal_notice(record, **kwargs):
+            """Expose the real queued notice boundary without depending on worker timing."""
+            result = put(record, **kwargs)
+            if isinstance(record.payload, _Text) and record.payload.mandatory:
+                enqueued.set()
+            return result
+
+        watchdog = threading.Timer(10, cancel_deadlock)
+        watchdog.start()
+        try:
+            with patch.object(coordinator.queue, "put", side_effect=signal_notice):
+                with pytest.raises(RuntimeError, match="Unsafe URL warning output is reentrant"):
+                    coordinator.run([[_job("warning-reentry", task)]], on_result=lambda value: None)
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+    assert entered and not watchdog_fired.is_set()
 
 
 def test_concurrent_fragmented_json_diagnostics_remain_complete_lines(client):

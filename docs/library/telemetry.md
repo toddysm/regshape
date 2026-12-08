@@ -97,6 +97,8 @@ short warning write raises `OSError` and stops delivery; borrowed streams return
 `None` instead of a character count promise complete acceptance.
 Workers wait for the caller's warning and private-directory notice writes and
 flushes to succeed before acquiring or writing credential-bearing report storage.
+Caller callbacks that re-enter the same pending warning state raise `RuntimeError`
+instead of blocking the worker's acknowledgment.
 Worker text and structured logs cross the existing bounded queue in pieces,
 without shortening URLs; complete structured entries are reconstructed only on
 the invoking thread. Explicit unsafe library capture/export at verbosity zero
