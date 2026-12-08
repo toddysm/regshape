@@ -57,6 +57,7 @@ REGISTRY = "registry.example.com"
     (requests.exceptions.ConnectionError, "connection error"),
     (requests.exceptions.Timeout, "timeout"),
     (requests.exceptions.RequestException, "request error"),
+    (ValueError, "request error"),
 ])
 def test_failed_login_stderr_and_log_omit_realms(tmp_path, output_format, error_type, classification, caplog) -> None:
     """Actual login negotiation cannot echo raw/encoded challenge URLs on failure."""

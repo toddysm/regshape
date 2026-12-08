@@ -147,7 +147,10 @@ Token-request transport failures use exactly
 logs do not retain raw realms or Requests details; pooled-download connection/
 timeout failures keep their retryable Requests classes and the existing fixed
 `Download token transport failed` message. A failed Azure Container Registry
-refresh fallback still retains the original GET rejection. CLI handlers classify
+refresh fallback still retains the original GET rejection, including malformed
+redirects. Token request-parser failures use the fixed request-error message;
+rejected realms and token issuance metadata do not retain raw parser chains.
+CLI handlers classify
 raw Requests errors rather than printing their original message; their error
 exits also discard active exception context rather than exposing it through
 `SystemExit`.

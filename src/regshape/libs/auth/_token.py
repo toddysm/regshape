@@ -65,9 +65,14 @@ def _validate_identity_token(identity_token: str | None) -> None:
 
 
 def _validate_token_realm(realm: str, base_url: str | None) -> None:
-    """Require credential-free HTTP(S), with HTTPS absent an explicitly trusted HTTP origin."""
+    """Require credential-free HTTP(S), detaching parser failures from the realm rejection.
+
+    HTTPS is required absent an explicitly trusted HTTP origin. Unsafe realms
+    never appear in the error message or its exception chain.
+    """
     from regshape.libs.transport.urls import _url_origin
 
+    invalid = False
     try:
         origin = _url_origin(realm)
         if (
@@ -83,7 +88,9 @@ def _validate_token_realm(realm: str, base_url: str | None) -> None:
         ):
             raise ValueError("Unsafe token realm")
     except ValueError:
-        raise AuthError("Invalid authentication realm") from None
+        invalid = True
+    if invalid:
+        raise AuthError("Invalid authentication realm")
 
 
 def _token_payload(response: requests.Response) -> dict:

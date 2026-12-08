@@ -126,7 +126,7 @@ def _get_auth_token(
     Parsed service/repository scope supplies only this authentication call's
     URL disclosure evidence, lent only to actual exchanges; diagnostic reentry
     cannot borrow it. The realm and credentials are not retained there.
-    Transport failures expose fixed classifications without raw messages,
+    Transport/request-parser failures expose fixed classifications without raw messages,
     realms, Requests fields or chained exceptions.
     """
 
@@ -242,7 +242,7 @@ def _try_refresh_token_exchange(
     :returns: The :class:`requests.Response` from the POST.
         The shared HTTP wrapper observes the exchange in the enclosing
         Authentication context only for this dispatch, without changing redirect policy.
-    :raises AuthError: On connection or transport errors.
+    :raises AuthError: On connection, transport or redirect-parser errors.
     """
     post_data = {
         'grant_type': 'refresh_token',
@@ -256,16 +256,20 @@ def _try_refresh_token_exchange(
 
 
 def _token_request(realm: str, **kwargs: object) -> requests.Response:
-    """Translate GET/ACR transport failures after their handler has exited.
+    """Translate GET/ACR transport and request-parser failures after their handler has exited.
 
     Failure logging and AuthError use the exact same fixed classification.
     Raw realm/Requests messages, fields and chains never reach either sink.
+    Malformed automatic redirects use request-error classification without
+    changing the shared HTTP wrapper's general ValueError behavior.
     """
     failure = None
     try:
         return observe_registry_dispatch(http_request)(realm, **kwargs)
     except requests.exceptions.RequestException as error:
         failure = safe_error_message(error, operation="Authentication token request")
+    except ValueError:
+        failure = "Authentication token request failed: request error."
     log.error(failure)
     raise AuthError(failure)
 
