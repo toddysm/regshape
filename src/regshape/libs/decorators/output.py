@@ -59,8 +59,9 @@ def _write_url_notice(message: str, output: TextOutput, log_file: TextOutput | N
 def url_diagnostic(message: str, *, warning: bool = False) -> None:
     """Publish non-secret URL-mode/owned-spool notices to diagnostics and the enabled log.
 
-    JSON sessions retain their newline-delimited event format. Direct sink
-    failures and explicit short writes propagate; queued notices survive task cancellation.
+    JSON sessions retain their newline-delimited event format. Sink failures
+    and explicit short writes propagate; workers await actual caller acceptance.
+    Invocation-owned queued notices survive task cancellation.
     Telemetry verbosity zero rejects unsafe diagnostics instead of hiding notices.
     """
     from regshape.libs.decorators import get_telemetry_config

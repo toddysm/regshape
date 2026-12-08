@@ -109,10 +109,12 @@ def test_safe_reentry_cannot_borrow_unsafe_parent_storage(tmp_path, network):
         assert b"example-safe-reentry-secret" not in collector._store.path.read_bytes()
 
 
-@pytest.mark.parametrize("entry", ["wrapper", "session"])
+@pytest.mark.parametrize("entry", ["wrapper", "session", "adapter"])
 @pytest.mark.parametrize("mode,verbosity", [("safe", 1), ("unsafe", 0), ("safe-own", 1)])
 def test_same_session_hook_suspends_unsafe_parent_attempt(tmp_path, network, entry, mode, verbosity):
     """Disabled/safe hook reentry cannot borrow an in-flight unsafe adapter/redirect attempt."""
+    import requests
+
     from contextlib import nullcontext
     from regshape.libs.transport.observation import _ObservedSession
 
@@ -140,8 +142,14 @@ def test_same_session_hook_suspends_unsafe_parent_attempt(tmp_path, network, ent
                 )), (safe.operation("safe hook", "pull") if mode == "safe-own" else nullcontext()):
                     nested = (
                         http_request(nested_url, session=session) if entry == "wrapper"
+                        else response.connection.send(requests.Request("GET", nested_url).prepare())
+                        if entry == "adapter"
                         else session.get(nested_url)
                     )
+                    if entry == "adapter":
+                        assert nested.status_code == 307
+                        nested.close()
+                        nested = response.connection.send(requests.Request("GET", target).prepare())
                     assert nested.content == b"ok"
                 return response
 

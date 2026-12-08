@@ -59,7 +59,11 @@ class _UnsafeURLWarning:
         """
         from regshape.libs._logging import emit_log
         from regshape.libs.decorators.output import UNSAFE_URL_WARNING, url_diagnostic
+        from regshape.libs.decorators.streams import diagnostic_notice
 
+        # Caller-side notice callbacks must not wait on their producing worker's lock.
+        if diagnostic_notice.get() and self.state == "emitting":
+            raise RuntimeError("Unsafe URL warning output is reentrant.")
         with self.lock:
             if self.state == "emitting":
                 raise RuntimeError("Unsafe URL warning output is reentrant.")

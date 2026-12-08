@@ -884,8 +884,14 @@ class ObservedHTTPAdapter(requests.adapters.HTTPAdapter):
     """Observe owned adapter dispatches; never install on caller-owned sessions globally."""
 
     def send(self, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
-        """Observe below hooks, allocating a new attempt for direct adapter auth/retry resends."""
+        """Isolate changed hook scopes before observing direct adapter auth/retry resends."""
         attempt = _attempt.get()
+        scope = current_report_scope()
+        if attempt is not None and attempt.logical.scope is not scope:
+            with _without_observation_attempt():
+                if scope is None:
+                    return super().send(request, **kwargs)
+                return _send_in_scope(scope, request, kwargs, self.send)
         if attempt is None:
             return super().send(request, **kwargs)
         if attempt.current is None and attempt.logical.identity is None:
@@ -959,6 +965,14 @@ def send_observed(
             return send_observed(session, request, kwargs, send)
     if not isinstance(session.get_adapter(request.url), ObservedHTTPAdapter):
         raise RequestReportError("report_coverage")
+    return _send_in_scope(scope, request, kwargs, send)
+
+
+def _send_in_scope(
+    scope: ReportScope, request: requests.PreparedRequest, kwargs: dict[str, Any],
+    send: Callable[..., requests.Response],
+) -> requests.Response:
+    """Share attempt/failure orchestration between session sends and isolated direct adapter resends."""
     if _attempt.get() is not None:
         return send(request, **kwargs)
     logical = _logical.get()

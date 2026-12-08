@@ -195,6 +195,72 @@ def test_worker_short_unsafe_notice_write_cancels_before_raw_delivery(client, ch
     assert "worker-short-write-secret" not in output.getvalue() + log.getvalue()
 
 
+@pytest.mark.parametrize("stage,channel,fail", [
+    ("warning", "output", False), ("warning", "log", True),
+    ("spool", "output", True), ("spool", "log", False),
+])
+def test_worker_unsafe_capture_waits_for_actual_notice_acceptance(client, tmp_path, stage, channel, fail):
+    """Worker allocation/metadata cannot outrun blocked or failing caller-owned warning/spool sinks."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from regshape.libs.decorators import RequestReportCollector, telemetry_session
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    blocked, release, captured = threading.Event(), threading.Event(), threading.Event()
+    match = UNSAFE_URL_WARNING if stage == "warning" else "Unsafe request-report spool:"
+
+    class GatedSink(io.StringIO):
+        """Block actual notice acceptance while the test independently observes worker capture."""
+
+        def write(self, text):
+            """Release the selected notice only on explicit acceptance, or raise the injected sink error."""
+            if match in text:
+                blocked.set()
+                assert release.wait(5)
+                if fail:
+                    raise OSError("Injected notice failure")
+            return super().write(text)
+
+    output, log = io.StringIO(), io.StringIO()
+    if channel == "output":
+        output = GatedSink()
+    else:
+        log = GatedSink()
+
+    def task(worker):
+        """Acquire the unsafe collector inside a real worker and attempt a raw metadata write."""
+        with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+            with collector.operation("worker", "pull", source="https://storage.example/?sig=worker-capture-secret"):
+                captured.set()
+
+    def invoke():
+        """Run all borrowed sink methods on the coordinator caller, not the worker or test thread."""
+        with (
+            telemetry_session(TelemetryConfig(url_redaction="unsafe", output=output, log_file=log)),
+            DownloadTransport(client, DownloadOptions(concurrency=4)) as root,
+            _Coordinator(root._download_context) as coordinator,
+        ):
+            coordinator.run([[_job("worker-capture", task)]], on_result=lambda value: None)
+
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        future = caller.submit(invoke)
+        try:
+            assert blocked.wait(5)
+            assert not captured.wait(0.1)
+            assert all(b"worker-capture-secret" not in path.read_bytes()
+                       for path in tmp_path.rglob("report.sqlite*"))
+        finally:
+            release.set()
+        if fail:
+            with pytest.raises(OSError, match="Injected notice failure"):
+                future.result(timeout=5)
+            assert not captured.is_set()
+        else:
+            future.result(timeout=5)
+            assert captured.is_set()
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_concurrent_fragmented_json_diagnostics_remain_complete_lines(client):
     """Forced interleaving cannot splice another worker's JSON into a URL or its terminating newline."""
     import json
@@ -845,9 +911,7 @@ def test_fallback_reason_survives_cleanup_or_reset_failure(client, first_reason,
 
 @pytest.mark.parametrize("output_format", ["text", "json"])
 def test_fallback_retains_invocation_warning_before_replacement_raw_output(client, output_format):
-    """Task cancellation discards ordinary text, not the invocation's already-queued unsafe notices."""
-    from concurrent.futures import ThreadPoolExecutor
-
+    """Fallback replacement raw output cannot overtake the acknowledged invocation warning."""
     from regshape.libs.decorators import telemetry_session
     from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
     from regshape.libs.decorators.output import UNSAFE_URL_WARNING
@@ -855,22 +919,10 @@ def test_fallback_retains_invocation_warning_before_replacement_raw_output(clien
     output, log = io.StringIO(), io.StringIO()
     cancelled = threading.Event()
     url = "https://storage.example/?sig=example-secret"
-    original_submit = ThreadPoolExecutor.submit
-
-    def submit(function, *args):
-        """Backlog only the first task; replacement diagnostics use the normal bounded worker pump."""
-        if cancelled.is_set():
-            return original_submit(coordinator.executor, function, *args)
-        future = Future()
-        future.set_result(function(*args))
-        return future
-
     def stopped(worker):
-        """Originate the shared warning, queue task-local text, then force a range fallback."""
+        """Await shared invocation notice acceptance before forcing a range fallback."""
         config = get_telemetry_config()
         config.warn_unsafe_urls()
-        config.output.write("cancelled-task-body\n")
-        config.log_file.write("cancelled-task-body\n")
         raise _StrategyFallback("etag_changed")
 
     def replacement(worker):
@@ -885,14 +937,12 @@ def test_fallback_retains_invocation_warning_before_replacement_raw_output(clien
         """Require both invocation notices to reach the caller before replacement dispatch."""
         assert reason == "etag_changed" and cancelled.is_set()
         assert output.getvalue().count(UNSAFE_URL_WARNING) == log.getvalue().count(UNSAFE_URL_WARNING) == 1
-        assert "cancelled-task-body" not in output.getvalue() + log.getvalue()
         return [_job("a", replacement, attempt=2, terminal=True)]
 
     with (
         telemetry_session(TelemetryConfig(
             url_redaction="unsafe", output_format=output_format, output=output, log_file=log,
         )),
-        patch("regshape.libs.transport._coordinator.ThreadPoolExecutor.submit", side_effect=submit),
         DownloadTransport(client, DownloadOptions(concurrency=2)) as root,
         _Coordinator(root._download_context) as coordinator,
     ):

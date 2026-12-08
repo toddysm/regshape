@@ -154,12 +154,13 @@ class _Observation:
 
 @dataclass(frozen=True)
 class _Text:
-    """Bounded write/flush; final frames writes and mandatory notices survive job cancellation."""
+    """Bounded writes/flushes; invocation notices survive cancellation and can require caller acknowledgment."""
 
     destination: Literal["output", "log"]
     text: str | None
     final: bool = True
     mandatory: bool = False
+    acknowledged: threading.Event | None = None
 
 
 @dataclass(frozen=True)
@@ -200,8 +201,16 @@ class _QueuedOutput(io.StringIO):
         return len(text)
 
     def flush(self) -> None:
-        """Queue a flush; no external stream method executes on the worker."""
-        self.worker.emit(_Text(self.destination, None, mandatory=diagnostic_notice.get()))
+        """Await caller acceptance for mandatory notices; cancellation interrupts acknowledgment waits."""
+        mandatory = diagnostic_notice.get()
+        acknowledged = threading.Event() if mandatory else None
+        self.worker.emit(_Text(
+            self.destination, None, mandatory=mandatory, acknowledged=acknowledged,
+        ))
+        if acknowledged is not None:
+            while not acknowledged.wait(0.02):
+                self.worker.check_cancelled()
+            self.worker.check_cancelled()
 
 
 class _Timings(list[tuple[str, float]]):
@@ -823,20 +832,27 @@ class _Coordinator:
                 if payload.destination == "output"
                 else self.parent.log_file
             )
-            if destination is not None and id(destination) not in self.failed_observers:
-                succeeded = False
-                try:
-                    if payload.text is None:
-                        destination.flush()
-                    elif payload.mandatory:
-                        write_notice(destination, payload.text)
-                    else:
-                        destination.write(payload.text)
-                    succeeded = True
-                finally:
-                    if not succeeded:
-                        self.failed_observers.add(id(destination))
-                        self.cancel()
+            notice_token = diagnostic_notice.set(True) if payload.mandatory else None
+            try:
+                if destination is not None and id(destination) not in self.failed_observers:
+                    succeeded = False
+                    try:
+                        if payload.text is None:
+                            destination.flush()
+                        elif payload.mandatory:
+                            write_notice(destination, payload.text)
+                        else:
+                            destination.write(payload.text)
+                        succeeded = True
+                    finally:
+                        if not succeeded:
+                            self.failed_observers.add(id(destination))
+                            self.cancel()
+                if payload.acknowledged is not None:
+                    payload.acknowledged.set()
+            finally:
+                if notice_token is not None:
+                    diagnostic_notice.reset(notice_token)
         else:
             logger = logging.getLogger(payload.name)
             if id(logger) not in self.failed_observers:
