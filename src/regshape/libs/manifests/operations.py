@@ -17,6 +17,8 @@ instance that is already initialised with the target registry, credentials,
 and transport settings.  The functions are intentionally free of Click/CLI
 concerns — error reporting (``sys.exit``, ``click.echo``) is the caller's
 responsibility.
+Report-only digest evidence is evaluated only in an active report scope;
+disabled reporting does not add validation warnings to permissive calls.
 """
 
 import hashlib
@@ -27,6 +29,7 @@ import requests
 from regshape.libs._http import ClosingResponse, download_total
 from regshape.libs._pull_report import PullReport, known_digest
 from regshape.libs._push_report import PushReport
+from regshape.libs.decorators.request_report import current_report_scope
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ManifestError, ReferenceValidationError
 from regshape.libs.models.error import OciErrorResponse
@@ -123,7 +126,8 @@ def get_manifest(
     with PullReport("manifest get", client, repo, reference) as report, _ManifestProgress(progress_callback) as progress:
         stream_options = {"stream": True} if progress_callback is not None else {}
         with ClosingResponse(registry_request(
-            client, "get", path, repository=repo, reference=reference, digest=known_digest(reference),
+            client, "get", path, repository=repo, reference=reference,
+            digest=known_digest(reference) if current_report_scope() is not None else None,
             headers={"Accept": accept}, **stream_options,
         )) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
@@ -174,7 +178,8 @@ def head_manifest(
         accept = DEFAULT_MANIFEST_ACCEPT
     path = f"/v2/{repo}/manifests/{reference}"
     response = registry_request(
-        client, "head", path, repository=repo, reference=reference, digest=known_digest(reference),
+        client, "head", path, repository=repo, reference=reference,
+        digest=known_digest(reference) if current_report_scope() is not None else None,
         headers={"Accept": accept},
     )
     _raise_for_manifest_error(response, client.config.registry, repo, reference)
@@ -299,7 +304,10 @@ def push_manifest(
         )
         with ClosingResponse(binding.send(
             registry_request, client, "put", path, repository=repo, reference=reference,
-            digest=expected_digest or known_digest(reference) or identity,
+            digest=(
+                expected_digest or known_digest(reference) or identity
+                if current_report_scope() is not None else None
+            ),
             headers={"Content-Type": content_type}, data=body,
         )) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
@@ -361,7 +369,8 @@ def delete_manifest(
         validate_manifest_digest(digest)
     path = f"/v2/{repo}/manifests/{digest}"
     response = registry_request(
-        client, "delete", path, repository=repo, reference=digest, digest=known_digest(digest),
+        client, "delete", path, repository=repo, reference=digest,
+        digest=known_digest(digest) if current_report_scope() is not None else None,
     )
     _raise_for_manifest_error(response, client.config.registry, repo, digest)
 

@@ -67,6 +67,31 @@ def _make_response(
 # get_manifest
 # ===========================================================================
 
+@pytest.mark.parametrize("operation", [get_manifest, head_manifest, push_manifest, delete_manifest])
+@pytest.mark.parametrize("reference", ["sha384:" + "b" * 96, "sha256:short"])
+def test_disabled_reporting_does_not_warn_about_manifest_digest_evidence(
+    caplog, operation, reference,
+):
+    """Permissive manifest calls retain dispatch/return behavior without report-only warnings."""
+    client = _mock_client()
+    response = _make_response(200, digest=reference)
+    if operation is push_manifest:
+        method = client.put
+        method.return_value = response
+        assert operation(client, REPO, reference, b"{}") == reference
+    elif operation is delete_manifest:
+        method = client.delete
+        method.return_value = response
+        assert operation(client, REPO, reference, strict=False) is None
+    else:
+        method = client.get if operation is get_manifest else client.head
+        method.return_value = response
+        assert operation(client, REPO, reference)[-1 if operation is get_manifest else 0] == reference
+    method.assert_called_once()
+    assert method.call_args.args[0] == f"/v2/{REPO}/manifests/{reference}"
+    assert caplog.records == []
+
+
 @pytest.mark.parametrize("operation", [get_manifest, head_manifest])
 @pytest.mark.parametrize("options", [{}, {"accept": None}])
 def test_manifest_reads_use_library_accept_default(operation, options):

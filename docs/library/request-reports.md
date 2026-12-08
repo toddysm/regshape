@@ -264,7 +264,9 @@ Existing positional calls remain valid. **Security hardening:** the legacy
 `registry_path=True` keyword alone no longer authorizes unvalidated paths.
 Conflicting legacy/context hints raise
 `ValueError("Conflicting request-report URL context")`. Bare calls without
-context stay conservative. Built-in manifest, blob, upload/mount, tag, catalog
+context stay conservative. Disabled reporting does not evaluate manifest digest
+disclosure evidence or add its validation warnings to permissive calls.
+Built-in manifest, blob, upload/mount, tag, catalog
 and referrer operations supply their known selectors independently of optional
 asset grouping. Download workers retain only their own request's evidence.
 Single-page tag/catalog calls treat an explicit `last` as a public selector;
