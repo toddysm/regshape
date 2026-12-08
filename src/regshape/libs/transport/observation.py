@@ -9,7 +9,7 @@ Completed metadata lives in the report store, not an in-memory dispatch list.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from functools import wraps
 import io
@@ -888,7 +888,7 @@ class ObservedHTTPAdapter(requests.adapters.HTTPAdapter):
         attempt = _attempt.get()
         scope = current_report_scope()
         if attempt is not None and attempt.logical.scope is not scope:
-            with _without_observation_attempt():
+            with _ObservationSuspension():
                 if scope is None:
                     return super().send(request, **kwargs)
                 return _send_in_scope(scope, request, kwargs, self.send)
@@ -929,20 +929,26 @@ class _ObservedSession(requests.Session):
         return send_observed(self, request, kwargs, super().send)
 
 
-@contextmanager
-def _without_observation_attempt() -> Iterator[None]:
-    """Suspend parent orchestration in disabled/reentrant sends, restoring it even on failure."""
-    attempt = _attempt.set(None)
-    redirect = _redirect_chain.set(None)
-    logical = _logical.set(None)
-    dispatch = _registry_dispatch.set(None)
-    try:
-        yield
-    finally:
-        _registry_dispatch.reset(dispatch)
-        _logical.reset(logical)
-        _redirect_chain.reset(redirect)
-        _attempt.reset(attempt)
+class _ObservationSuspension(AbstractContextManager[None]):
+    """Suspend parent orchestration without assigning attributes to primary exceptions."""
+
+    def __enter__(self) -> None:
+        """Temporarily clear observation ownership for one disabled/reentrant send."""
+        self.attempt = _attempt.set(None)
+        self.redirect = _redirect_chain.set(None)
+        self.logical = _logical.set(None)
+        self.dispatch = _registry_dispatch.set(None)
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> Literal[False]:
+        """Restore all ownership tokens and propagate the original exception unchanged."""
+        _registry_dispatch.reset(self.dispatch)
+        _logical.reset(self.logical)
+        _redirect_chain.reset(self.redirect)
+        _attempt.reset(self.attempt)
+        return False
 
 
 def send_observed(
@@ -957,11 +963,11 @@ def send_observed(
     """
     scope = current_report_scope()
     if scope is None:
-        with _without_observation_attempt():
+        with _ObservationSuspension():
             return send(request, **kwargs)
     enclosing = _attempt.get()
     if enclosing is not None and enclosing.logical.scope is not scope:
-        with _without_observation_attempt():
+        with _ObservationSuspension():
             return send_observed(session, request, kwargs, send)
     if not isinstance(session.get_adapter(request.url), ObservedHTTPAdapter):
         raise RequestReportError("report_coverage")
@@ -1037,7 +1043,7 @@ def observed_http_request(
 
     scope = current_report_scope()
     if scope is None:
-        with _without_observation_attempt():
+        with _ObservationSuspension():
             if session is not None:
                 return dispatch(session)
             if suppress_implicit_auth:
