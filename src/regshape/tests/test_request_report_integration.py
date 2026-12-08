@@ -61,6 +61,106 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("worker", [False, True])
+def test_unsafe_physical_redirects_match_independent_dispatch_ledger(tmp_path, network, worker):
+    """Observed original/redirect/final/last values remain raw through real Requests redirects."""
+    target = "https://storage.example/download/example-capability?sig=example-signature&unknown-name=example-value#example-fragment"
+    network.routes = [(307, {"Location": target, "Content-Length": "0"}, b""),
+                      (200, {"Content-Length": "2"}, b"ok")]
+    output = io.StringIO()
+    with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+        with telemetry_session(TelemetryConfig(
+            request_report_collector=collector, url_redaction="unsafe", output=output,
+        )), collector.operation("redirect", "pull"):
+            receive = observe_transfer(lambda: http_request(BASE + PATH).content)
+            if worker:
+                from contextvars import copy_context
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    assert pool.submit(copy_context().run, receive).result() == b"ok"
+            else:
+                assert receive() == b"ok"
+        report, rows, calls = _result(collector, network)
+        rows.sort(key=lambda row: row.sequence)
+        assert [row.endpoint for row in rows] == [url for _, url in network.ledger]
+        assert rows[0].redirect_target == network.ledger[1][1]
+        assert calls[0].original_endpoint == network.ledger[0][1]
+        assert calls[0].final_endpoint == calls[0].last_endpoint == network.ledger[1][1]
+        assert report.url_redaction == "unsafe"
+        assert "example-signature" in calls[0].final_endpoint
+
+
+def test_safe_reentry_cannot_borrow_unsafe_parent_storage(tmp_path, network):
+    """A fresh safe invocation inside an unsafe scope neither records raw URLs nor inherits its mode."""
+    url = "https://storage.example/private?sig=example-safe-reentry-secret"
+    network.routes = [(200, {"Content-Length": "2"}, b"ok"),
+                      (200, {"Content-Length": "2"}, b"ok")]
+    output = io.StringIO()
+    with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+        with telemetry_session(TelemetryConfig(
+            request_report_collector=collector, url_redaction="unsafe", output=output,
+        )), collector.operation("unsafe parent", "pull"):
+            with telemetry_session(TelemetryConfig(debug_calls_enabled=True, output=output)):
+                assert http_request(url).content == b"ok"
+            assert "example-safe-reentry-secret" not in output.getvalue()
+            assert http_request(BASE + PATH).content == b"ok"
+        [report] = collector.iter_reports()
+        assert report.summary.request_attempt_count == 1
+        assert [row.endpoint for row in report.iter_requests()] == [BASE + PATH]
+        assert b"example-safe-reentry-secret" not in collector._store.path.read_bytes()
+
+
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+def test_url_redaction_benchmark_accounts_for_signed_redirect_workload(mode):
+    """The actual fresh-process driver completes 1,000 physical requests with all URL bytes counted."""
+    script = Path(__file__).with_name("benchmark_url_redaction.py")
+    root = Path(__file__).resolve().parents[3]
+    result = subprocess.run(
+        [sys.executable, str(script), "--worker", "--root", str(root),
+         "--mode", mode, "--requests", "1000", "--concurrency", "4"],
+        check=True, capture_output=True, text=True, timeout=120,
+    )
+    evidence = json.loads(result.stdout)
+    assert evidence["collection"] == {"complete": True, "missing_request_count": 0, "failure": None}
+    assert evidence["summary"]["request_attempt_count"] == 1000
+    assert evidence["summary"]["logical_call_count"] == 750
+    assert evidence["summary"]["authentication_request_count"] == 250
+    assert evidence["summary"]["redirect_hop_count"] == 250
+    assert evidence["summary"]["unique_endpoint_count"] == 253
+    assert evidence["persisted_url_utf8_bytes"] > (3_000_000 if mode == "unsafe" else 0)
+    assert evidence["spool_bytes"] <= 268435456 and evidence["cleanup_complete"]
+    assert all(evidence[key] > 0 for key in ("collection_s", "text_s", "json_s", "peak_rss_bytes"))
+
+
+@pytest.mark.parametrize("overrun", ["median", "p95", "rss", "spool"])
+def test_url_redaction_benchmark_rejects_each_exact_budget_overrun(overrun):
+    """A complete workload cannot pass when any elapsed, memory or URL-adjusted spool gate fails."""
+    from regshape.tests.benchmark_url_redaction import _gates
+
+    baseline = {
+        "collection_s": 1.0, "text_s": 1.0, "json_s": 1.0,
+        "peak_rss_bytes": 40 * 1024**2, "spool_bytes": 1024**2,
+        "persisted_url_utf8_bytes": 1024**2,
+    }
+    reference = [dict(baseline) for _ in range(20)]
+    candidate = [dict(baseline) for _ in range(20)]
+    with pytest.raises(RuntimeError, match="Twenty complete samples"):
+        _gates(reference[:-1], candidate)
+    assert _gates(reference, candidate)["passed"]
+    if overrun == "median":
+        for sample in candidate:
+            sample["collection_s"] = 1.200001
+    elif overrun == "p95":
+        candidate[-1]["text_s"] = candidate[-2]["text_s"] = 1.250001
+    elif overrun == "rss":
+        candidate[-1]["peak_rss_bytes"] += 8 * 1024**2 + 1
+    else:
+        candidate[-1]["persisted_url_utf8_bytes"] += 1024**2
+        candidate[-1]["spool_bytes"] += 4 * 1024**2
+        assert _gates(reference, candidate)["passed"]
+        candidate[-1]["spool_bytes"] += 1
+    assert not _gates(reference, candidate)["passed"]
+
+
 @pytest.mark.parametrize("kind", ["tags", "catalog"])
 @pytest.mark.parametrize("proven", [False, True])
 @pytest.mark.parametrize("empty", [False, True])

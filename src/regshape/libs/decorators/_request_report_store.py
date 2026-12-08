@@ -3,21 +3,26 @@
 The existing handle-relative namespace policy is reused: Linux/macOS, trusted
 effective user and administrators, no symlink bootstrap or public writable
 ancestor except a protected sticky directory. Unsupported safety primitives fail
-before collection. No payloads or unsanitized observer data belong in this module.
+before collection. Payloads never belong here; unsafe stores deliberately retain
+credential-bearing diagnostic URLs with immutable disclosure provenance.
 """
 
 from __future__ import annotations
 
 import os
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 import threading
 from collections.abc import Iterator, Sequence
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from regshape.libs._http import report_secondary_failure
 from regshape.libs.errors import ArtifactError, RequestReportError
+from regshape.libs.decorators.sanitization import URLRedaction
 
 if TYPE_CHECKING:
     from regshape.libs.artifacts.storage import SafeDirectory
@@ -39,8 +44,14 @@ class ReportStore:
     indexed iteration never creates an unbounded sort file.
     """
 
-    def __init__(self, budget: int, parent: os.PathLike[str] | None) -> None:
-        """Acquire the namespace/schema; clean up on failure without replacing cancellation."""
+    def __init__(
+        self, budget: int, parent: os.PathLike[str] | None, url_redaction: URLRedaction = "safe",
+    ) -> None:
+        """Acquire immutable-mode storage, publishing unsafe ownership before any raw records.
+
+        Marker/allocation/diagnostic failures remove only owned entries and
+        propagate before capture; cancellation retains its original identity.
+        """
         from regshape.libs.artifacts.storage import SafeDirectory
 
         self.lock = threading.RLock()
@@ -50,6 +61,7 @@ class ReportStore:
         self.directory: SafeDirectory | None = None
         self.db: sqlite3.Connection | None = None
         self._transaction_failed = False
+        self._url_redaction = url_redaction
         if budget < _JOURNAL_HEADERS + 16 * _PAGE_BYTES:
             raise RequestReportError("spool_limit")
         anchor = Path(tempfile.gettempdir()).resolve() if parent is None else Path(parent)
@@ -58,6 +70,8 @@ class ReportStore:
             self.parent = SafeDirectory.open(anchor)
             self.directory = SafeDirectory.private_namespace(self.parent)
             self.path = anchor.absolute() / self.directory.name / "report.sqlite"
+            if url_redaction == "unsafe":
+                self._publish_owner()
             with self.directory.create_file("report.sqlite"):
                 pass
             self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=0)
@@ -69,7 +83,7 @@ class ReportStore:
             self.db.execute("PRAGMA temp_store=MEMORY")
             self.write([
                 ("CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)", ()),
-                ("INSERT INTO metadata VALUES ('url_redaction','safe')", ()),
+                ("INSERT INTO metadata VALUES ('url_redaction',?)", (url_redaction,)),
                 ("CREATE TABLE records (operation INTEGER, kind TEXT, key TEXT, "
                  "ordering TEXT, data TEXT, group_id TEXT, PRIMARY KEY(operation,kind,key))", ()),
                 ("CREATE INDEX record_order ON records(operation,kind,ordering,key)", ()),
@@ -80,7 +94,7 @@ class ReportStore:
             ])
         except BaseException as error:
             failure: BaseException = error
-            if isinstance(error, (OSError, sqlite3.Error, ArtifactError)):
+            if isinstance(error, (OSError, sqlite3.Error, ArtifactError, subprocess.SubprocessError)):
                 failure = RequestReportError("spool_allocation")
             try:
                 self.close()
@@ -91,11 +105,10 @@ class ReportStore:
             raise failure from None
 
     @property
-    def url_redaction(self) -> Literal["safe"]:
+    def url_redaction(self) -> URLRedaction:
         """Read persisted disclosure provenance; missing/unsupported modes fail explicitly.
 
-        This writer supports safe collection only. Metadata is established
-        before accepting records and has no mutation API. Export must not infer
+        Metadata is established before accepting records and has no mutation API. Export must not infer
         a mode from current telemetry settings or silently label unknown data safe.
         """
         with self.lock:
@@ -105,9 +118,37 @@ class ReportStore:
                 ).fetchone()
             except (sqlite3.Error, OSError, ArtifactError):
                 raise RequestReportError("spool_read") from None
-            if row != ("safe",):
+            if row != (self._url_redaction,):
                 raise RequestReportError("spool_read")
-            return "safe"
+            return self._url_redaction
+
+    def _publish_owner(self) -> None:
+        """Create private non-secret process evidence and publish the exact owned namespace.
+
+        The locale-stable process start time must be cross-checked with PID,
+        ownership and liveness before any manual cleanup; it is not recovery data.
+        """
+        from regshape.libs.decorators.output import url_diagnostic
+
+        if self.directory is None:
+            raise RequestReportError("spool_allocation")
+        pid = os.getpid()
+        started = subprocess.check_output(
+            ["/bin/ps", "-p", str(pid), "-o", "lstart="],
+            env={**os.environ, "LC_ALL": "C"}, text=True, stderr=subprocess.PIPE, timeout=5,
+        ).strip()
+        if not started:
+            raise RequestReportError("spool_allocation")
+        marker = json.dumps({
+            "url_redaction": self._url_redaction, "pid": pid,
+            "process_start_identity": {"source": "ps-lstart", "value": started},
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }, separators=(",", ":")).encode("utf-8")
+        with self.directory.create_file("report-owner.json") as output:
+            if output.write(marker) != len(marker):
+                raise RequestReportError("spool_allocation")
+        path = json.dumps(str(self.path.parent), ensure_ascii=True)[1:-1]
+        url_diagnostic(f"Unsafe request-report spool: {path} (PID {pid}).")
 
     def move_group_details(self, operation: int, source: str, destination: str) -> None:
         """Move canonical grouping in <=256-key transactions without materializing shared details.

@@ -17,12 +17,12 @@
 """
 
 import sys
-from _thread import LockType
+from _thread import LockType, RLock as RLockType
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from threading import Lock
+from threading import Lock, RLock
 from types import TracebackType
 from typing import IO, Literal, Optional
 
@@ -36,7 +36,32 @@ from regshape.libs.decorators.request_report import (
 )
 from regshape.libs.errors import RequestReportError
 from regshape.libs.decorators.streams import TextOutput
-from regshape.libs.decorators.sanitization import ReportURLContext
+from regshape.libs.decorators.sanitization import ReportURLContext, URLRedaction, validate_url_redaction
+
+
+@dataclass
+class _UnsafeURLWarning:
+    """Share one warning boundary across copied worker configurations, never across invocations."""
+
+    lock: RLockType = field(default_factory=RLock)
+    state: Literal["new", "emitting", "emitted"] = "new"
+
+    def emit(self) -> None:
+        """Publish before capture; reject sink reentry and retry only a later explicit invocation."""
+        from regshape.libs.decorators.output import UNSAFE_URL_WARNING, url_diagnostic
+
+        with self.lock:
+            if self.state == "emitted":
+                return
+            if self.state == "emitting":
+                raise RuntimeError("Unsafe URL warning output is reentrant.")
+            self.state = "emitting"
+            try:
+                url_diagnostic(UNSAFE_URL_WARNING, warning=True)
+            except BaseException:
+                self.state = "new"
+                raise
+            self.state = "emitted"
 
 
 @dataclass
@@ -74,6 +99,8 @@ class TelemetryConfig:
         The caller retains cleanup ownership and acquisition errors propagate.
         Acquisition is serialized per configuration, including copied contexts;
         the callback must not recursively establish reporting scopes.
+    :param url_redaction: Per-invocation URL disclosure, ``safe`` by default.
+        A supplied collector must have the same immutable mode before dispatch.
     :ivar cleanup_failed: Session-owned flush/owned-log cleanup status, reset on
         successful entry. True even when an operation error suppresses a cleanup
         exception; outer coordinators must not retry a failed diagnostic log.
@@ -91,8 +118,29 @@ class TelemetryConfig:
     metrics: PerformanceMetrics = field(default_factory=PerformanceMetrics)
     request_report_collector: RequestReportCollector | None = field(default=None, repr=False)
     request_report_factory: Callable[[], RequestReportCollector] | None = field(default=None, repr=False)
+    url_redaction: URLRedaction = "safe"
+    _unsafe_warning: _UnsafeURLWarning = field(default_factory=_UnsafeURLWarning, repr=False, compare=False)
     _request_report_lock: LockType = field(default_factory=Lock, init=False, repr=False, compare=False)
     cleanup_failed: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """Validate explicit policy before any configuration can initiate diagnostics."""
+        self.validate_url_mode()
+
+    def validate_url_mode(self) -> None:
+        """Reject unknown/mismatched capture policy without acquiring storage or dispatching."""
+        validate_url_redaction(self.url_redaction)
+        collector = self.request_report_collector
+        if collector is not None and collector._url_redaction != self.url_redaction:
+            raise ValueError(
+                "URL redaction mode mismatch: collector and telemetry configuration must match."
+            )
+
+    def warn_unsafe_urls(self) -> None:
+        """Warn once per selected unsafe invocation, sharing warning ownership with workers."""
+        if self.url_redaction != "unsafe" or self.verbosity == 0:
+            return
+        self._unsafe_warning.emit()
 
 
 _telemetry_config: ContextVar[TelemetryConfig] = ContextVar(
@@ -109,7 +157,9 @@ def configure_telemetry(config: TelemetryConfig) -> None:
 
     :param config: The telemetry configuration to activate.
     :type config: TelemetryConfig
+    :raises ValueError: If URL mode is unknown or disagrees with a supplied collector.
     """
+    config.validate_url_mode()
     _telemetry_config.set(config)
 
 
@@ -136,6 +186,7 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
 
     def __enter__(self) -> TelemetryConfig:
         """Reject closed logs, acquire the owned log and reset this scope's cleanup status."""
+        self.config.validate_url_mode()
         if self.config.log_file is not None and self.config.log_file.closed:
             raise ValueError(
                 "Telemetry log stream is closed; supply an open log_file or set "
@@ -251,6 +302,7 @@ __all__ = [
     'RequestReportError',
     'ReportScope',
     'ReportURLContext',
+    'URLRedaction',
     'request_report_scope',
     'PerformanceMetrics',
     'TextOutput',

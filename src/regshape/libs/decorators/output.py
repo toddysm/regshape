@@ -28,9 +28,37 @@ _BLOCK_WIDTH = 66
 _LABEL_COL = 12        # "  scenario  " / "    method  "
 _ELAPSED_WIDTH = 7     # " 0.523s" — right-justified
 _NAME_WIDTH = _BLOCK_WIDTH - _LABEL_COL - _ELAPSED_WIDTH  # 47
+UNSAFE_URL_WARNING = (
+    "WARNING: --unsafe-urls is enabled. Diagnostic URLs are not redacted and may contain live "
+    "credentials. Reports, exports, enabled logs and private report spool files must be treated "
+    "as secrets. Abrupt termination may leave credential-bearing spool files; use the reported "
+    "private directory for targeted cleanup after verifying the owning process has stopped."
+)
 
 
-def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO = None) -> None:
+def url_diagnostic(message: str, *, warning: bool = False) -> None:
+    """Publish non-secret URL-mode/owned-spool notices to diagnostics and the enabled log.
+
+    JSON sessions retain their newline-delimited event format. Sink failures
+    propagate before unsafe storage/output can begin.
+    """
+    from regshape.libs.decorators import get_telemetry_config
+
+    config = get_telemetry_config()
+    if config.verbosity == 0:
+        return
+    if config.output_format == "json":
+        message = json.dumps(
+            {"type": "warning" if warning else "diagnostic", "message": message},
+            ensure_ascii=True, separators=(",", ":"),
+        )
+    telemetry_write(message, config.output, config.log_file)
+    config.output.flush()
+    if config.log_file is not None:
+        config.log_file.flush()
+
+
+def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO | None = None) -> None:
     """Write a telemetry line to *out* and optionally to the log file.
 
     :param line: Text to write (newline appended automatically).

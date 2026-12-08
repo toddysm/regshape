@@ -85,6 +85,16 @@ exit behavior extend the supported commands as described below. The adapter uses
 `restore_config=False` so existing outer result/warning scopes retain access
 to the command configuration after the owned log closes.
 
+The additional leaf flag `--unsafe-urls` selects
+`TelemetryConfig(url_redaction="unsafe")` and a matching collector mode.
+It has no alias or environment/persistent default and enables neither debug,
+logging nor new report coverage. Verbosity zero suppresses it. Direct debug
+formatters accept the same keyword-only `url_redaction="safe"` setting.
+Unsafe mode preserves all observed URL components in diagnostics and enabled
+logs, but leaves body, opaque header/attribute/parameter, filesystem-label and
+exception protections active. Warnings precede unsafe capture/output.
+See [unsafe Python usage and targeted orphan cleanup](request-reports.md#explicit-unsafe-url-diagnosis).
+
 ### Safe debug metadata and operation errors
 
 `--debug-calls` text/JSON output, its log-file copy, direct library formatters

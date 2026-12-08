@@ -212,9 +212,57 @@ def test_suppression_acquires_nothing_and_debug_flags_remain_opt_in(tmp_path, mo
     result = runner.invoke(regshape, [
         "manifest", "get", "-a", SOURCE, "--raw", "--no-progress", "-tv", "0",
         "--metrics", "--debug-calls", "--time-methods", "--time-scenarios",
+        "--unsafe-urls",
     ])
     assert result.exit_code == 0 and result.stderr == ""
     assert result.stdout == root.decode() + "\n"
+
+
+@pytest.mark.parametrize("format_", ["text", "json"])
+def test_unsafe_cli_leaf_mode_warning_log_and_stored_provenance(tmp_path, network, runner, format_):
+    """The thin flag selects library capture policy and keeps warnings off unchanged result stdout."""
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    url = "https://storage.example/private-capability?sig=example-signature&unknown-name=example-value#example-fragment"
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Use the same library scope acquisition as supported transfer leaves."""
+        with request_report_scope("fixture", "pull") as scope:
+            _observe(scope, scope.add_group("blob", kind="blob"), url)
+        click.echo("unchanged")
+
+    log = tmp_path / "unsafe.log"
+    result = runner.invoke(command, ["--unsafe-urls", "--telemetry-format", format_], obj={"log_file": str(log)})
+    assert result.exit_code == 0, (result.stderr, result.exception)
+    assert result.stdout == "unchanged\n"
+    assert result.stderr == log.read_text()
+    assert result.stderr.count(UNSAFE_URL_WARNING) == 1
+    assert "Unsafe request-report spool:" in result.stderr
+    assert url in result.stderr
+    if format_ == "json":
+        warning, location, report = map(json.loads, result.stderr.splitlines())
+        assert warning["type"] == "warning" and location["type"] == "diagnostic"
+        assert report["url_redaction"] == "unsafe" and report["schema_version"] == 2
+        assert report["calls"][0]["original_endpoint"] == url
+    else:
+        assert "URL disclosure: unsafe (credentials may be present)" in result.stderr
+
+
+def test_unsafe_flag_does_not_add_debug_only_coverage_or_enable_diagnostics(runner):
+    """A telemetry-only leaf remains inert without debug; selection has no environment default."""
+    @click.command()
+    @telemetry_options
+    def command():
+        """Expose current mode without invoking a URL-emitting diagnostic path."""
+        click.echo(get_telemetry_config().url_redaction)
+
+    selected = runner.invoke(command, ["--unsafe-urls"])
+    assert selected.exit_code == 0 and selected.stdout == "unsafe\n" and selected.stderr == ""
+    following = runner.invoke(command, [], env={"REGSHAPE_UNSAFE_URLS": "1"})
+    assert following.exit_code == 0 and following.stdout == "safe\n" and following.stderr == ""
 
 
 def test_dry_run_gets_library_owned_empty_report_without_a_client(tmp_path, monkeypatch, runner):
@@ -333,9 +381,9 @@ def test_results_diagnostics_warnings_and_primary_errors_precede_report(runner, 
 
 def test_collection_failure_follows_result_and_precedes_incomplete_report(monkeypatch, runner):
     """Spool exhaustion changes diagnostic exit status, never the successful operation outcome."""
-    def limited():
+    def limited(**kwargs):
         """Allocate valid storage, then exhaust its detail budget before operation entry."""
-        collector = RequestReportCollector()
+        collector = RequestReportCollector(**kwargs)
         collector._store.budget = 1
         return collector
 
@@ -451,7 +499,7 @@ def test_real_deferred_download_warning_precedes_report(monkeypatch, runner):
 
 def test_collector_initialization_failure_is_sanitized(monkeypatch, runner):
     """A storage-acquisition failure is visible without raw exception content or a false result."""
-    def unavailable():
+    def unavailable(**kwargs):
         """Reject spool acquisition with a sensitive-looking diagnostic."""
         raise OSError("private-canary")
 

@@ -40,14 +40,15 @@ retains its normal error without allocating report storage.
 
 The six common telemetry controls (`--telemetry-verbosity`/`-tv`,
 `--telemetry-format`, `--time-methods`, `--time-scenarios`, `--debug-calls` and
-`--metrics`) are leaf-command options, including on `docker push`. The table also
+`--metrics`), plus `--unsafe-urls`, are leaf-command options, including on `docker push`. The table also
 covers `--no-progress`, command-result `--json` and root `--log-file`.
 Root `--log-file` goes **before** the command group.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--telemetry-verbosity 0\|1\|2`, `-tv` | `1` | Zero disables automatic report collection/output and other telemetry without acquiring a collector. Levels 1 and 2 retain every request, not a sample. |
-| `--telemetry-format text\|json` | `text` | Text report or one consolidated schema-2 `request_report` JSON event per top-level library invocation on stderr/enabled log, with required `url_redaction: "safe"` provenance. |
+| `--telemetry-format text\|json` | `text` | Text report or one consolidated schema-2 `request_report` JSON event per top-level library invocation on stderr/enabled log, with required safe/unsafe `url_redaction` provenance. |
+| `--unsafe-urls` | Off | Explicit per-invocation raw URL diagnosis, including enabled logs. Warns before capture; may leave credential-bearing private spool files after abrupt exit. No alias, environment default, new report coverage or implicit debug/logging/transport changes. Verbosity zero suppresses it. |
 | `--no-progress` | Off, where offered | Suppresses animation only; the report remains enabled. |
 | `--json` | Off, where offered | Selects the existing command-result schema on stdout; does not select/suppress the report. |
 | Root `--log-file PATH` | None | Appends enabled diagnostics and the report to a log as well as stderr, in the selected telemetry format. No report-specific file flag is added. |
@@ -76,6 +77,22 @@ regshape docker push --image app:latest --dest registry.example/team/app:latest 
 Use fresh pull destinations, an accessible registry and valid stored credentials.
 For `docker push`, a local daemon image is required. There are no new
 `--request-report` or `--transfer-report` flags.
+
+For private diagnosis only, append `--unsafe-urls` after the leaf command:
+
+```bash
+regshape manifest get -a registry.example/team/app:latest \
+  -o ./manifest.json --unsafe-urls
+regshape auth login --registry registry.example --debug-calls --unsafe-urls
+regshape tag list -a registry.example/team/app --debug-calls --unsafe-urls
+```
+
+Unsafe text reports say `URL disclosure: unsafe (credentials may be present)`;
+JSON retains `"url_redaction":"unsafe"`. The exact warning and, for collectors,
+owned private directory/PID precede raw capture. Debug-only leaves have no
+spool. Treat terminal output, exports, enabled logs and crash-orphan spools as
+secrets. See [Python mode matching and targeted orphan cleanup](../library/request-reports.md#explicit-unsafe-url-diagnosis).
+Removing a warning never sanitizes stored URLs.
 
 Raw manifest/blob stdout and existing result files/schemas stay unchanged.
 Report JSON is **diagnostics, not result JSON**. JSON telemetry is a

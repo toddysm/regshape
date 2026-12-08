@@ -1,7 +1,8 @@
 """Framework-neutral scoped request-report records, accounting and streaming JSON.
 
 Observers explicitly supply lifecycle facts; this module never sends requests,
-reads bodies, retries, publishes assets or renders diagnostics. Completed detail
+reads bodies, retries or publishes assets. Unsafe capture/export publishes
+non-secret warnings, not report bodies. Completed detail
 lives in the private SQLite store. Only constant-size invocation accounting and
 active scope handles live here. Collector lifetime bounds report/iterator lifetime.
 """
@@ -31,7 +32,8 @@ import requests
 from regshape.libs._http import report_secondary_failure
 from regshape.libs.decorators._request_report_store import ReportStore
 from regshape.libs.decorators.sanitization import (
-    ReportURLContext, sanitize_report_location, sanitize_report_text, sanitize_report_url,
+    ReportURLContext, URLRedaction, sanitize_report_location, sanitize_report_text,
+    sanitize_report_url, validate_url_redaction,
 )
 from regshape.libs.decorators.streams import TextOutput
 from regshape.libs.errors import ArtifactError, RegShapeError, RequestReportError
@@ -50,8 +52,14 @@ _active_scope: ContextVar[ReportScope | None] = ContextVar("request_report_scope
 
 
 def current_report_scope() -> ReportScope | None:
-    """Return the active observer capability for explicit transport/worker propagation."""
-    return _active_scope.get()
+    """Return only an enabled same-policy capability; safe reentry cannot borrow unsafe storage."""
+    scope = _active_scope.get()
+    if scope is None:
+        return None
+    from regshape.libs.decorators import get_telemetry_config
+
+    config = get_telemetry_config()
+    return scope if config.verbosity > 0 and config.url_redaction == scope._inv.collector._url_redaction else None
 
 
 _ENUM_VALUES: dict[str, set[str | None]] = {
@@ -120,6 +128,7 @@ class _Record:
                 _count(value)
             elif isinstance(value, str) and field.name not in {
                 "original_endpoint", "endpoint", "redirect_target", "final_endpoint", "last_endpoint",
+                "source", "destination",
             } and len(value) > 32768:
                 raise ValueError("Request-report metadata exceeds its record limit")
 
@@ -784,7 +793,10 @@ class ReportScope:
             _count(chunk_index)
         if reason not in {"initial", "authentication", "retry", "range_restart"}:
             raise ValueError("Invalid request-report retry reason")
-        endpoint = sanitize_report_url(url, registry_path=registry_path, url_context=url_context)
+        endpoint = sanitize_report_url(
+            url, registry_path=registry_path, url_context=url_context,
+            url_redaction=self._inv.collector._url_redaction,
+        )
         with self._inv.collector._store.lock:
             self._check()
             group_id = self._inv.resolve_group(group_id)
@@ -849,7 +861,7 @@ class ReportScope:
         chain_elapsed_s: float | None = None, registry_path: bool = False,
         url_context: ReportURLContext | None = None,
     ) -> None:
-        """Retain terminal facts, sanitizing final/last URLs with their supplied origin context.
+        """Retain terminal facts, applying selected URL disclosure and supplied origin context.
 
         A proposed redirect never implies a dispatched or successful final
         endpoint. Context is not retained and cannot change endpoint equality.
@@ -869,9 +881,11 @@ class ReportScope:
             self._inv.put("call", key, ordering, replace(
                 record, chain_state=state,
                 final_endpoint=None if final_url is None else sanitize_report_url(
-                    final_url, registry_path=registry_path, url_context=url_context),
+                    final_url, registry_path=registry_path, url_context=url_context,
+                    url_redaction=self._inv.collector._url_redaction),
                 last_endpoint=None if last_url is None else sanitize_report_url(
-                    last_url, registry_path=registry_path, url_context=url_context),
+                    last_url, registry_path=registry_path, url_context=url_context,
+                    url_redaction=self._inv.collector._url_redaction),
                 redirect_response_s=redirect_response_s, chain_headers_s=chain_headers_s,
                 chain_elapsed_s=chain_elapsed_s,
             ))
@@ -883,7 +897,7 @@ class ReportScope:
     ) -> int:
         """Number dispatches under lock, counting failed/interrupted recording as missing detail.
 
-        Raw URLs are discarded after keyed endpoint equality is computed.
+        Safe-mode raw URLs are discarded after keyed endpoint equality is computed.
         HTTP method tokens are retained verbatim without an arbitrary length cap.
         ``observed_at`` is a captured perf_counter timestamp; omitted timestamps
         are sampled at entry, before metadata locking/persistence.
@@ -895,7 +909,10 @@ class ReportScope:
         _count(hop)
         if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", method):
             raise ValueError("Invalid request-report method")
-        endpoint = sanitize_report_url(url, registry_path=registry_path, url_context=url_context)
+        endpoint = sanitize_report_url(
+            url, registry_path=registry_path, url_context=url_context,
+            url_redaction=self._inv.collector._url_redaction,
+        )
         parsed = urlsplit(url)
         host = parsed.hostname
         if host is None:
@@ -996,7 +1013,8 @@ class ReportScope:
             _count(redirect_to_sequence, minimum=1)
         failure = None if error is None else Failure.from_exception(error, stage)
         target = None if redirect_target is None else sanitize_report_url(
-            redirect_target, registry_path=registry_path, url_context=url_context)
+            redirect_target, registry_path=registry_path, url_context=url_context,
+            url_redaction=self._inv.collector._url_redaction)
         with self._inv.collector._store.lock:
             self._check()
             invocation = self._inv
@@ -1040,7 +1058,10 @@ class ReportScope:
         Supply an absolute resolved target and provenance for that target's
         origin, not inherited registry trust for a foreign destination.
         """
-        target = sanitize_report_url(target, registry_path=registry_path, url_context=url_context)
+        target = sanitize_report_url(
+            target, registry_path=registry_path, url_context=url_context,
+            url_redaction=self._inv.collector._url_redaction,
+        )
         if next_sequence is not None:
             _count(next_sequence, minimum=1)
         with self._inv.collector._store.lock:
@@ -1194,11 +1215,14 @@ class _OperationContext(AbstractContextManager[ReportScope]):
         self.collector = collector
         self.name = sanitize_report_text(name)
         self.direction = direction
-        self.source = sanitize_report_location(source)
-        self.destination = sanitize_report_location(destination)
+        self.source = sanitize_report_location(source, url_redaction=collector._url_redaction)
+        self.destination = sanitize_report_location(destination, url_redaction=collector._url_redaction)
         self.coverage_lost = False
         for field in ("name", "source", "destination"):
             value = getattr(self, field)
+            if (field != "name" and collector._url_redaction == "unsafe"
+                    and value is not None and re.match(r"https?://", value, re.IGNORECASE)):
+                continue
             if value is not None and len(value) > 32768:
                 setattr(self, field, "<redacted:oversized-metadata>")
                 self.coverage_lost = True
@@ -1295,7 +1319,7 @@ class RequestReport:
         return self._inv.operation
 
     @property
-    def url_redaction(self) -> Literal["safe"]:
+    def url_redaction(self) -> URLRedaction:
         """Read stored provenance; failed reads freeze collection before propagating."""
         self._inv.collector._check()
         with self._inv.collector._store.lock:
@@ -1387,8 +1411,11 @@ class RequestReport:
         self._inv.collector._check()
         if indent is not None and (type(indent) is not int or not 0 <= indent <= 8):
             raise ValueError("Invalid request-report JSON indentation")
+        mode = self.url_redaction
+        if mode == "unsafe":
+            self._inv.collector._warn_unsafe_urls()
         _write_json(output, {
-            "type": "request_report", "schema_version": 2, "url_redaction": self.url_redaction,
+            "type": "request_report", "schema_version": 2, "url_redaction": mode,
             "operation": self.operation,
             "scopes": _Array(self.iter_scopes()), "groups": _Array(self._groups_json()),
             "calls": _Array(self.iter_calls()), "requests": _Array(self.iter_requests()),
@@ -1397,22 +1424,29 @@ class RequestReport:
 
 
 class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
-    """Own bounded sanitized storage, not HTTP clients, operation results or output streams.
+    """Own bounded selected-mode storage, not HTTP clients or operation/output streams.
 
     Reporting is opt-in. The default 256 MiB budget includes database/journal
     growth; a 2 MiB SQLite cache and <=256-row iterator pages bound detail caches,
     not total application memory. Constant-size accounting is retained per
     top-level operation until close, even if its detail allocation fails. Existing native
     private-namespace prerequisites apply; unsupported platforms fail visibly.
+    Explicit ``url_redaction="unsafe"`` retains credential-bearing URLs. It warns
+    before capture and publishes its private spool directory/PID; normal close
+    deletes owned files but abrupt termination may leave credential-bearing spools.
     """
 
     def __init__(
         self, *, max_spool_bytes: int = 268435456,
         spool_dir: os.PathLike[str] | None = None,
+        url_redaction: URLRedaction = "safe",
     ) -> None:
-        """Validate a positive budget and acquire an existing trusted spool parent."""
+        """Validate budget/mode, then acquire private storage after any unsafe warning."""
         _count(max_spool_bytes, minimum=1)
-        self._store = ReportStore(max_spool_bytes, spool_dir)
+        self._url_redaction = validate_url_redaction(url_redaction)
+        self._warning_config: object | None = None
+        self._warn_unsafe_urls()
+        self._store = ReportStore(max_spool_bytes, spool_dir, url_redaction)
         self._invocations: dict[int, _Invocation] = {}
         self._next_operation = 0
         self._closed = False
@@ -1423,10 +1457,32 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
             raise RuntimeError("Request-report collector is closed")
 
     @property
-    def url_redaction(self) -> Literal["safe"]:
-        """Read stored safe-mode provenance while the collector is live; no setter is provided."""
+    def url_redaction(self) -> URLRedaction:
+        """Read immutable stored provenance while live; no setter is provided."""
         self._check()
         return self._store.url_redaction
+
+    @property
+    def spool_directory(self) -> os.PathLike[str]:
+        """Return the absolute owned namespace while open, never a protected user-path label."""
+        self._check()
+        return self._store.path.parent
+
+    def _warn_unsafe_urls(self) -> None:
+        """Warn before unsafe collection or later export without consulting mode for redaction."""
+        if self._url_redaction != "unsafe":
+            return
+        from regshape.libs.decorators import get_telemetry_config
+        from regshape.libs.decorators.output import UNSAFE_URL_WARNING, url_diagnostic
+
+        config = get_telemetry_config()
+        if config is self._warning_config:
+            return
+        if config.url_redaction == "unsafe":
+            config.warn_unsafe_urls()
+        else:
+            url_diagnostic(UNSAFE_URL_WARNING, warning=True)
+        self._warning_config = config
 
     def __enter__(self) -> RequestReportCollector:
         """Borrow this live collector; acquisition already happened at construction."""
@@ -1441,6 +1497,7 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
         self._check()
         if direction not in {"pull", "push"}:
             raise ValueError("Invalid request-report direction")
+        self._warn_unsafe_urls()
         return _OperationContext(self, name, direction, source, destination, independent)
 
     def iter_reports(self) -> Iterator[RequestReport]:
@@ -1510,6 +1567,9 @@ def request_report_scope(
     from regshape.libs.decorators import get_telemetry_config
 
     config = get_telemetry_config()
+    config.validate_url_mode()
+    if config.verbosity == 0:
+        return nullcontext(None)
     collector = config.request_report_collector
     if collector is None and config.request_report_factory is not None:
         with config._request_report_lock:
@@ -1517,10 +1577,21 @@ def request_report_scope(
             factory = config.request_report_factory
             if collector is None and factory is not None:
                 collector = factory()
+                if collector._url_redaction != config.url_redaction:
+                    raise ValueError(
+                        "URL redaction mode mismatch: collector and telemetry configuration must match."
+                    )
                 config.request_report_collector = collector
     if collector is None:
         parent = current_report_scope()
-        collector = parent._inv.collector if parent is not None else None
+        collector = (
+            parent._inv.collector if parent is not None
+            and parent._inv.collector._url_redaction == config.url_redaction else None
+        )
     if collector is None:
         return nullcontext(None)
+    if collector._url_redaction != config.url_redaction:
+        raise ValueError(
+            "URL redaction mode mismatch: collector and telemetry configuration must match."
+        )
     return collector.operation(name, direction, source=source, destination=destination)

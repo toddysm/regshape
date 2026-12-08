@@ -115,6 +115,9 @@ def render_text(report: RequestReport, output: TextOutput) -> None:
     caller owns flushing and failure precedence. URL disclosure is read from
     persisted library provenance, never inferred from the current CLI options.
     """
+    mode = report.url_redaction
+    if mode == "unsafe":
+        report._inv.collector._warn_unsafe_urls()
     operation = report.operation
     summary = report.summary
     collection = report.collection
@@ -122,7 +125,8 @@ def render_text(report: RequestReport, output: TextOutput) -> None:
     if not collection.complete:
         suffix += " - COLLECTION INCOMPLETE"
     _line(output, f"{operation.direction.title()} request report{suffix}")
-    _line(output, f"URL disclosure: {report.url_redaction}")
+    label = "unsafe (credentials may be present)" if mode == "unsafe" else "safe"
+    _line(output, f"URL disclosure: {label}")
     if operation.failure is not None and operation.failure.publication_uncertain:
         _line(output, "Publication is uncertain. Verify the destination before retrying. No rollback was performed.")
     if summary.request_attempt_count == 0:
@@ -232,7 +236,9 @@ class _CommandReport:
     def acquire(self) -> RequestReportCollector:
         """Acquire only the library collector, surfacing safe errors before remote side effects."""
         try:
-            self.collector = RequestReportCollector()
+            if self.config is None:
+                raise RuntimeError("Command request reporting is not active")
+            self.collector = RequestReportCollector(url_redaction=self.config.url_redaction)
         except (RequestReportError, OSError, ValueError) as error:
             code = Failure.from_exception(error, "collection").code
             raise click.ClickException(

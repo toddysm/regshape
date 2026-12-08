@@ -559,10 +559,13 @@ class _Hop:
         self, chain: _Attempt, sequence: int, url: str, started: float, method: str,
         url_context: ReportURLContext | None,
     ) -> None:
-        """Retain the physical method, sanitized endpoint and counters, never payloads/credentials."""
+        """Retain selected-mode endpoint/counters, never payloads; safe mode discards credentials."""
         self.chain, self.sequence, self.started = chain, sequence, started
         self.url_context = url_context
-        self.endpoint = sanitize_report_url(url, url_context=url_context)
+        self.endpoint = sanitize_report_url(
+            url, url_context=url_context,
+            url_redaction=chain.logical.scope._inv.collector._url_redaction,
+        )
         self.status: int | None = None
         self.headers_at: float | None = None
         self.sent: int | None = None

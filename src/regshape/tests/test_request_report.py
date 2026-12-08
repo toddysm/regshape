@@ -299,6 +299,181 @@ def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(repo
         assert report.url_redaction == _json(report)["url_redaction"] == "safe"
 
 
+def test_unsafe_urls_preserve_all_fields_and_later_export_provenance(tmp_path):
+    """Raw URL components survive storage/exports, long URLs never become truncated labels."""
+    from regshape.cli.request_report import render_text
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    diagnostics = io.StringIO()
+    url = "https://user:example-password@STORAGE.example/custom/path?unknown-name=example-value&sig=" + "x" * 40000 + "#fragment"
+    with telemetry_session(TelemetryConfig(output=diagnostics)), RequestReportCollector(
+        spool_dir=tmp_path, url_redaction="unsafe",
+    ) as collector:
+        before = diagnostics.getvalue()
+        assert before.startswith(UNSAFE_URL_WARNING + "\n")
+        directory = Path(collector.spool_directory)
+        assert str(directory) in before and f"PID {os.getpid()}" in before
+        marker = json.loads((directory / "report-owner.json").read_text())
+        assert marker["url_redaction"] == "unsafe" and marker["pid"] == os.getpid()
+        assert marker["process_start_identity"]["source"] == "ps-lstart"
+        assert marker["process_start_identity"]["value"] and marker["created_at"]
+        assert directory.stat().st_mode & 0o777 == 0o700
+        assert (directory / "report-owner.json").stat().st_mode & 0o777 == 0o600
+        assert b"example-password" not in (directory / "report-owner.json").read_bytes()
+        with pytest.raises(AttributeError):
+            collector.spool_directory = tmp_path
+        with collector.operation("unsafe", "pull", source=url, destination="/private/user-path") as scope:
+            group = scope.add_group("blob", kind="blob")
+            call, sequence = _request(scope, group, url)
+            scope.record_redirect(sequence, url)
+        [report] = collector.iter_reports()
+        assert b"example-password" in collector._store.path.read_bytes()
+        with telemetry_session(TelemetryConfig(output=diagnostics)):
+            data = _json(report)
+            text = io.StringIO()
+            render_text(report, text)
+        assert report.url_redaction == data["url_redaction"] == "unsafe"
+        assert data["operation"]["source"] == url
+        assert data["operation"]["destination"] == "/<redacted-path>"
+        assert data["requests"][0]["endpoint"] == data["requests"][0]["redirect_target"] == url
+        assert all(data["calls"][0][field] == url for field in (
+            "original_endpoint", "final_endpoint", "last_endpoint",
+        ))
+        assert "URL disclosure: unsafe (credentials may be present)" in text.getvalue()
+        assert url in text.getvalue()
+        assert diagnostics.getvalue().count(UNSAFE_URL_WARNING) >= 2
+        assert report.collection.complete
+    assert not directory.exists() and list(tmp_path.iterdir()) == []
+    with pytest.raises(RuntimeError, match="closed"):
+        _ = collector.spool_directory
+
+
+@pytest.mark.parametrize("mode", ["", "unknown", None, True])
+def test_unknown_url_mode_rejected_before_allocation(tmp_path, mode):
+    """Neither configuration nor collector substitutes safe mode for an unsupported value."""
+    with pytest.raises(ValueError, match="^Invalid URL redaction mode\\.$"):
+        RequestReportCollector(spool_dir=tmp_path, url_redaction=mode)
+    with pytest.raises(ValueError, match="^Invalid URL redaction mode\\.$"):
+        TelemetryConfig(url_redaction=mode)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+@pytest.mark.parametrize("lazy", [False, True])
+def test_collector_config_mismatch_is_rejected_before_scope(tmp_path, mode, lazy):
+    """Explicit and factory collectors cannot mix policies or capture any operation records."""
+    other = "unsafe" if mode == "safe" else "safe"
+    with RequestReportCollector(spool_dir=tmp_path, url_redaction=mode) as collector:
+        message = "^URL redaction mode mismatch: collector and telemetry configuration must match\\.$"
+        with pytest.raises(ValueError, match=message):
+            if lazy:
+                with telemetry_session(TelemetryConfig(
+                    url_redaction=other, request_report_factory=lambda: collector,
+                )):
+                    request_report_scope("never started", "pull")
+            else:
+                TelemetryConfig(request_report_collector=collector, url_redaction=other)
+        assert list(collector.iter_reports()) == []
+        assert collector._store.db.execute("SELECT count(*) FROM records").fetchone() == (0,)
+
+
+def test_matching_unsafe_python_example_and_safe_worker_isolation(tmp_path):
+    """The documented matching configuration works; nested and reused workers restore safe policy."""
+    output = io.StringIO()
+    url = "https://user:example-password@registry.example/private?unknown=value#fragment"
+    with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+        config = TelemetryConfig(request_report_collector=collector, url_redaction="unsafe", output=output)
+        with telemetry_session(config), request_report_scope("unsafe", "pull") as scope:
+            group = scope.add_group("blob", kind="blob")
+            def worker():
+                """Borrow the scope within a copied invocation and restore the worker on exit."""
+                with scope.bind():
+                    _request(scope, group, url)
+                    return get_telemetry_config().url_redaction
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                assert pool.submit(copy_context().run, worker).result() == "unsafe"
+                assert pool.submit(lambda: get_telemetry_config().url_redaction).result() == "safe"
+            with telemetry_session(TelemetryConfig(output=output)):
+                with request_report_scope("safe reentry", "pull") as nested:
+                    assert nested is None
+        assert get_telemetry_config() is not config
+    with RequestReportCollector(spool_dir=tmp_path) as safe:
+        with safe.operation("safe later", "pull") as scope:
+            _request(scope, scope.add_group("blob", kind="blob"), url)
+        [report] = safe.iter_reports()
+        assert "example-password" not in json.dumps(_json(report))
+
+
+@pytest.mark.parametrize("failure", ["marker", "publication", "process_identity"])
+def test_unsafe_marker_or_publication_failure_precedes_capture(tmp_path, monkeypatch, failure):
+    """Marker and diagnostic failures remove the owned namespace rather than accepting raw records."""
+    from regshape.libs.artifacts.storage import SafeDirectory
+    from regshape.libs.decorators import output
+
+    create = SafeDirectory.create_file
+    publish = output.url_diagnostic
+
+    def fail_marker(directory, name):
+        """Fail only unsafe ownership evidence after the namespace has been allocated."""
+        if failure == "marker" and name == "report-owner.json":
+            raise OSError("synthetic private path")
+        return create(directory, name)
+
+    def fail_publication(message, **kwargs):
+        """Fail the exact owned-directory notice after marker creation, before database records."""
+        if failure == "publication" and message.startswith("Unsafe request-report spool:"):
+            raise OSError("synthetic private output")
+        return publish(message, **kwargs)
+
+    def no_process_identity(*args, **kwargs):
+        """Simulate an unavailable owner-start identity, never substituting a made-up value."""
+        raise subprocess.CalledProcessError(1, ["ps"])
+
+    monkeypatch.setattr(SafeDirectory, "create_file", fail_marker)
+    monkeypatch.setattr(output, "url_diagnostic", fail_publication)
+    if failure == "process_identity":
+        monkeypatch.setattr(subprocess, "check_output", no_process_identity)
+    with pytest.raises(RequestReportError, match="spool_allocation"):
+        RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_abrupt_unsafe_exit_leaves_discoverable_private_owned_spool(tmp_path):
+    """A stopped child's exact nonsecret marker permits targeted nonrecursive cleanup only."""
+    import stat
+
+    script = """
+import os
+from regshape.libs.decorators import RequestReportCollector
+c = RequestReportCollector(spool_dir=__import__('sys').argv[1], url_redaction='unsafe')
+with c.operation('crash fixture', 'pull') as s:
+    g = s.add_group('blob', kind='blob')
+    s.start_call(g, 'https://storage.example/private?sig=example-crash-credential')
+os._exit(0)
+"""
+    child = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)], capture_output=True, text=True, check=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+    )
+    [directory] = tmp_path.iterdir()
+    assert str(directory) in child.stderr and not directory.is_symlink()
+    assert directory.stat().st_uid == os.geteuid()
+    marker = json.loads((directory / "report-owner.json").read_text())
+    assert f'PID {marker["pid"]}' in child.stderr and marker["process_start_identity"]["value"]
+    assert "example-crash-credential" not in child.stderr
+    with pytest.raises(ProcessLookupError):
+        os.kill(marker["pid"], 0)
+    assert set(path.name for path in directory.iterdir()) == {"report.sqlite", "report-owner.json"}
+    for name in ("report.sqlite", "report-owner.json"):
+        path = directory / name
+        assert stat.S_ISREG(path.lstat().st_mode) and not path.is_symlink()
+        assert path.stat().st_uid == os.geteuid() and path.stat().st_mode & 0o777 == 0o600
+        path.unlink()
+    directory.rmdir()
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("stored", [None, "unknown", "unsafe"])
 @pytest.mark.parametrize("view", ["property", "export"])
 def test_missing_or_unsupported_stored_provenance_is_not_silently_labeled_safe(tmp_path, stored, view):
