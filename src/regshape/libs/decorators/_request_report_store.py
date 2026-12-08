@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from regshape.libs.artifacts.storage import SafeDirectory
 
 PAGE_ROWS = 256
+_UNSAFE_PAGE_ROWS = 32
 _PAGE_BYTES = 4096
 _JOURNAL_HEADERS = 131072
 
@@ -262,10 +263,12 @@ class ReportStore:
             return row
 
     def rows(self, operation: int, kind: str, group_id: str | None = None) -> Iterator[str]:
-        """Yield JSON via indexed keyset pages of at most 256 records.
+        """Yield JSON via indexed keyset pages of at most 256 safe or 32 unsafe records.
 
         A group filter uses its own ordering index, so changed graph ordinals
         never require sorting or rewriting all of a group's retained details.
+        Smaller unsafe pages bound buffering of repeated credential-bearing URLs;
+        release each exhausted page before fetching its replacement.
         No lock or cursor is held while a caller renders or consumes a record.
         Closing the collector invalidates even an already-started iterator.
         """
@@ -278,11 +281,12 @@ class ReportStore:
             "AND (ordering,key)>(?,?) ORDER BY ordering,key LIMIT ?"
         )
         parameters = (operation, kind) if group_id is None else (operation, kind, group_id)
+        page_rows = _UNSAFE_PAGE_ROWS if self._url_redaction == "unsafe" else PAGE_ROWS
         while True:
             with self.lock:
                 rows = self._connection().execute(
                     query,
-                    (*parameters, *after, PAGE_ROWS),
+                    (*parameters, *after, page_rows),
                 ).fetchall()
             if not rows:
                 return
@@ -291,6 +295,7 @@ class ReportStore:
                     self._connection()
                 yield data
                 after = ordering, key
+            del rows
 
     def count_endpoints(self, operation: int) -> int:
         """Count exact ephemeral endpoint fingerprints without loading them."""

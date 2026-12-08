@@ -1485,7 +1485,7 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
     """Own bounded selected-mode storage, not HTTP clients or operation/output streams.
 
     Reporting is opt-in. The default 256 MiB budget includes database/journal
-    growth; a 2 MiB SQLite cache and <=256-row iterator pages bound detail caches,
+    growth; a 2 MiB SQLite cache and <=256-row safe / <=32-row unsafe pages bound detail caches,
     not total application memory. Constant-size accounting is retained per
     top-level operation until close, even if its detail allocation fails. Existing native
     private-namespace prerequisites apply; unsupported platforms fail visibly.

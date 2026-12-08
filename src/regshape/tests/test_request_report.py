@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 from threading import Event
+import tracemalloc
 
 import pytest
 import requests
@@ -1840,6 +1841,34 @@ def test_cleanup_refuses_replaced_database(tmp_path):
     saved.rename(path)
     collector.close()
     assert not path.parent.exists()
+
+
+def test_unsafe_iteration_bounds_serialized_page_memory(tmp_path):
+    """Long unsafe records remain complete and ordered without retaining megabyte-sized pages."""
+    with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=io.StringIO())), (
+        RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe")
+    ) as collector:
+        store = collector._store
+        raw = json.dumps({"endpoint": "https://storage.example/?sig=" + "x" * 16384})
+        store.write([
+            ("INSERT INTO records VALUES (?,?,?,?,?,?)",
+             (1, "request", str(index), f"{index:04}", raw, "group"))
+            for index in range(270)
+        ])
+        already_tracing = tracemalloc.is_tracing()
+        if not already_tracing:
+            tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            count = 0
+            for record in store.rows(1, "request", "group"):
+                assert record == raw
+                assert tracemalloc.get_traced_memory()[0] - before < 1024**2
+                count += 1
+            assert count == 270
+        finally:
+            if not already_tracing:
+                tracemalloc.stop()
 
 
 def test_streaming_export_pages_and_shared_references(reports, monkeypatch):

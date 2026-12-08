@@ -632,8 +632,10 @@ there is no insecure or unbounded-memory fallback.
 
 The default 256 mebibyte (MiB) ceiling covers the SQLite database plus conservative
 in-memory rollback-journal reservation; it can exhaust the usable budget before
-the database reaches 256 MiB. SQLite's 2 MiB page cache and at-most-256-record
-detail pages do **not** cap total application memory. Per-top-level-operation
+the database reaches 256 MiB. SQLite's 2 MiB page cache and detail pages of at most
+256 safe or 32 unsafe records do **not** cap total application memory. Unsafe
+pages are smaller to limit buffering of repeated long URLs; exhausted pages are
+released before their replacements are fetched. Per-top-level-operation
 accounting remains until collector close. The ephemeral database uses
 `journal_mode=MEMORY` and `synchronous=OFF`, not crash durability.
 Normal/error exits delete owned storage; abrupt termination may leave a private
