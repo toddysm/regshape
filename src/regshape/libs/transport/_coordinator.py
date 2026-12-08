@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import Context
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from queue import Empty, Full, Queue
 from types import TracebackType
 from typing import Generic, Literal, TypeVar, cast
@@ -44,6 +44,7 @@ from regshape.libs.transport.observation import observe_transfer
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 _MAX_RECORD_BYTES = 65_536
+_TEXT_CHUNK_CHARACTERS = _MAX_RECORD_BYTES // 16
 _MAX_SOURCES = 100_000
 _REASONS = frozenset(
     {
@@ -159,11 +160,19 @@ class _Text:
 
 
 @dataclass(frozen=True)
+class _LogPart:
+    """One bounded JSON fragment; only a complete sequence becomes a caller-thread log entry."""
+
+    text: str
+    final: bool
+
+
+@dataclass(frozen=True)
 class _Record:
     """Bounded immutable bridge record, identified by an invocation-local task number."""
 
     task: int
-    payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage
+    payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage | _LogPart
     stats: _Stats
 
 
@@ -179,8 +188,9 @@ class _QueuedOutput(io.StringIO):
         self.destination = destination
 
     def write(self, text: str) -> int:
-        """Enqueue one write; reject an oversized write rather than split or retain it."""
-        self.worker.emit(_Text(self.destination, text))
+        """Split writes into bounded representation-safe pieces without truncation or sink access."""
+        for offset in range(0, max(1, len(text)), _TEXT_CHUNK_CHARACTERS):
+            self.worker.emit(_Text(self.destination, text[offset:offset + _TEXT_CHUNK_CHARACTERS]))
         return len(text)
 
     def flush(self) -> None:
@@ -324,7 +334,7 @@ class _Outcome(Generic[T]):
 
 @dataclass
 class _Pending(Generic[T]):
-    """Caller-owned reservation retained until ordered consumption or joined cleanup."""
+    """Caller-owned reservation and current fragmented log, retained until consumption/joined cleanup."""
 
     number: int
     job: _Job[T]
@@ -332,6 +342,7 @@ class _Pending(Generic[T]):
     stats: _Stats = _Stats()
     merged: bool = False
     delivered_records: int = 0
+    log_parts: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -386,7 +397,7 @@ class _Worker:
 
     def emit(
         self,
-        payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage,
+        payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage | _LogPart,
     ) -> None:
         """Apply bounded cancellation-aware backpressure; payloads never contain entity bytes."""
         if isinstance(payload, (TransferProgress, ArtifactProgress)) and (
@@ -399,6 +410,12 @@ class _Worker:
         record = _Record(self.number, payload, self.stats)
         size = len(repr(record).encode("utf-8"))
         if size > _MAX_RECORD_BYTES:
+            if isinstance(payload, LogMessage):
+                serialized = json.dumps(asdict(payload), ensure_ascii=True)
+                for offset in range(0, len(serialized), _TEXT_CHUNK_CHARACTERS):
+                    end = offset + _TEXT_CHUNK_CHARACTERS
+                    self.emit(_LogPart(serialized[offset:end], end >= len(serialized)))
+                return
             raise ValueError("Download diagnostic record exceeds 64 KiB")
         started = time.perf_counter()
         while True:
@@ -758,15 +775,21 @@ class _Coordinator:
             return
         pending.delivered_records += 1
         pending.stats = record.stats
+        payload = record.payload
+        if isinstance(payload, _LogPart):
+            pending.log_parts.append(payload.text)
+            if not payload.final:
+                return
+            payload = LogMessage(**json.loads("".join(pending.log_parts)))
+            pending.log_parts.clear()
         if discard or (
             pending.job.cancelled is not None and pending.job.cancelled.is_set()
         ):
-            if isinstance(record.payload, LogMessage):
-                logger = logging.getLogger(record.payload.name)
+            if isinstance(payload, LogMessage):
+                logger = logging.getLogger(payload.name)
                 if id(logger) not in self.failed_observers:
-                    self._log_message(record.payload)
+                    self._log_message(payload)
             return
-        payload = record.payload
         self.failure_transfer = pending.job.transfer_id
         if isinstance(payload, (TransferProgress, ArtifactProgress)):
             self.last_progress[pending.job.transfer_id] = payload

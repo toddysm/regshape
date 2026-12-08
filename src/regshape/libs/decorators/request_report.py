@@ -52,14 +52,20 @@ _active_scope: ContextVar[ReportScope | None] = ContextVar("request_report_scope
 
 
 def current_report_scope() -> ReportScope | None:
-    """Return only an enabled same-policy capability; safe reentry cannot borrow unsafe storage."""
+    """Return a same-policy explicit capability; safe reentry cannot borrow unsafe storage.
+
+    Explicit safe collectors remain usable independently of automatic telemetry
+    verbosity, preserving caller-owned worker reporting. Unsafe telemetry-off
+    capabilities are never exposed.
+    """
     scope = _active_scope.get()
     if scope is None:
         return None
     from regshape.libs.decorators import get_telemetry_config
 
     config = get_telemetry_config()
-    return scope if config.verbosity > 0 and config.url_redaction == scope._inv.collector._url_redaction else None
+    mode = scope._inv.collector._url_redaction
+    return scope if config.url_redaction == mode and (mode == "safe" or config.verbosity > 0) else None
 
 
 _ENUM_VALUES: dict[str, set[str | None]] = {
@@ -1406,7 +1412,8 @@ class RequestReport:
         Accept the shared writable-text protocol, including coordinating proxies.
         Export can be repeated until collector close. Sink exceptions propagate
         unchanged; short writes raise RequestReportError. Failed sinks are never
-        retried. ``indent`` must be None or an integer in [0, 8].
+        retried. ``indent`` must be None or an integer in [0, 8]. Unsafe exports
+        reject telemetry verbosity zero before writing any output.
         """
         self._inv.collector._check()
         if indent is not None and (type(indent) is not int or not 0 <= indent <= 8):
@@ -1434,6 +1441,7 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
     Explicit ``url_redaction="unsafe"`` retains credential-bearing URLs. It warns
     before capture and publishes its private spool directory/PID; normal close
     deletes owned files but abrupt termination may leave credential-bearing spools.
+    Explicit unsafe capture/export at telemetry verbosity zero raises ValueError.
     """
 
     def __init__(
@@ -1444,7 +1452,7 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
         """Validate budget/mode, then acquire private storage after any unsafe warning."""
         _count(max_spool_bytes, minimum=1)
         self._url_redaction = validate_url_redaction(url_redaction)
-        self._warning_config: object | None = None
+        self._warning_config: tuple[object, object] | None = None
         self._warn_unsafe_urls()
         self._store = ReportStore(max_spool_bytes, spool_dir, url_redaction)
         self._invocations: dict[int, _Invocation] = {}
@@ -1469,20 +1477,25 @@ class RequestReportCollector(AbstractContextManager["RequestReportCollector"]):
         return self._store.path.parent
 
     def _warn_unsafe_urls(self) -> None:
-        """Warn before unsafe collection or later export without consulting mode for redaction."""
+        """Warn for each invocation generation, rejecting telemetry-off before storage/export."""
         if self._url_redaction != "unsafe":
             return
         from regshape.libs.decorators import get_telemetry_config
-        from regshape.libs.decorators.output import UNSAFE_URL_WARNING, url_diagnostic
+        from regshape.libs.decorators.output import (
+            UNSAFE_URL_WARNING, _require_url_diagnostics, url_diagnostic,
+        )
 
         config = get_telemetry_config()
-        if config is self._warning_config:
+        _require_url_diagnostics(config.verbosity)
+        generation = config._unsafe_warning.generation
+        if (self._warning_config is not None and config is self._warning_config[0]
+                and generation is self._warning_config[1]):
             return
         if config.url_redaction == "unsafe":
             config.warn_unsafe_urls()
         else:
             url_diagnostic(UNSAFE_URL_WARNING, warning=True)
-        self._warning_config = config
+        self._warning_config = config, generation
 
     def __enter__(self) -> RequestReportCollector:
         """Borrow this live collector; acquisition already happened at construction."""
@@ -1561,7 +1574,8 @@ def request_report_scope(
     Operations, not telemetry-session exit, choose their reporting boundaries.
     If configured without an existing collector, a caller-owned factory acquires
     one at the first scope, after command preflight. Acquisition is serialized
-    per configuration; failures propagate without installing a collector.
+    per configuration. Callback failures propagate; an acquired collector remains
+    installed for caller cleanup even when subsequent mode validation rejects it.
     This helper does not automatically instrument legacy operations or emit text.
     """
     from regshape.libs.decorators import get_telemetry_config
@@ -1577,11 +1591,11 @@ def request_report_scope(
             factory = config.request_report_factory
             if collector is None and factory is not None:
                 collector = factory()
+                config.request_report_collector = collector
                 if collector._url_redaction != config.url_redaction:
                     raise ValueError(
                         "URL redaction mode mismatch: collector and telemetry configuration must match."
                     )
-                config.request_report_collector = collector
     if collector is None:
         parent = current_report_scope()
         collector = (

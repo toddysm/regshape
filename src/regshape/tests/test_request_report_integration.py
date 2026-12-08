@@ -109,6 +109,46 @@ def test_safe_reentry_cannot_borrow_unsafe_parent_storage(tmp_path, network):
         assert b"example-safe-reentry-secret" not in collector._store.path.read_bytes()
 
 
+@pytest.mark.parametrize("entry", ["wrapper", "session"])
+@pytest.mark.parametrize("mode,verbosity", [("safe", 1), ("unsafe", 0)])
+def test_same_session_hook_suspends_unsafe_parent_attempt(tmp_path, network, entry, mode, verbosity):
+    """Disabled/safe hook reentry cannot borrow an in-flight unsafe adapter/redirect attempt."""
+    from regshape.libs.transport.observation import _ObservedSession
+
+    nested_url = "https://storage.example/private?sig=example-nested-secret"
+    target = "https://storage.example/redirect?sig=example-nested-redirect-secret"
+    network.routes = [
+        (200, {"Content-Length": "2"}, b"ok"),
+        (307, {"Content-Length": "0", "Location": target}, b""),
+        (200, {"Content-Length": "2"}, b"ok"),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+        with telemetry_session(TelemetryConfig(
+            url_redaction="unsafe", request_report_collector=collector, output=io.StringIO(),
+        )), collector.operation("parent", "pull"), _ObservedSession() as session:
+            def reenter(response, **kwargs):
+                """Reuse the actual in-flight session with a distinct safe or disabled invocation."""
+                with telemetry_session(TelemetryConfig(
+                    url_redaction=mode, verbosity=verbosity, output=io.StringIO(),
+                )):
+                    nested = (
+                        http_request(nested_url, session=session) if entry == "wrapper"
+                        else session.get(nested_url)
+                    )
+                    assert nested.content == b"ok"
+                return response
+
+            assert http_request(BASE + PATH, session=session, hooks={"response": reenter}).content == b"ok"
+            assert http_request(BASE + PATH, session=session).content == b"ok"
+        [report] = collector.iter_reports()
+        assert len(network.ledger) == 4
+        assert report.collection.complete
+        assert report.summary.request_attempt_count == 2 and report.summary.redirect_hop_count == 0
+        assert [row.endpoint for row in report.iter_requests()] == [BASE + PATH, BASE + PATH]
+        assert b"example-nested" not in collector._store.path.read_bytes()
+
+
 @pytest.mark.parametrize("mode", ["safe", "unsafe"])
 def test_url_redaction_benchmark_accounts_for_signed_redirect_workload(mode):
     """The actual fresh-process driver completes 1,000 physical requests with all URL bytes counted."""

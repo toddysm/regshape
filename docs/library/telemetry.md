@@ -93,6 +93,10 @@ formatters accept the same keyword-only `url_redaction="safe"` setting.
 Unsafe mode preserves all observed URL components in diagnostics and enabled
 logs, but leaves body, opaque header/attribute/parameter, filesystem-label and
 exception protections active. Warnings precede unsafe capture/output.
+Worker text and structured logs cross the existing bounded queue in pieces,
+without shortening URLs; complete structured entries are reconstructed only on
+the invoking thread. Explicit unsafe library capture/export at verbosity zero
+raises `ValueError` rather than suppressing mandatory credential warnings.
 See [unsafe Python usage and targeted orphan cleanup](request-reports.md#explicit-unsafe-url-diagnosis).
 
 ### Safe debug metadata and operation errors

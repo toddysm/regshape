@@ -88,6 +88,69 @@ def _progress(worker, count=0):
     )
 
 
+@pytest.mark.parametrize("channel", ["text", "json", "logging"])
+def test_long_unsafe_url_diagnostics_cross_bounded_worker_bridge(client, caplog, channel):
+    """Long Unicode URLs survive bounded text/structured records and are delivered only on the caller."""
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+    from regshape.libs.transport.middleware import LoggingMiddleware
+    from regshape.libs.transport.models import RegistryRequest
+
+    url = "https://user:example-password@storage.example/" + "\u00e9" * 40000 + "?sig=" + "x" * 40000 + "#fragment"
+    output, log = io.StringIO(), io.StringIO()
+    sizes, results = [], []
+    caplog.set_level(logging.INFO, logger="regshape.long-unsafe")
+
+    def task(worker):
+        """Exercise actual worker proxies and deferred structured logs without network side effects."""
+        config = get_telemetry_config()
+        if channel == "logging":
+            LoggingMiddleware("regshape.long-unsafe").process_request(
+                RegistryRequest("GET", url, headers={"Location": url}),
+            )
+        else:
+            formatter = format_curl_debug_json if channel == "json" else format_curl_debug
+            formatter(
+                "GET", url, {"Location": url}, 200, "", {}, config.output,
+                log_file=config.log_file, url_redaction="unsafe",
+            )
+        return "complete"
+
+    with telemetry_session(TelemetryConfig(
+        url_redaction="unsafe", output_format="json" if channel == "json" else "text",
+        output=output, log_file=log,
+    )), DownloadTransport(client, DownloadOptions.sequential()) as root:
+        with _Coordinator(root._download_context) as coordinator:
+            put = coordinator.queue.put
+
+            def bounded_put(record, **kwargs):
+                """Measure the real serialized queue-record envelope before normal backpressure."""
+                sizes.append(len(repr(record).encode("utf-8")))
+                return put(record, **kwargs)
+
+            with patch.object(coordinator.queue, "put", side_effect=bounded_put):
+                coordinator.run([[_job("long-url", task)]], on_result=results.append)
+    assert results == ["complete"] and len(sizes) > 2 and max(sizes) <= 65536
+    assert output.getvalue() == log.getvalue()
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    if channel == "logging":
+        warning, record = caplog.records
+        assert warning.getMessage() == UNSAFE_URL_WARNING
+        assert record.url == record.headers["Location"] == url
+        assert record.getMessage() == f"HTTP Request: GET {url}"
+        assert record.thread == threading.get_ident()
+    elif channel == "json":
+        import json
+
+        warning, event = map(json.loads, output.getvalue().splitlines())
+        assert warning["message"] == UNSAFE_URL_WARNING
+        assert event["request"]["url"] == event["request"]["headers"]["Location"] == url
+    else:
+        assert f"* URL: {url}\n" in output.getvalue()
+        assert f"> Location: {url}\n" in output.getvalue()
+
+
 def test_round_robin_and_global_cap(client):
     """A third ready blob gets a turn before an early blob's next range."""
     options = DownloadOptions(concurrency=2, ranges_per_blob=1)

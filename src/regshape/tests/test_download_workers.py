@@ -126,13 +126,15 @@ def test_blob_error_body_failures_detach_raw_fields_without_changing_retries(
 @pytest.mark.parametrize("failures", [0, 1])
 def test_worker_report_propagates_scope_and_counts_real_auth_and_retries(server, tmp_path, failures):
     """A fresh worker Context explicitly inherits reporting without duplicating pooled dispatches."""
+    from regshape.libs.decorators import TelemetryConfig, telemetry_session
+
     authority, state = server
     state.failures = failures
     client = RegistryClient(TransportConfig(
         authority, insecure=True, username="test-user", password="test-password",
     ))
     blob = _FullBlob("repo", address(state.payload))
-    with RequestReportCollector(spool_dir=tmp_path) as reports:
+    with telemetry_session(TelemetryConfig(verbosity=0)), RequestReportCollector(spool_dir=tmp_path) as reports:
         with reports.operation("worker receive", "pull"):
             info, stats = _receive(client, blob)
         [report] = reports.iter_reports()

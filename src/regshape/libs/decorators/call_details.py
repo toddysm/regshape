@@ -202,13 +202,17 @@ def _debug_warning(
 ) -> None:
     """Warn on direct unsafe formatting; decorated calls reuse the invocation's earlier warning."""
     from regshape.libs.decorators import get_telemetry_config
-    from regshape.libs.decorators.output import UNSAFE_URL_WARNING, telemetry_write
+    from regshape.libs.decorators.output import (
+        UNSAFE_URL_WARNING, _require_url_diagnostics, telemetry_write,
+    )
 
     validate_url_redaction(mode)
     if mode != "unsafe":
         return
     config = get_telemetry_config()
-    if config.url_redaction == "unsafe" and output is config.output and log_file is config.log_file:
+    _require_url_diagnostics(config.verbosity)
+    if (config.url_redaction == "unsafe" and output is config.output and log_file is config.log_file
+            and config.output_format == ("json" if json_format else "text")):
         config.warn_unsafe_urls()
     else:
         message = (

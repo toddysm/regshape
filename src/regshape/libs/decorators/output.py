@@ -36,17 +36,23 @@ UNSAFE_URL_WARNING = (
 )
 
 
+def _require_url_diagnostics(verbosity: int) -> None:
+    """Reject explicit unsafe output/capture when telemetry-off would suppress mandatory notices."""
+    if verbosity == 0:
+        raise ValueError("Unsafe URL diagnostics require verbosity greater than zero.")
+
+
 def url_diagnostic(message: str, *, warning: bool = False) -> None:
     """Publish non-secret URL-mode/owned-spool notices to diagnostics and the enabled log.
 
     JSON sessions retain their newline-delimited event format. Sink failures
-    propagate before unsafe storage/output can begin.
+    propagate before unsafe storage/output can begin. Telemetry verbosity zero
+    rejects explicit unsafe diagnostics rather than suppressing mandatory notices.
     """
     from regshape.libs.decorators import get_telemetry_config
 
     config = get_telemetry_config()
-    if config.verbosity == 0:
-        return
+    _require_url_diagnostics(config.verbosity)
     if config.output_format == "json":
         message = json.dumps(
             {"type": "warning" if warning else "diagnostic", "message": message},

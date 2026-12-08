@@ -103,6 +103,62 @@ def test_copied_unsafe_configs_share_warning_and_new_invocations_do_not():
     assert output.getvalue().count(UNSAFE_URL_WARNING) == 2
 
 
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Native report spool required")
+def test_reused_unsafe_config_renews_warning_before_capture_and_reopened_log(tmp_path):
+    """New invocations renew collector/log notices; nested sessions and worker copies do not."""
+    from regshape.libs.decorators import RequestReportCollector
+    from regshape.libs.decorators.call_details import format_curl_debug
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    output = io.StringIO()
+    url = "https://registry.example/?sig=example-secret"
+    with telemetry_session(TelemetryConfig(output=io.StringIO())), RequestReportCollector(
+        spool_dir=tmp_path, url_redaction="unsafe",
+    ) as collector:
+        config = TelemetryConfig(
+            url_redaction="unsafe", request_report_collector=collector, output=output,
+        )
+        for index in range(2):
+            path = tmp_path / f"diagnostics-{index}.log"
+            config.log_file, config.log_file_path = None, str(path)
+            with telemetry_session(config):
+                with collector.operation("unsafe", "pull", source=url):
+                    assert path.read_text().startswith(UNSAFE_URL_WARNING + "\n")
+                with telemetry_session(config):
+                    format_curl_debug(
+                        "GET", url, {}, 200, "", {}, output,
+                        log_file=config.log_file, url_redaction="unsafe",
+                    )
+            text = path.read_text()
+            assert text.count(UNSAFE_URL_WARNING) == 1 and url in text
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 2
+
+
+@pytest.mark.parametrize("json_format", [False, True])
+def test_direct_unsafe_formatter_warning_uses_its_own_format(json_format):
+    """Direct formatter selection keeps warning/result streams parseable despite opposite ambient format."""
+    from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    output, log = io.StringIO(), io.StringIO()
+    formatter = format_curl_debug_json if json_format else format_curl_debug
+    with telemetry_session(TelemetryConfig(
+        url_redaction="unsafe", output=output, log_file=log,
+        output_format="text" if json_format else "json",
+    )):
+        formatter(
+            "GET", "https://registry.example/?sig=example-secret", {}, 200, "", {}, output,
+            log_file=log, url_redaction="unsafe",
+        )
+    assert output.getvalue() == log.getvalue()
+    if json_format:
+        warning, event = map(json.loads, output.getvalue().splitlines())
+        assert warning == {"type": "warning", "message": UNSAFE_URL_WARNING}
+        assert event["request"]["url"].endswith("sig=example-secret")
+    else:
+        assert output.getvalue().startswith(UNSAFE_URL_WARNING + "\n")
+
+
 @pytest.mark.parametrize("output_format", ["text", "json"])
 @pytest.mark.parametrize("direct", [False, True])
 def test_debug_metadata_policy_covers_primary_and_log(output_format, direct) -> None:
@@ -284,12 +340,41 @@ def test_middleware_logs_do_not_capture_raw_failures(caplog, mode) -> None:
         middleware.process_request(request)
         with pytest.raises(requests.ConnectionError):
             middleware.handle_error(request, raw)
-    assert len(caplog.records) == 2
+    assert len(caplog.records) == (4 if mode == "unsafe" else 2)
+    if mode == "unsafe":
+        from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+        assert caplog.records[0].getMessage() == UNSAFE_URL_WARNING
+        assert caplog.records[2].getMessage() == UNSAFE_URL_WARNING
     assert all(not record.exc_info for record in caplog.records)
     recorded = caplog.text + repr([vars(record) for record in caplog.records])
     assert "error-canary" not in recorded and "header-canary" not in recorded
     assert "name-canary" not in recorded and "value-canary" not in recorded
     assert ("signature-canary" in recorded) == (mode == "unsafe")
+
+
+def test_unsafe_middleware_warning_precedes_error_with_filtered_handler(caplog):
+    """A handler filtering lower-severity notices still receives warning before raw error URLs."""
+    import logging
+    import requests
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+    from regshape.libs.transport.middleware import LoggingMiddleware
+    from regshape.libs.transport.models import RegistryRequest
+
+    output = io.StringIO()
+    middleware = LoggingMiddleware("regshape.filtered-unsafe")
+    request = RegistryRequest("GET", "https://registry.example/?sig=example-secret", headers={})
+    caplog.set_level(logging.INFO, logger="regshape.filtered-unsafe")
+    caplog.handler.setLevel(logging.ERROR)
+    with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=output)):
+        middleware.process_request(request)
+        with pytest.raises(requests.ConnectionError):
+            middleware.handle_error(request, requests.ConnectionError("hidden-error"))
+    assert [record.getMessage() for record in caplog.records] == [
+        UNSAFE_URL_WARNING,
+        "HTTP Error for GET https://registry.example/?sig=example-secret",
+    ]
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
 
 
 def test_unsafe_control_representation_and_authentication_protections():

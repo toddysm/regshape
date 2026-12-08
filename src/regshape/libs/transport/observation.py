@@ -9,7 +9,7 @@ Completed metadata lives in the report store, not an in-memory dispatch list.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from functools import wraps
 import io
@@ -923,6 +923,22 @@ class _ObservedSession(requests.Session):
         return send_observed(self, request, kwargs, super().send)
 
 
+@contextmanager
+def _without_observation_attempt() -> Iterator[None]:
+    """Suspend parent orchestration in disabled/reentrant sends, restoring it even on failure."""
+    attempt = _attempt.set(None)
+    redirect = _redirect_chain.set(None)
+    logical = _logical.set(None)
+    dispatch = _registry_dispatch.set(None)
+    try:
+        yield
+    finally:
+        _registry_dispatch.reset(dispatch)
+        _logical.reset(logical)
+        _redirect_chain.reset(redirect)
+        _attempt.reset(attempt)
+
+
 def send_observed(
     session: requests.Session, request: requests.PreparedRequest, kwargs: dict[str, Any],
     send: Callable[..., requests.Response],
@@ -935,7 +951,8 @@ def send_observed(
     """
     scope = current_report_scope()
     if scope is None:
-        return send(request, **kwargs)
+        with _without_observation_attempt():
+            return send(request, **kwargs)
     if not isinstance(session.get_adapter(request.url), ObservedHTTPAdapter):
         raise RequestReportError("report_coverage")
     if _attempt.get() is not None:
@@ -1002,12 +1019,13 @@ def observed_http_request(
 
     scope = current_report_scope()
     if scope is None:
-        if session is not None:
-            return dispatch(session)
-        if suppress_implicit_auth:
-            with requests.Session() as owned:
-                return dispatch(owned)
-        return requests.request(method, url, headers=headers, **kwargs)
+        with _without_observation_attempt():
+            if session is not None:
+                return dispatch(session)
+            if suppress_implicit_auth:
+                with requests.Session() as owned:
+                    return dispatch(owned)
+            return requests.request(method, url, headers=headers, **kwargs)
     # Each wrapper invocation is a new orchestration boundary. Only Requests'
     # recursive Session.send calls, not HTTP calls made inside hooks, share hops.
     enclosing = _attempt.get()

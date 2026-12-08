@@ -139,7 +139,14 @@ for the collector. Later exports retain its stored mode and warn even after
 the telemetry context changes. Formatting cannot recover discarded safe URLs
 or make unsafe exports safe.
 
-The warning names credential-bearing crash-orphan spools. Before raw records,
+The warning names credential-bearing crash-orphan spools. Reusing a telemetry
+configuration for a new session renews the warning, including in a reopened log;
+nested sessions and worker copies share the invocation's warning. Separately
+configured transport loggers also receive it before raw URLs, repeated at higher
+severity when needed for error-only handlers. Explicit unsafe collection/export
+with telemetry verbosity zero raises `ValueError` before allocation/output rather
+than hiding mandatory notices; automatic CLI diagnostics remain disabled.
+Before raw records,
 the library publishes the exact owned directory/PID and creates private
 `report-owner.json` containing `url_redaction`, `pid`, `process_start_identity`
 (`ps-lstart` in the C locale), and `created_at`; it contains no URLs or credentials.

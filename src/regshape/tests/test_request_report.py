@@ -359,6 +359,34 @@ def test_unknown_url_mode_rejected_before_allocation(tmp_path, mode):
 
 
 @pytest.mark.parametrize("mode", ["safe", "unsafe"])
+def test_explicit_unsafe_capture_and_export_reject_telemetry_off(tmp_path, mode):
+    """Telemetry-off cannot allocate unsafe storage or silently suppress notices on later exports."""
+    from regshape.cli.request_report import render_text
+
+    with telemetry_session(TelemetryConfig(output=io.StringIO())), RequestReportCollector(
+        spool_dir=tmp_path, url_redaction="unsafe",
+    ) as collector:
+        with collector.operation("unsafe", "pull", source="https://registry.example/?sig=example"):
+            pass
+        [report] = collector.iter_reports()
+        before = list(tmp_path.iterdir())
+        diagnostics, output = io.StringIO(), io.StringIO()
+        with telemetry_session(TelemetryConfig(
+            verbosity=0, url_redaction=mode, output=diagnostics,
+        )):
+            for operation in (
+                lambda: RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe"),
+                lambda: collector.operation("disabled", "pull"),
+                lambda: report.write_json(output),
+                lambda: render_text(report, output),
+            ):
+                with pytest.raises(ValueError, match="Unsafe URL diagnostics require verbosity"):
+                    operation()
+            assert list(tmp_path.iterdir()) == before
+            assert output.getvalue() == diagnostics.getvalue() == ""
+
+
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
 @pytest.mark.parametrize("lazy", [False, True])
 def test_collector_config_mismatch_is_rejected_before_scope(tmp_path, mode, lazy):
     """Explicit and factory collectors cannot mix policies or capture any operation records."""
@@ -375,6 +403,26 @@ def test_collector_config_mismatch_is_rejected_before_scope(tmp_path, mode, lazy
                 TelemetryConfig(request_report_collector=collector, url_redaction=other)
         assert list(collector.iter_reports()) == []
         assert collector._store.db.execute("SELECT count(*) FROM records").fetchone() == (0,)
+
+
+def test_mismatched_factory_retains_collector_for_caller_cleanup(tmp_path):
+    """Rejected lazy acquisition remains reachable under the caller's existing ownership contract."""
+    config = TelemetryConfig(
+        url_redaction="unsafe", output=io.StringIO(),
+        request_report_factory=lambda: RequestReportCollector(spool_dir=tmp_path),
+    )
+    with telemetry_session(config):
+        try:
+            with pytest.raises(ValueError, match="URL redaction mode mismatch"):
+                request_report_scope("not started", "pull")
+            collector = config.request_report_collector
+            assert collector is not None
+            assert Path(collector.spool_directory).is_dir()
+            assert list(collector.iter_reports()) == []
+        finally:
+            if config.request_report_collector is not None:
+                config.request_report_collector.close()
+    assert not list(tmp_path.iterdir())
 
 
 def test_matching_unsafe_python_example_and_safe_worker_isolation(tmp_path):
