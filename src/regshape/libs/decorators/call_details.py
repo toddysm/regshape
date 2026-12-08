@@ -33,42 +33,6 @@ from regshape.libs.decorators.sanitization import (
 )
 from regshape.libs.decorators.streams import TextOutput
 
-# Body preview limit at verbosity level 1; unlimited at level 2.
-_BODY_PREVIEW_LIMIT = 200
-
-
-def _body_preview(body: Optional[bytes], content_type: str, verbosity: int) -> str:
-    """Produce a body preview string based on content type and verbosity.
-
-    :param body: Raw response body bytes, or ``None``.
-    :param content_type: Content-Type header value.
-    :param verbosity: Telemetry verbosity level.
-    :return: Human-readable body preview string.
-    """
-    if body is None or len(body) == 0:
-        return "(empty)"
-
-    ct_lower = content_type.lower() if content_type else ""
-    is_text = (
-        "application/json" in ct_lower
-        or "+json" in ct_lower
-        or ct_lower.startswith("text/")
-    )
-
-    if not is_text:
-        return f"<binary, {len(body)} bytes>"
-
-    limit = None if verbosity >= 2 else _BODY_PREVIEW_LIMIT
-    try:
-        decoded = body.decode("utf-8", errors="replace")
-    except Exception:
-        return f"<binary, {len(body)} bytes>"
-
-    if limit is not None and len(decoded) > limit:
-        return decoded[:limit] + "..."
-    return decoded
-
-
 def format_curl_debug(
     method: str,
     url: str,
@@ -98,13 +62,13 @@ def format_curl_debug(
     :param url: Full request URL (scheme + host + path + query).
     :param req_headers: Request headers dict.
     :param status_code: HTTP response status code.
-    :param reason: HTTP reason phrase.
+    :param reason: Ignored; retained for call compatibility.
     :param resp_headers: Response headers dict.
     :param out: Writable stream for output. Defaults to ``sys.stderr``.
     :param elapsed: Per-call elapsed time in seconds, or ``None``.
     :param resp_body: Already available bytes; never emitted as a preview.
     :param req_content_length: Request body content-length, or ``None``.
-    :param verbosity: Telemetry verbosity level (1 or 2).
+    :param verbosity: Ignored; retained for call compatibility.
     :param log_file: Secondary log file stream, or ``None``.
     :param url_context: Optional operation-owned public URL evidence.
     """
@@ -173,13 +137,13 @@ def format_curl_debug_json(
     :param url: Full request URL.
     :param req_headers: Request headers dict.
     :param status_code: HTTP response status code.
-    :param reason: HTTP reason phrase.
+    :param reason: Ignored; retained for call compatibility.
     :param resp_headers: Response headers dict.
     :param out: Writable stream for output.
     :param elapsed: Per-call elapsed time in seconds, or ``None``.
     :param resp_body: Already available bytes, used for size only; ignored for authentication.
     :param req_content_length: Request body content-length, or ``None``.
-    :param verbosity: Telemetry verbosity level.
+    :param verbosity: Ignored; retained for call compatibility.
     :param log_file: Secondary log file stream, or ``None``.
     :param url_context: Optional operation-owned public URL evidence.
     """

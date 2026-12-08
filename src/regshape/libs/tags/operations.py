@@ -34,7 +34,7 @@ from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ReferenceValidationError, TagError
 from regshape.libs._http import registry_error_detail
 from regshape.libs.models.tags import TagList
-from regshape.libs.refs import format_ref, is_digest
+from regshape.libs.refs import is_digest
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.observation import registry_request
 from regshape.libs.transport.urls import (

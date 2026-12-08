@@ -123,6 +123,8 @@ reduces legacy debug detail, even without request reporting:
   of synthesized request Content-Length/JSON request-length diagnostics.
 
 Increasing telemetry verbosity does not restore discarded header values.
+The direct text/JSON formatters retain `reason` and `verbosity` arguments for
+call compatibility but ignore them.
 This is safe metadata selection, **not arbitrary payload scrubbing**. Functional
 command output and artifact bytes are unchanged and can still contain secrets.
 See the
