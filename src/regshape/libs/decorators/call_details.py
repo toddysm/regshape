@@ -113,7 +113,7 @@ def format_curl_debug(
     if out is None:
         out = sys.stderr
 
-    shown, safe_req, safe_resp = _debug_metadata(url, req_headers, resp_headers, url_context)
+    shown, safe_req, safe_resp, authentication = _debug_metadata(url, req_headers, resp_headers, url_context)
     parsed = urlparse(shown)
     host = parsed.hostname
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -130,7 +130,7 @@ def format_curl_debug(
     for key, value in safe_req.items():
         if key.lower() != "host":
             telemetry_write(f"> {key}: {value}", out, log_file)
-    if req_content_length is not None:
+    if req_content_length is not None and not authentication:
         # Only add Content-Length line if not already in headers
         if not any(k.lower() == "content-length" for k in safe_req):
             telemetry_write(f"> Content-Length: {req_content_length}", out, log_file)
@@ -184,16 +184,11 @@ def format_curl_debug_json(
     :param url_context: Optional operation-owned public URL evidence.
     """
     from regshape.libs.decorators.output import telemetry_write
-    from regshape.libs.transport.observation import is_authentication_request
 
     if out is None:
         out = sys.stderr
 
-    shown, safe_req, safe_resp = _debug_metadata(url, req_headers, resp_headers, url_context)
-
-    authentication = is_authentication_request() or (
-        url_context is not None and url_context.kind == "authentication"
-    )
+    shown, safe_req, safe_resp, authentication = _debug_metadata(url, req_headers, resp_headers, url_context)
     body_size = len(resp_body) if resp_body is not None and not authentication else 0
 
     request_event: dict[str, object] = {
@@ -201,7 +196,7 @@ def format_curl_debug_json(
         "url": shown,
         "headers": safe_req,
     }
-    if req_content_length is not None:
+    if req_content_length is not None and not authentication:
         request_event["content_length"] = req_content_length
     event = {
         "type": "debug_call",
@@ -223,12 +218,13 @@ def format_curl_debug_json(
 def _debug_metadata(
     url: str, req_headers: dict, resp_headers: dict,
     context: ReportURLContext | None,
-) -> tuple[str, dict, dict]:
+) -> tuple[str, dict, dict, bool]:
     """Apply one safe policy before either formatter or its secondary log sees metadata.
 
     Explicit authentication traffic retains stronger whole-header suppression,
     including when URL provenance is narrowed after a cross-origin redirect.
     Relative URL headers are resolved against the actual, unsanitized request.
+    Return the original authentication decision for body/derived-length suppression.
     """
     from regshape.libs.transport.observation import is_authentication_request, _context_for_url
 
@@ -241,11 +237,12 @@ def _debug_metadata(
         context = actual_context
         shown = sanitize_report_url(url, url_context=context)
     if authentication:
-        return shown, {}, {}
+        return shown, {}, {}, True
     return (
         shown,
         redact_headers(dict(req_headers or {}), url_context=context, base_url=url),
         redact_headers(dict(resp_headers or {}), url_context=context, base_url=url),
+        False,
     )
 
 

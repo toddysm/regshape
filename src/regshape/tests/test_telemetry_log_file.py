@@ -121,12 +121,13 @@ def test_authentication_debug_keeps_whole_header_and_body_suppression(explicit_c
     emit(
         "POST", f"https://{origin}/token", {"Content-Type": "application/json"},
         200, "reason-canary", {"Content-Length": "431", "Location": "https://storage.example/private-canary"}, output,
-        resp_body=b"token-canary",
+        resp_body=b"token-canary", req_content_length=431,
         url_context=ReportURLContext("authentication", "https://auth.example") if explicit_context else None,
     )
     if output_format == "json":
         event = json.loads(output.getvalue())
         assert event["request"]["headers"] == event["response"]["headers"] == {}
+        assert "content_length" not in event["request"]
         assert event["response"]["body_preview"] is None and event["response"]["body_size"] == 0
     else:
         assert "Content-Type" not in output.getvalue() and "Content-Length" not in output.getvalue()

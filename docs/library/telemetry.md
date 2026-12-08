@@ -119,7 +119,8 @@ reduces legacy debug detail, even without request reporting:
   verbosity. JSON retains `body_preview: null` and an empty `reason`; already
   available byte sizes, status and elapsed time remain. The decorator never
   reads response content for diagnostics. Authentication keeps its stronger
-  whole-header/body suppression, including a zero debug body size.
+  whole-header/body suppression, including a zero debug body size and omission
+  of synthesized request Content-Length/JSON request-length diagnostics.
 
 Increasing telemetry verbosity does not restore discarded header values.
 This is safe metadata selection, **not arbitrary payload scrubbing**. Functional
