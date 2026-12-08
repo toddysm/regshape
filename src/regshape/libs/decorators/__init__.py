@@ -20,7 +20,7 @@ import logging
 import sys
 from _thread import LockType, RLock as RLockType
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Lock, RLock
@@ -47,7 +47,6 @@ class _UnsafeURLWarning:
     lock: RLockType = field(default_factory=RLock)
     state: Literal["new", "emitting", "emitted"] = "new"
     log_levels: dict[str, int] = field(default_factory=dict)
-    owner: object | None = None
     generation: object = field(default_factory=object)
 
     def __enter__(self) -> None:
@@ -135,6 +134,8 @@ class TelemetryConfig:
         the callback must not recursively establish reporting scopes.
     :param url_redaction: Per-invocation URL disclosure, ``safe`` by default.
         A supplied collector must have the same immutable mode before dispatch.
+        Dataclass copies start independent warning lifetimes; only the transport
+        coordinator explicitly shares its invocation's warning with workers.
     :ivar cleanup_failed: Session-owned flush/owned-log cleanup status, reset on
         successful entry. True even when an operation error suppresses a cleanup
         exception; outer coordinators must not retry a failed diagnostic log.
@@ -153,8 +154,8 @@ class TelemetryConfig:
     request_report_collector: RequestReportCollector | None = field(default=None, repr=False)
     request_report_factory: Callable[[], RequestReportCollector] | None = field(default=None, repr=False)
     url_redaction: URLRedaction = "safe"
-    _unsafe_warning: _UnsafeURLWarning = field(default_factory=_UnsafeURLWarning, repr=False, compare=False)
-    _warning_owner: object = field(default_factory=object, init=False, repr=False, compare=False)
+    _unsafe_warning: _UnsafeURLWarning = field(default_factory=_UnsafeURLWarning, init=False, repr=False, compare=False)
+    _warning_shared: bool = field(default=False, init=False, repr=False, compare=False)
     _session_depth: int = field(default=0, init=False, repr=False, compare=False)
     _session_lock: RLockType = field(default_factory=RLock, init=False, repr=False, compare=False)
     _request_report_lock: LockType = field(default_factory=Lock, init=False, repr=False, compare=False)
@@ -163,9 +164,6 @@ class TelemetryConfig:
     def __post_init__(self) -> None:
         """Validate explicit policy before any configuration can initiate diagnostics."""
         self.validate_url_mode()
-        with self._unsafe_warning:
-            if self._unsafe_warning.owner is None:
-                self._unsafe_warning.owner = self._warning_owner
 
     def validate_url_mode(self) -> None:
         """Reject unknown/mismatched capture policy without acquiring storage or dispatching."""
@@ -242,12 +240,18 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
                 "log_file=None before entering another telemetry session."
             )
         warning = self.config._unsafe_warning
-        with warning, self.config._session_lock:
+        with warning if self.config.url_redaction == "unsafe" else nullcontext():
+            return self._activate()
+
+    def _activate(self) -> TelemetryConfig:
+        """Update session metadata separately from any pending unsafe-warning delivery."""
+        warning = self.config._unsafe_warning
+        with self.config._session_lock:
             self._previous_config = get_telemetry_config()
             if self.config.log_file_path and self.config.log_file is None:
                 self._owned_log_file = open(self.config.log_file_path, "a")
                 self.config.log_file = self._owned_log_file
-            if warning.owner is self.config._warning_owner and self.config._session_depth == 0:
+            if not self.config._warning_shared and self.config._session_depth == 0:
                 warning.state = "new"
                 warning.log_levels.clear()
                 warning.generation = object()

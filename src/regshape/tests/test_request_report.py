@@ -299,6 +299,35 @@ def test_disclosure_provenance_is_persisted_before_records_and_is_read_only(repo
         assert report.url_redaction == _json(report)["url_redaction"] == "safe"
 
 
+@pytest.mark.parametrize("valid", [False, True])
+def test_linux_process_identity_needs_no_ps(monkeypatch, valid):
+    """Native procfs identity parses parenthesized process names and rejects incomplete evidence."""
+    from unittest.mock import patch
+
+    from regshape.libs.decorators import _request_report_store as store
+
+    def read(path):
+        """Return synthetic kernel evidence without depending on the host's operating system."""
+        if str(path) == "/proc/self/stat":
+            return "42 (synthetic ) worker) " + " ".join(["S"] + ["0"] * 18 + ["12345"])
+        assert str(path) == "/proc/sys/kernel/random/boot_id"
+        return "synthetic-boot\n" if valid else ""
+
+    monkeypatch.setattr(store.sys, "platform", "linux")
+    monkeypatch.setattr(store.Path, "read_text", read)
+    with patch.object(
+        store.subprocess, "check_output", side_effect=FileNotFoundError("ps absent"),
+    ) as external:
+        if valid:
+            assert store._process_start_identity(42) == {
+                "source": "linux-proc-stat", "value": "synthetic-boot:12345",
+            }
+        else:
+            with pytest.raises(RequestReportError, match="spool_allocation"):
+                store._process_start_identity(42)
+        external.assert_not_called()
+
+
 def test_unsafe_urls_preserve_all_fields_and_later_export_provenance(tmp_path):
     """Raw URL components survive storage/exports, long URLs never become truncated labels."""
     from regshape.cli.request_report import render_text
@@ -315,7 +344,9 @@ def test_unsafe_urls_preserve_all_fields_and_later_export_provenance(tmp_path):
         assert str(directory) in before and f"PID {os.getpid()}" in before
         marker = json.loads((directory / "report-owner.json").read_text())
         assert marker["url_redaction"] == "unsafe" and marker["pid"] == os.getpid()
-        assert marker["process_start_identity"]["source"] == "ps-lstart"
+        assert marker["process_start_identity"]["source"] == (
+            "linux-proc-stat" if sys.platform == "linux" else "ps-lstart"
+        )
         assert marker["process_start_identity"]["value"] and marker["created_at"]
         assert directory.stat().st_mode & 0o777 == 0o700
         assert (directory / "report-owner.json").stat().st_mode & 0o777 == 0o600
@@ -329,6 +360,7 @@ def test_unsafe_urls_preserve_all_fields_and_later_export_provenance(tmp_path):
         [report] = collector.iter_reports()
         assert b"example-password" in collector._store.path.read_bytes()
         with telemetry_session(TelemetryConfig(output=diagnostics)):
+            report.ensure_unsafe_warning()
             data = _json(report)
             text = io.StringIO()
             render_text(report, text)

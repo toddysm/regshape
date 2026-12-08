@@ -719,6 +719,8 @@ class _Coordinator:
             metrics=PerformanceMetrics(),
             method_timings=timings,
         )
+        config._unsafe_warning = self.parent._unsafe_warning
+        config._warning_shared = True
         configure_telemetry(config)
         metrics_collector.set(collector)
         log_dispatch.set(worker.emit)

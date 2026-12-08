@@ -265,7 +265,7 @@ def test_worker_unsafe_capture_waits_for_actual_notice_acceptance(client, tmp_pa
 
 
 @pytest.mark.parametrize("callback,entry", [
-    ("progress", "emit"), ("write", "session"), ("flush", "clone"),
+    ("progress", "emit"), ("write", "session"), ("flush", "emit"),
 ])
 def test_worker_warning_reentry_never_waits_on_its_producer_lock(client, callback, entry):
     """Caller progress and sink callbacks fail explicitly instead of deadlocking acknowledgment/config locks."""

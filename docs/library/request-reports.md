@@ -152,9 +152,15 @@ collection; URLs are not shortened to make storage appear successful.
 Before raw records,
 the library publishes the exact owned directory/PID and creates private
 `report-owner.json` containing `url_redaction`, `pid`, `process_start_identity`
-(`ps-lstart` in the C locale), and `created_at`; it contains no URLs or credentials.
+(`linux-proc-stat`: boot identity and kernel start-time ticks on Linux;
+`ps-lstart`: OS-provided `ps` start time in the C locale on macOS), and
+`created_at`; it contains no URLs or credentials. Linux requires readable procfs,
+not an installed `ps` executable.
 Directory/file permissions remain 0700/0600. Marker/allocation failures abort
 before raw capture. Normal close removes the marker and database.
+Custom exporters call `report.ensure_unsafe_warning()` before writing any
+report URL values. JSON export does this automatically; the public method emits
+nothing for safe reports and rejects unsafe exports at verbosity zero.
 
 Abrupt exit can leave both files. Before targeted manual cleanup, cross-check
 the reported exact directory, effective-user ownership, no symlinks, marker

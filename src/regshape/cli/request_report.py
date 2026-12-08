@@ -116,8 +116,7 @@ def render_text(report: RequestReport, output: TextOutput) -> None:
     persisted library provenance, never inferred from the current CLI options.
     """
     mode = report.url_redaction
-    if mode == "unsafe":
-        report._inv.collector._warn_unsafe_urls()
+    report.ensure_unsafe_warning()
     operation = report.operation
     summary = report.summary
     collection = report.collection

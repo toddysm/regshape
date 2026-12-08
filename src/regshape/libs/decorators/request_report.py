@@ -1440,6 +1440,16 @@ class RequestReport:
         for group in self.iter_groups():
             yield from self._inv.rows("request", Request, group.id)
 
+    def ensure_unsafe_warning(self) -> None:
+        """Publish current-invocation disclosure notices before a caller's custom export.
+
+        Safe reports emit nothing. Unsafe reports reject verbosity zero and
+        propagate notice failures before the caller writes any credential URLs.
+        The collector must remain open; no report records are changed.
+        """
+        self._inv.collector._check()
+        self._inv.collector._warn_unsafe_urls()
+
     def _groups_json(self) -> Iterator[dict]:
         """Stream group dictionaries whose reference arrays remain lazy."""
         for group in self.iter_groups():
@@ -1461,8 +1471,7 @@ class RequestReport:
         if indent is not None and (type(indent) is not int or not 0 <= indent <= 8):
             raise ValueError("Invalid request-report JSON indentation")
         mode = self.url_redaction
-        if mode == "unsafe":
-            self._inv.collector._warn_unsafe_urls()
+        self.ensure_unsafe_warning()
         _write_json(output, {
             "type": "request_report", "schema_version": 2, "url_redaction": mode,
             "operation": self.operation,

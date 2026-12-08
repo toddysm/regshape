@@ -281,6 +281,8 @@ def test_embedded_unsafe_leaf_restores_outer_policy_after_deferred_output(networ
     def callback():
         """Exercise actual HTTP diagnosis followed by normal or failing deferred rendering."""
         assert get_telemetry_config().url_redaction == "unsafe"
+        if isinstance(get_telemetry_config().output, io.TextIOWrapper):
+            get_telemetry_config().output.reconfigure(write_through=True)
         with request_report_scope("embedded", "pull"):
             http_request(url).close()
         if failure == "error":

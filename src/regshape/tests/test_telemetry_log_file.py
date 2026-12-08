@@ -81,8 +81,8 @@ def test_unsafe_debug_preserves_url_components_not_other_secrets(output_format, 
         assert event["response"]["body_preview"] is None
 
 
-def test_copied_unsafe_configs_share_warning_and_new_invocations_do_not():
-    """Worker copies publish one warning even when the first warning originates in a worker."""
+def test_explicit_worker_configs_share_warning_and_new_invocations_do_not():
+    """Only explicit invocation workers share warning ownership, not independent dataclass copies."""
     from concurrent.futures import ThreadPoolExecutor
     from dataclasses import replace
     from regshape.libs.decorators.output import UNSAFE_URL_WARNING
@@ -92,7 +92,10 @@ def test_copied_unsafe_configs_share_warning_and_new_invocations_do_not():
 
     def worker():
         """Use an independently activated worker copy with shared invocation warning ownership."""
-        with telemetry_session(replace(config)):
+        copied = replace(config)
+        copied._unsafe_warning = config._unsafe_warning
+        copied._warning_shared = True
+        with telemetry_session(copied):
             get_telemetry_config().warn_unsafe_urls()
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -101,6 +104,58 @@ def test_copied_unsafe_configs_share_warning_and_new_invocations_do_not():
     with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=output)) as fresh:
         fresh.warn_unsafe_urls()
     assert output.getvalue().count(UNSAFE_URL_WARNING) == 2
+
+
+def test_copied_unsafe_config_warns_before_new_output_and_log():
+    """A fresh copy cannot inherit an emitted notice for different diagnostic destinations."""
+    from dataclasses import replace
+    from regshape.libs.decorators.call_details import format_curl_debug
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    original = TelemetryConfig(url_redaction="unsafe", output=io.StringIO())
+    with telemetry_session(original):
+        original.warn_unsafe_urls()
+    output, log = io.StringIO(), io.StringIO()
+    copied = replace(original, output=output, log_file=log)
+    with telemetry_session(copied):
+        format_curl_debug(
+            "GET", "https://registry.example/?sig=copied-secret", {}, 200, "", {},
+            output, log_file=log, url_redaction="unsafe",
+        )
+    assert output.getvalue() == log.getvalue()
+    assert output.getvalue().startswith(UNSAFE_URL_WARNING + "\n")
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    assert "copied-secret" in output.getvalue()
+
+
+def test_safe_config_clone_and_session_do_not_contend_on_warning_lock():
+    """A coordinator caller can clone/enter safe telemetry while another thread owns its warning lock."""
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from threading import Event
+    from regshape.libs.decorators.streams import diagnostic_consumer
+
+    config = TelemetryConfig(output=io.StringIO())
+    acquired, release = Event(), Event()
+
+    def hold():
+        """Model a concurrent configuration operation without emitting an unsafe notice."""
+        with config._unsafe_warning.lock:
+            acquired.set()
+            assert release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(hold)
+        assert acquired.wait(5)
+        token = diagnostic_consumer.set(True)
+        try:
+            copied = replace(config)
+            with telemetry_session(config), telemetry_session(copied):
+                assert get_telemetry_config() is copied
+        finally:
+            diagnostic_consumer.reset(token)
+            release.set()
+        future.result(timeout=5)
 
 
 @pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Native report spool required")
@@ -393,6 +448,36 @@ def test_middleware_logs_do_not_capture_raw_failures(caplog, mode) -> None:
     assert "error-canary" not in recorded and "header-canary" not in recorded
     assert "name-canary" not in recorded and "value-canary" not in recorded
     assert ("signature-canary" in recorded) == (mode == "unsafe")
+
+
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+def test_middleware_safe_logging_preserves_verbosity_zero_behavior(caplog, mode):
+    """Telemetry-off keeps existing safe transport logging but cannot enable raw URL logs."""
+    import logging
+    import requests
+    from regshape.libs.transport.middleware import LoggingMiddleware
+    from regshape.libs.transport.models import RegistryRequest, RegistryResponse
+
+    middleware = LoggingMiddleware("regshape.telemetry-off")
+    request = RegistryRequest("GET", "https://registry.example/?sig=hidden-signature", headers={})
+    response = RegistryResponse(200, {}, b"", requests.Response())
+    error = requests.ConnectionError("hidden-error")
+    diagnostics = io.StringIO()
+    caplog.set_level(logging.INFO, logger="regshape.telemetry-off")
+    with telemetry_session(TelemetryConfig(url_redaction=mode, verbosity=0, output=diagnostics)):
+        assert middleware.process_request(request) is request
+        assert middleware.process_response(request, response) is response
+        with pytest.raises(requests.ConnectionError) as caught:
+            middleware.handle_error(request, error)
+        assert caught.value is error
+    assert len(caplog.records) == (3 if mode == "safe" else 0)
+    if mode == "safe":
+        assert [record.getMessage().split(":")[0] for record in caplog.records[:2]] == [
+            "HTTP Request", "HTTP Response",
+        ]
+        assert caplog.records[-1].getMessage().startswith("HTTP Error for GET ")
+    assert "hidden-" not in caplog.text
+    assert diagnostics.getvalue() == ""
 
 
 def test_unsafe_middleware_warning_precedes_error_with_filtered_handler(caplog):

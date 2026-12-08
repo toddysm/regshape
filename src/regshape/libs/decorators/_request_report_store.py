@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 from collections.abc import Iterator, Sequence
@@ -30,6 +31,29 @@ if TYPE_CHECKING:
 PAGE_ROWS = 256
 _PAGE_BYTES = 4096
 _JOURNAL_HEADERS = 131072
+
+
+def _process_start_identity(pid: int) -> dict[str, str]:
+    """Identify this process across PID reuse; Linux needs procfs, not an external ps binary.
+
+    Linux records boot identity and the kernel's start-time ticks (stat field 22).
+    macOS uses the OS-provided ps start time in the C locale. Unavailable or
+    malformed evidence fails allocation rather than publishing an ambiguous marker.
+    """
+    if sys.platform == "linux":
+        stat = Path("/proc/self/stat").read_text()
+        fields = stat.rsplit(")", 1)[-1].split()
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        if len(fields) <= 19 or not fields[19].isdigit() or not boot:
+            raise RequestReportError("spool_allocation")
+        return {"source": "linux-proc-stat", "value": f"{boot}:{fields[19]}"}
+    started = subprocess.check_output(
+        ["/bin/ps", "-p", str(pid), "-o", "lstart="],
+        env={**os.environ, "LC_ALL": "C"}, text=True, stderr=subprocess.PIPE, timeout=5,
+    ).strip()
+    if not started:
+        raise RequestReportError("spool_allocation")
+    return {"source": "ps-lstart", "value": started}
 
 
 class ReportStore:
@@ -125,7 +149,7 @@ class ReportStore:
     def _publish_owner(self) -> None:
         """Create private non-secret process evidence and publish the exact owned namespace.
 
-        The locale-stable process start time must be cross-checked with PID,
+        The platform-tagged process start identity must be cross-checked with PID,
         ownership and liveness before any manual cleanup; it is not recovery data.
         """
         from regshape.libs.decorators.output import url_diagnostic
@@ -133,15 +157,9 @@ class ReportStore:
         if self.directory is None:
             raise RequestReportError("spool_allocation")
         pid = os.getpid()
-        started = subprocess.check_output(
-            ["/bin/ps", "-p", str(pid), "-o", "lstart="],
-            env={**os.environ, "LC_ALL": "C"}, text=True, stderr=subprocess.PIPE, timeout=5,
-        ).strip()
-        if not started:
-            raise RequestReportError("spool_allocation")
         marker = json.dumps({
             "url_redaction": self._url_redaction, "pid": pid,
-            "process_start_identity": {"source": "ps-lstart", "value": started},
+            "process_start_identity": _process_start_identity(pid),
             "created_at": datetime.now(timezone.utc).isoformat(),
         }, separators=(",", ":")).encode("utf-8")
         with self.directory.create_file("report-owner.json") as output:

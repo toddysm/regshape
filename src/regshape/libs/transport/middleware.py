@@ -616,7 +616,7 @@ class LoggingMiddleware(BaseMiddleware):
         from regshape.libs.decorators import get_telemetry_config
 
         config = get_telemetry_config()
-        if self.logger.isEnabledFor(self.level) and config.verbosity > 0:
+        if self.logger.isEnabledFor(self.level) and (config.url_redaction == "safe" or config.verbosity > 0):
             from regshape.libs.decorators.sanitization import redact_header_value, redact_headers
 
             config.validate_url_mode()
@@ -646,7 +646,7 @@ class LoggingMiddleware(BaseMiddleware):
         from regshape.libs.decorators.sanitization import redact_header_value
 
         config = get_telemetry_config()
-        if self.logger.isEnabledFor(self.level) and config.verbosity > 0:
+        if self.logger.isEnabledFor(self.level) and (config.url_redaction == "safe" or config.verbosity > 0):
             config.validate_url_mode()
             config.warn_unsafe_urls(self.logger, log_level=self.level)
             shown = redact_header_value("Location", request.url, url_redaction=config.url_redaction)
@@ -670,7 +670,7 @@ class LoggingMiddleware(BaseMiddleware):
         from regshape.libs.decorators.sanitization import redact_header_value
 
         config = get_telemetry_config()
-        if self.logger.isEnabledFor(logging.ERROR) and config.verbosity > 0:
+        if self.logger.isEnabledFor(logging.ERROR) and (config.url_redaction == "safe" or config.verbosity > 0):
             config.validate_url_mode()
             config.warn_unsafe_urls(self.logger, log_level=logging.ERROR)
             shown = redact_header_value("Location", request.url, url_redaction=config.url_redaction)

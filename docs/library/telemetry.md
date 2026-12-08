@@ -102,6 +102,10 @@ Workers wait for the caller's warning and private-directory notice writes and
 flushes to succeed before acquiring or writing credential-bearing report storage.
 Caller callbacks that re-enter the same pending warning state raise `RuntimeError`
 instead of blocking the worker's acknowledgment.
+Ordinary configuration copies have independent warning lifetimes; only the
+coordinator explicitly shares a warning with workers in the same invocation.
+Safe transport middleware logs retain their logger-controlled behavior even at
+telemetry verbosity zero; only unsafe logging is suppressed at that verbosity.
 Worker text and structured logs cross the existing bounded queue in pieces,
 without shortening URLs; complete structured entries are reconstructed only on
 the invoking thread. Explicit unsafe library capture/export at verbosity zero
