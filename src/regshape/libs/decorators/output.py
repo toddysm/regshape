@@ -42,6 +42,20 @@ def _require_url_diagnostics(verbosity: int) -> None:
         raise ValueError("Unsafe URL diagnostics require verbosity greater than zero.")
 
 
+def _write_url_notice(message: str, output: TextOutput, log_file: TextOutput | None) -> None:
+    """Deliver one encoded notice to both sinks, checking short writes and retaining worker ownership."""
+    token = diagnostic_notice.set(True)
+    try:
+        write_notice(output, message + "\n")
+        if log_file is not None:
+            write_notice(log_file, message + "\n")
+        output.flush()
+        if log_file is not None:
+            log_file.flush()
+    finally:
+        diagnostic_notice.reset(token)
+
+
 def url_diagnostic(message: str, *, warning: bool = False) -> None:
     """Publish non-secret URL-mode/owned-spool notices to diagnostics and the enabled log.
 
@@ -58,16 +72,7 @@ def url_diagnostic(message: str, *, warning: bool = False) -> None:
             {"type": "warning" if warning else "diagnostic", "message": message},
             ensure_ascii=True, separators=(",", ":"),
         )
-    token = diagnostic_notice.set(True)
-    try:
-        write_notice(config.output, message + "\n")
-        if config.log_file is not None:
-            write_notice(config.log_file, message + "\n")
-        config.output.flush()
-        if config.log_file is not None:
-            config.log_file.flush()
-    finally:
-        diagnostic_notice.reset(token)
+    _write_url_notice(message, config.output, config.log_file)
 
 
 def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO | None = None) -> None:

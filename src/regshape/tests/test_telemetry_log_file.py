@@ -222,7 +222,9 @@ def test_debug_metadata_policy_covers_primary_and_log(output_format, direct) -> 
 
 
 @pytest.mark.parametrize("channel", ["output", "log"])
-@pytest.mark.parametrize("action", ["debug", "report"])
+@pytest.mark.parametrize("action", [
+    "report", "debug", "debug-safe-default", "debug-different-sink", "debug-opposite-format",
+])
 def test_short_unsafe_notice_write_stops_raw_output_and_capture(tmp_path, channel, action):
     """Explicit short notice writes in either borrowed sink reject unsafe debug/capture before raw data."""
     from regshape.libs.decorators import RequestReportCollector
@@ -244,10 +246,12 @@ def test_short_unsafe_notice_write_stops_raw_output_and_capture(tmp_path, channe
     else:
         log = ShortNotice()
     with telemetry_session(TelemetryConfig(
-        url_redaction="unsafe", output_format="json", output=output, log_file=log,
+        url_redaction="safe" if action == "debug-safe-default" else "unsafe",
+        output_format="text" if action == "debug-opposite-format" else "json",
+        output=io.StringIO() if action == "debug-different-sink" else output, log_file=log,
     )):
         with pytest.raises(OSError, match="Incomplete URL diagnostic notice write"):
-            if action == "debug":
+            if action != "report":
                 format_curl_debug_json(
                     "GET", "https://storage.example/?sig=short-write-secret", {}, 200, "", {},
                     output, log_file=log, url_redaction="unsafe",

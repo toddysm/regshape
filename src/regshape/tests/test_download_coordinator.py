@@ -152,7 +152,8 @@ def test_long_unsafe_url_diagnostics_cross_bounded_worker_bridge(client, caplog,
 
 
 @pytest.mark.parametrize("channel", ["output", "log"])
-def test_worker_short_unsafe_notice_write_cancels_before_raw_delivery(client, channel):
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+def test_worker_short_unsafe_notice_write_cancels_before_raw_delivery(client, channel, mode):
     """The caller validates actual sink counts, not merely the worker proxy's successful enqueue."""
     from regshape.libs.decorators import telemetry_session
     from regshape.libs.decorators.call_details import format_curl_debug_json
@@ -183,7 +184,7 @@ def test_worker_short_unsafe_notice_write_cancels_before_raw_delivery(client, ch
 
     with (
         telemetry_session(TelemetryConfig(
-            url_redaction="unsafe", output_format="json", output=output, log_file=log,
+            url_redaction=mode, output_format="json", output=output, log_file=log,
         )),
         DownloadTransport(client, DownloadOptions.sequential()) as root,
         _Coordinator(root._download_context) as coordinator,

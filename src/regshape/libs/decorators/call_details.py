@@ -200,10 +200,10 @@ def format_curl_debug_json(
 def _debug_warning(
     mode: URLRedaction, output: TextOutput, log_file: IO | None, *, json_format: bool,
 ) -> None:
-    """Warn on direct unsafe formatting; decorated calls reuse the invocation's earlier warning."""
+    """Check direct notices before raw formatting; matching calls reuse the invocation's earlier warning."""
     from regshape.libs.decorators import get_telemetry_config
     from regshape.libs.decorators.output import (
-        UNSAFE_URL_WARNING, _require_url_diagnostics, telemetry_write,
+        UNSAFE_URL_WARNING, _require_url_diagnostics, _write_url_notice,
     )
 
     validate_url_redaction(mode)
@@ -219,10 +219,7 @@ def _debug_warning(
             json.dumps({"type": "warning", "message": UNSAFE_URL_WARNING}, separators=(",", ":"))
             if json_format else UNSAFE_URL_WARNING
         )
-        telemetry_write(message, output, log_file)
-        output.flush()
-        if log_file is not None:
-            log_file.flush()
+        _write_url_notice(message, output, log_file)
 
 
 def _debug_metadata(
