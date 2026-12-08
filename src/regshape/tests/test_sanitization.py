@@ -29,6 +29,40 @@ from regshape.libs.decorators.sanitization import (
     sanitize_report_url,
 )
 
+@pytest.mark.parametrize("name,value,expected", [
+    ("Content-Type", 'application/json; charset="UTF-8"; access_token="media-value-canary"; media-name-canary=valid', "application/json; charset=utf-8"),
+    ("Content-Type", "text/plain; charset=secret-canary; boundary=boundary-canary", "text/plain"),
+    ("Accept", 'application/json; q=0.125; extension-name-canary="extension-value-canary", */*; q=1.000', "application/json; q=0.125, */*; q=1.000"),
+    ("Accept", "text/plain; q=1.001; charset=utf-8", "text/plain"),
+    ("Accept", "text/plain; q=0.1234", "text/plain"),
+    ("Accept", 'text/plain; secret="unterminated', "<redacted:unclassified>"),
+    ("Content-Type", "application/json; charset=utf-8; charset=us-ascii", "<redacted:unclassified>"),
+    ("Content-Type", "application/json, text/plain", "<redacted:unclassified>"),
+    ("Content-Type", "*/*", "<redacted:unclassified>"),
+    ("Content-Length", "42", "42"),
+    ("Content-Length", "-1", "<redacted:unclassified>"),
+    ("Content-Length", "42 secret-canary", "<redacted:unclassified>"),
+    ("Range", "bytes=0-99, 200-", "bytes=0-99, 200-"),
+    ("Content-Range", "bytes 0-99/100", "bytes 0-99/100"),
+    ("Content-Range", "bytes */100", "bytes */100"),
+    ("Range", "bytes=secret-canary", "<redacted:unclassified>"),
+    ("Docker-Content-Digest", "sha256:" + "a" * 64, "sha256:" + "a" * 64),
+    ("Docker-Content-Digest", "sha256:secret-canary", "<redacted:unclassified>"),
+    ("Docker-Distribution-API-Version", "registry/2.0", "registry/2.0"),
+    ("Docker-Distribution-API-Version", "registry/secret-canary", "<redacted:unclassified>"),
+    ("Date", "Wed, 21 Oct 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:28:00 GMT"),
+    ("Date", "Wed, 21 Oct 2015 07:28:00 GMT secret-canary", "<redacted:unclassified>"),
+    ("Retry-After", "30", "30"),
+    ("Retry-After", "Wed, 21 Oct 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:28:00 GMT"),
+    ("Retry-After", "tomorrow secret-canary", "<redacted:unclassified>"),
+    ("Host", "registry.example:443", "registry.example:443"),
+    ("Host", "secret-canary.example", "<redacted:unclassified>"),
+    ("X-Request-Id", "secret-canary", "<redacted:unclassified>"),
+])
+def test_finite_safe_header_metadata(name: str, value: str, expected: str) -> None:
+    """Only proven protocol values/parameters survive, including secret parameter names."""
+    assert redact_header_value(name, value, base_url="https://registry.example/v2/") == expected
+
 
 # ===========================================================================
 # TestSensitiveHeaders
@@ -74,7 +108,8 @@ class TestRedactHeaderValue:
         assert redact_header_value("Content-Type", "application/json") == "application/json"
 
     def test_non_sensitive_header_empty_value_returned_unchanged(self):
-        assert redact_header_value("X-Custom", "") == ""
+        """Unknown metadata is classified even when its value is empty."""
+        assert redact_header_value("X-Custom", "") == "<redacted:unclassified>"
 
     def test_non_sensitive_header_case_insensitive_check(self):
         """Header names are normalised to lowercase before denylist lookup."""
@@ -206,8 +241,11 @@ class TestRedactHeaders:
         assert redact_headers({}) == {}
 
     def test_non_sensitive_headers_passed_through(self):
+        """Known metadata remains visible, but arbitrary request identifiers do not."""
         headers = {"Content-Type": "application/json", "X-Request-Id": "abc"}
-        assert redact_headers(headers) == headers
+        assert redact_headers(headers) == {
+            "Content-Type": "application/json", "X-Request-Id": "<redacted:unclassified>",
+        }
 
     def test_sensitive_headers_redacted(self):
         headers = {

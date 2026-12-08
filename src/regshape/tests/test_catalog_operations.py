@@ -385,12 +385,14 @@ class TestRaiseForCatalogError:
         with pytest.raises(CatalogError):
             _raise_for_catalog_error(self._response(404), REGISTRY)
 
-    def test_registry_name_in_error_message(self):
-        with pytest.raises(CatalogNotSupportedError, match=REGISTRY):
+    def test_unsupported_error_retains_status(self):
+        """Unsupported classification does not echo an unvalidated registry argument."""
+        with pytest.raises(CatalogNotSupportedError, match="HTTP 404"):
             _raise_for_catalog_error(self._response(404), REGISTRY)
 
-    def test_auth_error_includes_registry_name(self):
-        with pytest.raises(AuthError, match=REGISTRY):
+    def test_auth_error_retains_status(self):
+        """Authentication failures retain their status, not arbitrary context."""
+        with pytest.raises(AuthError, match="HTTP 401"):
             _raise_for_catalog_error(self._response(401), REGISTRY)
 
 

@@ -33,6 +33,94 @@ from regshape.libs.auth.download import negotiate_download_token
 from regshape.tests.artifact_fixtures import StreamResponse
 
 
+@pytest.mark.parametrize("exchange", ["password", "refresh", "identity"])
+@pytest.mark.parametrize("error_type,classification", [
+    (requests.exceptions.ConnectionError, "connection error"),
+    (requests.exceptions.ConnectTimeout, "connection error"),
+    (requests.exceptions.Timeout, "timeout"),
+    (requests.exceptions.RequestException, "request error"),
+])
+def test_token_failures_have_no_raw_fields_or_chains(exchange, error_type, classification, caplog) -> None:
+    """Every token entry point preserves classification without raw/encoded realm diagnostics."""
+    realm = "https://auth.example/realm-path-canary?token=realm-value-canary&%72ealm-name-canary=value"
+    raw = error_type("raw-message-canary " + realm, request=requests.Request("GET", realm).prepare())
+    raw.__cause__ = ValueError("raw-cause-canary")
+    target = "regshape.libs.auth._token.http_request" if exchange == "identity" else "regshape.libs.auth.registryauth.http_request"
+    caplog.set_level("DEBUG", logger="regshape.libs.auth.registryauth")
+    with patch(target, side_effect=raw), pytest.raises(AuthError) as caught:
+        if exchange == "refresh":
+            registryauth._try_refresh_token_exchange(realm, {"service": "registry.example"}, "password-canary")
+        else:
+            registryauth._get_auth_token(
+                {"realm": realm, "service": "registry.example"},
+                **({"identity_token": "identity-canary"} if exchange == "identity" else {}),
+            )
+    error = caught.value
+    expected = f"Authentication token request failed: {classification}."
+    assert str(error) == error.message == expected
+    assert error.args == (expected,)
+    assert error.__cause__ is error.__context__ is None
+    assert "canary" not in repr(vars(error)) + caplog.text
+
+
+def test_token_body_read_failure_is_classified_after_response_cleanup(caplog) -> None:
+    """A token body read retains neither a raw realm nor its underlying Requests chain."""
+    from unittest.mock import PropertyMock
+
+    response = MagicMock(status_code=200)
+    type(response).text = PropertyMock(side_effect=requests.Timeout("realm-canary?sig=value-canary"))
+    with patch("regshape.libs.auth.registryauth.http_request", return_value=response):
+        with pytest.raises(AuthError) as caught:
+            registryauth._get_auth_token({"realm": "https://auth.example/realm-canary", "service": "registry.example"})
+    assert str(caught.value) == "Authentication token request failed: timeout."
+    assert caught.value.__cause__ is caught.value.__context__ is None
+    assert "canary" not in repr(vars(caught.value)) + caplog.text
+    response.close.assert_called_once()
+
+
+@pytest.mark.parametrize("exchange", ["password", "refresh", "fallback"])
+def test_native_malformed_token_redirect_is_sanitized(exchange, caplog) -> None:
+    """Native Requests URL parsing cannot expose a redirected authority or replace the original ACR 401."""
+    location = "https://user:secret-canary@registry.example\uff0fignored"
+    responses, methods = [], []
+
+    def redirect(request, **kwargs):
+        """Supply real redirect responses, preserving Requests' native header decoding and parser."""
+        methods.append(request.method)
+        original_rejection = exchange == "fallback" and len(methods) == 1
+        response = StreamResponse(
+            b"", status=401 if original_rejection else 302,
+            headers={} if original_rejection else {
+                "Location": location.encode("utf-8").decode("latin-1"),
+            },
+        )
+        response.request, response.url = request, request.url
+        responses.append(response)
+        return response
+
+    realm = "https://auth.example/token"
+    with patch("requests.adapters.HTTPAdapter.send", side_effect=redirect), pytest.raises(AuthError) as caught:
+        if exchange == "refresh":
+            registryauth._try_refresh_token_exchange(realm, {"service": "registry.example"}, "refresh-canary")
+        else:
+            registryauth._get_auth_token(
+                {"realm": realm, "service": "registry.example"},
+                **(
+                    {"username": registryauth._ACR_REFRESH_TOKEN_USERNAME, "password": "refresh-canary"}
+                    if exchange == "fallback" else {}
+                ),
+            )
+    expected = (
+        "Token request failed : Status code: 401" if exchange == "fallback"
+        else "Authentication token request failed: request error."
+    )
+    assert str(caught.value) == expected
+    assert caught.value.__cause__ is caught.value.__context__ is None
+    assert "canary" not in repr(vars(caught.value)) + caplog.text
+    assert methods == (["GET", "POST"] if exchange == "fallback" else ["POST"] if exchange == "refresh" else ["GET"])
+    assert all(response.close_calls == 1 for response in responses)
+
+
 # ---------------------------------------------------------------------------
 # Shared test helpers
 # ---------------------------------------------------------------------------
@@ -141,6 +229,7 @@ def test_identity_response_failures_close_without_fallback(
     ("http://tokens.example/token", None),
     ("http://tokens.example/token", "https://registry.example"),
     ("https://user:password-canary@tokens.example/token", "https://registry.example"),
+    ("https://user:secret-canary@tokens.example\uff0fignored", "https://registry.example"),
     ("https://tokens.example/token#fragment", "https://registry.example"),
     ("https://tokens.example/token#", "https://registry.example"),
     ("https://tokens.example/token\\path", "https://registry.example"),
@@ -154,7 +243,7 @@ def test_identity_unsafe_realms_never_dispatch(
     with (
         requests.Session() as session,
         patch("regshape.libs.auth._token.http_request") as send,
-        pytest.raises(AuthError, match="realm"),
+        pytest.raises(AuthError, match="realm") as caught,
     ):
         if pooled:
             negotiate_download_token(
@@ -167,6 +256,7 @@ def test_identity_unsafe_realms_never_dispatch(
                 _bearer_header(realm=realm), identity_token="identity-canary", base_url=base_url,
             )
     send.assert_not_called()
+    assert caught.value.__cause__ is caught.value.__context__ is None
 
 
 @pytest.mark.parametrize("timeout", [
@@ -193,7 +283,7 @@ def test_identity_transport_errors_are_sanitized(error: requests.exceptions.Requ
     ):
         registryauth.authenticate(_bearer_header(), identity_token="identity-canary")
     assert send.call_count == 1
-    assert caught.value.__suppress_context__
+    assert caught.value.__cause__ is caught.value.__context__ is None
     assert "canary" not in str(caught.value)
 
 

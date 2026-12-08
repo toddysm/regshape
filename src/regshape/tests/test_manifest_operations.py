@@ -463,23 +463,30 @@ class TestRaiseForManifestError:
             resp = _make_response(code)
             _raise_for_manifest_error(resp, REGISTRY, REPO, TAG)  # no exception
 
-    def test_404_raises_manifest_error_with_ref_in_message(self):
+    def test_404_raises_manifest_error_without_unproven_reference(self):
+        """Status classification does not echo the helper's unvalidated selector."""
         resp = _make_response(404)
-        with pytest.raises(ManifestError, match=REPO):
+        with pytest.raises(ManifestError, match="Manifest not found") as caught:
             _raise_for_manifest_error(resp, REGISTRY, REPO, TAG)
+        assert REPO not in str(caught.value)
 
-    def test_401_raises_auth_error_with_registry_in_message(self):
+    def test_401_raises_auth_error_with_status(self):
+        """Authentication errors preserve status without copying helper inputs."""
         resp = _make_response(401)
-        with pytest.raises(AuthError, match=REGISTRY):
+        with pytest.raises(AuthError, match="HTTP 401"):
             _raise_for_manifest_error(resp, REGISTRY, REPO, TAG)
 
     def test_oci_error_detail_used_when_present(self):
+        """Only recognized OCI codes, not server prose, enter diagnostics."""
         body = json.dumps({"errors": [{"code": "UNAUTHORIZED", "message": "token required"}]})
         resp = _make_response(401, body=body)
-        with pytest.raises(AuthError, match="token required"):
+        with pytest.raises(AuthError, match="UNAUTHORIZED") as caught:
             _raise_for_manifest_error(resp, REGISTRY, REPO, TAG)
+        assert "token required" not in str(caught.value)
 
-    def test_fallback_to_response_text_when_no_oci_error(self):
+    def test_response_text_is_not_a_diagnostic_fallback(self):
+        """Non-OCI payloads cannot bypass the safe error contract."""
         resp = _make_response(503, body="Service Unavailable")
-        with pytest.raises(ManifestError, match="Service Unavailable"):
+        with pytest.raises(ManifestError, match="HTTP 503") as caught:
             _raise_for_manifest_error(resp, REGISTRY, REPO, TAG)
+        assert "Service Unavailable" not in str(caught.value)

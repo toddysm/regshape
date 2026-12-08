@@ -15,6 +15,30 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from regshape.libs.layout.inspection_models import InspectionDiagnostic
 
+
+def safe_error_message(error: BaseException, *, operation: str = "Registry request") -> str:
+    """Render transport failures by fixed classification, never by Requests prose.
+
+    ``operation`` is a trusted library/command label, not a remote value.
+    Non-transport errors retain their already constructed domain messages.
+    ConnectionError precedes Timeout, matching authentication's existing
+    ConnectTimeout precedence. No request, response or exception is retained.
+    Import Requests only when rendering, keeping exception/version imports
+    available to dependency-free build identity checks.
+    """
+    import requests
+
+    if not isinstance(error, requests.exceptions.RequestException):
+        return str(error)
+    if isinstance(error, requests.exceptions.ConnectionError):
+        reason = "connection error"
+    elif isinstance(error, requests.exceptions.Timeout):
+        reason = "timeout"
+    else:
+        reason = "request error"
+    return f"{operation} failed: {reason}."
+
+
 class RegShapeError(Exception):
     """
     A base error class from which all other errors inherit.

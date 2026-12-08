@@ -19,7 +19,7 @@ from typing import Optional
 import click
 
 from regshape.libs._http import report_secondary_failure
-from regshape.libs.errors import UnsafeReferenceError
+from regshape.libs.errors import UnsafeReferenceError, safe_error_message
 
 
 def emit_json(data: dict | list, output_path: Optional[str] = None, err: bool = False) -> None:
@@ -65,15 +65,20 @@ def emit_text(content: str, output_path: Optional[str] = None, err: bool = False
         click.echo(content, err=err)
 
 
-def emit_error(reference: str, reason: str, exit_code: int = 1) -> None:
-    """Print a standardized error message to stderr and exit.
+def emit_error(reference: str, reason: str | BaseException, exit_code: int = 1) -> None:
+    """Print a standardized error and exit without retaining an active exception chain.
 
     :param reference: Context identifier displayed in brackets.
-    :param reason: Human-readable error description.
+    :param reason: Safe description or original error; Requests messages are never echoed.
     :param exit_code: Process exit code (default: 1).
     """
-    click.echo(f"Error [{reference}]: {reason}", err=True)
-    sys.exit(exit_code)
+    message = safe_error_message(reason) if isinstance(reason, BaseException) else reason
+    click.echo(f"Error [{reference}]: {message}", err=True)
+    try:
+        sys.exit(exit_code)
+    except SystemExit as error:
+        error.__context__ = None
+        raise
 
 
 def reference_error_context(reference: str, error: BaseException, *, option: str) -> str:

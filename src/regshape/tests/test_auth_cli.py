@@ -52,6 +52,36 @@ from regshape.libs.decorators import TelemetryConfig, telemetry_session
 REGISTRY = "registry.example.com"
 
 
+@pytest.mark.parametrize("output_format", ["text", "json"])
+@pytest.mark.parametrize("error_type,classification", [
+    (requests.exceptions.ConnectionError, "connection error"),
+    (requests.exceptions.Timeout, "timeout"),
+    (requests.exceptions.RequestException, "request error"),
+    (ValueError, "request error"),
+])
+def test_failed_login_stderr_and_log_omit_realms(tmp_path, output_format, error_type, classification, caplog) -> None:
+    """Actual login negotiation cannot echo raw/encoded challenge URLs on failure."""
+    realm = "https://auth.example/realm-path-canary?token=realm-token-canary&realm-name-canary=realm-value-canary"
+    response = _make_response(401, www_auth=_bearer_for_safety(realm))
+    log = tmp_path / "login.log"
+    with patch("requests.request", side_effect=[response, error_type(realm)]):
+        runner = CliRunner()
+        result = runner.invoke(regshape, [
+            "--log-file", str(log), "auth", "login", "--registry", REGISTRY,
+            "--username", "synthetic-user", "--password", "synthetic-password",
+            "--debug-calls", "--telemetry-format", output_format,
+        ])
+    assert result.exit_code == 1
+    expected = f"Authentication token request failed: {classification}."
+    assert expected in result.output
+    assert "canary" not in result.output + log.read_text() + caplog.text
+
+
+def _bearer_for_safety(realm: str) -> str:
+    """Build a challenge with additional syntactically valid secret attribute names."""
+    return f'Bearer realm="{realm}", service="{REGISTRY}", secret-name-canary="secret-value-canary"'
+
+
 @pytest.fixture(autouse=True)
 def _isolated_telemetry():
     """Restore CLI telemetry per test so debug output never escapes into a closed runner stream."""

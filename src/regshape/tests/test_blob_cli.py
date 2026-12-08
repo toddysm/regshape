@@ -49,6 +49,72 @@ _UPLOAD_RESULT = BlobUploadResult(DIGEST, SIZE, _RESULT_LOCATION)
 _MOUNT_RESULT = BlobMountResult(DIGEST, _RESULT_LOCATION)
 
 
+def test_head_request_failure_does_not_survive_in_cli_exit_context(runner):
+    """A raw SDK transport failure cannot be recovered through Click's captured SystemExit chain."""
+    raw = requests.ConnectionError(
+        "https://storage.example/private-canary?sig=signature-canary",
+        request=requests.Request("GET", "https://example/?sig=request-canary").prepare(),
+    )
+    raw.__cause__ = ValueError("cause-canary")
+    with (
+        patch("regshape.cli.blob.RegistryClient"),
+        patch("regshape.cli.blob.head_blob", side_effect=raw),
+    ):
+        result = runner.invoke(regshape, ["blob", "head", "--repo", REPO, "--digest", DIGEST])
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert result.exception.__cause__ is result.exception.__context__ is None
+    assert "connection error" in result.stderr and "canary" not in result.stderr
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_upload_404_actual_diagnostics_hide_session_and_echoed_urls(runner, tmp_path, output_format, caplog):
+    """A real upload workflow scans console, JSON report/debug and enabled log bytes."""
+    source = tmp_path / "source"
+    source.write_bytes(b"synthetic upload")
+    log = tmp_path / "upload.log"
+    dispatched = []
+
+    def send(request, **kwargs):
+        """Return synthetic adapter responses while exercising real telemetry and error helpers."""
+        dispatched.append(request.method)
+        response = requests.Response()
+        response.request, response.url = request, request.url
+        response.headers = {
+            "Content-Type": 'application/json; charset=utf-8; media-name-canary="media-value-canary"',
+            "Link": '</v2/myrepo/myimage/tags/list>; rel="next"; link-name-canary="link-value-canary"',
+            "X-Request-Id": "header-canary",
+        }
+        response.reason = "reason-canary"
+        response.status_code = 202 if request.method == "POST" else 404
+        response.headers["Location"] = f"/v2/{NAMESPACE}/blobs/uploads/upload-session-canary?_state=upload-state-canary"
+        response._content = json.dumps({"errors": [{
+            "code": "BLOB_UPLOAD_UNKNOWN",
+            "message": "https://storage.example/echo-canary?sig=echo-signature-canary",
+            "detail": {"session": "upload-session-canary"},
+        }]}).encode()
+        response._content_consumed = True
+        return response
+
+    with (
+        patch("regshape.libs.transport.client.resolve_auth_credentials", return_value=RegistryCredentials(None, None)),
+        patch("requests.adapters.HTTPAdapter.send", side_effect=send),
+    ):
+        result = runner.invoke(regshape, [
+            "--log-file", str(log), "blob", "upload", "--repo", REPO,
+            "--digest", DIGEST, "--file", str(source), "--no-progress",
+            "--debug-calls", "--telemetry-format", output_format,
+        ])
+    assert result.exit_code == 1 and not result.stdout
+    assert dispatched == ["POST", "PUT"]
+    assert "Upload session not found" in result.stderr
+    assert "HTTP 404" in result.stderr and "BLOB_UPLOAD_UNKNOWN" in result.stderr
+    assert "canary" not in result.stderr + log.read_text() + caplog.text
+    if output_format == "json":
+        events = [json.loads(line) for line in log.read_text().splitlines() if line.startswith("{")]
+        assert len([event for event in events if event["type"] == "debug_call"]) == 2
+        assert any(event["type"] == "request_report" for event in events)
+
+
 @pytest.mark.parametrize("command", ["head", "get", "delete", "upload", "mount"])
 @pytest.mark.parametrize("suffix", [":latest", "@sha256:" + "a" * 64, "/"])
 def test_blob_commands_share_plain_repository_errors(runner, tmp_path, command, suffix):

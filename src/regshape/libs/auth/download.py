@@ -71,7 +71,8 @@ def negotiate_download_token(
     Both exchanges request identity encoding and reject redirects in a response
     hook before redirect-body buffering; token JSON remains bounded to 1 MiB.
     Validated scope and service supply request-local report URL evidence without
-    retaining token values or authorizing other origins.
+    retaining token values or authorizing other origins. Realm/issuance parser
+    failures are detached before rejection, so their raw values are not chained.
 
     :param challenge: Registry-issued WWW-Authenticate value.
     :param username: Resolved credential snapshot, possibly anonymous.
@@ -98,10 +99,13 @@ def negotiate_download_token(
     realm = parsed.get("realm", "")
     service = parsed.get("service", "")
     challenged_scope = parsed.get("scope", scope)
+    invalid_realm = False
     try:
         _validate_token_realm(realm, base_url)
     except AuthError:
-        raise AuthError("Invalid download authentication realm") from None
+        invalid_realm = True
+    if invalid_realm:
+        raise AuthError("Invalid download authentication realm")
     if challenged_scope != scope:
         repository, _, actions = challenged_scope.rpartition(":")
         expected_repository, _, expected_actions = scope.rpartition(":")
@@ -130,6 +134,7 @@ def negotiate_download_token(
         remaining = lifetime
         if "issued_at" in payload:
             issued = payload["issued_at"]
+            invalid_issuance = False
             try:
                 if not isinstance(issued, str):
                     raise TypeError("Invalid issuance time")
@@ -143,7 +148,9 @@ def negotiate_download_token(
                     raise ValueError("Issuance time requires a timezone")
                 remaining = max(0.0, min(lifetime, timestamp.timestamp() + lifetime - time.time()))
             except (TypeError, ValueError, OverflowError):
-                raise AuthError("Invalid token issuance metadata") from None
+                invalid_issuance = True
+            if invalid_issuance:
+                raise AuthError("Invalid token issuance metadata")
         expires_at = time.monotonic() + remaining
     return DownloadToken("Bearer " + token, expires_at, realm, service, scope)
 
@@ -182,15 +189,21 @@ def _password_token_payload(
                 )) as response:
                     payload = _token_payload(response)
             except (AuthError, requests.exceptions.RequestException):
+                rejected = True
+            else:
+                rejected = False
+            if rejected:
                 from regshape.libs._logging import emit_log
 
                 emit_log(logging.getLogger(__name__), logging.WARNING,
                     "ACR refresh-token exchange failed; retaining original token rejection",
                     method="warning",
                 )
-                raise AuthError("Token request failed", "Status code: 401") from None
+                raise AuthError("Token request failed", "Status code: 401")
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
-        raise type(error)("Download token transport failed") from None
+        failure = type(error)("Download token transport failed")
     except requests.exceptions.RequestException:
-        raise AuthError("Download token transport failed") from None
-    return payload
+        failure = AuthError("Authentication token request failed: request error.")
+    else:
+        return payload
+    raise failure

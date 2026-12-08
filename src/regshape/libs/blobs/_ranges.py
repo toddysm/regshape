@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import requests
 
-from regshape.libs._http import ClosingResponse, close_response, report_secondary_failure
+from regshape.libs._http import ClosingResponse, close_response, report_secondary_failure, safe_error_chunks
 from regshape.libs._pull_report import verified_download
 from regshape.libs.artifacts.storage import SafeDirectory
 from regshape.libs.blobs._download_worker import (
@@ -297,12 +297,12 @@ class _RangePart:
         return None
 
     def _error(self, worker: _Worker, response: requests.Response) -> None:
-        """Read bounded registry error metadata, preserving existing authentication/domain taxonomy."""
+        """Bound error metadata and detach raw read failures without changing retry classification."""
         from regshape.libs.blobs.operations import _raise_for_blob_error
         from regshape.libs.manifests.operations import _BufferedManifestText
 
         payload = bytearray()
-        chunks = iter(entity_chunks(response, self.blob.full.chunk_size))
+        chunks = safe_error_chunks(entity_chunks(response, self.blob.full.chunk_size))
         while True:
             worker.check_cancelled()
             self.receiving = True

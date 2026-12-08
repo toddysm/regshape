@@ -312,7 +312,8 @@ class TestReferrerReferenceResolution:
         assert result.exit_code == 1
         assert result.stdout == ""
         assert TAG_REF in result.stderr
-        assert str(error) in result.stderr
+        expected = "Registry request failed: timeout." if isinstance(error, requests.Timeout) else str(error)
+        assert expected in result.stderr
         list_fn.assert_not_called()
         list_all.assert_not_called()
         assert outfile.read_text() == "unchanged\n"

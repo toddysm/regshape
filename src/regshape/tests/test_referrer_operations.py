@@ -268,18 +268,21 @@ class TestRaiseForListError:
         for code in (200, 201, 202):
             _raise_for_list_error(_make_response(code), REGISTRY, REPO, DIGEST)
 
-    def test_404_raises_referrer_error_with_digest_in_message(self):
-        with pytest.raises(ReferrerError, match=DIGEST):
+    def test_404_raises_referrer_error_with_status(self):
+        """Missing-subject classification does not echo arbitrary helper arguments."""
+        with pytest.raises(ReferrerError, match="HTTP 404"):
             _raise_for_list_error(_make_response(404), REGISTRY, REPO, DIGEST)
 
-    def test_401_raises_auth_error_with_registry_in_message(self):
-        with pytest.raises(AuthError, match=REGISTRY):
+    def test_401_raises_auth_error_with_status(self):
+        """Authentication errors retain their class and HTTP status."""
+        with pytest.raises(AuthError, match="HTTP 401"):
             _raise_for_list_error(_make_response(401), REGISTRY, REPO, DIGEST)
 
     def test_oci_error_detail_used_when_present(self):
+        """Safe OCI codes replace unstructured remote explanations."""
         body = json.dumps({"errors": [{"code": "MANIFEST_UNKNOWN", "message": "manifest not found"}]})
         resp = _make_response(404, body=body)
-        with pytest.raises(ReferrerError, match="manifest not found"):
+        with pytest.raises(ReferrerError, match="MANIFEST_UNKNOWN"):
             _raise_for_list_error(resp, REGISTRY, REPO, DIGEST)
 
     def test_503_raises_referrer_error(self):

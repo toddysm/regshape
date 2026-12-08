@@ -587,7 +587,8 @@ def test_publication_body_failure_retains_status_and_uncertainty(reports, networ
         with pytest.raises(requests.exceptions.ChunkedEncodingError) as caught:
             push_manifest(_client(), "repo", "release", raw, expected_digest=address(raw))
     report, [row], _ = _result(reports, network)
-    assert caught.value.args[0].args[1] is primary
+    assert caught.value.args == ("Registry request failed: request error.",)
+    assert caught.value.__cause__ is caught.value.__context__ is None
     assert row.status == 201 and row.full_response_s is None
     assert row.failure.publication_uncertain and report.operation.failure.publication_uncertain
     assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0

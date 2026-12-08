@@ -627,11 +627,11 @@ class TestConcreteMiddleware:
             # Check request logging
             request_call = mock_logger.log.call_args_list[0]
             assert request_call[0][0] == logging.DEBUG  # level
-            assert "HTTP Request: POST https://example.com/api" in request_call[0][1]
+            assert "HTTP Request: POST https://example.com/<redacted:unclassified-segment>" in request_call[0][1]
             
             # Check response logging  
             response_call = mock_logger.log.call_args_list[1]
-            assert "HTTP Response: 201 for POST https://example.com/api" in response_call[0][1]
+            assert "HTTP Response: 201 for POST https://example.com/<redacted:unclassified-segment>" in response_call[0][1]
             
             assert result is response
     
@@ -666,8 +666,7 @@ class TestConcreteMiddleware:
             assert logged_headers['Proxy-Authorization'] == 'Basic <redacted>'
             assert logged_headers['Cookie'] == '<redacted>'
             assert logged_headers['Set-Cookie'] == '<redacted>'
-            # Non-sensitive headers are unchanged
-            assert logged_headers['User-Agent'] == 'test-client'
+            assert logged_headers['User-Agent'] == '<redacted:unclassified>'
     
     def test_logging_middleware_logs_errors(self):
         """Test logging middleware logs errors."""

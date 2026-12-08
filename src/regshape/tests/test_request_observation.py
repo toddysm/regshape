@@ -564,7 +564,12 @@ def test_failed_intermediate_redirect_preserves_exception_and_chain(reports, net
     with reports.operation("download", "pull"):
         with pytest.raises(type(error)) as caught:
             _client().get(PATH)
-        assert caught.value is error
+        if isinstance(error, requests.RequestException):
+            assert caught.value is not error
+            assert str(caught.value) == "Registry request failed: connection error."
+            assert caught.value.__cause__ is caught.value.__context__ is None
+        else:
+            assert caught.value is error
     _, rows, calls = _result(reports, network)
     assert rows[0].redirect_to_sequence == 2
     assert rows[1].status is rows[1].headers_s is rows[1].full_response_s is None
@@ -858,7 +863,7 @@ def test_pooled_redirect_counts_match_physical_adapter_dispatches(reports, netwo
 
 
 def test_dispatch_failure_remains_primary_when_terminal_observer_also_fails(reports, network, monkeypatch, caplog):
-    """Secondary observation failure is surfaced without replacing the exact transport failure."""
+    """Secondary observation failure cannot displace the safely classified transport failure."""
     primary = requests.ConnectionError("primary-canary")
     secondary = RequestReportError("spool_write")
     network.routes = [primary]
@@ -873,7 +878,9 @@ def test_dispatch_failure_remains_primary_when_terminal_observer_also_fails(repo
         monkeypatch.setattr(scope, "finish_request", finish)
         with pytest.raises(requests.ConnectionError) as caught:
             _client().get(PATH)
-        assert caught.value is primary
+        assert caught.value is not primary
+        assert str(caught.value) == "Registry request failed: connection error."
+        assert caught.value.__cause__ is caught.value.__context__ is None
     _, rows, _ = _result(reports, network)
     assert rows[0].failure.stage == "dispatch"
     assert "preserving the original error" in caplog.text
@@ -1183,14 +1190,26 @@ def test_long_query_does_not_change_real_dispatch_or_endpoint_identity(reports, 
 
 
 @pytest.mark.parametrize("header", [b"bytes=0-1", b"bytes=9-3"])
-def test_byte_valued_range_keeps_native_dispatch(reports, server, header):
-    """Requests-supported byte headers reach the server unchanged while metadata parsing stays optional."""
+@pytest.mark.parametrize("diagnostics", ["none", "text", "json", "logging"])
+def test_byte_valued_range_keeps_native_dispatch(reports, server, header, diagnostics, caplog):
+    """Native byte headers reach the server unchanged with debug output or middleware logging enabled."""
+    import logging
+
     authority, state = server
     state.mode = "anonymous"
     state.pre_auth_failures = 1
     state.failure_status = 206
-    with reports.operation("download", "pull"):
-        with http_request("http://" + authority + PATH, headers={"Range": header}) as response:
+    output = io.StringIO()
+    caplog.set_level(logging.INFO, logger="regshape.transport")
+    client = RegistryClient(TransportConfig(
+        authority, insecure=True, username="synthetic-user", password="synthetic-password",
+        enable_middleware=diagnostics == "logging", enable_logging=diagnostics == "logging",
+    ))
+    with telemetry_session(TelemetryConfig(
+        debug_calls_enabled=diagnostics in {"text", "json"},
+        output_format="json" if diagnostics == "json" else "text", output=output,
+    )), reports.operation("download", "pull"):
+        with client.get(PATH, headers={"Range": header}) as response:
             assert response.status_code == 206
             assert response.request.headers["Range"] == header
     [report] = reports.iter_reports()
@@ -1202,6 +1221,36 @@ def test_byte_valued_range_keeps_native_dispatch(reports, server, header):
         assert call.range.start == 0 and call.range.end == 1
     else:
         assert call.range is None
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_redirected_debug_metadata_matches_final_prepared_request(network, output_format):
+    """A real POST-to-GET 303 reports the destination request, not the original body metadata."""
+    import json
+
+    network.routes = [
+        (303, {"Location": "/destination", "Content-Length": "0"}, b""),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    output, log = io.StringIO(), io.StringIO()
+    with telemetry_session(TelemetryConfig(
+        debug_calls_enabled=True, output_format=output_format, output=output, log_file=log,
+    )):
+        response = _client().post(
+            PATH, data=b"body-canary", headers={"Content-Type": "application/octet-stream"},
+        )
+    assert response.content == b"ok"
+    assert network.ledger == [("POST", BASE + PATH), ("GET", BASE + "/destination")]
+    assert output.getvalue() == log.getvalue()
+    if output_format == "json":
+        request = json.loads(output.getvalue())["request"]
+        assert request["method"] == "GET"
+        assert request["url"] == sanitize_report_url(BASE + "/destination")
+        assert "Content-Type" not in request["headers"] and "Content-Length" not in request["headers"]
+        assert "content_length" not in request
+    else:
+        assert "> GET " in output.getvalue() and "> POST " not in output.getvalue()
+        assert "> Content-Length:" not in output.getvalue() and "> Content-Type:" not in output.getvalue()
 
 
 def test_long_redirect_paths_keep_exact_equality_and_safe_metadata(reports, network):

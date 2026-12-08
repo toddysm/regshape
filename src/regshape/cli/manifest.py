@@ -39,6 +39,7 @@ from regshape.libs.errors import (
     AuthError,
     ManifestError,
     ReferenceValidationError,
+    safe_error_message,
 )
 from regshape.libs.manifests import (
     delete_manifest,
@@ -156,8 +157,9 @@ def _get_with_progress(
 ) -> None:
     """Fetch, optionally parse/extract, and write inside the display's diagnostic lifetime.
 
-    Expected failures retain their existing exit code/message for emission after
-    cleanup. Unexpected output/transport-callback exceptions propagate unchanged.
+    Expected failures retain exit codes for emission after cleanup; Requests
+    failures use fixed safe classifications without raw messages/chains.
+    Unexpected output/transport-callback exceptions propagate unchanged.
     The outer command finalizes only after this scenario wrapper also returns.
     Manifest negotiation defaults belong to the SDK; only user overrides
     are forwarded by this command. Credential-construction failures use the
@@ -173,6 +175,7 @@ def _get_with_progress(
     except ValueError as exc:
         raise _ManifestCommandFailure(str(exc)) from exc
 
+    failure = None
     try:
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         body, _, _ = get_manifest(
@@ -183,7 +186,11 @@ def _get_with_progress(
             **({"accept": accept} if accept is not None else {}),
         )
     except (AuthError, ManifestError, requests.exceptions.RequestException) as exc:
-        raise _ManifestCommandFailure(str(exc)) from exc
+        failure = _ManifestCommandFailure(safe_error_message(exc))
+        if not isinstance(exc, requests.exceptions.RequestException):
+            failure.__cause__ = exc
+    if failure is not None:
+        raise failure
 
     emit: Callable[[], None]
     if raw:
@@ -253,7 +260,7 @@ def info(ctx, image_ref, accept):
             **({"accept": accept} if accept is not None else {}),
         )
     except (AuthError, ManifestError, requests.exceptions.RequestException) as exc:
-        emit_error(image_ref, str(exc))
+        emit_error(image_ref, exc)
 
     click.echo(format_key_value([
         ("Digest", digest),
@@ -306,7 +313,7 @@ def descriptor(ctx, image_ref, accept):
             **({"accept": accept} if accept is not None else {}),
         )
     except (AuthError, ManifestError, requests.exceptions.RequestException) as exc:
-        emit_error(image_ref, str(exc))
+        emit_error(image_ref, exc)
 
     emit_json({
         "mediaType": media_type,
@@ -392,7 +399,7 @@ def put(ctx, image_ref, manifest_file, from_stdin, content_type):
             **({"content_type": content_type} if content_type is not None else {}),
         )
     except (AuthError, ManifestError, requests.exceptions.RequestException) as exc:
-        emit_error(image_ref, str(exc))
+        emit_error(image_ref, exc)
 
     click.echo(f"Pushed: {digest}")
 
@@ -437,7 +444,7 @@ def delete(ctx, image_ref):
     except ReferenceValidationError as exc:
         emit_error(image_ref, str(exc), exit_code=2)
     except (AuthError, ManifestError, requests.exceptions.RequestException) as exc:
-        emit_error(image_ref, str(exc))
+        emit_error(image_ref, exc)
 
     click.echo(f"Deleted: {reference}")
 

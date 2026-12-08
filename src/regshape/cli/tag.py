@@ -145,7 +145,7 @@ def tag_list(
             last=last,
         )
     except (AuthError, TagError, requests.exceptions.RequestException) as exc:
-        emit_error(image_ref, str(exc))
+        emit_error(image_ref, exc)
 
     if as_json:
         emit_json(result.to_dict(), output)
@@ -199,7 +199,7 @@ def delete(ctx, image_ref):
     except ReferenceValidationError as exc:
         emit_error(image_ref, str(exc), exit_code=2)
     except (AuthError, TagError, requests.exceptions.RequestException) as exc:
-        emit_error(image_ref, str(exc))
+        emit_error(image_ref, exc)
 
     click.echo(f"Deleted tag: {format_ref(registry, repo, reference)}")
 

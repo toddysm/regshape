@@ -11,8 +11,8 @@
                enabled, prints each HTTP round-trip in ``curl -v`` style to
                stderr for every HTTP call made through the transport layer.
 
-               Enhanced with per-call elapsed time, response body preview,
-               content-length summary, and metrics recording.
+               Emits safe URL/header metadata, elapsed time and size metrics.
+               Raw payload previews and server reason phrases are suppressed.
     moduleauthor:: ToddySM <toddysm@gmail.com>
 """
 
@@ -27,45 +27,11 @@ from urllib.parse import urlparse
 
 import requests
 
-from regshape.libs._http import close_response
-from regshape.libs.decorators.sanitization import redact_headers
+from regshape.libs._http import close_response, safe_request_error
+from regshape.libs.decorators.sanitization import (
+    ReportURLContext, redact_headers, sanitize_report_url,
+)
 from regshape.libs.decorators.streams import TextOutput
-
-# Body preview limit at verbosity level 1; unlimited at level 2.
-_BODY_PREVIEW_LIMIT = 200
-
-
-def _body_preview(body: Optional[bytes], content_type: str, verbosity: int) -> str:
-    """Produce a body preview string based on content type and verbosity.
-
-    :param body: Raw response body bytes, or ``None``.
-    :param content_type: Content-Type header value.
-    :param verbosity: Telemetry verbosity level.
-    :return: Human-readable body preview string.
-    """
-    if body is None or len(body) == 0:
-        return "(empty)"
-
-    ct_lower = content_type.lower() if content_type else ""
-    is_text = (
-        "application/json" in ct_lower
-        or "+json" in ct_lower
-        or ct_lower.startswith("text/")
-    )
-
-    if not is_text:
-        return f"<binary, {len(body)} bytes>"
-
-    limit = None if verbosity >= 2 else _BODY_PREVIEW_LIMIT
-    try:
-        decoded = body.decode("utf-8", errors="replace")
-    except Exception:
-        return f"<binary, {len(body)} bytes>"
-
-    if limit is not None and len(decoded) > limit:
-        return decoded[:limit] + "..."
-    return decoded
-
 
 def format_curl_debug(
     method: str,
@@ -80,7 +46,8 @@ def format_curl_debug(
     resp_body: Optional[bytes] = None,
     req_content_length: Optional[int] = None,
     verbosity: int = 1,
-    log_file: IO = None,
+    log_file: IO | None = None,
+    url_context: ReportURLContext | None = None,
 ) -> None:
     """
     Print one HTTP round-trip in ``curl -v`` style.
@@ -88,36 +55,35 @@ def format_curl_debug(
     The ``* Connected to`` line is always emitted using the host and port
     parsed from *url*. Request lines are prefixed with ``>``, response lines
     with ``<``, and each block is terminated by a bare ``>`` / ``<`` separator.
-    Sensitive header values are redacted via
-    :func:`~regshape.libs.decorators.sanitization.redact_headers`.
+    URLs and headers use the shared safe disclosure policy, including when
+    called directly. Raw response previews and reason phrases are not emitted.
 
     :param method: HTTP method string (e.g. ``"GET"``).
     :param url: Full request URL (scheme + host + path + query).
     :param req_headers: Request headers dict.
     :param status_code: HTTP response status code.
-    :param reason: HTTP reason phrase.
+    :param reason: Ignored; retained for call compatibility.
     :param resp_headers: Response headers dict.
     :param out: Writable stream for output. Defaults to ``sys.stderr``.
     :param elapsed: Per-call elapsed time in seconds, or ``None``.
-    :param resp_body: Response body bytes for preview, or ``None``.
+    :param resp_body: Already available bytes; never emitted as a preview.
     :param req_content_length: Request body content-length, or ``None``.
-    :param verbosity: Telemetry verbosity level (1 or 2).
+    :param verbosity: Ignored; retained for call compatibility.
     :param log_file: Secondary log file stream, or ``None``.
+    :param url_context: Optional operation-owned public URL evidence.
     """
     from regshape.libs.decorators.output import telemetry_write
 
     if out is None:
         out = sys.stderr
 
-    parsed = urlparse(url)
-    host = parsed.hostname or url
+    shown, safe_req, safe_resp, authentication = _debug_metadata(url, req_headers, resp_headers, url_context)
+    parsed = urlparse(shown)
+    host = parsed.hostname
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
-
-    safe_req = redact_headers(dict(req_headers) if req_headers else {})
-    safe_resp = redact_headers(dict(resp_headers) if resp_headers else {})
 
     # Connection info
     telemetry_write(f"* Connected to {host} port {port}", out, log_file)
@@ -128,17 +94,14 @@ def format_curl_debug(
     for key, value in safe_req.items():
         if key.lower() != "host":
             telemetry_write(f"> {key}: {value}", out, log_file)
-    if req_content_length is not None:
+    if req_content_length is not None and not authentication:
         # Only add Content-Length line if not already in headers
         if not any(k.lower() == "content-length" for k in safe_req):
             telemetry_write(f"> Content-Length: {req_content_length}", out, log_file)
     telemetry_write(">", out, log_file)
 
     # Response block
-    reason_str = reason if isinstance(reason, str) and reason else ""
     status_line = f"< HTTP/1.1 {status_code}"
-    if reason_str:
-        status_line = f"{status_line} {reason_str}"
     telemetry_write(status_line, out, log_file)
     for key, value in safe_resp.items():
         telemetry_write(f"< {key}: {value}", out, log_file)
@@ -147,16 +110,6 @@ def format_curl_debug(
     # Per-call elapsed time
     if elapsed is not None:
         telemetry_write(f"* Elapsed: {elapsed:.3f}s", out, log_file)
-
-    # Body preview
-    if verbosity >= 1:
-        resp_ct = ""
-        for k, v in (resp_headers or {}).items():
-            if k.lower() == "content-type":
-                resp_ct = v
-                break
-        preview = _body_preview(resp_body, resp_ct, verbosity)
-        telemetry_write(f"* Body: {preview}", out, log_file)
 
     # Separator between calls
     telemetry_write("", out, log_file)
@@ -175,7 +128,8 @@ def format_curl_debug_json(
     resp_body: Optional[bytes] = None,
     req_content_length: Optional[int] = None,
     verbosity: int = 1,
-    log_file: IO = None,
+    log_file: IO | None = None,
+    url_context: ReportURLContext | None = None,
 ) -> None:
     """Emit a single debug_call event as an NDJSON line.
 
@@ -183,54 +137,77 @@ def format_curl_debug_json(
     :param url: Full request URL.
     :param req_headers: Request headers dict.
     :param status_code: HTTP response status code.
-    :param reason: HTTP reason phrase.
+    :param reason: Ignored; retained for call compatibility.
     :param resp_headers: Response headers dict.
     :param out: Writable stream for output.
     :param elapsed: Per-call elapsed time in seconds, or ``None``.
-    :param resp_body: Response body bytes for preview, or ``None``.
+    :param resp_body: Already available bytes, used for size only; ignored for authentication.
     :param req_content_length: Request body content-length, or ``None``.
-    :param verbosity: Telemetry verbosity level.
+    :param verbosity: Ignored; retained for call compatibility.
     :param log_file: Secondary log file stream, or ``None``.
+    :param url_context: Optional operation-owned public URL evidence.
     """
     from regshape.libs.decorators.output import telemetry_write
 
     if out is None:
         out = sys.stderr
 
-    safe_req = redact_headers(dict(req_headers) if req_headers else {})
-    safe_resp = redact_headers(dict(resp_headers) if resp_headers else {})
+    shown, safe_req, safe_resp, authentication = _debug_metadata(url, req_headers, resp_headers, url_context)
+    body_size = len(resp_body) if resp_body is not None and not authentication else 0
 
-    resp_ct = ""
-    for k, v in (resp_headers or {}).items():
-        if k.lower() == "content-type":
-            resp_ct = v
-            break
-
-    body_size = len(resp_body) if resp_body is not None else 0
-    preview = _body_preview(resp_body, resp_ct, verbosity) if resp_body is not None else None
-
+    request_event: dict[str, object] = {
+        "method": method,
+        "url": shown,
+        "headers": safe_req,
+    }
+    if req_content_length is not None and not authentication:
+        request_event["content_length"] = req_content_length
     event = {
         "type": "debug_call",
-        "request": {
-            "method": method,
-            "url": url,
-            "headers": safe_req,
-        },
+        "request": request_event,
         "response": {
             "status_code": status_code,
-            "reason": reason if isinstance(reason, str) else "",
+            "reason": "",
             "headers": safe_resp,
-            "body_preview": preview,
+            "body_preview": None,
             "body_size": body_size,
         },
         "elapsed_s": round(elapsed, 6) if elapsed is not None else None,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
-    if req_content_length is not None:
-        event["request"]["content_length"] = req_content_length
-
     telemetry_write(json.dumps(event, separators=(",", ":")), out, log_file)
+
+
+def _debug_metadata(
+    url: str, req_headers: dict, resp_headers: dict,
+    context: ReportURLContext | None,
+) -> tuple[str, dict, dict, bool]:
+    """Apply one safe policy before either formatter or its secondary log sees metadata.
+
+    Explicit authentication traffic retains stronger whole-header suppression,
+    including when URL provenance is narrowed after a cross-origin redirect.
+    Relative URL headers are resolved against the actual, unsanitized request.
+    Return the original authentication decision for body/derived-length suppression.
+    """
+    from regshape.libs.transport.observation import is_authentication_request, _context_for_url
+
+    authentication = is_authentication_request() or (
+        context is not None and context.kind == "authentication"
+    )
+    shown = sanitize_report_url(url, url_context=context)
+    actual_context = _context_for_url(context, url)
+    if actual_context != context:
+        context = actual_context
+        shown = sanitize_report_url(url, url_context=context)
+    if authentication:
+        return shown, {}, {}, True
+    return (
+        shown,
+        redact_headers(dict(req_headers or {}), url_context=context, base_url=url),
+        redact_headers(dict(resp_headers or {}), url_context=context, base_url=url),
+        False,
+    )
 
 
 def debug_call(func):
@@ -239,13 +216,15 @@ def debug_call(func):
     ``--debug-calls`` is enabled, and records metrics when ``--metrics`` is
     enabled.
 
-    Enhanced with per-call elapsed time measurement, response body preview,
-    and automatic metrics recording.
+    Records elapsed time and available size metrics without reading response
+    bodies for diagnostics. Debug output is metadata-only at every verbosity.
 
     An acquired streamed HTTP response is closed if post-response diagnostics
     fail before handoff. Cleanup failures never replace the diagnostic exception.
     Explicit authentication traffic emits sanitized endpoint/status/timing only;
     token payloads, reason phrases and challenge/redirect headers never reach debug sinks.
+    Destination URL, method, headers and request length come from the same
+    prepared request when Requests exposes it after redirects.
 
     :param func: The function to wrap.
     :type func: callable
@@ -257,8 +236,7 @@ def debug_call(func):
         """Run the request and retain stream ownership until diagnostics complete."""
         # Import here to avoid circular import at module load time
         from regshape.libs.decorators import get_telemetry_config
-        from regshape.libs.decorators.sanitization import sanitize_report_url
-        from regshape.libs.transport.observation import is_authentication_request
+        from regshape.libs.transport.observation import diagnostic_url_context
         config = get_telemetry_config()
 
         if not config.debug_calls_enabled and not config.metrics_enabled:
@@ -307,6 +285,7 @@ def debug_call(func):
                         req_content_length = None
 
         # Measure elapsed time
+        url_context = diagnostic_url_context()
         start = time.perf_counter()
         result = func(*args, **kwargs)
         elapsed = time.perf_counter() - start
@@ -316,8 +295,9 @@ def debug_call(func):
                 # Do not consume a streamed body merely to report diagnostics.
                 is_streaming = bool(kwargs.get('stream'))
                 resp_body = None
-                if not is_streaming and hasattr(result, 'content'):
-                    resp_body = result.content
+                cached_body = getattr(result, "_content", None)
+                if not is_streaming and isinstance(cached_body, bytes):
+                    resp_body = cached_body
 
                 raw_content_length = result.headers.get('Content-Length')
                 resp_content_length = None
@@ -341,37 +321,46 @@ def debug_call(func):
                     )
 
                 if config.debug_calls_enabled:
-                    authentication = is_authentication_request()
-                    debug_url = sanitize_report_url(url) if authentication else url
-                    debug_request_headers = {} if authentication else req_headers
-                    debug_response_headers = {} if authentication else dict(result.headers)
-                    debug_body = None if authentication else resp_body
-                    debug_reason = "" if authentication else getattr(result, 'reason', '')
+                    prepared = getattr(result, "request", None)
+                    if (
+                        isinstance(prepared, requests.PreparedRequest)
+                        and prepared.url is not None and prepared.method is not None
+                    ):
+                        method, url, req_headers = prepared.method, prepared.url, prepared.headers
+                        raw_length = prepared.headers.get("Content-Length")
+                        req_content_length = None
+                        if raw_length is not None:
+                            try:
+                                req_content_length = int(raw_length)
+                            except (ValueError, TypeError):
+                                pass
                     if config.output_format == "json":
                         format_curl_debug_json(
-                            method, debug_url, debug_request_headers,
+                            method, url, req_headers,
                             result.status_code,
-                            debug_reason,
-                            debug_response_headers,
+                            "",
+                            dict(result.headers),
                             config.output,
                             elapsed=elapsed,
-                            resp_body=debug_body,
+                            resp_body=resp_body,
                             req_content_length=req_content_length,
                             verbosity=config.verbosity,
                             log_file=config.log_file,
+                            url_context=url_context,
                         )
                     else:
                         format_curl_debug(
-                            method, debug_url, debug_request_headers,
+                            method, url, req_headers,
                             result.status_code,
-                            debug_reason,
-                            debug_response_headers,
+                            "",
+                            dict(result.headers),
                             config.output,
                             elapsed=elapsed,
-                            resp_body=debug_body,
+                            resp_body=resp_body,
                             req_content_length=req_content_length,
                             verbosity=config.verbosity,
                             log_file=config.log_file,
+                            url_context=url_context,
                         )
         except BaseException as error:
             if kwargs.get("stream") and isinstance(result, requests.Response):
@@ -404,13 +393,17 @@ def http_request(url: str, method: str = "GET", headers: dict | None = None, **k
     from regshape.libs.transport.observation import observed_http_request
 
     session = kwargs.pop("session", None)
+    failure = None
     try:
         return observed_http_request(
             method, url, session=session, headers=headers or {}, **kwargs,
         )
+    except requests.exceptions.RequestException as error:
+        failure = safe_request_error(error)
     except ValueError:
         if kwargs.get("allow_redirects", True):
             raise
-        raise requests.exceptions.RequestException(
+        failure = requests.exceptions.RequestException(
             "Invalid registry request or redirect response"
-        ) from None
+        )
+    raise failure

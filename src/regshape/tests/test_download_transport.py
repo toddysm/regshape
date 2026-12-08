@@ -941,17 +941,18 @@ def test_proxy_pool_creation_is_single_flight_and_bounded(server) -> None:
     {"expires_in": True}, {"expires_in": -1}, {"expires_in": 10**100},
     {"expires_in": "3600"}, {"expires_in": 1, "issued_at": 42},
     {"expires_in": 1, "issued_at": "2026-11-07T00:00:00"},
+    {"expires_in": 1, "issued_at": "https://auth.example/time-canary?sig=value-canary"},
     {"token": "bad token"}, {"token": "\x7f"}, {"token": 42},
 ])
 def test_invalid_token_metadata_rejects_and_closes(changes: dict) -> None:
-    """Malformed expiry/token metadata retains AuthError and releases the bounded response."""
+    """Malformed metadata retains AuthError and releases the response without raw values in its chain."""
     import requests
 
     response = StreamResponse(json.dumps({"token": "synthetic", **changes}).encode())
     with (
         requests.Session() as session,
         patch("regshape.libs.auth.download.http_request", return_value=response) as send,
-        pytest.raises(AuthError),
+        pytest.raises(AuthError) as caught,
     ):
         negotiate_download_token(
             'Bearer realm="https://tokens.example/token",service="registry"',
@@ -962,6 +963,7 @@ def test_invalid_token_metadata_rejects_and_closes(changes: dict) -> None:
     assert send.call_args.kwargs["session"] is session
     assert send.call_args.kwargs["timeout"] == 12
     assert send.call_args.kwargs["allow_redirects"] is False
+    assert caught.value.__cause__ is caught.value.__context__ is None
 
 
 def test_token_payload_limit_and_expiry_metadata() -> None:

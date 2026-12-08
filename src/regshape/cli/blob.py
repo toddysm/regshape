@@ -91,7 +91,7 @@ def blob_head(ctx, repo, digest):
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         info = head_blob(client=client, repo=repo_name, digest=digest)
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
-        emit_error(f"{repo}@{digest}", str(exc))
+        emit_error(f"{repo}@{digest}", exc)
 
     emit_json(info.to_dict())
 
@@ -220,7 +220,7 @@ def blob_get(
                 f"{exc}; registry throttled the download. Adjust --download-retries "
                 "or reduce --concurrency/--ranges-per-blob (or use --sequential).",
             )
-        emit_error(f"{repo}@{digest}", str(exc))
+        emit_error(f"{repo}@{digest}", exc)
 
     return info
 
@@ -269,7 +269,7 @@ def blob_delete(ctx, repo, digest):
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
         delete_blob(client=client, repo=repo_name, digest=digest)
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
-        emit_error(f"{repo}@{digest}", str(exc))
+        emit_error(f"{repo}@{digest}", exc)
 
     emit_json({"digest": digest, "status": "deleted"})
 
@@ -362,9 +362,9 @@ def blob_upload(ctx, repo, source_file, digest, media_type, chunked, chunk_size,
                     content_type=media_type, progress_callback=progress.observe,
                 )
     except OSError as exc:
-        emit_error(source_file, str(exc))
+        emit_error(source_file, exc)
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
-        emit_error(f"{repo}@{digest}", str(exc))
+        emit_error(f"{repo}@{digest}", exc)
 
     emit_json(result.to_dict())
 
@@ -423,6 +423,6 @@ def blob_mount(ctx, repo, digest, from_repo):
             from_repo=from_repo,
         )
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
-        emit_error(f"{repo}@{digest}", str(exc))
+        emit_error(f"{repo}@{digest}", exc)
 
     emit_json(result.to_dict())

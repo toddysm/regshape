@@ -103,7 +103,7 @@ def test_real_ping_exception_rendering(as_json, auth_error):
         expected = {
             "registry": "ghcr.io",
             "reachable": auth_error,
-            "error": str(error),
+            "error": str(error) if auth_error else "Registry request failed: timeout.",
         }
         if auth_error:
             expected.update(
@@ -119,5 +119,5 @@ def test_real_ping_exception_rendering(as_json, auth_error):
         assert "requires authentication" in result.output
     else:
         assert result.output == (
-            "Error: Registry ghcr.io is not reachable: original timeout text\n"
+            "Error: Registry ghcr.io is not reachable: Registry request failed: timeout.\n"
         )

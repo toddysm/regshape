@@ -69,6 +69,7 @@ class TestPingCommand:
             }
         else:
             assert result.stderr == f"Error: Registry docker.io is not reachable: {error}\n"
+        assert result.exception.__cause__ is result.exception.__context__ is None
         ping.assert_not_called()
         request.assert_not_called()
 
@@ -120,11 +121,22 @@ class TestPingCommand:
             result = _runner().invoke(regshape, ["ping", "-r", REGISTRY])
         assert result.exit_code == 1
 
-    def test_request_exception_exits_1(self):
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_request_exception_exits_1(self, as_json):
+        """Both ping output shapes discard raw Requests fields and chains from their error exit."""
+        raw = requests.ConnectionError(
+            "https://storage.example/private-canary?sig=signature-canary",
+            request=requests.Request("GET", "https://example/?sig=request-canary").prepare(),
+        )
+        raw.__cause__ = ValueError("cause-canary")
         with patch("regshape.cli.ping.ping_registry",
-                   side_effect=requests.exceptions.ConnectionError("connection error")):
-            result = _runner().invoke(regshape, ["ping", "-r", REGISTRY])
+                   side_effect=raw):
+            result = _runner().invoke(
+                regshape, ["ping", "-r", REGISTRY, *(["--json"] if as_json else [])],
+            )
         assert result.exit_code == 1
+        assert result.exception.__cause__ is result.exception.__context__ is None
+        assert "connection error" in result.stderr and "canary" not in result.stderr
 
     def test_registry_option_required(self):
         result = _runner().invoke(regshape, ["ping"])

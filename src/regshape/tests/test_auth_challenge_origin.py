@@ -414,7 +414,7 @@ def test_token_transport_errors_preserve_retry_policy_and_sanitization(
                 worker.get(BLOB, stream=True)
             assert type(caught.value) is error_type
             assert caught.value.request is None and caught.value.response is None
-            assert caught.value.__cause__ is None and caught.value.__suppress_context__
+            assert caught.value.__cause__ is caught.value.__context__ is None
         assert worker._download_context.active == 0
     assert attempts == (2 if successful else retry_budget + 1)
     assert sleep.call_count == (1 if successful else retry_budget)
