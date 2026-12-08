@@ -27,7 +27,7 @@ from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, CatalogError, CatalogNotSupportedError
 from regshape.libs.models.catalog import RepositoryCatalog
-from regshape.libs.models.error import OciErrorResponse
+from regshape.libs._http import registry_error_detail
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.observation import registry_request
 
@@ -144,6 +144,9 @@ def _raise_for_catalog_error(
 ) -> None:
     """Raise on non-2xx responses for a catalog operation.
 
+    Retain status/recognized OCI codes, not remote prose or unvalidated selectors.
+    Requests read failures take precedence with safe detail and no raw chain.
+
     Status-to-exception mapping:
 
     * 401 → :class:`~regshape.libs.errors.AuthError`
@@ -159,28 +162,26 @@ def _raise_for_catalog_error(
     if 200 <= response.status_code < 300:
         return
 
-    detail = (
-        OciErrorResponse.from_response(response).first_detail() or response.text[:200]
-    )
+    detail = registry_error_detail(response)
 
     if response.status_code == 401:
         raise AuthError(
-            f"Authentication failed for {registry}",
-            detail or "HTTP 401",
+            "Authentication failed",
+            detail,
         )
     if response.status_code == 403:
         raise AuthError(
-            f"Authorisation denied for {registry}",
-            detail or "HTTP 403",
+            "Authorisation denied",
+            detail,
         )
     if response.status_code in (404, 405):
         raise CatalogNotSupportedError(
-            f"Registry does not support the catalog API: {registry}",
-            detail or f"HTTP {response.status_code}",
+            "Registry does not support the catalog API",
+            detail,
         )
     raise CatalogError(
-        f"Registry error for {registry}",
-        detail or f"HTTP {response.status_code}",
+        "Registry error during catalog request",
+        detail,
     )
 
 

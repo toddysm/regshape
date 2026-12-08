@@ -295,7 +295,7 @@ class TestTagRedirectSafety:
         assert "synthetic-secret" not in str(error.value)
         assert "synthetic-secret" not in rendered
         assert "synthetic-secret" not in caplog.text
-        assert error.value.__suppress_context__
+        assert error.value.__cause__ is error.value.__context__ is None
         assert send.call_count == 1
         exchange.assert_not_called()
 

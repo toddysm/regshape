@@ -149,7 +149,7 @@ def referrer_list(
                 artifact_type=artifact_type,
             )
     except (AuthError, ManifestError, ReferrerError, requests.exceptions.RequestException) as exc:
-        emit_error(image_ref, str(exc))
+        emit_error(image_ref, exc)
 
     if as_json:
         emit_json(result.to_dict(), output)

@@ -761,7 +761,9 @@ def test_failed_redirect_chain_counts_every_dispatch(client):
                     coordinator.run([[blob.job()]], on_result=lambda value: None)
             assert coordinator.snapshot().request_count == 2
             assert coordinator.snapshot(blob.transfer_id).request_count == 2
-    assert caught.value is primary
+    assert caught.value is not primary
+    assert str(caught.value) == "Registry request failed: connection error."
+    assert caught.value.__cause__ is caught.value.__context__ is None
     assert len(calls) == 2
 
 

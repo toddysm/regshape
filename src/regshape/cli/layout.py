@@ -868,7 +868,7 @@ def push_cmd(
                 )
     except (ArtifactError, LayoutError, AuthError, BlobError, ManifestError,
             OSError, requests.exceptions.RequestException) as exc:
-        emit_error(dest_display, str(exc))
+        emit_error(dest_display, exc)
 
     # --- Output ---
     if as_json:

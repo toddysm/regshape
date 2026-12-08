@@ -116,7 +116,7 @@ def login(ctx, registry, username, password, password_stdin, docker_config):
     except CredentialStoreError as e:
         emit_error(registry, f"Could not store credentials: {e.error}")
     except (AuthError, requests.exceptions.RequestException) as e:
-        emit_error(registry, str(e))
+        emit_error(registry, e)
 
     # --- Success output ------------------------------------------------------
     click.echo("Login succeeded.")

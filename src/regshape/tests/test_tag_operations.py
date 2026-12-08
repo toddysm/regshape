@@ -197,18 +197,21 @@ class TestRaiseForListError:
         for code in (200, 201, 202):
             _raise_for_list_error(_make_response(code), REGISTRY, REPO)
 
-    def test_404_raises_tag_error_with_repository_in_message(self):
-        with pytest.raises(TagError, match=REPO):
+    def test_404_raises_tag_error_with_status(self):
+        """Status remains available without reflecting unvalidated helper arguments."""
+        with pytest.raises(TagError, match="HTTP 404"):
             _raise_for_list_error(_make_response(404), REGISTRY, REPO)
 
-    def test_401_raises_auth_error_with_registry_in_message(self):
-        with pytest.raises(AuthError, match=REGISTRY):
+    def test_401_raises_auth_error_with_status(self):
+        """The authentication class and HTTP classification remain stable."""
+        with pytest.raises(AuthError, match="HTTP 401"):
             _raise_for_list_error(_make_response(401), REGISTRY, REPO)
 
     def test_oci_error_detail_used_when_present(self):
+        """Known codes survive while free-form repository messages do not."""
         body = json.dumps({"errors": [{"code": "NAME_UNKNOWN", "message": "repo not found"}]})
         resp = _make_response(404, body=body)
-        with pytest.raises(TagError, match="repo not found"):
+        with pytest.raises(TagError, match="NAME_UNKNOWN"):
             _raise_for_list_error(resp, REGISTRY, REPO)
 
     def test_503_raises_tag_error(self):
@@ -243,7 +246,8 @@ class TestRaiseForDeleteError:
             _raise_for_delete_error(_make_response(400), REGISTRY, REPO, TAG)
 
     def test_oci_error_detail_used_when_present(self):
+        """Deletion diagnostics retain the safe code instead of server prose."""
         body = json.dumps({"errors": [{"code": "UNSUPPORTED", "message": "deletion disabled"}]})
         resp = _make_response(405, body=body)
-        with pytest.raises(TagError, match="deletion disabled"):
+        with pytest.raises(TagError, match="UNSUPPORTED"):
             _raise_for_delete_error(resp, REGISTRY, REPO, TAG)

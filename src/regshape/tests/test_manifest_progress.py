@@ -754,7 +754,7 @@ def test_observer_failure_after_first_payload_chunk() -> None:
 
 @pytest.mark.parametrize("middleware", [False, True])
 def test_transport_failure_before_response(middleware: bool) -> None:
-    """Failure before acquiring a response preserves the error and reports no received bytes."""
+    """Failure before response acquisition preserves its type/precedence but discards raw details."""
     failure = requests.exceptions.Timeout("synthetic timeout")
     events: list[ManifestProgress] = []
     with (
@@ -768,7 +768,9 @@ def test_transport_failure_before_response(middleware: bool) -> None:
             ACCEPT,
             progress_callback=events.append,
         )
-    assert caught.value is failure
+    assert type(caught.value) is type(failure) and caught.value is not failure
+    assert caught.value.__cause__ is caught.value.__context__ is None
+    assert str(caught.value) == "Registry request failed: timeout."
     assert [e.phase for e in events] == [ManifestPhase.PREPARING, ManifestPhase.FAILED]
 
 
@@ -928,7 +930,7 @@ def test_immutable_primary_survives_cleanup_and_logging_failure() -> None:
 
 @pytest.mark.parametrize("status", [404, 500])
 def test_truncated_error_body_preserves_original_transport_failure(status: int) -> None:
-    """Tolerant OCI error parsing must not swallow a live response framing failure."""
+    """A first-read framing failure wins over HTTP parsing, without retaining its raw chain."""
     response = StreamResponse(b"", status, {"Content-Length": "100"})
     response.raw.close()
     response.raw = HTTPResponse(
@@ -956,7 +958,9 @@ def test_truncated_error_body_preserves_original_transport_failure(status: int) 
         pytest.raises(requests.exceptions.ChunkedEncodingError) as caught,
     ):
         get_manifest(client(), REPO, "v1", ACCEPT, progress_callback=events.append)
-    assert len(failures) == 1 and caught.value is failures[0]
+    assert len(failures) == 1 and type(caught.value) is type(failures[0])
+    assert caught.value is not failures[0]
+    assert caught.value.__cause__ is caught.value.__context__ is None
     assert iterate.call_count == response.close_calls == 1
     assert [event.phase for event in events] == [
         ManifestPhase.PREPARING,

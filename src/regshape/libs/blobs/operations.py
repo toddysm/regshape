@@ -31,7 +31,7 @@ from urllib.parse import parse_qsl, urlparse
 
 import requests
 
-from regshape.libs._http import ClosingResponse
+from regshape.libs._http import ClosingResponse, registry_error_detail
 from regshape.libs._http import download_total as _download_total
 from regshape.libs._pull_report import PullReport, verified_download
 from regshape.libs._push_report import PushReport
@@ -53,7 +53,6 @@ from regshape.libs.models.blob import (
     BlobUploadResult,
     BlobUploadSession,
 )
-from regshape.libs.models.error import OciErrorResponse
 from regshape.libs.progress import (
     ProgressCallback,
     TransferDirection,
@@ -1082,6 +1081,9 @@ def _raise_for_blob_error(
 ) -> None:
     """Raise on non-2xx responses for blob content-read and delete operations.
 
+    Retain HTTP status/recognized OCI codes, not remote prose or resource selectors.
+    Requests body-read failures retain their class with safe detail and no raw chain.
+
     * 401 → :class:`~regshape.libs.errors.AuthError`
     * 404 → :class:`~regshape.libs.errors.BlobError` "Blob not found"
     * 405 → :class:`~regshape.libs.errors.BlobError` "not supported"
@@ -1093,30 +1095,28 @@ def _raise_for_blob_error(
     if 200 <= response.status_code < 300:
         return
 
-    detail = (
-        OciErrorResponse.from_response(response).first_detail() or response.text[:200]
-    )
+    detail = registry_error_detail(response)
 
     if response.status_code == 401:
         raise AuthError(
-            f"Authentication failed for {registry}",
-            detail or "HTTP 401",
+            "Authentication failed",
+            detail,
         )
     if response.status_code == 404:
         raise BlobError(
-            f"Blob not found: {registry}/{repo}@{digest}",
-            detail or "HTTP 404",
+            "Blob not found",
+            detail,
             status_code=404,
         )
     if response.status_code == 405:
         raise BlobError(
             "Operation not supported by this registry",
-            detail or "HTTP 405",
+            detail,
             status_code=405,
         )
     raise BlobError(
-        f"Registry error for {registry}/{repo}",
-        detail or f"HTTP {response.status_code}",
+        "Registry error during blob request",
+        detail,
         status_code=response.status_code,
     )
 
@@ -1129,6 +1129,7 @@ def _raise_for_upload_error(
     """Raise on non-2xx responses during a blob upload workflow.
 
     Used for POST (initiate), PATCH (chunks), and PUT (completing) stages.
+    Retain status/recognized OCI codes, never remote prose or upload session IDs.
 
     * 401 → :class:`~regshape.libs.errors.AuthError`
     * 400 → :class:`~regshape.libs.errors.BlobError` "Invalid upload"
@@ -1142,32 +1143,33 @@ def _raise_for_upload_error(
     if 200 <= response.status_code < 300:
         return
 
-    detail = (
-        OciErrorResponse.from_response(response).first_detail() or response.text[:200]
-    )
+    detail = registry_error_detail(response)
 
     if response.status_code == 401:
         raise AuthError(
-            f"Authentication failed for {registry}",
-            detail or "HTTP 401",
+            "Authentication failed",
+            detail,
         )
     if response.status_code == 400:
         raise BlobError(
-            f"Invalid upload: {detail or 'HTTP 400'}",
-            f"registry={registry}",
+            "Invalid upload",
+            detail,
+            status_code=400,
         )
     if response.status_code == 404:
-        sid = session_id or "unknown"
         raise BlobError(
-            f"Upload session not found: {sid}",
-            detail or "HTTP 404",
+            "Upload session not found",
+            detail,
+            status_code=404,
         )
     if response.status_code == 416:
         raise BlobError(
             "Offset mismatch during chunked upload",
-            detail or "HTTP 416",
+            detail,
+            status_code=416,
         )
     raise BlobError(
         "Registry error during blob upload",
-        detail or f"HTTP {response.status_code}",
+        detail,
+        status_code=response.status_code,
     )

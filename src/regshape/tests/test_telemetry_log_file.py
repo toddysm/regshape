@@ -28,6 +28,183 @@ from regshape.libs.decorators.output import (
 from regshape.libs.decorators.metrics import PerformanceMetrics
 
 
+@pytest.mark.parametrize("output_format", ["text", "json"])
+@pytest.mark.parametrize("direct", [False, True])
+def test_debug_metadata_policy_covers_primary_and_log(output_format, direct) -> None:
+    """Direct/decorated debug output cannot leak URLs through headers, previews or reasons."""
+    import requests
+    from regshape.libs.decorators import ReportURLContext
+    from regshape.libs.decorators.call_details import debug_call, format_curl_debug, format_curl_debug_json
+
+    url = "https://user-canary:password-canary@registry.example/v2/repo/blobs/uploads/session-canary?sig=signature-canary&secret-name-canary=value#fragment-canary"
+    headers = {
+        "Location": "/v2/repo/blobs/uploads/header-session-canary?_state=state-canary",
+        "Link": '</v2/repo/tags/list?secret-query-canary=value>; rel="next"; extension-name-canary="extension-value-canary"',
+        "WWW-Authenticate": 'Bearer realm="https://auth.example/realm-canary?token=realm-token-canary", service="service-canary", unknown-name-canary="unknown-value-canary"',
+        "Content-Type": 'application/json; charset=utf-8; media-name-canary="media-value-canary"',
+        "Accept": 'application/json; q=0.5; accept-name-canary="accept-value-canary"',
+        "X-Custom": "header-value-canary",
+        "Authorization": "Bearer credential-canary",
+    }
+    primary, log = io.StringIO(), io.StringIO()
+    body = b'{"echo":"body-canary https://storage.example/?sig=echo-signature-canary"}'
+    if direct:
+        formatter = format_curl_debug_json if output_format == "json" else format_curl_debug
+        formatter(
+            "PUT", url, headers, 404, "reason-canary", headers, primary,
+            resp_body=body, verbosity=2, elapsed=0.25, log_file=log,
+            url_context=ReportURLContext("registry", "https://registry.example", repository="repo"),
+        )
+    else:
+        class NoBodyRead(requests.Response):
+            """Expose cached bytes but fail any diagnostic attempt to read content."""
+
+            @property
+            def content(self):
+                """Reject active reads; diagnostic byte sizes must use the existing cache."""
+                raise AssertionError("diagnostics read response content")
+
+        response = NoBodyRead()
+        response.status_code, response.headers, response.reason = 404, headers, "reason-canary"
+        response._content = body
+        response.request = requests.Request("PUT", url).prepare()
+
+        @debug_call
+        def send(url, method="PUT", headers=None):
+            """Return an already received response without any network dispatch."""
+            return response
+
+        with telemetry_session(TelemetryConfig(
+            debug_calls_enabled=True, output_format=output_format,
+            verbosity=2, output=primary, log_file=log,
+        )):
+            assert send(url, headers=headers) is response
+    assert primary.getvalue() == log.getvalue()
+    assert "canary" not in primary.getvalue()
+    assert "404" in primary.getvalue()
+    assert "application/json; charset=utf-8" in primary.getvalue()
+    if output_format == "json":
+        event = json.loads(primary.getvalue())
+        assert event["response"]["reason"] == ""
+        assert event["response"]["body_preview"] is None
+        assert event["response"]["body_size"] == len(body)
+
+
+@pytest.mark.parametrize("formatter_name", ["format_curl_debug", "format_curl_debug_json"])
+def test_direct_debug_rejects_malformed_authority_without_retaining_parse_errors(formatter_name) -> None:
+    """Malformed URLs with explicit context fail before output without a raw parser exception chain."""
+    from regshape.libs.decorators import ReportURLContext, call_details
+
+    output = io.StringIO()
+    with pytest.raises(ValueError) as caught:
+        getattr(call_details, formatter_name)(
+            "GET", "https://registry.example:port-canary/private", {}, 200, "", {}, output,
+            url_context=ReportURLContext("registry", "https://registry.example"),
+        )
+    assert output.getvalue() == ""
+    assert "canary" not in str(caught.value)
+    assert caught.value.__cause__ is caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("explicit_context", [False, True])
+def test_authentication_debug_keeps_whole_header_and_body_suppression(explicit_context) -> None:
+    """Direct auth context and marked exchanges both hide headers and body-derived sizes."""
+    from regshape.libs.decorators import ReportURLContext
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+    from regshape.libs.transport.observation import observe_authentication
+
+    output = io.StringIO()
+    emit = format_curl_debug_json if explicit_context else observe_authentication(format_curl_debug_json)
+    emit(
+        "POST", "https://auth.example/token", {"Content-Type": "application/json"},
+        200, "reason-canary", {"Location": "https://storage.example/private-canary"}, output,
+        resp_body=b"token-canary",
+        url_context=ReportURLContext("authentication", "https://auth.example") if explicit_context else None,
+    )
+    event = json.loads(output.getvalue())
+    assert event["request"]["headers"] == event["response"]["headers"] == {}
+    assert event["response"]["body_preview"] is None and event["response"]["body_size"] == 0
+    assert "canary" not in output.getvalue()
+
+
+@pytest.mark.parametrize("operation", ["upload", "blob", "manifest", "tag-list", "tag-delete", "catalog", "referrers"])
+@pytest.mark.parametrize("status", [400, 404])
+def test_operation_errors_do_not_retain_remote_payloads(operation, status) -> None:
+    """Library error classes/status/canonical codes survive without server-controlled detail."""
+    import requests
+    from regshape.libs.blobs import operations as blobs
+    from regshape.libs.manifests import operations as manifests
+    from regshape.libs.tags import operations as tags
+    from regshape.libs.catalog import operations as catalog
+    from regshape.libs.referrers import operations as referrers
+    from regshape.libs.errors import BlobError, ManifestError, TagError, CatalogError, ReferrerError
+
+    functions = {
+        "upload": (blobs._raise_for_upload_error, BlobError, ("registry-canary", "session-canary")),
+        "blob": (blobs._raise_for_blob_error, BlobError, ("registry-canary", "repo-canary", "digest-canary")),
+        "manifest": (manifests._raise_for_manifest_error, ManifestError, ("registry-canary", "repo-canary", "reference-canary")),
+        "tag-list": (tags._raise_for_list_error, TagError, ("registry-canary", "repo-canary")),
+        "tag-delete": (tags._raise_for_delete_error, TagError, ("registry-canary", "repo-canary", "tag-canary")),
+        "catalog": (catalog._raise_for_catalog_error, CatalogError, ("registry-canary",)),
+        "referrers": (referrers._raise_for_list_error, ReferrerError, ("registry-canary", "repo-canary", "digest-canary")),
+    }
+    function, error_type, args = functions[operation]
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps({"errors": [{
+        "code": "BLOB_UPLOAD_UNKNOWN", "message": "https://storage.example/echo-canary?sig=signature-canary",
+        "detail": {"session": "session-canary"},
+    }]}).encode()
+    with pytest.raises(error_type) as caught:
+        function(response, *args)
+    error = caught.value
+    assert str(status) in str(error) and "BLOB_UPLOAD_UNKNOWN" in str(error)
+    assert "canary" not in str(error) + repr(error.args) + repr(vars(error))
+    assert error.__cause__ is error.__context__ is None
+    if isinstance(error, BlobError):
+        assert error.status_code == status
+
+
+@pytest.mark.parametrize("error_name", ["ConnectionError", "Timeout", "InvalidURL", "ChunkedEncodingError"])
+def test_raw_transport_errors_are_detached_before_library_handoff(error_name) -> None:
+    """Shared HTTP callers receive the original Requests class with no secret-bearing fields/chains."""
+    import requests
+    from regshape.libs.decorators.call_details import http_request
+
+    error_type = getattr(requests.exceptions, error_name)
+    raw = error_type("raw-message-canary", request=requests.Request("GET", "https://example/?sig=request-canary").prepare())
+    raw.__cause__ = ValueError("raw-cause-canary")
+    with patch("requests.request", side_effect=raw), pytest.raises(error_type) as caught:
+        http_request("https://registry.example/v2/")
+    error = caught.value
+    assert type(error) is error_type and error is not raw
+    assert error.request is error.response is None
+    assert error.__cause__ is error.__context__ is None
+    assert "canary" not in str(error) + repr(error.args) + repr(vars(error))
+
+
+def test_middleware_logs_do_not_capture_raw_failures(caplog) -> None:
+    """Normal and exception log records, including structured extras, contain only safe metadata."""
+    import logging
+    import requests
+    from regshape.libs.transport.middleware import LoggingMiddleware
+    from regshape.libs.transport.models import RegistryRequest
+
+    middleware = LoggingMiddleware("regshape.safety-test")
+    request = RegistryRequest(
+        "GET", "https://registry.example/private-canary?sig=signature-canary",
+        headers={"X-Custom": "header-canary", "Content-Type": "application/json; name-canary=value-canary"},
+    )
+    raw = requests.ConnectionError("error-canary")
+    caplog.set_level(logging.INFO, logger="regshape.safety-test")
+    middleware.process_request(request)
+    with pytest.raises(requests.ConnectionError):
+        middleware.handle_error(request, raw)
+    assert len(caplog.records) == 2
+    assert all(not record.exc_info for record in caplog.records)
+    assert "canary" not in caplog.text + repr([vars(record) for record in caplog.records])
+
+
 class TestTelemetryWrite:
     """Tests for the telemetry_write() helper."""
 

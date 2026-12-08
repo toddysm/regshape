@@ -1,7 +1,8 @@
 """Shared response sizing, ownership and secondary-failure diagnostics.
 
-These internal helpers do not consume response bodies or render terminal output.
-Keeping them outside the transport package avoids decorator/client import cycles.
+Only error-detail extraction consumes an existing operation error body; none of
+these helpers renders terminal output. Keeping them outside the transport package
+avoids decorator/client import cycles.
 """
 
 import logging
@@ -12,8 +13,49 @@ from typing import Literal
 import requests
 
 from regshape.libs._logging import emit_log
+from regshape.libs.errors import safe_error_message
 
 logger = logging.getLogger(__name__)
+
+_OCI_ERROR_CODES = frozenset({
+    "BLOB_UNKNOWN", "BLOB_UPLOAD_INVALID", "BLOB_UPLOAD_UNKNOWN", "DIGEST_INVALID",
+    "MANIFEST_BLOB_UNKNOWN", "MANIFEST_INVALID", "MANIFEST_UNKNOWN",
+    "MANIFEST_UNVERIFIED", "NAME_INVALID", "NAME_UNKNOWN", "SIZE_INVALID",
+    "TAG_INVALID", "UNAUTHORIZED", "DENIED", "UNSUPPORTED", "TOOMANYREQUESTS",
+})
+
+
+def safe_request_error(error: requests.exceptions.RequestException) -> requests.exceptions.RequestException:
+    """Construct the same Requests failure class without raw messages, fields or chains.
+
+    Callers raise the result only after leaving the raw handler. JSON decoding's
+    special constructor receives an empty document, never the remote payload.
+    """
+    message = safe_error_message(error)
+    if isinstance(error, requests.exceptions.JSONDecodeError):
+        return requests.exceptions.JSONDecodeError(message, "", 0)
+    return type(error)(message)
+
+
+def registry_error_detail(response: requests.Response) -> str:
+    """Return HTTP status and a recognized OCI code, never free-form payload text.
+
+    Keep the existing error-body read and its failure precedence, but translate
+    Requests read failures outside their handler without retaining raw chains.
+    Unknown/vendor codes, messages and details are intentionally not disclosed.
+    """
+    from regshape.libs.models.error import OciErrorResponse
+
+    failure = None
+    try:
+        _ = response.content
+    except requests.exceptions.RequestException as error:
+        failure = safe_request_error(error)
+    if failure is not None:
+        raise failure
+    errors = OciErrorResponse.from_response(response).errors
+    code = errors[0].code if errors and errors[0].code in _OCI_ERROR_CODES else None
+    return f"HTTP {response.status_code}" + (f"; {code}" if code else "")
 
 
 def download_total(headers: Mapping[str, str]) -> int | None:

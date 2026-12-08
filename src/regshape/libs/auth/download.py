@@ -182,15 +182,21 @@ def _password_token_payload(
                 )) as response:
                     payload = _token_payload(response)
             except (AuthError, requests.exceptions.RequestException):
+                rejected = True
+            else:
+                rejected = False
+            if rejected:
                 from regshape.libs._logging import emit_log
 
                 emit_log(logging.getLogger(__name__), logging.WARNING,
                     "ACR refresh-token exchange failed; retaining original token rejection",
                     method="warning",
                 )
-                raise AuthError("Token request failed", "Status code: 401") from None
+                raise AuthError("Token request failed", "Status code: 401")
     except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
-        raise type(error)("Download token transport failed") from None
+        failure = type(error)("Download token transport failed")
     except requests.exceptions.RequestException:
-        raise AuthError("Download token transport failed") from None
-    return payload
+        failure = AuthError("Authentication token request failed: request error.")
+    else:
+        return payload
+    raise failure

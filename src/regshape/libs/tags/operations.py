@@ -32,7 +32,7 @@ import requests
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ReferenceValidationError, TagError
-from regshape.libs.models.error import OciErrorResponse
+from regshape.libs._http import registry_error_detail
 from regshape.libs.models.tags import TagList
 from regshape.libs.refs import format_ref, is_digest
 from regshape.libs.transport import RegistryClient
@@ -439,6 +439,9 @@ def _raise_for_list_error(
 ) -> None:
     """Raise on non-2xx responses for a tag-list operation.
 
+    Retain status/recognized OCI codes, not remote prose or unvalidated selectors.
+    Requests read failures take precedence with safe detail and no raw chain.
+
     * 401 → :class:`~regshape.libs.errors.AuthError`
     * 404 → :class:`~regshape.libs.errors.TagError` "Repository not found"
     * other → :class:`~regshape.libs.errors.TagError` generic
@@ -449,23 +452,21 @@ def _raise_for_list_error(
     if 200 <= response.status_code < 300:
         return
 
-    detail = (
-        OciErrorResponse.from_response(response).first_detail() or response.text[:200]
-    )
+    detail = registry_error_detail(response)
 
     if response.status_code == 401:
         raise AuthError(
-            f"Authentication failed for {registry}",
-            detail or "HTTP 401",
+            "Authentication failed",
+            detail,
         )
     if response.status_code == 404:
         raise TagError(
-            f"Repository not found: {registry}/{repo}",
-            detail or "HTTP 404",
+            "Repository not found",
+            detail,
         )
     raise TagError(
-        f"Registry error for {registry}/{repo}",
-        detail or f"HTTP {response.status_code}",
+        "Registry error during tag listing",
+        detail,
     )
 
 
@@ -476,6 +477,9 @@ def _raise_for_delete_error(
     tag: str,
 ) -> None:
     """Raise on non-2xx responses for a tag-delete operation.
+
+    Retain status/recognized OCI codes, not remote prose or unvalidated selectors.
+    Requests read failures take precedence with safe detail and no raw chain.
 
     * 401 → :class:`~regshape.libs.errors.AuthError`
     * 404 → :class:`~regshape.libs.errors.TagError` "Tag not found"
@@ -488,27 +492,24 @@ def _raise_for_delete_error(
     if 200 <= response.status_code < 300:
         return
 
-    detail = (
-        OciErrorResponse.from_response(response).first_detail() or response.text[:200]
-    )
-    ref_str = format_ref(registry, repo, tag)
+    detail = registry_error_detail(response)
 
     if response.status_code == 401:
         raise AuthError(
-            f"Authentication failed for {registry}",
-            detail or "HTTP 401",
+            "Authentication failed",
+            detail,
         )
     if response.status_code == 404:
         raise TagError(
-            f"Tag not found: {ref_str}",
-            detail or "HTTP 404",
+            "Tag not found",
+            detail,
         )
     if response.status_code in (400, 405):
         raise TagError(
             "Tag deletion is not supported by this registry",
-            detail or f"HTTP {response.status_code}",
+            detail,
         )
     raise TagError(
-        f"Registry error for {ref_str}",
-        detail or f"HTTP {response.status_code}",
+        "Registry error during tag deletion",
+        detail,
     )

@@ -564,7 +564,12 @@ def test_failed_intermediate_redirect_preserves_exception_and_chain(reports, net
     with reports.operation("download", "pull"):
         with pytest.raises(type(error)) as caught:
             _client().get(PATH)
-        assert caught.value is error
+        if isinstance(error, requests.RequestException):
+            assert caught.value is not error
+            assert str(caught.value) == "Registry request failed: connection error."
+            assert caught.value.__cause__ is caught.value.__context__ is None
+        else:
+            assert caught.value is error
     _, rows, calls = _result(reports, network)
     assert rows[0].redirect_to_sequence == 2
     assert rows[1].status is rows[1].headers_s is rows[1].full_response_s is None
@@ -858,7 +863,7 @@ def test_pooled_redirect_counts_match_physical_adapter_dispatches(reports, netwo
 
 
 def test_dispatch_failure_remains_primary_when_terminal_observer_also_fails(reports, network, monkeypatch, caplog):
-    """Secondary observation failure is surfaced without replacing the exact transport failure."""
+    """Secondary observation failure cannot displace the safely classified transport failure."""
     primary = requests.ConnectionError("primary-canary")
     secondary = RequestReportError("spool_write")
     network.routes = [primary]
@@ -873,7 +878,9 @@ def test_dispatch_failure_remains_primary_when_terminal_observer_also_fails(repo
         monkeypatch.setattr(scope, "finish_request", finish)
         with pytest.raises(requests.ConnectionError) as caught:
             _client().get(PATH)
-        assert caught.value is primary
+        assert caught.value is not primary
+        assert str(caught.value) == "Registry request failed: connection error."
+        assert caught.value.__cause__ is caught.value.__context__ is None
     _, rows, _ = _result(reports, network)
     assert rows[0].failure.stage == "dispatch"
     assert "preserving the original error" in caplog.text

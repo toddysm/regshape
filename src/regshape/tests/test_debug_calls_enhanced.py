@@ -84,17 +84,20 @@ class TestFormatCurlDebugEnhanced:
         assert "* Elapsed:" not in text
 
     def test_body_preview_present(self):
+        """Safe debug output omits response payloads even when already available."""
         text, _ = self._capture(
             resp_body=b'{"status": "ok"}',
             verbosity=1,
         )
-        assert '* Body: {"status": "ok"}' in text
+        assert "* Body:" not in text and '"status"' not in text
 
     def test_empty_body_preview(self):
+        """Omitted previews are not reported as measured empty bodies."""
         text, _ = self._capture(resp_body=None, verbosity=1)
-        assert "* Body: (empty)" in text
+        assert "* Body:" not in text
 
     def test_binary_body_preview(self):
+        """Binary payloads are subject to the same metadata-only policy."""
         text, _ = self._capture(
             resp_body=b"\x00\x01\x02",
             verbosity=1,
@@ -113,7 +116,7 @@ class TestFormatCurlDebugEnhanced:
             resp_body=b"\x00\x01\x02" * 100,
             verbosity=1,
         )
-        assert "<binary, 300 bytes>" in buf.getvalue()
+        assert "* Body:" not in buf.getvalue()
 
     def test_req_content_length_line(self):
         text, _ = self._capture(req_content_length=1234)
@@ -149,6 +152,7 @@ class TestFormatCurlDebugEnhanced:
         assert "* Elapsed:" in log
 
     def test_verbosity_2_full_body(self):
+        """Verbose mode cannot restore suppressed payload contents."""
         body = b'{"key": "' + b'x' * 500 + b'"}'
         buf = io.StringIO()
         format_curl_debug(
@@ -164,5 +168,4 @@ class TestFormatCurlDebugEnhanced:
         )
         text = buf.getvalue()
         assert "..." not in text
-        # Full body should be present
-        assert 'x' * 500 in text
+        assert 'x' * 500 not in text

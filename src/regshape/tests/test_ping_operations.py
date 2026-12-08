@@ -218,7 +218,8 @@ class TestPing:
         requests.exceptions.RequestException,
     ])
     def test_transport_error_detail_in_both_modes(self, error_type, raise_on_auth):
-        """Both modes raise PingError with the original transport cause and detail."""
+        """Both modes retain the transport class while discarding its raw detail/chain."""
+        from regshape.libs.errors import safe_error_message
         client = _mock_client()
         error = error_type("transport diagnostic")
         client.get.side_effect = error
@@ -226,8 +227,10 @@ class TestPing:
         with pytest.raises(PingError) as raised:
             ping(client, raise_on_auth=raise_on_auth)
 
-        assert raised.value.__cause__ is error
-        assert raised.value.detail == "transport diagnostic"
+        cause = raised.value.__cause__
+        assert type(cause) is error_type and cause is not error
+        assert raised.value.__context__ is cause.__cause__ is cause.__context__ is None
+        assert raised.value.detail == safe_error_message(error)
 
 
 class TestPingErrorDetail:

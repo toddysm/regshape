@@ -23,6 +23,7 @@ import time
 
 import requests
 
+from regshape.libs._http import safe_request_error
 from regshape.libs.errors import AuthError, PingError
 from regshape.libs.transport import RegistryClient
 
@@ -118,7 +119,10 @@ def ping(client: RegistryClient, *, raise_on_auth: bool = True) -> PingResult:
     :raises AuthError: On HTTP 401 or transport authentication failure when
         ``raise_on_auth`` is ``True``.
     :raises PingError: On connection, DNS, timeout, or other request errors.
+        Transport causes preserve their class but omit raw Requests text,
+        request/response fields and chains.
     """
+    failure = None
     try:
         start = time.monotonic()
         response = client.get("/v2/")
@@ -127,21 +131,13 @@ def ping(client: RegistryClient, *, raise_on_auth: bool = True) -> PingResult:
         if raise_on_auth:
             raise
         return PingResult.from_auth_error(exc)
-    except requests.exceptions.ConnectionError as exc:
-        raise PingError(
-            f"Registry {client.config.registry} is not reachable",
-            str(exc),
-        ) from exc
-    except requests.exceptions.Timeout as exc:
-        raise PingError(
-            f"Registry {client.config.registry} is not reachable",
-            "Connection timed out",
-        ) from exc
     except requests.exceptions.RequestException as exc:
+        failure = safe_request_error(exc)
+    if failure is not None:
         raise PingError(
             f"Registry {client.config.registry} is not reachable",
-            str(exc),
-        ) from exc
+            str(failure),
+        ) from failure
 
     api_version = response.headers.get("Docker-Distribution-API-Version")
     latency_ms = round(elapsed_ms, 1)

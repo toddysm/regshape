@@ -190,6 +190,17 @@ def is_authentication_request() -> bool:
     return _authentication.get()
 
 
+def diagnostic_url_context() -> ReportURLContext | None:
+    """Snapshot public evidence only for the next authorized terminal dispatch.
+
+    The debug wrapper calls this before the HTTP observer consumes the
+    capability. Hooks and output callbacks cannot borrow a caller's context.
+    Absent report provenance, formatters remain conservative.
+    """
+    logical = _registry_dispatch.get()
+    return logical.url_context if logical is not None and logical is _logical.get() else None
+
+
 class _LogicalCall:
     """Bounded identity shared by actual retry/auth resends of one logical call."""
 

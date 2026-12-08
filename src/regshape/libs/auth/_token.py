@@ -9,7 +9,7 @@ import requests
 
 from regshape.libs._http import ClosingResponse, close_response
 from regshape.libs.decorators.call_details import http_request
-from regshape.libs.errors import AuthError, IdentityTokenError, ManifestError
+from regshape.libs.errors import AuthError, IdentityTokenError, ManifestError, safe_error_message
 
 _TOKEN_CLIENT_ID = "regshape"
 
@@ -93,17 +93,23 @@ def _token_payload(response: requests.Response) -> dict:
     if response.status_code != 200:
         raise AuthError("Token request failed", f"Status code: {response.status_code}")
     payload = bytearray()
+    invalid_encoding = False
     try:
         for chunk in entity_chunks(response, 65_536):
             if len(payload) + len(chunk) > 1_048_576:
                 raise AuthError("Token response exceeds the authentication byte limit")
             payload.extend(chunk)
     except ManifestError:
-        raise AuthError("Invalid token response encoding") from None
+        invalid_encoding = True
+    if invalid_encoding:
+        raise AuthError("Invalid token response encoding")
+    invalid = False
     try:
         value = json.loads(payload)
     except (ValueError, UnicodeError, RecursionError):
-        raise AuthError("Invalid token response JSON") from None
+        invalid = True
+    if invalid:
+        raise AuthError("Invalid token response JSON")
     if not isinstance(value, dict):
         raise AuthError("Token response must be a JSON object")
     return value
@@ -169,6 +175,7 @@ def _exchange_identity_token(
             "Identity-token authentication requires a positive finite timeout"
         )
     send = observe_registry_dispatch(http_request)
+    failure = None
     try:
         with ClosingResponse(
             send(
@@ -192,5 +199,8 @@ def _exchange_identity_token(
             payload = _token_payload(response)
             _access_token(payload)
             return payload
-    except (requests.exceptions.RequestException, ValueError):
-        raise AuthError("Identity-token refresh failed") from None
+    except requests.exceptions.RequestException as error:
+        failure = safe_error_message(error, operation="Authentication token request")
+    except ValueError:
+        failure = "Identity-token refresh failed"
+    raise AuthError(failure)

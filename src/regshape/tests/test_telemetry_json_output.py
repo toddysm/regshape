@@ -106,6 +106,8 @@ class TestDebugCallJsonOutput:
     """Tests for JSON-format debug_call events."""
 
     def test_debug_call_event_schema(self):
+        """Direct callers can supply provenance; reasons remain suppressed."""
+        from regshape.libs.decorators import ReportURLContext
         buf = io.StringIO()
         format_curl_debug_json(
             method="GET",
@@ -118,6 +120,9 @@ class TestDebugCallJsonOutput:
             elapsed=0.112,
             resp_body=b'{"schemaVersion": 2}',
             req_content_length=None,
+            url_context=ReportURLContext(
+                "registry", "https://registry.example.com", repository="myrepo", reference="latest",
+            ),
         )
         line = buf.getvalue().strip()
         event = json.loads(line)
@@ -125,11 +130,12 @@ class TestDebugCallJsonOutput:
         assert event["request"]["method"] == "GET"
         assert event["request"]["url"] == "https://registry.example.com/v2/myrepo/manifests/latest"
         assert event["response"]["status_code"] == 200
-        assert event["response"]["reason"] == "OK"
+        assert event["response"]["reason"] == ""
         assert event["elapsed_s"] == 0.112
         assert "timestamp" in event
 
     def test_debug_call_body_preview_in_json(self):
+        """JSON retains measured byte length without copying the payload."""
         buf = io.StringIO()
         format_curl_debug_json(
             method="GET",
@@ -142,7 +148,7 @@ class TestDebugCallJsonOutput:
             resp_body=b'{"hello": "world"}',
         )
         event = json.loads(buf.getvalue().strip())
-        assert event["response"]["body_preview"] == '{"hello": "world"}'
+        assert event["response"]["body_preview"] is None
         assert event["response"]["body_size"] == 18
 
     def test_debug_call_req_content_length_in_json(self):

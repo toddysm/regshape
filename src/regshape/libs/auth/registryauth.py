@@ -16,10 +16,11 @@ import logging
 import requests
 
 from regshape.libs.decorators.call_details import http_request
+from regshape.libs._http import ClosingResponse
 from regshape.libs.auth._token import (
     _TOKEN_CLIENT_ID, _access_token, _exchange_identity_token, _validate_identity_token,
 )
-from regshape.libs.errors import AuthError
+from regshape.libs.errors import AuthError, safe_error_message
 from regshape.libs.transport.observation import (
     authentication_url_context, observe_authentication, observe_registry_dispatch,
 )
@@ -125,6 +126,8 @@ def _get_auth_token(
     Parsed service/repository scope supplies only this authentication call's
     URL disclosure evidence, lent only to actual exchanges; diagnostic reentry
     cannot borrow it. The realm and credentials are not retained there.
+    Transport failures expose fixed classifications without raw messages,
+    realms, Requests fields or chained exceptions.
     """
 
     _validate_identity_token(identity_token)
@@ -171,21 +174,10 @@ def _get_auth_token(
         ))
 
     # Make a request to the `realm` with `service` and `scope` endpoint to get the token
-    send = observe_registry_dispatch(http_request)
-    try:
-        if username and password:
-            response = send(realm, params=query_params, auth=(username, password))
-        else:
-            response = send(realm, params=query_params)
-    except requests.exceptions.ConnectionError as e:
-        log.error(e)
-        raise AuthError("Token request failed", f"Unable to connect to {realm}")
-    except requests.exceptions.Timeout as e:
-        log.error(e)
-        raise AuthError("Token request failed", f"Connection to {realm} timed out")
-    except requests.exceptions.RequestException as e:
-        log.error(e)
-        raise AuthError("Token request failed", f"Request to {realm} failed: {e}")
+    response = _token_request(
+        realm, params=query_params,
+        **({"auth": (username, password)} if username and password else {}),
+    )
 
     if response.status_code == 401 and username == _ACR_REFRESH_TOKEN_USERNAME and password:
         try:
@@ -206,7 +198,19 @@ def _get_auth_token(
         response.close()
         raise AuthError("Token request failed", f"Status code: {response.status_code}")
 
-    token_response = json.loads(response.text)
+    failure = None
+    try:
+        with ClosingResponse(response):
+            token_response = json.loads(response.text)
+    except requests.exceptions.RequestException as error:
+        failure = safe_error_message(error, operation="Authentication token request")
+    except (ValueError, UnicodeError, RecursionError):
+        failure = "Invalid token response JSON"
+    if failure is not None:
+        log.error(failure)
+        raise AuthError(failure)
+    if not isinstance(token_response, dict):
+        raise AuthError("Invalid token response JSON")
 
     # OCI spec allows either 'token' or 'access_token'; prefer 'access_token'
     token = token_response.get('access_token') or token_response.get('token')
@@ -247,19 +251,23 @@ def _try_refresh_token_exchange(
     }
     post_data.update(query_params)
 
-    log.debug("Attempting OAuth2 refresh-token exchange at %s", realm)
-    send = observe_registry_dispatch(http_request)
+    log.debug("Attempting OAuth2 refresh-token exchange")
+    return _token_request(realm, method="POST", data=post_data)
+
+
+def _token_request(realm: str, **kwargs: object) -> requests.Response:
+    """Translate GET/ACR transport failures after their handler has exited.
+
+    Failure logging and AuthError use the exact same fixed classification.
+    Raw realm/Requests messages, fields and chains never reach either sink.
+    """
+    failure = None
     try:
-        return send(realm, method="POST", data=post_data)
-    except requests.exceptions.ConnectionError as e:
-        log.error(e)
-        raise AuthError("Token request failed", f"Unable to connect to {realm}")
-    except requests.exceptions.Timeout as e:
-        log.error(e)
-        raise AuthError("Token request failed", f"Connection to {realm} timed out")
-    except requests.exceptions.RequestException as e:
-        log.error(e)
-        raise AuthError("Token request failed", f"Request to {realm} failed: {e}")
+        return observe_registry_dispatch(http_request)(realm, **kwargs)
+    except requests.exceptions.RequestException as error:
+        failure = safe_error_message(error, operation="Authentication token request")
+    log.error(failure)
+    raise AuthError(failure)
 
 def authenticate(
         auth_header: str,
@@ -301,5 +309,5 @@ def authenticate(
             )
         return _get_auth_token(parsed, username, password)
     else:
-        log.error(f"Unknown authentication method: {parsed['scheme']}")
-        raise AuthError(f"Unknown authentication method: {parsed['scheme']}")
+        log.error("Unknown authentication method")
+        raise AuthError("Unknown authentication method")

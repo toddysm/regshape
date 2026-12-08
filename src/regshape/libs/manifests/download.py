@@ -20,6 +20,7 @@ from regshape.libs._http import (
     ClosingResponse,
     download_total,
     report_secondary_failure,
+    safe_request_error,
 )
 from regshape.libs._pull_report import PullReport
 from regshape.libs.decorators.timing import track_time
@@ -266,19 +267,25 @@ def _raise_for_download_error(
     reference: str,
     max_bytes: int,
 ) -> None:
-    """Bound error-body parsing without swallowing the first transport read failure."""
+    """Bound error parsing; detach raw Requests detail while preserving read-failure precedence."""
     if response.status_code == 206 or "Content-Range" in response.headers:
         raise ManifestError("Partial manifest responses are not supported")
     if 200 <= response.status_code < 300:
         return
     cap = min(max_bytes, _CHUNK_SIZE)
     payload = bytearray()
-    for chunk in entity_chunks(response, min(_CHUNK_SIZE, cap + 1)):
-        if len(payload) + len(chunk) > cap:
-            raise ManifestError(
-                "Registry error body exceeds the manifest error-body limit"
-            )
-        payload.extend(chunk)
+    failure = None
+    try:
+        for chunk in entity_chunks(response, min(_CHUNK_SIZE, cap + 1)):
+            if len(payload) + len(chunk) > cap:
+                raise ManifestError(
+                    "Registry error body exceeds the manifest error-body limit"
+                )
+            payload.extend(chunk)
+    except requests.RequestException as error:
+        failure = safe_request_error(error)
+    if failure is not None:
+        raise failure
     buffered = _BufferedManifestText(bytes(payload), response.encoding)
     buffered.status_code = response.status_code
     _raise_for_manifest_error(buffered, client.config.registry, repo, reference)

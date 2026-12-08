@@ -28,7 +28,7 @@ import requests
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ReferrerError
-from regshape.libs.models.error import OciErrorResponse
+from regshape.libs._http import registry_error_detail
 from regshape.libs.models.referrer import ReferrerList
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.observation import registry_request
@@ -178,6 +178,9 @@ def _raise_for_list_error(
 ) -> None:
     """Raise on non-2xx responses for a referrers operation.
 
+    Retain status/recognized OCI codes, not remote prose or unvalidated selectors.
+    Requests read failures take precedence with safe detail and no raw chain.
+
     * 401 → :class:`~regshape.libs.errors.AuthError`
     * 404 → :class:`~regshape.libs.errors.ReferrerError` "Manifest not found"
     * other → :class:`~regshape.libs.errors.ReferrerError` generic
@@ -188,23 +191,21 @@ def _raise_for_list_error(
     if 200 <= response.status_code < 300:
         return
 
-    detail = (
-        OciErrorResponse.from_response(response).first_detail() or response.text[:200]
-    )
+    detail = registry_error_detail(response)
 
     if response.status_code == 401:
         raise AuthError(
-            f"Authentication failed for {registry}",
-            detail or "HTTP 401",
+            "Authentication failed",
+            detail,
         )
     if response.status_code == 404:
         raise ReferrerError(
-            f"Manifest not found: {registry}/{repo}@{digest}",
-            detail or "HTTP 404",
+            "Manifest not found",
+            detail,
         )
     raise ReferrerError(
-        f"Registry error for {registry}/{repo}@{digest}",
-        detail or f"HTTP {response.status_code}",
+        "Registry error during referrers request",
+        detail,
     )
 
 

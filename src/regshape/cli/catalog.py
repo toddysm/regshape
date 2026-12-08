@@ -117,7 +117,7 @@ def catalog_list(ctx, registry, page_size, last, fetch_all, as_json, output):
     except CatalogNotSupportedError as exc:
         emit_error(registry, str(exc), exit_code=3)
     except (AuthError, CatalogError, requests.exceptions.RequestException) as exc:
-        emit_error(registry, str(exc))
+        emit_error(registry, exc)
 
     if as_json:
         emit_json(result.to_dict(), output)

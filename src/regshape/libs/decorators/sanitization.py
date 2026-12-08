@@ -405,7 +405,9 @@ def redact_header_value(
     URL-valued headers use the contextual policy. Malformed structured values
     become a fixed marker. ``base_url`` must be the actual prepared URL when
     resolving relative targets; a context origin alone is not a request base.
-    Other non-sensitive headers are returned unchanged.
+    Other headers retain only validated protocol metadata from the finite
+    diagnostic allowlist. Unknown values are redacted; media-type extensions
+    are omitted even when their syntax is valid.
 
     :param name: Header name (case-insensitive).
     :type name: str
@@ -420,7 +422,7 @@ def redact_header_value(
     if name_lower in {"location", "content-location", "link", "www-authenticate"}:
         return _url_header(name_lower, value, url_context, base_url)
     if name_lower not in SENSITIVE_HEADERS:
-        return value
+        return _metadata_header(name_lower, value, base_url)
     if name_lower not in {"authorization", "proxy-authorization"}:
         return "<redacted>"
     # authorization / proxy-authorization: keep only the scheme token.
@@ -432,6 +434,90 @@ def redact_header_value(
     if sep and scheme.lower() in _AUTH_SCHEMES:
         return f"{scheme} <redacted>"
     return "<redacted>"
+
+
+def _media_header(name: str, value: str) -> str:
+    """Validate media syntax, retaining only Content-Type charset or Accept quality.
+
+    Unknown parameter names and values are omitted. Malformed structure fails
+    the whole header; syntax alone never authorizes extension disclosure.
+    """
+    result = []
+    for item in _header_parts(value, ","):
+        parts = _header_parts(item, ";")
+        media = parts[0]
+        major, separator, minor = media.partition("/")
+        if (
+            not separator or _TOKEN.fullmatch(major) is None
+            or _TOKEN.fullmatch(minor) is None
+            or ("*" in media and not (name == "accept" and (
+                media == "*/*" or (major != "*" and minor == "*")
+            )))
+        ):
+            raise ValueError("Invalid media header")
+        seen = set()
+        for parameter in parts[1:]:
+            key, raw = _header_attribute(parameter)
+            if key in seen:
+                raise ValueError("Invalid media header")
+            seen.add(key)
+            if name == "content-type" and key == "charset" and raw.lower() in {"utf-8", "us-ascii"}:
+                media += "; charset=" + raw.lower()
+            elif name == "accept" and key == "q" and re.fullmatch(r"(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)", raw):
+                media += "; q=" + raw
+        result.append(media)
+    if name == "content-type" and len(result) != 1:
+        raise ValueError("Invalid media header")
+    return ", ".join(result)
+
+
+def _protocol_date(value: str) -> bool:
+    """Accept only a complete HTTP IMF-fixdate, not a date with arbitrary suffixes."""
+    if re.fullmatch(
+        r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} "
+        r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+        r"[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT", value,
+    ) is None:
+        return False
+    try:
+        datetime.strptime(value, "%a, %d %b %Y %H:%M:%S GMT")
+    except ValueError:
+        return False
+    return True
+
+
+def _metadata_header(name: str, value: str, base: str | None) -> str:
+    """Disclose only explicitly validated protocol values, without reading payloads."""
+    valid = False
+    try:
+        if any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value):
+            raise ValueError("Invalid diagnostic header")
+        if name in {"content-type", "accept"}:
+            return _media_header(name, value)
+        if name == "host" and base is not None:
+            parsed, _ = _endpoint(base)
+            host, _ = _endpoint(parsed.scheme + "://" + value)
+            valid = (
+                not host.path and not host.query and not host.fragment
+                and "@" not in value and _origin(host) == _origin(parsed)
+            )
+        elif name == "content-length":
+            valid = re.fullmatch(r"[0-9]+", value) is not None
+        elif name == "range":
+            valid = re.fullmatch(r"bytes=(?:[0-9]+-[0-9]*|-[0-9]+)(?:, *(?:[0-9]+-[0-9]*|-[0-9]+))*", value) is not None
+        elif name == "content-range":
+            valid = re.fullmatch(r"bytes (?:[0-9]+-[0-9]+/(?:[0-9]+|\*)|\*/[0-9]+)", value) is not None
+        elif name == "docker-content-digest":
+            valid = _is_digest(value)
+        elif name == "docker-distribution-api-version":
+            valid = value == "registry/2.0"
+        elif name == "date":
+            valid = _protocol_date(value)
+        elif name == "retry-after":
+            valid = re.fullmatch(r"[0-9]+", value) is not None or _protocol_date(value)
+    except ValueError:
+        valid = False
+    return value if valid else "<redacted:unclassified>"
 
 
 def redact_headers(
@@ -600,12 +686,12 @@ def _url_header(
         if name == "link":
             links = []
             for part in _header_parts(value, ","):
-                attributes = _header_parts(part, ";")
-                target = attributes[0]
+                link_attributes = _header_parts(part, ";")
+                target = link_attributes[0]
                 if not target.startswith("<") or not target.endswith(">"):
                     raise ValueError("Invalid URL header")
                 shown = "<" + _header_url(target[1:-1], context, base) + ">"
-                for attribute in attributes[1:]:
+                for attribute in link_attributes[1:]:
                     key, item = _header_attribute(attribute, allow_flag=True)
                     if key == "rel" and item.split() and all(
                         relation in {"next", "prev", "first", "last"} for relation in item.split()

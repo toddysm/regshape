@@ -311,8 +311,13 @@ Malformed URL/structured headers are replaced wholly. Link retains only
 names and values are omitted. WWW-Authenticate retains a recognized scheme,
 sanitized realm and context-validated service/scope. Existing credential
 header suppression remains, including API-key/token-specific headers.
-Broader debug payload/error hardening is a separate implementation item;
-these helpers are not an arbitrary payload scrubber.
+Debug text/JSON and enabled logs now use the same URL policy, finite validated
+header metadata and metadata-only response diagnostics. Operation errors omit
+upload sessions and free-form remote messages/details while retaining safe
+status/codes and failure precedence. See
+[safe debug metadata and operation errors](telemetry.md#safe-debug-metadata-and-operation-errors)
+for the intentional reduction in legacy detail. These helpers are not an
+arbitrary payload scrubber; functional payload output is unchanged.
 
 ## Schema version 2
 

@@ -551,8 +551,34 @@ def test_truncated_body_preserves_first_transport_error(
         pytest.raises(requests.RequestException) as caught,
     ):
         download_manifest(client(), REPO, "v1", ACCEPT, tmp_path / "raw")
-    assert len(failures) == 1 and caught.value is failures[0]
+    assert len(failures) == 1
+    if status == 200:
+        assert caught.value is failures[0]
+    else:
+        assert type(caught.value) is type(failures[0]) and caught.value is not failures[0]
+        assert caught.value.__cause__ is caught.value.__context__ is None
     assert response.close_calls == 1 and not (tmp_path / "raw").exists()
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_error_body_read_failure_detaches_remote_detail(tmp_path: Path, status: int) -> None:
+    """A streamed error keeps its transport classification without retaining remote exception fields."""
+    response = StreamResponse(b"", status)
+    raw = requests.ConnectionError(
+        "https://storage.example/private-canary?sig=signature-canary",
+        request=requests.Request("GET", "https://example/?sig=request-canary").prepare(),
+    )
+    raw.__cause__ = ValueError("cause-canary")
+    path = tmp_path / "raw"
+    with (
+        patch("requests.request", return_value=response),
+        patch("regshape.libs.manifests.download.entity_chunks", side_effect=raw),
+        pytest.raises(requests.ConnectionError) as caught,
+    ):
+        download_manifest(client(), REPO, "v1", ACCEPT, path)
+    assert "canary" not in str(caught.value) + repr(caught.value.args) + repr(vars(caught.value))
+    assert caught.value.__cause__ is caught.value.__context__ is None
+    assert response.close_calls == 1 and not path.exists()
 
 
 def test_raw_download_bypasses_warm_buffered_cache_without_observer(

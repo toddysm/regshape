@@ -85,16 +85,19 @@ exit behavior extend the supported commands as described below. The adapter uses
 `restore_config=False` so existing outer result/warning scopes retain access
 to the command configuration after the owned log closes.
 
-### URL-valued debug headers
+### Safe debug metadata and operation errors
 
-The shared header sanitizer also applies to `--debug-calls` text/JSON output,
-its log-file copy and middleware header logging. This is intentionally more
-conservative than the former header display, even without request reporting:
+`--debug-calls` text/JSON output, its log-file copy, direct library formatters
+and middleware logs share the library URL/header policy. This intentionally
+reduces legacy debug detail, even without request reporting:
 
 - Relative `Location`, `Content-Location` and `Link` targets become
   `<redacted:unclassified>` when no actual prepared request URL is supplied.
-  Current debug formatters and middleware do not supply that base or public
-  operation context; they do not guess an origin.
+  Debug formatters supply the actual request URL as the base, and accept optional
+  keyword-only `url_context: ReportURLContext | None = None`. The debug decorator
+  borrows existing report provenance for its authorized dispatch; without public
+  provenance, paths remain conservative. Middleware does not guess an origin for
+  relative request targets.
 - Absolute targets retain their origin but unproven path/query components
   receive reason-bearing markers. Upload session paths are not public evidence.
 - `Link` keeps only the finite public `rel` values `next`, `prev`, `first` and
@@ -102,12 +105,44 @@ conservative than the former header display, even without request reporting:
 - `WWW-Authenticate` retains a recognized scheme and sanitized realm.
   `service`/`scope` values without matching public authentication context are
   redacted, and other attributes, including `error`, are omitted.
+- Other header values retain only validated Host, media types, Content-Length,
+  Range/Content-Range, Docker-Content-Digest, Docker-Distribution-API-Version,
+  Date and Retry-After metadata. Unknown values are `<redacted:unclassified>`.
+  Content-Type keeps only `charset=utf-8` or `charset=us-ascii`; Accept keeps
+  only a valid `q` from 0 to 1 with at most three fractional digits. All other
+  parameter names and values are omitted, including syntactically valid
+  extensions. Malformed structured values are redacted wholly.
+- Raw response previews and unstructured reason phrases are suppressed at every
+  verbosity. JSON retains `body_preview: null` and an empty `reason`; already
+  available byte sizes, status and elapsed time remain. The decorator never
+  reads response content for diagnostics. Authentication keeps its stronger
+  whole-header/body suppression, including a zero debug body size.
 
 Increasing telemetry verbosity does not restore discarded header values.
-These shared header protections do not certify all debug output as safe:
-request-line URLs, body previews and exception diagnostics are separate
-surfaces. Broader debug-surface hardening remains later work; see the
+This is safe metadata selection, **not arbitrary payload scrubbing**. Functional
+command output and artifact bytes are unchanged and can still contain secrets.
+See the
 [request-report privacy contract](request-reports.md#privacy-limits-and-compatibility).
+
+Registry operation errors retain their exception class, HTTP status and
+recognized Open Container Initiative (OCI) error code, but omit server prose,
+response-text fallbacks, unvalidated resource context and upload session IDs.
+For example, an upload rejection can say
+`Upload session not found : HTTP 404; BLOB_UPLOAD_UNKNOWN`, not the private
+session or an echoed signed URL. Existing error-body read failures still take
+precedence over HTTP rejection; transport failures retain their Requests class
+without raw request/response fields or raw exception chains. Unknown/vendor
+error codes are not disclosed.
+
+Token-request transport failures use exactly
+`Authentication token request failed: connection error.`,
+`Authentication token request failed: timeout.`, or
+`Authentication token request failed: request error.` Authentication errors and
+logs do not retain raw realms or Requests details; pooled-download connection/
+timeout failures keep their retryable Requests classes and the existing fixed
+`Download token transport failed` message. A failed Azure Container Registry
+refresh fallback still retains the original GET rejection. CLI handlers classify
+raw Requests errors rather than printing their original message.
 
 ### Automatic command-line request reports
 

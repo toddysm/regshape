@@ -611,19 +611,20 @@ class LoggingMiddleware(BaseMiddleware):
         self.level = level
     
     def process_request(self, request: RegistryRequest) -> RegistryRequest:
-        """Log the outgoing request."""
+        """Log safe URL/header metadata, never raw request targets or unknown values."""
         from regshape.libs._logging import emit_log
 
         if self.logger.isEnabledFor(self.level):
-            from regshape.libs.decorators.sanitization import redact_headers
+            from regshape.libs.decorators.sanitization import redact_header_value, redact_headers
 
+            shown = redact_header_value("Location", request.url)
             emit_log(
                 self.logger, self.level,
-                f"HTTP Request: {request.method} {request.url}",
+                f"HTTP Request: {request.method} {shown}",
                 extra={
                     'method': request.method,
-                    'url': request.url,  
-                    'headers': redact_headers(request.headers),
+                    'url': shown,
+                    'headers': redact_headers(request.headers, base_url=request.url if request.url.startswith(("http://", "https://")) else None),
                     'has_body': request.body is not None
                 }
             )
@@ -631,17 +632,19 @@ class LoggingMiddleware(BaseMiddleware):
         return request
     
     def process_response(self, request: RegistryRequest, response: RegistryResponse) -> RegistryResponse:
-        """Log the incoming response."""
+        """Log status and available length without payloads or unstructured reasons."""
         from regshape.libs._logging import emit_log
+        from regshape.libs.decorators.sanitization import redact_header_value
 
         if self.logger.isEnabledFor(self.level):
+            shown = redact_header_value("Location", request.url)
             emit_log(
                 self.logger, self.level,
-                f"HTTP Response: {response.status_code} for {request.method} {request.url}",
+                f"HTTP Response: {response.status_code} for {request.method} {shown}",
                 extra={
                     'status_code': response.status_code,
                     'method': request.method,
-                    'url': request.url,
+                    'url': shown,
                     'content_length': len(response.body) if response.body is not None else None
                 }
             )
@@ -649,18 +652,20 @@ class LoggingMiddleware(BaseMiddleware):
         return response
     
     def handle_error(self, request: RegistryRequest, error: Exception) -> RegistryResponse:
-        """Log errors that occur during request processing."""
+        """Log only fixed failure metadata; preserve the primary failure without traceback logging."""
         from regshape.libs._logging import emit_log
+        from regshape.libs.decorators.sanitization import redact_header_value
 
+        shown = redact_header_value("Location", request.url)
         emit_log(self.logger, logging.ERROR,
-            f"HTTP Error for {request.method} {request.url}: {error}",
+            f"HTTP Error for {request.method} {shown}",
             extra={
                 'method': request.method,
-                'url': request.url,
+                'url': shown,
                 'error_type': type(error).__name__,
-                'error_message': str(error)
+                'error_message': "HTTP request processing failed"
             },
-            exc_info=True, method="error",
+            method="error",
         )
         
         # Re-raise the error after logging

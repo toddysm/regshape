@@ -20,7 +20,7 @@ import requests
 from regshape.cli.formatting import emit_json
 from regshape.cli.telemetry import telemetry_options
 from regshape.libs.decorators.scenario import track_scenario
-from regshape.libs.errors import AuthError, PingError
+from regshape.libs.errors import AuthError, PingError, safe_error_message
 from regshape.libs.ping import PingResult, ping as ping_registry
 from regshape.libs.transport import RegistryClient, TransportConfig
 
@@ -74,7 +74,7 @@ def ping(ctx, registry, as_json):
         _error(registry, exc.detail, as_json)
         sys.exit(1)
     except requests.exceptions.RequestException as exc:
-        _error(registry, str(exc), as_json)
+        _error(registry, safe_error_message(exc), as_json)
         sys.exit(1)
 
     if not result.reachable or result.status_code == 403:
