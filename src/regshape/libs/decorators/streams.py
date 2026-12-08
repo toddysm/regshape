@@ -1,4 +1,4 @@
-"""Borrowed telemetry text contract and invocation-owned notice marking for worker bridges."""
+"""Borrowed telemetry text contracts and mandatory invocation notice delivery."""
 
 from contextvars import ContextVar
 from typing import Protocol
@@ -6,11 +6,18 @@ from typing import Protocol
 diagnostic_notice: ContextVar[bool] = ContextVar("telemetry_diagnostic_notice", default=False)
 
 
+def write_notice(destination: "TextOutput", text: str) -> None:
+    """Reject explicit short notice writes; None means full acceptance without a character count."""
+    written = destination.write(text)
+    if written is not None and written != len(text):
+        raise OSError("Incomplete URL diagnostic notice write.")
+
+
 class TextOutput(Protocol):
     """A borrowed text destination; telemetry does not seek, read, or close it."""
 
     def write(self, text: str, /) -> int | None:
-        """Write text; callers do not depend on a returned character count."""
+        """Return accepted characters, or None for complete acceptance without a count."""
         ...
 
     def flush(self) -> None:

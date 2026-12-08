@@ -910,7 +910,8 @@ class ReportScope:
         ``observed_at`` is a captured perf_counter timestamp; omitted timestamps
         are sampled at entry, before metadata locking/persistence.
         ``url_context`` affects only the persisted display, never the keyed
-        fingerprint computed from the actual prepared URL below.
+        fingerprint computed from the actual prepared URL below. Malformed
+        authorities raise fixed errors without retaining raw parser exceptions.
         """
         now = _timestamp(observed_at)
         _count(attempt, minimum=1)
@@ -921,11 +922,15 @@ class ReportScope:
             url, registry_path=registry_path, url_context=url_context,
             url_redaction=self._inv.collector._url_redaction,
         )
-        parsed = urlsplit(url)
-        host = parsed.hostname
-        if host is None:
+        host = port = None
+        try:
+            parsed = urlsplit(url)
+            host, port = parsed.hostname, parsed.port
+        except ValueError:
+            parsed = None
+        if parsed is None or host is None:
             raise ValueError("Invalid request-report endpoint")
-        port = parsed.port if parsed.port is not None else (443 if parsed.scheme.lower() == "https" else 80)
+        port = port if port is not None else (443 if parsed.scheme.lower() == "https" else 80)
         equality = json.dumps((parsed.scheme.lower(), host.lower(),
                                port, parsed.path or "/"), separators=(",", ":")).encode()
         with self._inv.collector._store.lock:

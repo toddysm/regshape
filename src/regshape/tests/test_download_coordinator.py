@@ -151,6 +151,49 @@ def test_long_unsafe_url_diagnostics_cross_bounded_worker_bridge(client, caplog,
         assert f"> Location: {url}\n" in output.getvalue()
 
 
+@pytest.mark.parametrize("channel", ["output", "log"])
+def test_worker_short_unsafe_notice_write_cancels_before_raw_delivery(client, channel):
+    """The caller validates actual sink counts, not merely the worker proxy's successful enqueue."""
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    class ShortNotice(io.StringIO):
+        """Drop only the warning, exposing a missing caller-thread acceptance check."""
+
+        def write(self, text):
+            """Report a zero-length notice write while accepting ordinary records."""
+            return 0 if UNSAFE_URL_WARNING in text else super().write(text)
+
+    output, log = io.StringIO(), io.StringIO()
+    if channel == "output":
+        output = ShortNotice()
+    else:
+        log = ShortNotice()
+    results = []
+
+    def task(worker):
+        """Queue unsafe debug data behind the invocation warning without network traffic."""
+        config = get_telemetry_config()
+        format_curl_debug_json(
+            "GET", "https://storage.example/?sig=worker-short-write-secret", {}, 200, "", {},
+            config.output, log_file=config.log_file, url_redaction="unsafe",
+        )
+        return "not-accepted"
+
+    with (
+        telemetry_session(TelemetryConfig(
+            url_redaction="unsafe", output_format="json", output=output, log_file=log,
+        )),
+        DownloadTransport(client, DownloadOptions.sequential()) as root,
+        _Coordinator(root._download_context) as coordinator,
+        pytest.raises(OSError, match="Incomplete URL diagnostic notice write"),
+    ):
+        coordinator.run([[_job("short-notice", task)]], on_result=results.append)
+    assert results == []
+    assert "worker-short-write-secret" not in output.getvalue() + log.getvalue()
+
+
 def test_concurrent_fragmented_json_diagnostics_remain_complete_lines(client):
     """Forced interleaving cannot splice another worker's JSON into a URL or its terminating newline."""
     import json

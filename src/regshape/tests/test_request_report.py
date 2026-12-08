@@ -348,6 +348,26 @@ def test_unsafe_urls_preserve_all_fields_and_later_export_provenance(tmp_path):
         _ = collector.spool_directory
 
 
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+@pytest.mark.parametrize("url", [
+    "https://user:parser-password-canary@registry.example:port-canary/private",
+    "https://user:parser-password-canary@bad\uff0fhost.example/private",
+])
+def test_malformed_request_endpoint_never_retains_raw_parser_exceptions(tmp_path, mode, url):
+    """Unsafe display bypasses component classification, not the finite endpoint error contract."""
+    with (
+        telemetry_session(TelemetryConfig(url_redaction=mode, output=io.StringIO())),
+        RequestReportCollector(spool_dir=tmp_path, url_redaction=mode) as collector,
+        collector.operation("invalid-endpoint", "pull") as scope,
+    ):
+        group = scope.add_group("blob", kind="blob")
+        call = scope.start_call(group, URL)
+        with pytest.raises(ValueError, match="^Invalid request-report endpoint$") as caught:
+            scope.start_request(call, url, "GET")
+        assert caught.value.__cause__ is caught.value.__context__ is None
+        scope.finish_call(call, 1, state="failed")
+
+
 @pytest.mark.parametrize("verbosity", [0, 1])
 def test_delayed_unsafe_operation_revalidates_current_invocation_before_storage(tmp_path, verbosity):
     """A retained operation cannot bypass telemetry-off rejection or a later invocation's warning."""

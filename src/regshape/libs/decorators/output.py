@@ -22,7 +22,7 @@ import sys
 from datetime import datetime, timezone
 from typing import IO, Optional
 
-from regshape.libs.decorators.streams import TextOutput, diagnostic_notice
+from regshape.libs.decorators.streams import TextOutput, diagnostic_notice, write_notice
 
 _BLOCK_WIDTH = 66
 _LABEL_COL = 12        # "  scenario  " / "    method  "
@@ -46,7 +46,7 @@ def url_diagnostic(message: str, *, warning: bool = False) -> None:
     """Publish non-secret URL-mode/owned-spool notices to diagnostics and the enabled log.
 
     JSON sessions retain their newline-delimited event format. Direct sink
-    failures propagate; queued invocation-owned notices survive task cancellation.
+    failures and explicit short writes propagate; queued notices survive task cancellation.
     Telemetry verbosity zero rejects unsafe diagnostics instead of hiding notices.
     """
     from regshape.libs.decorators import get_telemetry_config
@@ -60,7 +60,9 @@ def url_diagnostic(message: str, *, warning: bool = False) -> None:
         )
     token = diagnostic_notice.set(True)
     try:
-        telemetry_write(message, config.output, config.log_file)
+        write_notice(config.output, message + "\n")
+        if config.log_file is not None:
+            write_notice(config.log_file, message + "\n")
         config.output.flush()
         if config.log_file is not None:
             config.log_file.flush()

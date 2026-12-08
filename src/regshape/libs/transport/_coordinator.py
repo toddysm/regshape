@@ -31,7 +31,7 @@ from regshape.libs.decorators import (
 )
 from regshape.libs.decorators.metrics import PerformanceMetrics, metrics_collector
 from regshape.libs.decorators.request_report import ReportScope, current_report_scope
-from regshape.libs.decorators.streams import diagnostic_notice
+from regshape.libs.decorators.streams import diagnostic_notice, write_notice
 from regshape.libs.progress import TransferDirection, TransferPhase, TransferProgress
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.download import (
@@ -828,6 +828,8 @@ class _Coordinator:
                 try:
                     if payload.text is None:
                         destination.flush()
+                    elif payload.mandatory:
+                        write_notice(destination, payload.text)
                     else:
                         destination.write(payload.text)
                     succeeded = True

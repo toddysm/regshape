@@ -221,6 +221,44 @@ def test_debug_metadata_policy_covers_primary_and_log(output_format, direct) -> 
         assert event["response"]["body_size"] == len(body)
 
 
+@pytest.mark.parametrize("channel", ["output", "log"])
+@pytest.mark.parametrize("action", ["debug", "report"])
+def test_short_unsafe_notice_write_stops_raw_output_and_capture(tmp_path, channel, action):
+    """Explicit short notice writes in either borrowed sink reject unsafe debug/capture before raw data."""
+    from regshape.libs.decorators import RequestReportCollector
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    class ShortNotice(io.StringIO):
+        """Accept raw text normally but report a genuinely incomplete warning write."""
+
+        def write(self, text):
+            """Retain a notice prefix and return its actual short length."""
+            if UNSAFE_URL_WARNING in text:
+                return super().write(text[:12])
+            return super().write(text)
+
+    output, log = io.StringIO(), io.StringIO()
+    if channel == "output":
+        output = ShortNotice()
+    else:
+        log = ShortNotice()
+    with telemetry_session(TelemetryConfig(
+        url_redaction="unsafe", output_format="json", output=output, log_file=log,
+    )):
+        with pytest.raises(OSError, match="Incomplete URL diagnostic notice write"):
+            if action == "debug":
+                format_curl_debug_json(
+                    "GET", "https://storage.example/?sig=short-write-secret", {}, 200, "", {},
+                    output, log_file=log, url_redaction="unsafe",
+                )
+            else:
+                with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe"):
+                    pytest.fail("Unsafe capture proceeded after an incomplete warning")
+    assert "short-write-secret" not in output.getvalue() + log.getvalue()
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("formatter_name", ["format_curl_debug", "format_curl_debug_json"])
 def test_direct_debug_rejects_malformed_authority_without_retaining_parse_errors(formatter_name) -> None:
     """Malformed URLs with explicit context fail before output without a raw parser exception chain."""
