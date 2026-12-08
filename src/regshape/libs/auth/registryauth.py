@@ -20,7 +20,9 @@ from regshape.libs.auth._token import (
     _TOKEN_CLIENT_ID, _access_token, _exchange_identity_token, _validate_identity_token,
 )
 from regshape.libs.errors import AuthError
-from regshape.libs.transport.observation import observe_authentication
+from regshape.libs.transport.observation import (
+    authentication_url_context, observe_authentication, observe_registry_dispatch,
+)
 from typing import Optional
 
 log = logging.getLogger(__name__)
@@ -120,6 +122,9 @@ def _get_auth_token(
     refresh-token POST fallback. A failed fallback retains the GET rejection.
     Both exchanges use the shared HTTP path; report grouping is explicit and
     does not change ordinary Requests redirect or credential negotiation policy.
+    Parsed service/repository scope supplies only this authentication call's
+    URL disclosure evidence, lent only to actual exchanges; diagnostic reentry
+    cannot borrow it. The realm and credentials are not retained there.
     """
 
     _validate_identity_token(identity_token)
@@ -158,6 +163,7 @@ def _get_auth_token(
 
     # Get the parameters from the authentication request
     query_params = {key: auth_header[key] for key in param_keys}
+    authentication_url_context(realm, auth_header["service"], auth_header.get("scope", ""))
 
     if identity_token is not None:
         return _access_token(_exchange_identity_token(
@@ -165,11 +171,12 @@ def _get_auth_token(
         ))
 
     # Make a request to the `realm` with `service` and `scope` endpoint to get the token
+    send = observe_registry_dispatch(http_request)
     try:
         if username and password:
-            response = http_request(realm, params=query_params, auth=(username, password))
+            response = send(realm, params=query_params, auth=(username, password))
         else:
-            response = http_request(realm, params=query_params)
+            response = send(realm, params=query_params)
     except requests.exceptions.ConnectionError as e:
         log.error(e)
         raise AuthError("Token request failed", f"Unable to connect to {realm}")
@@ -230,7 +237,7 @@ def _try_refresh_token_exchange(
         credential store).
     :returns: The :class:`requests.Response` from the POST.
         The shared HTTP wrapper observes the exchange in the enclosing
-        Authentication context without changing redirect policy.
+        Authentication context only for this dispatch, without changing redirect policy.
     :raises AuthError: On connection or transport errors.
     """
     post_data = {
@@ -241,8 +248,9 @@ def _try_refresh_token_exchange(
     post_data.update(query_params)
 
     log.debug("Attempting OAuth2 refresh-token exchange at %s", realm)
+    send = observe_registry_dispatch(http_request)
     try:
-        return http_request(realm, method="POST", data=post_data)
+        return send(realm, method="POST", data=post_data)
     except requests.exceptions.ConnectionError as e:
         log.error(e)
         raise AuthError("Token request failed", f"Unable to connect to {realm}")

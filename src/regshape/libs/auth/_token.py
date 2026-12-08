@@ -146,11 +146,14 @@ def _exchange_identity_token(
 ) -> dict:
     """POST a direct refresh grant with bounded lifetime/body and no inherited credentials.
 
-    The enclosing caller supplies the authentication observation context.
+    The enclosing caller supplies the authentication observation context,
+    lent only to the actual HTTP exchange, not diagnostic callbacks.
     Redirects are rejected before buffering; all acquired responses are closed.
     Timeout is positive finite seconds, or a positive finite (connect, read) pair.
     Transport/decoding failures are sanitized and never trigger password fallback.
     """
+    from regshape.libs.transport.observation import observe_registry_dispatch
+
     _validate_identity_token(identity_token)
     _validate_token_realm(realm, base_url)
     timeouts = timeout if isinstance(timeout, tuple) else (timeout,)
@@ -165,9 +168,10 @@ def _exchange_identity_token(
         raise AuthError(
             "Identity-token authentication requires a positive finite timeout"
         )
+    send = observe_registry_dispatch(http_request)
     try:
         with ClosingResponse(
-            http_request(
+            send(
                 realm,
                 method="POST",
                 session=session,

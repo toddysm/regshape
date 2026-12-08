@@ -19,7 +19,7 @@ import sys
 import time
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Concatenate, Literal, ParamSpec, TypeVar
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -27,8 +27,9 @@ from regshape.libs._http import close_response, report_secondary_failure
 from regshape.libs.decorators.request_report import (
     CallAnnotation, ChainState, Failure, Range, Reason, ReportScope, Stage, current_report_scope,
 )
-from regshape.libs.decorators.sanitization import sanitize_report_url
+from regshape.libs.decorators.sanitization import ReportURLContext, sanitize_report_url
 from regshape.libs.errors import RequestReportError
+from regshape.libs.transport.urls import _url_origin
 
 if TYPE_CHECKING:
     from regshape.libs.transport.client import RegistryClient
@@ -43,6 +44,93 @@ _asset: ContextVar[tuple[ReportScope, str, tuple[str, str, str] | None] | None] 
     "report_asset", default=None,
 )
 _attribution: ContextVar[AssetBinding | None] = ContextVar("report_call_attribution", default=None)
+_operation_url: ContextVar[tuple[object, ReportURLContext | None] | None] = ContextVar(
+    "report_operation_url", default=None,
+)
+_registry_dispatch: ContextVar[_LogicalCall | None] = ContextVar(
+    "report_registry_dispatch", default=None,
+)
+
+
+def registry_request(
+    client: RegistryClient, method: str, path: str, *,
+    repository: str | None = None, reference: str | None = None,
+    digest: str | None = None, mount_from: str | None = None,
+    artifact_type: str | None = None, public_last: str | None = None,
+    **kwargs: Any,
+) -> requests.Response:
+    """Send an existing semantic operation with request-local public URL evidence.
+
+    Delegate unchanged arguments to the client's method, including custom clients.
+    No asset binding is required. Invalid conformance-test selectors only omit
+    disclosure evidence, with a fixed warning; they do not prevent dispatch.
+    Cursor evidence must be caller-selected or a returned current-page item.
+    The receiving client consumes the binding before middleware or hooks run.
+    """
+    context = None
+    if current_report_scope() is not None:
+        try:
+            context = ReportURLContext(
+                "registry", client.base_url, repository=repository, reference=reference,
+                digest=digest, mount_from=mount_from, artifact_type=artifact_type,
+                public_last=public_last,
+            )
+        except ValueError:
+            logging.getLogger(__name__).warning(
+                "Invalid operation metadata omitted from request-report URL context"
+            )
+    token = _operation_url.set((client, context))
+    try:
+        return getattr(client, method)(path, **kwargs)
+    finally:
+        _operation_url.reset(token)
+
+
+def authentication_url_context(realm: str, service: str, scope: str) -> None:
+    """Bind parsed token-service metadata only to the active authentication call.
+
+    Retain no realm path/query or token. Malformed metadata omits disclosure
+    evidence with a fixed warning, without tightening authentication policy.
+    """
+    logical = _logical.get()
+    if logical is None or not logical.authentication:
+        return
+    try:
+        parsed = urlsplit(realm)
+        origin = urlunsplit((parsed.scheme, parsed.netloc.rsplit("@", 1)[-1], "", "", ""))
+        parts = scope.split(":")
+        repository = (
+            parts[1] if len(parts) == 3 and parts[0] == "repository"
+            and set(parts[2].split(",")) <= {"pull", "push", "delete", "*"} else None
+        )
+        logical.url_context = ReportURLContext(
+            "authentication", origin, service=service or None, repository=repository,
+        )
+    except ValueError:
+        logical.url_context = None
+        logging.getLogger(__name__).warning(
+            "Invalid authentication metadata omitted from request-report URL context"
+        )
+
+
+def _context_for_url(context: ReportURLContext | None, url: str) -> ReportURLContext | None:
+    """Reclassify one actual/proposed endpoint without granting foreign registry trust.
+
+    Only the operation's known digest can authorize a storage template, even
+    on the registry host. The original origin remains authoritative when a
+    redirect chain later returns to its registry.
+    """
+    if context is None:
+        return None
+    parsed = urlsplit(url)
+    origin = urlunsplit((parsed.scheme, parsed.netloc.rsplit("@", 1)[-1], "", "", ""))
+    if _url_origin(origin) == _url_origin(context.origin) and (
+        context.kind != "registry" or parsed.path.startswith("/v2/")
+    ):
+        return context
+    if context.digest is not None:
+        return ReportURLContext("storage", origin, digest=context.digest)
+    return None
 
 
 class AssetBinding(AbstractContextManager[None]):
@@ -105,10 +193,14 @@ def is_authentication_request() -> bool:
 class _LogicalCall:
     """Bounded identity shared by actual retry/auth resends of one logical call."""
 
-    def __init__(self, scope: ReportScope, *, authentication: bool = False) -> None:
+    def __init__(
+        self, scope: ReportScope, *, authentication: bool = False,
+        url_context: ReportURLContext | None = None,
+    ) -> None:
         """Capture causal/asset/upload context without retaining credentials or session URLs."""
         self.scope = scope
         self.authentication = authentication
+        self.url_context = url_context
         self.group: str | None = None if authentication else current_report_asset(scope)
         self.attribution = _attribution.get() if self.group is not None else None
         self.identity: str | None = None
@@ -155,6 +247,7 @@ class _LogicalCall:
             ),
             upload_id=None if self.attribution is None else self.attribution.upload_id,
             chunk_index=None if self.attribution is None else self.attribution.chunk_index,
+            url_context=_context_for_url(self.url_context, url),
         )
         self.reason = "retry"
         return _Attempt(self, self.identity, self.attempt)
@@ -170,21 +263,54 @@ def authentication_retry() -> None:
 def observe_registry_call(
     function: Callable[Concatenate[RegistryClient, P], requests.Response],
 ) -> Callable[Concatenate[RegistryClient, P], requests.Response]:
-    """Give one registry API call a lazy identity spanning middleware and legacy retries."""
+    """Give one registry call a retry identity and consume its request-local URL evidence."""
     @wraps(function)
     def wrapped(client: RegistryClient, *args: P.args, **kwargs: P.kwargs) -> requests.Response:
-        """Restore the prior logical context even when a caller's immutable error propagates."""
+        """Consume this client's provenance before callbacks; restore worker/reentrant state."""
+        context = kwargs.pop("url_context", None)
+        bound = _operation_url.get()
+        if context is None and bound is not None and bound[0] is client:
+            context = bound[1]
+        if context is not None and not isinstance(context, ReportURLContext):
+            raise ValueError("Invalid request-report URL context")
         scope = current_report_scope()
         if scope is None:
             return function(client, *args, **kwargs)
         parent = _logical.get()
-        if parent is not None and parent.scope is scope and parent.worker:
-            return function(client, *args, **kwargs)
-        token = _logical.set(_LogicalCall(scope))
+        logical = (
+            parent if parent is not None and parent.scope is scope and parent.worker
+            and _attempt.get() is None
+            else _LogicalCall(scope)
+        )
+        previous, worker = logical.url_context, logical.worker
+        logical.url_context = context
+        logical.worker = False
+        token = _logical.set(logical)
+        context_token = _operation_url.set(None)
         try:
             return function(client, *args, **kwargs)
         finally:
+            logical.url_context = previous
+            logical.worker = worker
+            _operation_url.reset(context_token)
             _logical.reset(token)
+    return wrapped
+
+
+def observe_registry_dispatch(function: Callable[P, T]) -> Callable[P, T]:
+    """Lend a registry/authentication identity only to its next terminal HTTP invocation.
+
+    Middleware retains retry/authentication state but unrelated raw calls cannot
+    use it. The HTTP observer consumes this capability before Requests callbacks.
+    """
+    @wraps(function)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
+        """Restore the dispatch capability on success or an unchanged primary failure."""
+        token = _registry_dispatch.set(_logical.get())
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _registry_dispatch.reset(token)
     return wrapped
 
 
@@ -257,6 +383,7 @@ class _Attempt:
     def __init__(self, logical: _LogicalCall, identity: str, number: int) -> None:
         """Bind immutable attempt identity so later resends cannot alter a live stream."""
         self.logical, self.scope = logical, logical.scope
+        self.url_context = logical.url_context
         self.identity, self.number = identity, number
         self.current: _Hop | None = None
         self.response: requests.Response | None = None
@@ -276,22 +403,25 @@ class _Attempt:
         if url is None or method is None:
             raise ValueError("Incomplete prepared request")
         previous = self.current
+        context = _context_for_url(self.url_context, url)
         started = time.perf_counter()
         sequence = self.scope.start_request(
             self.identity, url, method, attempt=self.number, hop=self.hop,
             observed_at=started,
+            url_context=context,
         )
         if self.started is None:
             self.started = started
         if previous is not None:
             self.scope.record_redirect(
                 previous.sequence, url, next_sequence=sequence,
+                url_context=context,
             )
             if previous.complete and self.redirect_seconds is not None:
                 self.redirect_seconds += previous.elapsed
             else:
                 self.redirect_seconds = None
-        hop = _Hop(self, sequence, url, started, method)
+        hop = _Hop(self, sequence, url, started, method, context)
         self.current = hop
         self.hop += 1
         original_body = request.body
@@ -344,13 +474,13 @@ class _Attempt:
         hop.redirect = response.is_redirect
         if hop.redirect:
             try:
-                target = sanitize_report_url(urljoin(url, response.headers["Location"]))
+                target = urljoin(url, response.headers["Location"])
+                target_context = _context_for_url(self.url_context, target)
+                self.scope.record_redirect(sequence, target, url_context=target_context)
             except ValueError:
                 logging.getLogger(__name__).warning(
                     "Unrepresentable redirect target omitted from HTTP report"
                 )
-            else:
-                self.scope.record_redirect(sequence, target)
         response.raw = _ResponseReader(response.raw, hop)
         original_close = response.close
 
@@ -407,16 +537,21 @@ class _Attempt:
             chain_elapsed_s=(
                 None if self.started is None else max(0.0, hop.ended - self.started)
             ),
+            url_context=hop.url_context,
         )
 
 
 class _Hop:
     """A physical dispatch whose finish method is idempotent across EOF, close and failures."""
 
-    def __init__(self, chain: _Attempt, sequence: int, url: str, started: float, method: str) -> None:
+    def __init__(
+        self, chain: _Attempt, sequence: int, url: str, started: float, method: str,
+        url_context: ReportURLContext | None,
+    ) -> None:
         """Retain the physical method, sanitized endpoint and counters, never payloads/credentials."""
         self.chain, self.sequence, self.started = chain, sequence, started
-        self.endpoint = sanitize_report_url(url)
+        self.url_context = url_context
+        self.endpoint = sanitize_report_url(url, url_context=url_context)
         self.status: int | None = None
         self.headers_at: float | None = None
         self.sent: int | None = None
@@ -836,6 +971,8 @@ def observed_http_request(
 
     The internal suppress_implicit_auth option retains environment/proxy handling
     and explicit request headers without changing a borrowed session's auth policy.
+    Only the terminal wrapper restores its consumed dispatch capability; debug
+    output can reenter after this observer returns but before that wrapper exits.
     """
     suppress_implicit_auth = kwargs.pop("suppress_implicit_auth", False)
 
@@ -849,7 +986,8 @@ def observed_http_request(
             )
         return owned.request(method, url, headers=headers, **kwargs)
 
-    if current_report_scope() is None:
+    scope = current_report_scope()
+    if scope is None:
         if session is not None:
             return dispatch(session)
         if suppress_implicit_auth:
@@ -861,8 +999,13 @@ def observed_http_request(
     enclosing = _attempt.get()
     logical_token = None
     redirect_token = _redirect_chain.set(None) if enclosing is not None else None
-    if enclosing is not None and _logical.get() is enclosing.logical:
-        logical_token = _logical.set(_LogicalCall(enclosing.scope))
+    logical = _logical.get()
+    if logical is not None and (
+        (enclosing is not None and logical is enclosing.logical)
+        or logical is not _registry_dispatch.get()
+    ):
+        logical_token = _logical.set(_LogicalCall(scope))
+    _registry_dispatch.set(None)
     token = _attempt.set(None)
     try:
         if session is not None:

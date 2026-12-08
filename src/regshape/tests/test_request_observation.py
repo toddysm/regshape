@@ -19,7 +19,7 @@ from urllib3.response import HTTPResponse
 from regshape.libs._http import ClosingResponse
 from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
 from regshape.libs.decorators.call_details import http_request
-from regshape.libs.decorators.sanitization import sanitize_report_url
+from regshape.libs.decorators.sanitization import ReportURLContext, sanitize_report_url
 from regshape.libs.errors import AuthError, RequestReportError
 from regshape.libs.transport import RegistryClient, RetryConfig, TransportConfig
 from regshape.libs.transport.download import DownloadTransport
@@ -475,6 +475,86 @@ def test_multihop_post_transform_records_each_real_dispatch(reports, network):
     assert len(calls) == 1 and calls[0].chain_state == "complete"
 
 
+@pytest.mark.parametrize("storage_host", ["registry.example", "storage.example"])
+def test_contextual_three_hop_routes_match_dispatch_ledger(reports, network, storage_host):
+    """Keep distinct same-host storage routes through proposed, physical and terminal boundaries."""
+    digest = "a" * 64
+    object_path = f"/docker/registry/v2/blobs/sha256/aa/{digest}/data"
+    first = f"https://{storage_host}{object_path}?X-Amz-Expires=300&sig=first-secret"
+    relative = f"/registry-v2{object_path}?sig=second-secret"
+    network.routes = [
+        (307, {"Location": first, "Content-Length": "0"}, b""),
+        (307, {"Location": relative, "Content-Length": "0"}, b""),
+        (200, {"Content-Length": "2"}, b"ok"),
+    ]
+    context = ReportURLContext("registry", BASE, repository="repo", digest="sha256:" + digest)
+    with reports.operation("download", "pull"):
+        assert _client().get(PATH, url_context=context).content == b"ok"
+    report, rows, [call] = _result(reports, network)
+    expected = [
+        BASE + PATH,
+        first.replace("first-secret", "<redacted:signature>"),
+        f"https://{storage_host}" + relative.replace("second-secret", "<redacted:signature>"),
+    ]
+    assert [row.endpoint for row in rows] == expected
+    assert [row.redirect_target for row in rows] == [*expected[1:], None]
+    assert [row.redirect_to_sequence for row in rows] == [2, 3, None]
+    assert [url for _, url in network.ledger] == [
+        BASE + PATH, first, f"https://{storage_host}{relative}",
+    ]
+    assert call.original_endpoint == BASE + PATH
+    assert call.final_endpoint == call.last_endpoint == expected[-1]
+    assert report.summary.unique_endpoint_count == 3
+    assert report.summary.redirect_hop_count == 2
+    assert all(row.headers_s == 2 for row in rows)
+
+
+@pytest.mark.parametrize("target,expected", [
+    ("https://foreign.example/v2/repo/blobs/" + "sha256:" + "a" * 64,
+     "https://foreign.example/" + "<redacted:unclassified-segment>/" * 3 + "sha256:" + "a" * 64),
+    ("https://storage.example/download/capability-secret/" + "a" * 64,
+     "https://storage.example/download/<redacted:path-credential>/" + "a" * 64),
+    ("https://storage.example/docker/registry/v2/blobs/sha256/bb/" + "b" * 64 + "/data",
+     "https://storage.example/" + "/".join(["<redacted:unclassified-segment>"] * 8)),
+])
+def test_redirect_context_requires_own_origin_template_and_known_digest(
+    reports, network, target, expected,
+):
+    """A foreign registry lookalike or unrelated digest never gains operation-owned path trust."""
+    network.routes = [
+        (307, {"Location": target, "Content-Length": "0"}, b""),
+        (200, {"Content-Length": "0"}, b""),
+    ]
+    context = ReportURLContext("registry", BASE, repository="repo", digest="sha256:" + "a" * 64)
+    with reports.operation("download", "pull"):
+        _client().get(PATH, url_context=context).close()
+    _, [first, final], [call] = _result(reports, network)
+    assert first.redirect_target == final.endpoint == call.final_endpoint == expected
+    assert call.last_endpoint == expected
+
+
+def test_blocked_contextual_target_is_not_a_final_endpoint(reports, network):
+    """Record a resolved proposed capability route without following, replaying or reading its body."""
+    target = "/download/capability-secret/" + "a" * 64
+    network.routes = [(307, {"Location": target, "Content-Length": "4"}, b"body")]
+    context = ReportURLContext("registry", BASE, repository="repo", digest="sha256:" + "a" * 64)
+
+    def reject(response, **kwargs):
+        """Retain the caller's pre-body redirect policy without consuming the proposed target."""
+        raise AuthError("Redirect blocked")
+
+    with reports.operation("download", "pull"):
+        with pytest.raises(AuthError, match="Redirect blocked"):
+            _client().get(PATH, url_context=context, stream=True, response_hook=reject)
+        assert network.reads == 0
+    report, [row], [call] = _result(reports, network)
+    assert len(network.ledger) == 1 and report.summary.redirect_hop_count == 0
+    assert row.redirect_target == BASE + "/download/<redacted:path-credential>/" + "a" * 64
+    assert row.redirect_to_sequence is call.final_endpoint is None
+    assert call.original_endpoint == call.last_endpoint == BASE + PATH
+    assert call.chain_state == "blocked"
+
+
 @pytest.mark.parametrize("error", [
     requests.ConnectionError("private-url"), KeyboardInterrupt(), _ImmutableError("immutable"),
 ])
@@ -532,7 +612,9 @@ def test_ordinary_auth_get_post_and_asset_retry_have_explicit_causes(reports, ne
         username="00000000-0000-0000-0000-000000000000", password="synthetic-refresh",
     ))
     with reports.operation("download", "pull"):
-        assert client.get(PATH).content == b"ok"
+        assert client.get(PATH, url_context=ReportURLContext(
+            "registry", BASE, repository="repo", digest="sha256:" + "a" * 64,
+        )).content == b"ok"
     report, rows, calls = _result(reports, network)
     asset = [call for call in calls if call.group_id != "authentication"]
     auth = [call for call in calls if call.group_id == "authentication"]
@@ -543,6 +625,11 @@ def test_ordinary_auth_get_post_and_asset_retry_have_explicit_causes(reports, ne
     assert all((call.related_call_id, call.related_call_attempt) == (asset[0].id, 1) for call in auth)
     assert report.summary.authentication_request_count == 2
     assert [network.ledger[r.sequence - 1][0] for r in rows if r.call_id == auth[0].id] == ["GET", "POST"]
+    token_url = BASE + "/token?service=registry&scope=repository%3Arepo%3Apull"
+    assert [row.endpoint for row in sorted(rows, key=lambda row: row.sequence)] == [
+        BASE + PATH, token_url, BASE + "/token", BASE + PATH,
+    ]
+    assert all(call.original_endpoint == call.final_endpoint == BASE + PATH for call in asset)
 
 
 def test_status_and_connect_retries_keep_id_reason_and_ranges(reports, network):
@@ -554,7 +641,9 @@ def test_status_and_connect_retries_keep_id_reason_and_ranges(reports, network):
     with reports.operation("download", "pull"):
         response = _client(enable_retries=True, retry_config=RetryConfig(
             max_retries=2, backoff_factor=0,
-        )).get(PATH, headers={"Range": "bytes=3-4"})
+        )).get(PATH, headers={"Range": "bytes=3-4"}, url_context=ReportURLContext(
+            "registry", BASE, repository="repo", digest="sha256:" + "a" * 64,
+        ))
         assert response.content == b"ok"
     report, rows, calls = _result(reports, network)
     assert len(calls) == 3 and len({call.id for call in calls}) == 1
@@ -563,6 +652,8 @@ def test_status_and_connect_retries_keep_id_reason_and_ranges(reports, network):
     assert rows[0].failure.code == "ConnectionError"
     assert all(row.sent_body_bytes == 0 for row in rows)
     assert report.summary.sent_body_bytes == 0
+    assert all(row.endpoint == BASE + PATH for row in rows)
+    assert all(call.original_endpoint == call.last_endpoint == BASE + PATH for call in calls)
 
 
 @pytest.mark.parametrize("target", [

@@ -140,6 +140,15 @@ def test_upload_facades_keep_opaque_session_chunks_and_exact_acknowledgements(
     assert group.kind == "blob" and group.digest_source == "requested"
     assert {call.group_id for call in calls} == {group.id}
     assert len({call.upload_id for call in calls}) == 1 and calls[0].upload_id is not None
+    base = "https://registry.example/v2/repo/blobs/uploads/"
+    expected_endpoints = [
+        base,
+        *([base + "<redacted:upload-session>?state=<redacted:session>"] * chunks),
+        base + "<redacted:upload-session>?state=<redacted:session>&digest=" + digest.replace(":", "%3A"),
+    ]
+    assert [row.endpoint for row in rows] == expected_endpoints
+    assert [call.original_endpoint for call in calls] == expected_endpoints
+    assert [call.final_endpoint for call in calls] == expected_endpoints
     assert [call.chunk_index for call in calls[1:-1]] == list(range(chunks))
     expected_ranges = [
         (start, min(len(raw), start + 3) - 1) for start in range(0, len(raw), 3)
@@ -257,6 +266,26 @@ def test_standalone_manifest_keeps_alias_request_methods_and_acknowledgement(
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_tag_manifest_push_redirect_uses_already_verified_payload_digest(reports, network, strict):
+    """Legacy and strict tag PUTs recognize only the already-computed submitted object."""
+    raw = document(children=[])
+    digest = address(raw)
+    target = "https://storage.example/download/private-capability/" + digest.split(":")[1]
+    network.routes = [
+        (307, {"Content-Length": "0", "Location": target}, b""),
+        (201, {"Content-Length": "0", "Docker-Content-Digest": digest}, b""),
+    ]
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        assert push_manifest(
+            _client(), "repo", "release", raw, expected_digest=digest if strict else None,
+        ) == digest
+    _, [first, final], [call] = _result(reports, network)
+    expected = target.replace("private-capability", "<redacted:path-credential>")
+    assert first.redirect_target == final.endpoint == call.final_endpoint == expected
+    assert [method for method, _ in network.ledger] == ["PUT", "PUT"]
+
+
 @pytest.mark.parametrize("confirmation", ["different", "invalid", "empty", "sha512", "missing"])
 def test_legacy_manifest_acknowledgement_requires_consistent_digest_evidence(reports, network, confirmation):
     """Keep legacy header returns but count only absent or payload-verified confirmation digests."""
@@ -322,6 +351,8 @@ def test_mount_outcome_never_invents_fallback(monkeypatch, reports, network, fac
     assert report.summary.assets_uploaded == report.summary.acknowledged_upload_bytes == 0
     assert report.summary.assets_already_present == int(accepted)
     assert report.operation.outcome == ("succeeded" if accepted else "failed")
+    expected = "https://registry.example/v2/repo/blobs/uploads/?from=source&mount=" + digest.replace(":", "%3A")
+    assert row.endpoint == call.original_endpoint == call.final_endpoint == expected
 
 
 @pytest.mark.parametrize("facade", [mount_blob, mount_blob_result])

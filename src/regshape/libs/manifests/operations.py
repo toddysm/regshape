@@ -17,6 +17,8 @@ instance that is already initialised with the target registry, credentials,
 and transport settings.  The functions are intentionally free of Click/CLI
 concerns — error reporting (``sys.exit``, ``click.echo``) is the caller's
 responsibility.
+Report-only digest evidence is evaluated only in an active report scope;
+disabled reporting does not add validation warnings to permissive calls.
 """
 
 import hashlib
@@ -27,6 +29,7 @@ import requests
 from regshape.libs._http import ClosingResponse, download_total
 from regshape.libs._pull_report import PullReport, known_digest
 from regshape.libs._push_report import PushReport
+from regshape.libs.decorators.request_report import current_report_scope
 from regshape.libs.decorators.timing import track_time
 from regshape.libs.errors import AuthError, ManifestError, ReferenceValidationError
 from regshape.libs.models.error import OciErrorResponse
@@ -44,6 +47,7 @@ from regshape.libs.progress import (
 )
 from regshape.libs.refs import format_ref, is_digest, validate_digest
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import registry_request
 
 _MANIFEST_CHUNK_SIZE = 64 * 1024
 DEFAULT_MANIFEST_ACCEPT = ",".join(sorted(ALL_MANIFEST_MEDIA_TYPES))
@@ -121,7 +125,11 @@ def get_manifest(
     path = f"/v2/{repo}/manifests/{reference}"
     with PullReport("manifest get", client, repo, reference) as report, _ManifestProgress(progress_callback) as progress:
         stream_options = {"stream": True} if progress_callback is not None else {}
-        with ClosingResponse(client.get(path, headers={"Accept": accept}, **stream_options)) as response:
+        with ClosingResponse(registry_request(
+            client, "get", path, repository=repo, reference=reference,
+            digest=known_digest(reference) if current_report_scope() is not None else None,
+            headers={"Accept": accept}, **stream_options,
+        )) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
             content_type = response.headers.get("Content-Type", "")
             digest = response.headers.get("Docker-Content-Digest", "")
@@ -169,7 +177,11 @@ def head_manifest(
     if accept is None:
         accept = DEFAULT_MANIFEST_ACCEPT
     path = f"/v2/{repo}/manifests/{reference}"
-    response = client.head(path, headers={"Accept": accept})
+    response = registry_request(
+        client, "head", path, repository=repo, reference=reference,
+        digest=known_digest(reference) if current_report_scope() is not None else None,
+        headers={"Accept": accept},
+    )
     _raise_for_manifest_error(response, client.config.registry, repo, reference)
     digest = response.headers.get("Docker-Content-Digest", "")
     media_type = response.headers.get("Content-Type", "")
@@ -258,7 +270,9 @@ def push_manifest(
     Opt-in reporting identifies submitted bytes, preserves separate alias PUTs,
     and counts only a 201 PUT carrying that payload with consistent digest
     evidence as acknowledged. Report-only header verification never tightens
-    legacy returns/errors. It never probes or rolls back a lost publication.
+    legacy returns/errors. Its precomputed payload identity also supplies URL
+    evidence for storage redirects without requiring strict mode. It never
+    probes or rolls back a lost publication.
     """
     from regshape.libs.manifests.download import _digest_algorithm, _validate_inputs
 
@@ -289,7 +303,12 @@ def push_manifest(
             repo=repo, expected_digest=expected_digest,
         )
         with ClosingResponse(binding.send(
-            client.put, path, headers={"Content-Type": content_type}, data=body,
+            registry_request, client, "put", path, repository=repo, reference=reference,
+            digest=(
+                expected_digest or known_digest(reference) or identity
+                if current_report_scope() is not None else None
+            ),
+            headers={"Content-Type": content_type}, data=body,
         )) as response:
             _raise_for_manifest_error(response, client.config.registry, repo, reference)
             reported = response.headers.get("Docker-Content-Digest", "")
@@ -349,7 +368,10 @@ def delete_manifest(
     if strict:
         validate_manifest_digest(digest)
     path = f"/v2/{repo}/manifests/{digest}"
-    response = client.delete(path)
+    response = registry_request(
+        client, "delete", path, repository=repo, reference=digest,
+        digest=known_digest(digest) if current_report_scope() is not None else None,
+    )
     _raise_for_manifest_error(response, client.config.registry, repo, digest)
 
 

@@ -63,6 +63,7 @@ from regshape.libs.progress import (
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.body import _UploadBody
 from regshape.libs.transport.download import DownloadTransport
+from regshape.libs.transport.observation import registry_request
 
 _DEFAULT_CHUNK_SIZE = 65_536
 _DEFAULT_CONTENT_TYPE = "application/octet-stream"
@@ -104,7 +105,9 @@ def head_blob(
     identifies a missing blob, and other statuses remain explicit failures.
     """
     path = f"/v2/{repo}/blobs/{digest}"
-    with ClosingResponse(client.head(path)) as response:
+    with ClosingResponse(registry_request(
+        client, "head", path, repository=repo, digest=digest,
+    )) as response:
         _raise_for_blob_error(response, client.config.registry, repo, digest)
         if response.status_code != 200:
             raise BlobError("Blob existence requires HTTP 200 OK", status_code=response.status_code)
@@ -275,7 +278,9 @@ def _get_blob_serial(
         digest, TransferDirection.DOWNLOAD, progress_callback, total_size,
     ) as progress:
         path = f"/v2/{repo}/blobs/{digest}"
-        response = client.get(path, stream=True)
+        response = registry_request(
+            client, "get", path, repository=repo, digest=digest, stream=True,
+        )
         processed = False
         try:
             _raise_for_blob_error(response, client.config.registry, repo, digest)
@@ -356,8 +361,10 @@ def _get_blob_bounded(
         raise BlobError("Blob exceeds max_bytes")
     size = 0
     with progress, _DownloadFile(Path(output_path), dir_fd) as output:
-        with ClosingResponse(client.get(
+        with ClosingResponse(registry_request(
+            client, "get",
             f"/v2/{repo}/blobs/{digest}", stream=True,
+            repository=repo, digest=digest,
             headers={"Accept-Encoding": "identity"},
             response_hook=_bounded_blob_redirect,
         )) as response:
@@ -437,7 +444,7 @@ def delete_blob(
     :raises requests.exceptions.RequestException: On transport errors.
     """
     path = f"/v2/{repo}/blobs/{digest}"
-    response = client.delete(path)
+    response = registry_request(client, "delete", path, repository=repo, digest=digest)
     _raise_for_blob_error(response, client.config.registry, repo, digest)
 
 
@@ -480,7 +487,9 @@ def upload_blob(
     registry = client.config.registry
     with PushReport("blob upload", destination=lambda: f"{registry}/{repo}") as report:
         init_path = f"/v2/{repo}/blobs/uploads/"
-        init_response = report.blob(digest, upload=True).send(client.post, init_path)
+        init_response = report.blob(digest, upload=True).send(
+            registry_request, client, "post", init_path, repository=repo, digest=digest,
+        )
         _raise_for_upload_error(init_response, registry, session_id=None)
         location = init_response.headers.get("Location", "")
         session = BlobUploadSession.from_location(location)
@@ -488,7 +497,8 @@ def upload_blob(
         _put_base, _put_params = _split_upload_path(session.upload_path)
         _put_params.append(("digest", digest))
         put_response = report.blob(digest, upload=True, publication=True).send(
-            client.put, _put_base, data=data, params=_put_params,
+            registry_request, client, "put", _put_base, repository=repo, digest=digest,
+            data=data, params=_put_params,
             headers={"Content-Type": content_type, "Content-Length": str(len(data))},
         )
         _raise_for_upload_error(put_response, registry, session_id=session.session_id)
@@ -578,14 +588,16 @@ def upload_blob_stream_result(
     ):
         with _UploadBody(source, progress) as body:
             with ClosingResponse(report.blob(digest, upload=True).send(
-                client.post, f"/v2/{repo}/blobs/uploads/",
+                registry_request, client, "post", f"/v2/{repo}/blobs/uploads/",
+                repository=repo, digest=digest,
             )) as response:
                 _raise_for_upload_error(response, client.config.registry, session_id=None)
                 session = BlobUploadSession.from_location(response.headers.get("Location", ""))
             path, params = _split_upload_path(session.upload_path)
             params.append(("digest", digest))
             with ClosingResponse(report.blob(digest, upload=True, publication=True).send(
-                client.put, path, data=body, params=params,
+                registry_request, client, "put", path, repository=repo, digest=digest,
+                data=body, params=params,
                 headers={"Content-Type": content_type, "Content-Length": str(len(body))},
             )) as response:
                 body.raise_if_failed()
@@ -750,7 +762,9 @@ def _upload_blob_chunks(
 
     # --- Step 1: initiate upload session ---
     init_path = f"/v2/{repo}/blobs/uploads/"
-    with ClosingResponse(report.blob(digest, upload=True).send(client.post, init_path)) as init_response:
+    with ClosingResponse(report.blob(digest, upload=True).send(
+        registry_request, client, "post", init_path, repository=repo, digest=digest,
+    )) as init_response:
         _raise_for_upload_error(init_response, registry, session_id=None)
         location = init_response.headers.get("Location", "")
         session = BlobUploadSession.from_location(location)
@@ -768,7 +782,7 @@ def _upload_blob_chunks(
         with ClosingResponse(report.blob(
             digest, upload=True, chunk_index=chunk_index, start=start, end=end,
         ).send(
-            client.patch, session.upload_path,
+            registry_request, client, "patch", session.upload_path, repository=repo, digest=digest,
             data=chunk,
             headers={
                 "Content-Range": f"{start}-{end}/*",
@@ -795,7 +809,7 @@ def _upload_blob_chunks(
     _put_base, _put_params = _split_upload_path(session.upload_path)
     _put_params.append(("digest", digest))
     with ClosingResponse(report.blob(digest, upload=True, publication=True).send(
-        client.put, _put_base,
+        registry_request, client, "put", _put_base, repository=repo, digest=digest,
         data=b"",
         params=_put_params,
         headers={
@@ -896,7 +910,9 @@ def _mount_blob_result(
     path = f"/v2/{repo}/blobs/uploads/"
     with PushReport("blob mount", destination=lambda: f"{registry}/{repo}") as report:
         with ClosingResponse(report.blob(digest, purpose="mount").send(
-            client.post, path, params={"from": from_repo, "mount": digest},
+            registry_request, client, "post", path,
+            repository=repo, digest=digest, mount_from=from_repo,
+            params={"from": from_repo, "mount": digest},
         )) as response:
             if response.status_code == 202:
                 raise BlobError(

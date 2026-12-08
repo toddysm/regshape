@@ -29,6 +29,7 @@ from regshape.libs.errors import AuthError, CatalogError, CatalogNotSupportedErr
 from regshape.libs.models.catalog import RepositoryCatalog
 from regshape.libs.models.error import OciErrorResponse
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import registry_request
 
 
 # ===========================================================================
@@ -41,6 +42,8 @@ def list_catalog(
     client: RegistryClient,
     page_size: Optional[int] = None,
     last: Optional[str] = None,
+    *,
+    _last_is_public: bool = True,
 ) -> RepositoryCatalog:
     """Fetch a single page of the repository catalog.
 
@@ -53,6 +56,9 @@ def list_catalog(
     :param last: Pagination cursor — return repositories lexicographically
         after this value (OCI ``last`` query parameter).  ``None`` omits the
         parameter.
+    :param _last_is_public: Internal all-pages provenance: false for a Link
+        cursor not obtained as a repository on the current page. Does not
+        alter dispatch. Direct single-page selectors are public by default.
     :returns: A :class:`~regshape.libs.models.catalog.RepositoryCatalog`
         instance for the requested page.
     :raises AuthError: On authentication or authorisation failure.
@@ -67,7 +73,10 @@ def list_catalog(
     if last is not None:
         params["last"] = last
 
-    response = client.get("/v2/_catalog", params=params if params else None)
+    response = registry_request(
+        client, "get", "/v2/_catalog", public_last=last if _last_is_public else None,
+        params=params if params else None,
+    )
     _raise_for_catalog_error(response, client.config.registry)
 
     try:
@@ -107,14 +116,17 @@ def list_catalog_all(
     """
     accumulated: list[str] = []
     cursor: Optional[str] = None
+    public_cursor: str | None = None
 
     while True:
-        # Call list_catalog to get the page
-        page = list_catalog(client, page_size=page_size, last=cursor)
+        page = list_catalog(
+            client, page_size=page_size, last=cursor, _last_is_public=cursor == public_cursor,
+        )
         accumulated.extend(page.repositories)
 
         # Inspect the Link header from client.last_response for next cursor
         cursor = _parse_next_cursor(dict(client.last_response.headers))
+        public_cursor = cursor if cursor in page.repositories else None
         if cursor is None:
             break
 

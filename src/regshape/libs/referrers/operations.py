@@ -31,6 +31,7 @@ from regshape.libs.errors import AuthError, ReferrerError
 from regshape.libs.models.error import OciErrorResponse
 from regshape.libs.models.referrer import ReferrerList
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import registry_request
 
 # ===========================================================================
 # Public domain operations
@@ -71,7 +72,10 @@ def list_referrers(
     if artifact_type is not None:
         params["artifactType"] = artifact_type
 
-    response = client.get(path, params=params if params else None)
+    response = registry_request(
+        client, "get", path, repository=repo, digest=digest, artifact_type=artifact_type,
+        params=params if params else None,
+    )
     _raise_for_list_error(response, client.config.registry, repo, digest)
 
     try:
@@ -134,7 +138,9 @@ def list_referrers_all(
         if next_url is None:
             break
 
-        response = client.get(next_url)
+        response = registry_request(
+            client, "get", next_url, repository=repo, digest=digest, artifact_type=artifact_type,
+        )
         _raise_for_list_error(response, client.config.registry, repo, digest)
 
         try:

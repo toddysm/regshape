@@ -25,7 +25,9 @@ from regshape.libs.auth.registryauth import (
 )
 from regshape.libs.decorators.call_details import http_request
 from regshape.libs.errors import AuthError
-from regshape.libs.transport.observation import observe_authentication
+from regshape.libs.transport.observation import (
+    authentication_url_context, observe_authentication, observe_registry_dispatch,
+)
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ def negotiate_download_token(
     refresh-token POST fallback; failures retain the original GET 401.
     Both exchanges request identity encoding and reject redirects in a response
     hook before redirect-body buffering; token JSON remains bounded to 1 MiB.
+    Validated scope and service supply request-local report URL evidence without
+    retaining token values or authorizing other origins.
 
     :param challenge: Registry-issued WWW-Authenticate value.
     :param username: Resolved credential snapshot, possibly anonymous.
@@ -109,6 +113,7 @@ def negotiate_download_token(
     params = {"service": service} if service else {}
     if scope:
         params["scope"] = scope
+    authentication_url_context(realm, service, scope)
     credentials = (username, password) if username is not None and password is not None else None
     if identity_token is not None:
         payload = _exchange_identity_token(
@@ -148,9 +153,10 @@ def _password_token_payload(
     username: str | None, password: str | None, session: requests.Session,
     timeout: float | tuple[float, float],
 ) -> dict:
-    """Retain bounded password/anonymous GET and the original gated ACR fallback rejection."""
+    """Keep bounded GET/ACR fallback semantics, lending report evidence only to each exchange."""
+    send = observe_registry_dispatch(http_request)
     try:
-        with ClosingResponse(http_request(
+        with ClosingResponse(send(
             realm, "GET", session=session, params=params, auth=credentials,
             headers={"Accept-Encoding": "identity"},
             timeout=timeout, stream=True, allow_redirects=False,
@@ -164,7 +170,7 @@ def _password_token_payload(
                 payload = _token_payload(response)
         if refresh:
             try:
-                with ClosingResponse(http_request(
+                with ClosingResponse(send(
                     realm, "POST", session=session,
                     headers={"Accept-Encoding": "identity"},
                     data={

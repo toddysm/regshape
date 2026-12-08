@@ -36,6 +36,7 @@ from regshape.libs.auth.credentials import resolve_auth_credentials
 # Preserve the existing module-level import API; clients use the full snapshot.
 from regshape.libs.auth.credentials import resolve_credentials as resolve_credentials
 from regshape.libs.decorators.call_details import http_request
+from regshape.libs.decorators.sanitization import ReportURLContext
 from regshape.libs.errors import AuthError
 from regshape.libs.transport.body import _UploadBody
 from regshape.libs.transport.middleware import (
@@ -51,7 +52,7 @@ from regshape.libs.transport.middleware import (
 )
 from regshape.libs.transport.models import RegistryRequest, RegistryResponse
 from regshape.libs.transport.observation import (
-    authentication_retry, observe_authentication, observe_registry_call,
+    authentication_retry, observe_authentication, observe_registry_call, observe_registry_dispatch,
 )
 from regshape.libs.transport.urls import require_authentication_origin
 
@@ -60,18 +61,19 @@ if TYPE_CHECKING:
 
 
 def _send_http_request(*args: Any, **kwargs: Any) -> requests.Response:
-    """Prepare counted bodies and optional pre-redirect hooks without changing ordinary calls."""
+    """Prepare bodies/hooks, lending report context only to the actual HTTP invocation."""
     response_hook = kwargs.pop("response_hook", None)
     if response_hook is not None:
         kwargs["hooks"] = {"response": response_hook}
+    send = observe_registry_dispatch(http_request)
     body = kwargs.get("data")
     if isinstance(body, _UploadBody):
         body.prepare_attempt()
         try:
-            return http_request(*args, **kwargs)
+            return send(*args, **kwargs)
         finally:
             body.raise_if_failed()
-    return http_request(*args, **kwargs)
+    return send(*args, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -435,7 +437,7 @@ class RegistryClient:
                 probe_options = {
                     key: kwargs[key] for key in ("session", "suppress_implicit_auth") if key in kwargs
                 }
-                v2_resp = observe_authentication(http_request)(
+                v2_resp = observe_authentication(observe_registry_dispatch(http_request))(
                     v2_url, "GET", headers={}, timeout=timeout, **probe_options,
                 )
                 if v2_resp.status_code == 401:
@@ -500,6 +502,8 @@ class RegistryClient:
         method: str,
         path: str,
         headers: Optional[dict] = None,
+        *,
+        url_context: ReportURLContext | None = None,
         **kwargs,
     ) -> requests.Response:
         """Issue an authenticated HTTP request to the registry.
@@ -522,6 +526,9 @@ class RegistryClient:
             (e.g. /v2/myrepo/manifests/latest).
         :param headers: Optional request headers. A shallow copy is taken so
             that the caller dict is never mutated.
+        :param url_context: Optional operation-owned public URL evidence for
+            reporting without asset bindings. Consumed before middleware;
+            it never changes transport or grants redirect permission.
         :param kwargs: Additional keyword arguments forwarded to the HTTP
             request (e.g. data, params, stream). ``allow_redirects=False``
             disables automatic redirects, including authentication probes

@@ -36,6 +36,7 @@ from regshape.libs.models.error import OciErrorResponse
 from regshape.libs.models.tags import TagList
 from regshape.libs.refs import format_ref, is_digest
 from regshape.libs.transport import RegistryClient
+from regshape.libs.transport.observation import registry_request
 from regshape.libs.transport.urls import (
     MAX_REDIRECTS,
     REDIRECT_STATUSES,
@@ -86,7 +87,10 @@ def list_tags(
     if last is not None:
         params["last"] = last
 
-    response = client.get(path, params=params if params else None)
+    response = registry_request(
+        client, "get", path, repository=repo, public_last=last,
+        params=params if params else None,
+    )
     return _parse_tag_page(response, client.config.registry, repo)
 
 
@@ -141,6 +145,7 @@ def list_tags_all(
     redirect_hops: set[str] = set()
     redirects = 0
     empty_linked_pages = 0
+    public_last = last
 
     while True:
         parts = urlsplit(url)
@@ -156,7 +161,10 @@ def list_tags_all(
 
         # Relative requests also work with the client's legacy transport mode.
         path = urlunsplit(("", "", parts.path, parts.query, ""))
-        response = client.get(path, params=None, allow_redirects=False)
+        response = registry_request(
+            client, "get", path, repository=repo, public_last=public_last,
+            params=None, allow_redirects=False,
+        )
         response_url = _safe_tag_page_url(client.base_url, response.url or url, url)
         query, effective_size, cursor = _tag_page_parameters(response_url)
         response_parts = urlsplit(response_url)
@@ -204,11 +212,14 @@ def list_tags_all(
                         "consecutive empty linked pages"
                     )
             url = _safe_tag_page_url(client.base_url, next_link, response_url)
+            linked_cursor = _tag_page_parameters(url)[2]
+            public_last = linked_cursor if linked_cursor in page.tags else None
             continue
         if effective_size is None or len(page.tags) < effective_size:
             return TagList(namespace=repo, tags=tags)
 
         next_cursor = page.tags[-1]
+        public_last = next_cursor
         fields = [field for name, field in query if name != b"last"]
         fields.append(urlencode({"last": next_cursor}))
         url = urlunsplit(response_parts._replace(query="&".join(fields)))
@@ -242,7 +253,7 @@ def delete_tag(
     if strict:
         validate_tag_reference(tag)
     path = f"/v2/{repo}/manifests/{tag}"
-    response = client.delete(path)
+    response = registry_request(client, "delete", path, repository=repo, reference=tag)
     _raise_for_delete_error(response, client.config.registry, repo, tag)
 
 
