@@ -70,6 +70,58 @@ def _fault_response(prefix, error):
     return response
 
 
+@pytest.mark.parametrize("strategy,retries", [
+    ("bounded", 0), ("full", 0), ("full", 1), ("ranged", 0), ("ranged", 1),
+])
+@pytest.mark.parametrize("error_type", [requests.ConnectionError, requests.Timeout])
+def test_blob_error_body_failures_detach_raw_fields_without_changing_retries(
+    client, tmp_path, strategy, retries, error_type,
+):
+    """Public blob receives preserve error-read precedence, retry budgets and cleanup without raw chains."""
+    from regshape.libs.blobs import get_blob
+
+    raw = error_type(
+        "https://storage.example/private-canary?sig=signature-canary",
+        request=requests.Request("GET", "https://example/?sig=request-canary").prepare(),
+    )
+    raw.__cause__ = ValueError("cause-canary")
+    responses = []
+
+    def reject(*args, **kwargs):
+        """Return a fresh rejected stream whose first partial error body fails with private transport detail."""
+        response = _fault_response(b"{", raw)
+        response.status_code = 404
+        responses.append(response)
+        return response
+
+    options = (
+        DownloadOptions.legacy() if strategy == "bounded" else DownloadOptions(
+            concurrency=2, ranges_per_blob=2 if strategy == "ranged" else 1,
+            range_size=65_536, max_retries=retries, scratch_dir=tmp_path,
+        )
+    )
+    output = tmp_path / "blob"
+    with (
+        patch.object(RegistryClient, "get", side_effect=reject) as get,
+        patch.object(_Worker, "wait") as wait,
+        pytest.raises(error_type) as caught,
+    ):
+        get_blob(
+            client, "repo", address(b"expected"), str(output),
+            total_size=4 * 65_536, max_bytes=4 * 65_536, download_options=options,
+        )
+    error = caught.value
+    assert type(error) is error_type and error is not raw
+    assert error.request is error.response is None
+    assert error.__cause__ is error.__context__ is None
+    assert "canary" not in str(error) + repr(error.args) + repr(vars(error))
+    assert get.call_count == len(responses) == retries + 1 and wait.call_count == retries
+    assert all(response.close_calls == 1 for response in responses)
+    if strategy == "ranged":
+        assert all("Range" in call.kwargs["headers"] for call in get.call_args_list)
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Native report spool required")
 @pytest.mark.parametrize("failures", [0, 1])
 def test_worker_report_propagates_scope_and_counts_real_auth_and_retries(server, tmp_path, failures):

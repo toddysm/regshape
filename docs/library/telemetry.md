@@ -135,7 +135,9 @@ For example, an upload rejection can say
 `Upload session not found : HTTP 404; BLOB_UPLOAD_UNKNOWN`, not the private
 session or an echoed signed URL. Existing error-body read failures still take
 precedence over HTTP rejection; transport failures retain their Requests class
-without raw request/response fields or raw exception chains. Unknown/vendor
+without raw request/response fields or raw exception chains, including bounded,
+pooled full-blob and ranged-blob error-body reads. Existing read limits and retry
+budgets remain unchanged. Unknown/vendor
 error codes are not disclosed.
 
 Token-request transport failures use exactly

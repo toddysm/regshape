@@ -31,7 +31,7 @@ from urllib.parse import parse_qsl, urlparse
 
 import requests
 
-from regshape.libs._http import ClosingResponse, registry_error_detail
+from regshape.libs._http import ClosingResponse, registry_error_detail, safe_error_chunks
 from regshape.libs._http import download_total as _download_total
 from regshape.libs._pull_report import PullReport, verified_download
 from regshape.libs._push_report import PushReport
@@ -347,6 +347,7 @@ def _get_blob_bounded(
     error body, and preserves immutable observer exceptions through close/cleanup.
     Blob redirects retain the transport's existing credential-stripping policy.
     Opt-in reporting counts exact verified entity bytes, not response lengths.
+    Error-body transport failures keep their class/precedence without raw fields or chains.
     """
     from regshape.libs.manifests.download import _digest_algorithm
 
@@ -371,7 +372,7 @@ def _get_blob_bounded(
                 raise BlobError("Partial blob responses are not supported")
             if not 200 <= response.status_code < 300:
                 payload = bytearray()
-                for chunk in entity_chunks(response, min(chunk_size, 65536)):
+                for chunk in safe_error_chunks(entity_chunks(response, min(chunk_size, 65536))):
                     if len(payload) + len(chunk) > min(max_bytes, 65536):
                         raise BlobError("Registry error body exceeds max_bytes")
                     payload.extend(chunk)

@@ -1,12 +1,12 @@
 """Shared response sizing, ownership and secondary-failure diagnostics.
 
-Only error-detail extraction consumes an existing operation error body; none of
-these helpers renders terminal output. Keeping them outside the transport package
-avoids decorator/client import cycles.
+Error-detail/chunk helpers operate only on existing operation error bodies;
+other helpers never consume response bodies. None renders terminal output.
+Keeping them outside the transport package avoids decorator/client import cycles.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from types import TracebackType
 from typing import Literal
 
@@ -35,6 +35,23 @@ def safe_request_error(error: requests.exceptions.RequestException) -> requests.
     if isinstance(error, requests.exceptions.JSONDecodeError):
         return requests.exceptions.JSONDecodeError(message, "", 0)
     return type(error)(message)
+
+
+def safe_error_chunks(chunks: Iterable[bytes]) -> Iterator[bytes]:
+    """Yield existing error-body chunks lazily, detaching Requests failures after their handler.
+
+    Preserve chunk boundaries and exception classes for the caller's existing
+    bounds, retry policy and read-failure precedence. No raw fields or chains
+    accompany a transport failure. Response lifetime remains with the caller;
+    successful entity streams are not routed through this error-only boundary.
+    """
+    failure = None
+    try:
+        yield from chunks
+    except requests.exceptions.RequestException as error:
+        failure = safe_request_error(error)
+    if failure is not None:
+        raise failure
 
 
 def registry_error_detail(response: requests.Response) -> str:

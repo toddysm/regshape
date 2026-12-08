@@ -572,7 +572,7 @@ def test_error_body_read_failure_detaches_remote_detail(tmp_path: Path, status: 
     path = tmp_path / "raw"
     with (
         patch("requests.request", return_value=response),
-        patch("regshape.libs.manifests.download.entity_chunks", side_effect=raw),
+        patch.object(response.raw, "stream", side_effect=raw),
         pytest.raises(requests.ConnectionError) as caught,
     ):
         download_manifest(client(), REPO, "v1", ACCEPT, path)

@@ -20,7 +20,7 @@ from regshape.libs._http import (
     ClosingResponse,
     download_total,
     report_secondary_failure,
-    safe_request_error,
+    safe_error_chunks,
 )
 from regshape.libs._pull_report import PullReport
 from regshape.libs.decorators.timing import track_time
@@ -274,18 +274,12 @@ def _raise_for_download_error(
         return
     cap = min(max_bytes, _CHUNK_SIZE)
     payload = bytearray()
-    failure = None
-    try:
-        for chunk in entity_chunks(response, min(_CHUNK_SIZE, cap + 1)):
-            if len(payload) + len(chunk) > cap:
-                raise ManifestError(
-                    "Registry error body exceeds the manifest error-body limit"
-                )
-            payload.extend(chunk)
-    except requests.RequestException as error:
-        failure = safe_request_error(error)
-    if failure is not None:
-        raise failure
+    for chunk in safe_error_chunks(entity_chunks(response, min(_CHUNK_SIZE, cap + 1))):
+        if len(payload) + len(chunk) > cap:
+            raise ManifestError(
+                "Registry error body exceeds the manifest error-body limit"
+            )
+        payload.extend(chunk)
     buffered = _BufferedManifestText(bytes(payload), response.encoding)
     buffered.status_code = response.status_code
     _raise_for_manifest_error(buffered, client.config.registry, repo, reference)

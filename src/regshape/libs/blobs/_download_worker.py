@@ -23,6 +23,7 @@ from regshape.libs._http import (
     close_response,
     download_total,
     report_secondary_failure,
+    safe_error_chunks,
 )
 from regshape.libs.errors import AuthError, BlobError
 from regshape.libs._pull_report import blob_group, verified_download
@@ -309,6 +310,8 @@ class _FullBlob:
         Retries already consumed by that owner retain their budget/backoff position.
         Request-report verification is retained at hash success, before response,
         output or worker-session cleanup can reject the completed receive.
+        Error-body read failures retain their retry classification and precedence,
+        but not raw Requests fields or chains.
         """
         if self.started or worker.client is None:
             raise RuntimeError("Full blob jobs require one isolated worker execution")
@@ -368,7 +371,7 @@ class _FullBlob:
                                     )
                                 payload = bytearray()
                                 error_limit = min(self.max_bytes or 65_536, 65_536)
-                                error_chunks = iter(
+                                error_chunks = safe_error_chunks(
                                     entity_chunks(
                                         response, min(error_limit + 1, 65_536)
                                     )
