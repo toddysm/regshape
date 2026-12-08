@@ -265,6 +265,46 @@ def test_unsafe_flag_does_not_add_debug_only_coverage_or_enable_diagnostics(runn
     assert following.exit_code == 0 and following.stdout == "safe\n" and following.stderr == ""
 
 
+@pytest.mark.parametrize("reporting", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+def test_embedded_unsafe_leaf_restores_outer_policy_after_deferred_output(network, runner, reporting, fails):
+    """Success/error and report/debug-only leaves cannot change a caller's subsequent disclosure."""
+    from regshape.libs.decorators.call_details import http_request
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    url = "https://storage.example/private-capability?sig=embedded-secret"
+    network.routes = [(200, {"Content-Length": "0"}, b"")] * 2
+    outer_output = io.StringIO()
+    outer = TelemetryConfig(debug_calls_enabled=True, output=outer_output)
+
+    @telemetry_options
+    def callback():
+        """Exercise actual HTTP diagnosis followed by normal or failing deferred rendering."""
+        assert get_telemetry_config().url_redaction == "unsafe"
+        with request_report_scope("embedded", "pull"):
+            http_request(url).close()
+        if fails:
+            raise click.ClickException("embedded failure")
+        click.echo("unchanged")
+
+    command = click.command()(request_reporting(callback) if reporting else callback)
+    with telemetry_session(outer):
+        result = runner.invoke(command, ["--unsafe-urls", "--debug-calls"])
+        assert result.exit_code == (1 if fails else 0), (result.stderr, result.exception)
+        assert "embedded-secret" in result.stderr
+        assert result.stderr.count(UNSAFE_URL_WARNING) == 1
+        if reporting:
+            assert "URL disclosure: unsafe (credentials may be present)" in result.stderr
+            if fails:
+                assert result.stderr.index("Error: embedded failure") < result.stderr.index("Pull request report")
+        assert get_telemetry_config() is outer
+        assert outer_output.getvalue() == ""
+        http_request(url).close()
+        assert outer_output.getvalue()
+        assert "embedded-secret" not in outer_output.getvalue()
+        assert UNSAFE_URL_WARNING not in outer_output.getvalue()
+
+
 def test_dry_run_gets_library_owned_empty_report_without_a_client(tmp_path, monkeypatch, runner):
     """A local plan is not a registry upload and issues neither probes nor credential lookups."""
     root, objects, _, _ = _payloads()
