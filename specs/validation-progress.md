@@ -714,7 +714,7 @@ Paths labeled **new** are proposed files, not existing implementations.
 | SDK: [libs/__init__.py](../src/regshape/libs/__init__.py) | Add the `validation` module name to lightweight exports without eager imports. | CLI discovery or rendering. |
 | SDK: [artifacts/storage.py](../src/regshape/libs/artifacts/storage.py) | Add private optional count-only hooks to `ContentStore.verify` and `copy_from`; advance after existing successful read/hash or copy-write work. Retain all size/identity/mutation checks. | Graph totals, object success, duplicate detection or user-facing events assembled from raw file contents. |
 | SDK: [artifacts/graph.py](../src/regshape/libs/artifacts/graph.py) | Bind kind/role/digest to the recorder; report current object, deduplicated pass work and own-object acceptance after hashing/parsing/checks. Keep every edge check and existing `observe`/`describe`/`verified` contracts. | Download scheduling, terminal identity/ordinals or early whole-graph success. |
-| SDK: [artifacts/operations.py](../src/regshape/libs/artifacts/operations.py) | Own validation lifetime for pull; seed trusted plan totals when present, bind the final pass, forward callbacks through directory snapshots/factory, distinguish verification from packaging/publication. | Percent formatting or inferring proof from receipt counters. |
+| SDK: [artifacts/operations.py](../src/regshape/libs/artifacts/operations.py) | Own validation lifetime for pull; seed trusted plan totals when present, explicitly mark the designated object-acceptance pass, forward callbacks through directory snapshots/factory, distinguish verification from packaging/publication. | Percent formatting or inferring proof from receipt counters. |
 | SDK: [artifacts/archive.py](../src/regshape/libs/artifacts/archive.py) | Observe existing compressed-input reads, expansion, preflight activity, member copies, stored hashing, packing integrity and cleanup. Keep compressed/expanded/hash work separate. | Treating tar seek offsets as physical read counts or gzip size fields as trusted expanded totals. |
 | SDK: [layout/operations.py](../src/regshape/libs/layout/operations.py) | Add optional recursive validation callback and forward it to snapshot selection. Emit no new deep-validation behavior in shallow mode. | Reimplementing traversal or constructing a display. |
 | SDK: [artifacts/models.py](../src/regshape/libs/artifacts/models.py), [artifacts/__init__.py](../src/regshape/libs/artifacts/__init__.py) | Document the separate validation channel alongside unchanged receipt/result/phase contracts. Keep existing exports and serialized result shape. | Adding local phases to the old `ArtifactPhase` enum or relabeling old `stored` events. |
@@ -770,7 +770,10 @@ snapshots within the same pass.
 
 Existing legacy `verifying` receipt events are not sufficient to start/reset
 a local bar: they can describe receive-time checks. Only the typed validation
-channel establishes the active local pass. Likewise old `stored` callbacks do
+channel establishes the active local pass. Object rows consume only object
+events with `is_acceptance_pass=True`; other validation events update the
+summary. This is an SDK-supplied fact, not inferred from `hashing`, callback
+order, scheduler settings or the opaque `pass_id`. Likewise old `stored` callbacks do
 not establish whole-artifact success.
 
 Parallel discovery can check documents before the final graph pass. Expose
@@ -872,6 +875,7 @@ proposed field contract; enum members below have string values.
 | --- | --- |
 | `validation_id` | Nonempty opaque `str`, stable for one validation scope. |
 | `pass_id` | Nonempty opaque `str`, stable for one comparable unit/pass; distinct for discovery, final stored hashing, copying and packing. |
+| `is_acceptance_pass` | Required `bool`; SDK-owned, stable per `pass_id`, true only for the command's designated object-acceptance graph pass. This identifies pass purpose, not success; parent snapshots carry the active/last pass's value. |
 | `scope` | `ValidationScope`: `validation`, `pass`, `object`. |
 | `state` | `ValidationState`: `started`, `advanced`, `passed`, `failed`, `cancelled`. `passed` only follows that scope's required checks. |
 | `phase` | `ValidationPhase`: `preparing`, `decompressing`, `checking_archive`, `copying`, `hashing`, `checking_graph`, `packing`, `cleaning_up`. |
@@ -899,6 +903,25 @@ starts `objects_verified` at zero and deduplicates within its own pass only.
 Parent-scope snapshots carry the active/last pass's counters and `pass_id`,
 not a sum across passes. Thus graph `120/120` followed by packing `0/120` is
 two labeled results, never `120` previously accepted packing objects.
+
+The SDK marks pass purpose explicitly through `is_acceptance_pass`, stable
+for a given `pass_id` on every scope/event. Parent snapshots repeat the
+active/last pass's marker just as they repeat its counters. Consumers must
+not parse IDs or infer acceptance from the phase, because both discovery
+and final verification can be `hashing`.
+
+| Existing work pass | `is_acceptance_pass` |
+| --- | --- |
+| Parallel discovery checks | `False`; summary-only, even for accepted documents. |
+| Parallel final stored graph hash | `True`; drives object `Validating`/`Completed`. |
+| Sequential/legacy interleaved graph hash | `True`; no artificial extra final pass. |
+| Recursive directory/archive snapshot graph hash | `True`; after any copying for that object. |
+| Copy/decompression/preflight/packing or other non-acceptance pass | `False`; summary-only, including packing's own integrity checks. |
+
+The orchestration/graph owner supplies this value when creating each pass.
+The recorder rejects a non-boolean marker or a changed marker on the same
+pass; it cannot establish acceptance from bytes alone. `True` means the pass
+is designated to accept objects, not that any object or scope has passed.
 
 Add a keyword-only
 `validation_callback: ValidationProgressCallback | None = None` without changing
@@ -1157,6 +1180,8 @@ Acceptance: implement the exact reviewed API, invalid-input/callback/final-event
 semantics, closed-enum compatibility and no-callback fast path; prove
 fresh-process SDK import isolation. Test per-pass packing object counts and
 cancellation both outside callbacks and inside/following a failed sink.
+Test the required boolean acceptance marker and reject a marker change under
+one pass ID; opaque IDs and the `hashing` phase alone never identify purpose.
 New focused tests: `src/regshape/tests/test_validation_progress.py`.
 Extend the existing import-isolation parameterization in
 [test_telemetry_log_file.py](../src/regshape/tests/test_telemetry_log_file.py).
@@ -1167,6 +1192,9 @@ Acceptance: a large object produces genuine partial hash/copy observations;
 deduped counters match reads; both parallel and serial paths preserve behavior;
 zero bytes, graph/parse/mutation failures and observer failures retain identity
 and cleanup. Existing receipt/phase callbacks remain compatible.
+SDK orchestration marks parallel discovery as non-acceptance, final parallel
+and interleaved serial graph hashes as acceptance, and snapshot graph hashes
+as acceptance independently of preceding copy phases. Assert the exact flags.
 Extend [storage](../src/regshape/tests/test_artifact_storage.py),
 [graph](../src/regshape/tests/test_artifact_graph.py),
 [pull](../src/regshape/tests/test_artifact_download.py) and
@@ -1192,6 +1220,9 @@ omitted network rate/estimate suffixes versus preserved old-mode suffixes,
 and new phase styling versus unchanged kind/digest styling.
 Original IDs/ordinals/labels survive received document rows and role discovery;
 discovery cannot finalize them and packing cannot reopen `Completed` rows.
+Use only SDK `is_acceptance_pass=True` object events for those rows; test
+discovery and final events with identical `hashing` phases and unrelated
+opaque pass IDs so order/scheduler/ID heuristics would fail.
 Aggregate work is distinct from object bars;
 working rows cannot starve behind 120 waiting objects. Cover `NO_COLOR`, ASCII,
 narrow/one-line terminals (seven-character statuses `Validate`, `Done`,
@@ -1244,7 +1275,8 @@ suffixes only in scoped mode, unchanged label colors (including overlapping
 manifest-cyan/config-yellow), receive substates and narrow status forms.
 Document forward-only `Completed`, discovery/packing summary-only passes,
 per-pass object counters, stalled-read limitations and when a `Cancelled`
-frame cannot be emitted. Do not rewrite current runtime guides before these
+frame cannot be emitted. Explain `is_acceptance_pass` purpose versus outcome
+and the parallel/sequential/snapshot/packing mapping. Do not rewrite current runtime guides before these
 behavior changes are implemented.
 Check links and API examples against implementation; no runtime unit tests are
 required solely for prose. Update navigation and the capability inventory,
@@ -1260,10 +1292,10 @@ static type checker; do not claim a type-check command ran.
 
 | Level | Required cases / exact assertions |
 | --- | --- |
-| Unit: contract/recorder | Valid/invalid typed fields, monotonic absolute counts, known/unknown/zero totals, same-pass dedup, new-pass reset, forced first/final events, callback failure identity and secondary-error precedence. |
+| Unit: contract/recorder | Valid/invalid typed fields including required boolean acceptance purpose stable per opaque pass ID; monotonic counts, known/unknown/zero totals, same-pass dedup, new-pass reset, forced first/final events, callback failure identity and secondary-error precedence. |
 | Unit: existing loops | At least one real partial observation with `0 < count < size` for copy/hash; no extra content reads with a callback; full read count plus mismatch never emits object pass. |
 | Unit: frames | Same ID/ordinal/labels and aligned column starts through all four single trailing statuses; scoped `-` empties/fill fallback and new phase colors versus unchanged old-mode glyph/color/rate snapshots; unchanged receipt bytes during hashing; no combined labels/percentages/rates/suffixes; narrow `Validate`/`Done`/`Copying`; receive substates; no discovery `Completed` or packing reopening; correct monochrome transitions; waiting rows hidden before working rows; stable rotation; resize within dimensions. |
-| Integration | Parallel and serial/legacy pull, directory/archive recursive validate, archive packing, shared docs/configs/layers, zero content, graph/extra-member/cleanup failures, cancellation and callback/write errors. |
+| Integration | Parallel discovery false/final true and serial/snapshot graph true acceptance markers despite identical hashing phases; packing false; parallel and serial/legacy pull, directory/archive recursive validate, shared docs/configs/layers, zero content, graph/extra-member/cleanup failures, cancellation and callback/write errors. |
 | Compatibility | Old callback shapes/results, normal and JSON stdout, all suppression cases, requested telemetry/log/report behavior, import isolation and other shared-renderer callers. |
 | Resource/operator | Section 10's at-least-seven-pair per-fixture protocol and 5% no-op gate; controlled cache/filesystem conditions, exact read/write/hash bytes, rendered cost and wall/CPU/memory distributions; section 8's owner recognition exercise and frozen blocked-read counters. Budget changes require explicit design amendment. |
 
