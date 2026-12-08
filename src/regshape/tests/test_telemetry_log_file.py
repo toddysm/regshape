@@ -107,23 +107,29 @@ def test_direct_debug_rejects_malformed_authority_without_retaining_parse_errors
 
 
 @pytest.mark.parametrize("explicit_context", [False, True])
-def test_authentication_debug_keeps_whole_header_and_body_suppression(explicit_context) -> None:
-    """Direct auth context and marked exchanges both hide headers and body-derived sizes."""
+@pytest.mark.parametrize("origin", ["auth.example", "redirected.example"])
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_authentication_debug_keeps_whole_header_and_body_suppression(explicit_context, origin, output_format) -> None:
+    """Direct/marked authentication stays suppressed even when URL provenance is narrowed on redirect."""
     from regshape.libs.decorators import ReportURLContext
-    from regshape.libs.decorators.call_details import format_curl_debug_json
+    from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
     from regshape.libs.transport.observation import observe_authentication
 
     output = io.StringIO()
-    emit = format_curl_debug_json if explicit_context else observe_authentication(format_curl_debug_json)
+    formatter = format_curl_debug_json if output_format == "json" else format_curl_debug
+    emit = formatter if explicit_context else observe_authentication(formatter)
     emit(
-        "POST", "https://auth.example/token", {"Content-Type": "application/json"},
-        200, "reason-canary", {"Location": "https://storage.example/private-canary"}, output,
+        "POST", f"https://{origin}/token", {"Content-Type": "application/json"},
+        200, "reason-canary", {"Content-Length": "431", "Location": "https://storage.example/private-canary"}, output,
         resp_body=b"token-canary",
         url_context=ReportURLContext("authentication", "https://auth.example") if explicit_context else None,
     )
-    event = json.loads(output.getvalue())
-    assert event["request"]["headers"] == event["response"]["headers"] == {}
-    assert event["response"]["body_preview"] is None and event["response"]["body_size"] == 0
+    if output_format == "json":
+        event = json.loads(output.getvalue())
+        assert event["request"]["headers"] == event["response"]["headers"] == {}
+        assert event["response"]["body_preview"] is None and event["response"]["body_size"] == 0
+    else:
+        assert "Content-Type" not in output.getvalue() and "Content-Length" not in output.getvalue()
     assert "canary" not in output.getvalue()
 
 

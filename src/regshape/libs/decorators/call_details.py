@@ -226,17 +226,21 @@ def _debug_metadata(
 ) -> tuple[str, dict, dict]:
     """Apply one safe policy before either formatter or its secondary log sees metadata.
 
-    Explicit authentication traffic retains stronger whole-header suppression.
+    Explicit authentication traffic retains stronger whole-header suppression,
+    including when URL provenance is narrowed after a cross-origin redirect.
     Relative URL headers are resolved against the actual, unsanitized request.
     """
     from regshape.libs.transport.observation import is_authentication_request, _context_for_url
 
+    authentication = is_authentication_request() or (
+        context is not None and context.kind == "authentication"
+    )
     shown = sanitize_report_url(url, url_context=context)
     actual_context = _context_for_url(context, url)
     if actual_context != context:
         context = actual_context
         shown = sanitize_report_url(url, url_context=context)
-    if is_authentication_request() or (context is not None and context.kind == "authentication"):
+    if authentication:
         return shown, {}, {}
     return (
         shown,
@@ -258,6 +262,8 @@ def debug_call(func):
     fail before handoff. Cleanup failures never replace the diagnostic exception.
     Explicit authentication traffic emits sanitized endpoint/status/timing only;
     token payloads, reason phrases and challenge/redirect headers never reach debug sinks.
+    Destination URL, method, headers and request length come from the same
+    prepared request when Requests exposes it after redirects.
 
     :param func: The function to wrap.
     :type func: callable
@@ -355,10 +361,21 @@ def debug_call(func):
 
                 if config.debug_calls_enabled:
                     prepared = getattr(result, "request", None)
-                    debug_url = prepared.url if isinstance(prepared, requests.PreparedRequest) else url
+                    if (
+                        isinstance(prepared, requests.PreparedRequest)
+                        and prepared.url is not None and prepared.method is not None
+                    ):
+                        method, url, req_headers = prepared.method, prepared.url, prepared.headers
+                        raw_length = prepared.headers.get("Content-Length")
+                        req_content_length = None
+                        if raw_length is not None:
+                            try:
+                                req_content_length = int(raw_length)
+                            except (ValueError, TypeError):
+                                pass
                     if config.output_format == "json":
                         format_curl_debug_json(
-                            method, debug_url, req_headers,
+                            method, url, req_headers,
                             result.status_code,
                             "",
                             dict(result.headers),
@@ -372,7 +389,7 @@ def debug_call(func):
                         )
                     else:
                         format_curl_debug(
-                            method, debug_url, req_headers,
+                            method, url, req_headers,
                             result.status_code,
                             "",
                             dict(result.headers),

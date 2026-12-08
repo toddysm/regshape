@@ -12,8 +12,6 @@
 
 from typing import TYPE_CHECKING
 
-import requests
-
 if TYPE_CHECKING:
     from regshape.libs.layout.inspection_models import InspectionDiagnostic
 
@@ -25,7 +23,11 @@ def safe_error_message(error: BaseException, *, operation: str = "Registry reque
     Non-transport errors retain their already constructed domain messages.
     ConnectionError precedes Timeout, matching authentication's existing
     ConnectTimeout precedence. No request, response or exception is retained.
+    Import Requests only when rendering, keeping exception/version imports
+    available to dependency-free build identity checks.
     """
+    import requests
+
     if not isinstance(error, requests.exceptions.RequestException):
         return str(error)
     if isinstance(error, requests.exceptions.ConnectionError):

@@ -97,7 +97,8 @@ reduces legacy debug detail, even without request reporting:
   keyword-only `url_context: ReportURLContext | None = None`. The debug decorator
   borrows existing report provenance for its authorized dispatch; without public
   provenance, paths remain conservative. Middleware does not guess an origin for
-  relative request targets.
+  relative request targets. After redirects, the debug decorator takes URL,
+  method, headers and request length from the same final prepared request.
 - Absolute targets retain their origin but unproven path/query components
   receive reason-bearing markers. Upload session paths are not public evidence.
 - `Link` keeps only the finite public `rel` values `next`, `prev`, `first` and
@@ -111,7 +112,9 @@ reduces legacy debug detail, even without request reporting:
   Content-Type keeps only `charset=utf-8` or `charset=us-ascii`; Accept keeps
   only a valid `q` from 0 to 1 with at most three fractional digits. All other
   parameter names and values are omitted, including syntactically valid
-  extensions. Malformed structured values are redacted wholly.
+  extensions. Malformed structured values are redacted wholly. Requests-supported
+  byte-valued headers undergo the same validation after Latin-1 decoding,
+  without modifying the headers sent on the wire.
 - Raw response previews and unstructured reason phrases are suppressed at every
   verbosity. JSON retains `body_preview: null` and an empty `reason`; already
   available byte sizes, status and elapsed time remain. The decorator never

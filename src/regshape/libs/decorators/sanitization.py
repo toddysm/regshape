@@ -17,6 +17,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
+from collections.abc import Mapping
 from typing import Dict, Literal
 from urllib.parse import SplitResult, unquote_plus, urlsplit, urlunsplit
 
@@ -382,7 +383,7 @@ def _url_query(query: str, route: str, context: ReportURLContext | None) -> str:
 
 
 def redact_header_value(
-    name: str, value: str, *, url_context: ReportURLContext | None = None,
+    name: str, value: str | bytes, *, url_context: ReportURLContext | None = None,
     base_url: str | None = None,
 ) -> str:
     """
@@ -408,16 +409,20 @@ def redact_header_value(
     Other headers retain only validated protocol metadata from the finite
     diagnostic allowlist. Unknown values are redacted; media-type extensions
     are omitted even when their syntax is valid.
+    Requests byte-valued headers are decoded with HTTP's Latin-1 mapping before
+    applying the same validation; the original request headers are not changed.
 
     :param name: Header name (case-insensitive).
     :type name: str
     :param value: Raw header value.
-    :type value: str
+    :type value: str | bytes
     :param url_context: Operation-owned public evidence for structured URL/header fields.
     :param base_url: Actual prepared URL for resolving relative header targets, when available.
     :returns: Safe value suitable for logging.
     :rtype: str
     """
+    if isinstance(value, bytes):
+        value = value.decode("latin-1")
     name_lower = name.lower()
     if name_lower in {"location", "content-location", "link", "www-authenticate"}:
         return _url_header(name_lower, value, url_context, base_url)
@@ -521,7 +526,7 @@ def _metadata_header(name: str, value: str, base: str | None) -> str:
 
 
 def redact_headers(
-    headers: Dict[str, str], *, url_context: ReportURLContext | None = None,
+    headers: Mapping[str, str | bytes], *, url_context: ReportURLContext | None = None,
     base_url: str | None = None,
 ) -> Dict[str, str]:
     """
@@ -532,7 +537,7 @@ def redact_headers(
     print statement.
 
     :param headers: Original headers dict.
-    :type headers: dict[str, str]
+    :type headers: Mapping[str, str | bytes]
     :param url_context: Public evidence passed unchanged to each URL-valued header.
     :param base_url: Actual prepared request URL, not a guessed context origin.
     :returns: New dict with sensitive values replaced.
