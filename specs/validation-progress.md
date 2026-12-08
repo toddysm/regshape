@@ -770,9 +770,16 @@ snapshots within the same pass.
 
 Existing legacy `verifying` receipt events are not sufficient to start/reset
 a local bar: they can describe receive-time checks. Only the typed validation
-channel establishes the active local pass. Object rows consume only object
-events with `is_acceptance_pass=True`; other validation events update the
-summary. This is an SDK-supplied fact, not inferred from `hashing`, callback
+channel establishes the active local pass. Only object events with
+`is_acceptance_pass=True` drive object-row `Validating`/`Completed`. For
+standalone recursive validation, object-scope `phase=copying` events also
+drive that object's `Copying` row and actual copy bytes even though their
+acceptance marker is false. Allocate/reuse the same `(validation_id, digest)`
+row and ordinal for its later acceptance hash; a complete copy is never
+`Completed`. A full `Copying` row may retire while awaiting hashing, retaining
+identity/counters without inventing `Copied` or reopening an accepted row.
+Other non-acceptance events, including pull discovery and packing, update
+only the summary. Pass purpose is an SDK-supplied fact, not inferred from `hashing`, callback
 order, scheduler settings or the opaque `pass_id`. Likewise old `stored` callbacks do
 not establish whole-artifact success.
 
@@ -916,7 +923,8 @@ and final verification can be `hashing`.
 | Parallel final stored graph hash | `True`; drives object `Validating`/`Completed`. |
 | Sequential/legacy interleaved graph hash | `True`; no artificial extra final pass. |
 | Recursive directory/archive snapshot graph hash | `True`; after any copying for that object. |
-| Copy/decompression/preflight/packing or other non-acceptance pass | `False`; summary-only, including packing's own integrity checks. |
+| Copy pass | `False`; standalone recursive validation may show object `Copying` rows, never object acceptance. Pull copy work remains summary-only. |
+| Decompression/preflight/packing or other non-acceptance pass | `False`; summary-only, including packing's own integrity checks. |
 
 The orchestration/graph owner supplies this value when creating each pass.
 The recorder rejects a non-boolean marker or a changed marker on the same
@@ -1220,7 +1228,10 @@ omitted network rate/estimate suffixes versus preserved old-mode suffixes,
 and new phase styling versus unchanged kind/digest styling.
 Original IDs/ordinals/labels survive received document rows and role discovery;
 discovery cannot finalize them and packing cannot reopen `Completed` rows.
-Use only SDK `is_acceptance_pass=True` object events for those rows; test
+Use SDK `is_acceptance_pass=True` object events for `Validating`/`Completed`,
+and standalone object-scope copying events for `Copying` even with a false
+marker. Test partial/full copy then hash on the same row/ordinal, with no copy
+acceptance or premature completion. Other false-marker events stay summary-only. Test
 discovery and final events with identical `hashing` phases and unrelated
 opaque pass IDs so order/scheduler/ID heuristics would fail.
 Aggregate work is distinct from object bars;
@@ -1275,8 +1286,9 @@ suffixes only in scoped mode, unchanged label colors (including overlapping
 manifest-cyan/config-yellow), receive substates and narrow status forms.
 Document forward-only `Completed`, discovery/packing summary-only passes,
 per-pass object counters, stalled-read limitations and when a `Cancelled`
-frame cannot be emitted. Explain `is_acceptance_pass` purpose versus outcome
-and the parallel/sequential/snapshot/packing mapping. Do not rewrite current runtime guides before these
+frame cannot be emitted. Explain `is_acceptance_pass` purpose versus outcome,
+the standalone false-marker `Copying` row exception and the
+parallel/sequential/snapshot/packing mapping. Do not rewrite current runtime guides before these
 behavior changes are implemented.
 Check links and API examples against implementation; no runtime unit tests are
 required solely for prose. Update navigation and the capability inventory,
@@ -1294,7 +1306,7 @@ static type checker; do not claim a type-check command ran.
 | --- | --- |
 | Unit: contract/recorder | Valid/invalid typed fields including required boolean acceptance purpose stable per opaque pass ID; monotonic counts, known/unknown/zero totals, same-pass dedup, new-pass reset, forced first/final events, callback failure identity and secondary-error precedence. |
 | Unit: existing loops | At least one real partial observation with `0 < count < size` for copy/hash; no extra content reads with a callback; full read count plus mismatch never emits object pass. |
-| Unit: frames | Same ID/ordinal/labels and aligned column starts through all four single trailing statuses; scoped `-` empties/fill fallback and new phase colors versus unchanged old-mode glyph/color/rate snapshots; unchanged receipt bytes during hashing; no combined labels/percentages/rates/suffixes; narrow `Validate`/`Done`/`Copying`; receive substates; no discovery `Completed` or packing reopening; correct monochrome transitions; waiting rows hidden before working rows; stable rotation; resize within dimensions. |
+| Unit: frames | Same ID/ordinal/labels and aligned column starts through all four single trailing statuses; standalone false-marker partial/full `Copying` then true-marker hash/acceptance on that same row without copy completion; scoped `-` empties/fill fallback and new phase colors versus unchanged old-mode glyph/color/rate snapshots; unchanged receipt bytes during hashing; no combined labels/percentages/rates/suffixes; narrow `Validate`/`Done`/`Copying`; receive substates; no discovery `Completed` or packing reopening; correct monochrome transitions; waiting rows hidden before working rows; stable rotation; resize within dimensions. |
 | Integration | Parallel discovery false/final true and serial/snapshot graph true acceptance markers despite identical hashing phases; packing false; parallel and serial/legacy pull, directory/archive recursive validate, shared docs/configs/layers, zero content, graph/extra-member/cleanup failures, cancellation and callback/write errors. |
 | Compatibility | Old callback shapes/results, normal and JSON stdout, all suppression cases, requested telemetry/log/report behavior, import isolation and other shared-renderer callers. |
 | Resource/operator | Section 10's at-least-seven-pair per-fixture protocol and 5% no-op gate; controlled cache/filesystem conditions, exact read/write/hash bytes, rendered cost and wall/CPU/memory distributions; section 8's owner recognition exercise and frozen blocked-read counters. Budget changes require explicit design amendment. |
