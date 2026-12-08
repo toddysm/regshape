@@ -89,6 +89,26 @@ _SIGNED_HEADERS = {
     "x-amz-content-sha256", "x-amz-date", "x-amz-security-token",
     "x-goog-content-sha256", "x-goog-date",
 }
+URLRedaction = Literal["safe", "unsafe"]
+_ASCII_CONTROLS = {code: f"\\u{code:04x}" for code in (*range(32), 127)}
+
+
+def validate_url_redaction(value: URLRedaction) -> URLRedaction:
+    """Reject unsupported disclosure modes without reflecting caller-controlled text."""
+    if value not in ("safe", "unsafe"):
+        raise ValueError("Invalid URL redaction mode.")
+    return value
+
+
+def _escape_controls(value: str) -> str:
+    """Represent terminal controls and bidi characters without removing URL components."""
+    if value.isascii():
+        return value.translate(_ASCII_CONTROLS)
+    return "".join(
+        f"\\u{ord(char):04x}"
+        if unicodedata.category(char) in {"Cc", "Cf", "Cs"} else char
+        for char in value
+    )
 
 
 def _normalized_host(host: str) -> str:
@@ -385,6 +405,7 @@ def _url_query(query: str, route: str, context: ReportURLContext | None) -> str:
 def redact_header_value(
     name: str, value: str | bytes, *, url_context: ReportURLContext | None = None,
     base_url: str | None = None,
+    url_redaction: URLRedaction = "safe",
 ) -> str:
     """
     Return a safe representation of a single header value for logging.
@@ -418,14 +439,16 @@ def redact_header_value(
     :type value: str | bytes
     :param url_context: Operation-owned public evidence for structured URL/header fields.
     :param base_url: Actual prepared URL for resolving relative header targets, when available.
+    :param url_redaction: Disclosure mode for URL values only; other protections remain active.
     :returns: Safe value suitable for logging.
     :rtype: str
     """
+    validate_url_redaction(url_redaction)
     if isinstance(value, bytes):
         value = value.decode("latin-1")
     name_lower = name.lower()
     if name_lower in {"location", "content-location", "link", "www-authenticate"}:
-        return _url_header(name_lower, value, url_context, base_url)
+        return _url_header(name_lower, value, url_context, base_url, url_redaction)
     if name_lower not in SENSITIVE_HEADERS:
         return _metadata_header(name_lower, value, base_url)
     if name_lower not in {"authorization", "proxy-authorization"}:
@@ -528,6 +551,7 @@ def _metadata_header(name: str, value: str, base: str | None) -> str:
 def redact_headers(
     headers: Mapping[str, str | bytes], *, url_context: ReportURLContext | None = None,
     base_url: str | None = None,
+    url_redaction: URLRedaction = "safe",
 ) -> Dict[str, str]:
     """
     Return a copy of *headers* with sensitive values redacted.
@@ -540,11 +564,13 @@ def redact_headers(
     :type headers: Mapping[str, str | bytes]
     :param url_context: Public evidence passed unchanged to each URL-valued header.
     :param base_url: Actual prepared request URL, not a guessed context origin.
+    :param url_redaction: Explicit invocation mode, never inferred from URL contents.
     :returns: New dict with sensitive values replaced.
     :rtype: dict[str, str]
     """
     return {
-        k: redact_header_value(k, v, url_context=url_context, base_url=base_url)
+        k: redact_header_value(k, v, url_context=url_context, base_url=base_url,
+                               url_redaction=url_redaction)
         for k, v in headers.items()
     }
 
@@ -569,6 +595,7 @@ def sanitize_report_text(value: str) -> str:
 def sanitize_report_url(
     value: str, *, registry_path: bool = False,
     url_context: ReportURLContext | None = None,
+    url_redaction: URLRedaction = "safe",
 ) -> str:
     """Disclose only public components proven by same-origin operation context.
 
@@ -578,8 +605,14 @@ def sanitize_report_url(
     receive reason markers. The same context makes sanitization idempotent.
     Raw URL length is not restricted: discarded query/path data must not prevent
     observation of a transport-accepted request. Retained metadata uses the
-    collector's existing spool budget.
+    collector's existing spool budget. Explicit ``unsafe`` mode bypasses component
+    classification entirely, retaining the observed spelling with control escaping only.
     """
+    validate_url_redaction(url_redaction)
+    if url_redaction == "unsafe":
+        if not isinstance(value, str):
+            raise ValueError("Invalid request-report endpoint")
+        return _escape_controls(value)
     parsed, authority = _endpoint(value)
     if type(registry_path) is not bool or (
         url_context is not None and not isinstance(url_context, ReportURLContext)
@@ -603,8 +636,8 @@ def sanitize_report_url(
     return shown + "?" if has_query and not query else shown
 
 
-def _header_parts(value: str, separator: str) -> list[str]:
-    """Split outside quotes/URI brackets, allowing only finite redaction markers inside targets."""
+def _header_parts(value: str, separator: str, *, unsafe: bool = False) -> list[str]:
+    """Split structure; unsafe URI/quoted controls are escaped later, never emitted literally."""
     parts = []
     start = 0
     marker_end = 0
@@ -612,7 +645,7 @@ def _header_parts(value: str, separator: str) -> list[str]:
     for index, char in enumerate(value):
         if index < marker_end:
             continue
-        if unicodedata.category(char) in {"Cc", "Cf", "Cs"}:
+        if unicodedata.category(char) in {"Cc", "Cf", "Cs"} and not (unsafe and (bracket or quoted)):
             raise ValueError("Invalid URL header")
         if escaped:
             escaped = False
@@ -661,8 +694,13 @@ def _header_attribute(value: str, *, allow_flag: bool = False) -> tuple[str, str
     return name.lower(), raw
 
 
-def _header_url(value: str, context: ReportURLContext | None, base: str | None) -> str:
-    """Resolve without dropping explicit/inherited empty queries, collapsing segments or stripping controls."""
+def _header_url(
+    value: str, context: ReportURLContext | None, base: str | None,
+    url_redaction: URLRedaction,
+) -> str:
+    """Resolve safe header targets; unsafe targets retain their observed reference spelling."""
+    if url_redaction == "unsafe":
+        return sanitize_report_url(value, url_redaction=url_redaction)
     if not value or ord(value[0]) <= 0x20 or any(
         unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value
     ):
@@ -681,21 +719,22 @@ def _header_url(value: str, context: ReportURLContext | None, base: str | None) 
 
 def _url_header(
     name: str, value: str, context: ReportURLContext | None, base: str | None,
+    url_redaction: URLRedaction,
 ) -> str:
-    """Sanitize structure and attributes, keeping whole-value failure markers terminal."""
+    """Apply URL disclosure while protecting opaque realm labels, other attributes and malformed structure."""
     if value == "<redacted:unclassified>":
         return value
     try:
         if name in {"location", "content-location"}:
-            return _header_url(value, context, base)
+            return _header_url(value, context, base, url_redaction)
         if name == "link":
             links = []
-            for part in _header_parts(value, ","):
-                link_attributes = _header_parts(part, ";")
+            for part in _header_parts(value, ",", unsafe=url_redaction == "unsafe"):
+                link_attributes = _header_parts(part, ";", unsafe=url_redaction == "unsafe")
                 target = link_attributes[0]
                 if not target.startswith("<") or not target.endswith(">"):
                     raise ValueError("Invalid URL header")
-                shown = "<" + _header_url(target[1:-1], context, base) + ">"
+                shown = "<" + _header_url(target[1:-1], context, base, url_redaction) + ">"
                 for attribute in link_attributes[1:]:
                     key, item = _header_attribute(attribute, allow_flag=True)
                     if key == "rel" and item.split() and all(
@@ -710,10 +749,12 @@ def _url_header(
         if not separator or not attributes.strip(" "):
             return scheme
         shown_attributes = []
-        for attribute in _header_parts(attributes, ","):
+        for attribute in _header_parts(attributes, ",", unsafe=url_redaction == "unsafe"):
             key, item = _header_attribute(attribute)
             if key == "realm":
-                shown_attributes.append('realm="' + _header_url(item, context, base) + '"')
+                if url_redaction == "unsafe" and re.match(r"https?://", item, re.IGNORECASE) is None:
+                    item = "<redacted:unclassified>"
+                shown_attributes.append('realm="' + _header_url(item, context, base, url_redaction) + '"')
             elif key in {"service", "scope"}:
                 safe = (
                     context is not None and context.kind == "authentication"
@@ -725,19 +766,22 @@ def _url_header(
         return "<redacted:unclassified>"
 
 
-def sanitize_report_location(value: str | None) -> str | None:
+def sanitize_report_location(
+    value: str | None, *, url_redaction: URLRedaction = "safe",
+) -> str | None:
     """Keep sanitized HTTP origins or validated registry references; redact opaque locations.
 
     Local/unrecognized paths retain no segments. Import the shared metadata-only
     component validator lazily to avoid decorator initialization cycles.
     Apply the retained-label limit after discarding query and fragment data.
+    Unsafe mode preserves HTTP URL components, never local filesystem labels.
     """
     if value is None:
         return None
     if not isinstance(value, str):
         raise ValueError("Invalid request-report location")
     if re.match(r"https?://", value, re.IGNORECASE):
-        return sanitize_report_url(value)
+        return sanitize_report_url(value, url_redaction=url_redaction)
     label = value.split("#", 1)[0].split("?", 1)[0]
     if len(label) > 4096:
         raise ValueError("Invalid request-report location")

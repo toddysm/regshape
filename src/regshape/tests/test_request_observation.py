@@ -578,6 +578,27 @@ def test_failed_intermediate_redirect_preserves_exception_and_chain(reports, net
     assert calls[0].chain_state == ("cancelled" if isinstance(error, KeyboardInterrupt) else "failed")
 
 
+@pytest.mark.parametrize("failure_site", ["caller_session", "response_hook"])
+def test_disabled_dispatch_preserves_immutable_exception(network, monkeypatch, failure_site):
+    """Unreported caller sessions and hooks keep their primary error through scope suspension."""
+    error = _ImmutableError("immutable dispatch failure")
+
+    def reject(*args, **kwargs):
+        """Raise the same caller-owned immutable error at the selected Requests boundary."""
+        raise error
+
+    with requests.Session() as session:
+        if failure_site == "caller_session":
+            monkeypatch.setattr(session, "request", reject)
+        else:
+            network.routes = [(200, {"Content-Length": "0"}, b"")]
+            session.hooks["response"] = [reject]
+        with telemetry_session(TelemetryConfig(verbosity=0)):
+            with pytest.raises(_ImmutableError) as caught:
+                http_request(BASE + PATH, session=session)
+        assert caught.value is error
+
+
 @pytest.mark.parametrize("close_in_hook", [False, True])
 def test_blocked_redirect_hook_never_dispatches_target(reports, network, close_in_hook):
     """A rejecting hook sees headers and can close before raising without losing its failure."""

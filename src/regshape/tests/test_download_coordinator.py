@@ -6,6 +6,7 @@ cleanup assertions run after their producers have stopped.
 
 import io
 import logging
+import sys
 import threading
 from concurrent.futures import Future
 from dataclasses import FrozenInstanceError, replace
@@ -86,6 +87,353 @@ def _progress(worker, count=0):
             worker.job.attempt,
         )
     )
+
+
+@pytest.mark.parametrize("channel", ["text", "json", "logging"])
+def test_long_unsafe_url_diagnostics_cross_bounded_worker_bridge(client, caplog, channel):
+    """Long Unicode URLs survive bounded text/structured records and are delivered only on the caller."""
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+    from regshape.libs.transport.middleware import LoggingMiddleware
+    from regshape.libs.transport.models import RegistryRequest
+
+    url = "https://user:example-password@storage.example/" + "\u00e9" * 40000 + "?sig=" + "x" * 40000 + "#fragment"
+    output, log = io.StringIO(), io.StringIO()
+    sizes, results = [], []
+    caplog.set_level(logging.INFO, logger="regshape.long-unsafe")
+
+    def task(worker):
+        """Exercise actual worker proxies and deferred structured logs without network side effects."""
+        config = get_telemetry_config()
+        if channel == "logging":
+            LoggingMiddleware("regshape.long-unsafe").process_request(
+                RegistryRequest("GET", url, headers={"Location": url}),
+            )
+        else:
+            formatter = format_curl_debug_json if channel == "json" else format_curl_debug
+            formatter(
+                "GET", url, {"Location": url}, 200, "", {}, config.output,
+                log_file=config.log_file, url_redaction="unsafe",
+            )
+        return "complete"
+
+    with telemetry_session(TelemetryConfig(
+        url_redaction="unsafe", output_format="json" if channel == "json" else "text",
+        output=output, log_file=log,
+    )), DownloadTransport(client, DownloadOptions.sequential()) as root:
+        with _Coordinator(root._download_context) as coordinator:
+            put = coordinator.queue.put
+
+            def bounded_put(record, **kwargs):
+                """Measure the real serialized queue-record envelope before normal backpressure."""
+                sizes.append(len(repr(record).encode("utf-8")))
+                return put(record, **kwargs)
+
+            with patch.object(coordinator.queue, "put", side_effect=bounded_put):
+                coordinator.run([[_job("long-url", task)]], on_result=results.append)
+    assert results == ["complete"] and len(sizes) > 2 and max(sizes) <= 65536
+    assert output.getvalue() == log.getvalue()
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    if channel == "logging":
+        warning, record = caplog.records
+        assert warning.getMessage() == UNSAFE_URL_WARNING
+        assert record.url == record.headers["Location"] == url
+        assert record.getMessage() == f"HTTP Request: GET {url}"
+        assert record.thread == threading.get_ident()
+    elif channel == "json":
+        import json
+
+        warning, event = map(json.loads, output.getvalue().splitlines())
+        assert warning["message"] == UNSAFE_URL_WARNING
+        assert event["request"]["url"] == event["request"]["headers"]["Location"] == url
+    else:
+        assert f"* URL: {url}\n" in output.getvalue()
+        assert f"> Location: {url}\n" in output.getvalue()
+
+
+@pytest.mark.parametrize("channel", ["output", "log"])
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+def test_worker_short_unsafe_notice_write_cancels_before_raw_delivery(client, channel, mode):
+    """The caller validates actual sink counts, not merely the worker proxy's successful enqueue."""
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    class ShortNotice(io.StringIO):
+        """Drop only the warning, exposing a missing caller-thread acceptance check."""
+
+        def write(self, text):
+            """Report a zero-length notice write while accepting ordinary records."""
+            return 0 if UNSAFE_URL_WARNING in text else super().write(text)
+
+    output, log = io.StringIO(), io.StringIO()
+    if channel == "output":
+        output = ShortNotice()
+    else:
+        log = ShortNotice()
+    results = []
+
+    def task(worker):
+        """Queue unsafe debug data behind the invocation warning without network traffic."""
+        config = get_telemetry_config()
+        format_curl_debug_json(
+            "GET", "https://storage.example/?sig=worker-short-write-secret", {}, 200, "", {},
+            config.output, log_file=config.log_file, url_redaction="unsafe",
+        )
+        return "not-accepted"
+
+    with (
+        telemetry_session(TelemetryConfig(
+            url_redaction=mode, output_format="json", output=output, log_file=log,
+        )),
+        DownloadTransport(client, DownloadOptions.sequential()) as root,
+        _Coordinator(root._download_context) as coordinator,
+        pytest.raises(OSError, match="Incomplete URL diagnostic notice write"),
+    ):
+        coordinator.run([[_job("short-notice", task)]], on_result=results.append)
+    assert results == []
+    assert "worker-short-write-secret" not in output.getvalue() + log.getvalue()
+
+
+@pytest.mark.parametrize("stage,channel,fail", [
+    ("warning", "output", False), ("warning", "log", True),
+    ("spool", "output", True), ("spool", "log", False),
+])
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"},
+                    reason="Native private-namespace safety primitives unavailable")
+def test_worker_unsafe_capture_waits_for_actual_notice_acceptance(client, tmp_path, stage, channel, fail):
+    """Worker allocation/metadata cannot outrun blocked or failing caller-owned warning/spool sinks."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from regshape.libs.decorators import RequestReportCollector, telemetry_session
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    blocked, release, captured = threading.Event(), threading.Event(), threading.Event()
+    match = UNSAFE_URL_WARNING if stage == "warning" else "Unsafe request-report spool:"
+
+    class GatedSink(io.StringIO):
+        """Block actual notice acceptance while the test independently observes worker capture."""
+
+        def write(self, text):
+            """Release the selected notice only on explicit acceptance, or raise the injected sink error."""
+            if match in text:
+                blocked.set()
+                assert release.wait(5)
+                if fail:
+                    raise OSError("Injected notice failure")
+            return super().write(text)
+
+    output, log = io.StringIO(), io.StringIO()
+    if channel == "output":
+        output = GatedSink()
+    else:
+        log = GatedSink()
+
+    def task(worker):
+        """Acquire the unsafe collector inside a real worker and attempt a raw metadata write."""
+        with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe") as collector:
+            with collector.operation("worker", "pull", source="https://storage.example/?sig=worker-capture-secret"):
+                captured.set()
+
+    def invoke():
+        """Run all borrowed sink methods on the coordinator caller, not the worker or test thread."""
+        with (
+            telemetry_session(TelemetryConfig(url_redaction="unsafe", output=output, log_file=log)),
+            DownloadTransport(client, DownloadOptions(concurrency=4)) as root,
+            _Coordinator(root._download_context) as coordinator,
+        ):
+            coordinator.run([[_job("worker-capture", task)]], on_result=lambda value: None)
+
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        future = caller.submit(invoke)
+        try:
+            assert blocked.wait(5)
+            assert not captured.wait(0.1)
+            assert all(b"worker-capture-secret" not in path.read_bytes()
+                       for path in tmp_path.rglob("report.sqlite*"))
+        finally:
+            release.set()
+        if fail:
+            with pytest.raises(OSError, match="Injected notice failure"):
+                future.result(timeout=5)
+            assert not captured.is_set()
+        else:
+            future.result(timeout=5)
+            assert captured.is_set()
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("callback,entry", [
+    ("progress", "emit"), ("write", "session"), ("flush", "emit"),
+])
+def test_worker_warning_reentry_never_waits_on_its_producer_lock(client, callback, entry):
+    """Caller progress and sink callbacks fail explicitly instead of deadlocking acknowledgment/config locks."""
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    enqueued, watchdog_fired = threading.Event(), threading.Event()
+    entered = False
+
+    def reenter():
+        """Run the selected public configuration operation only while its producer owns the warning lock."""
+        nonlocal entered
+        if entered:
+            return
+        entered = True
+        assert enqueued.wait(5)
+        config = get_telemetry_config()
+        if entry == "emit":
+            config.warn_unsafe_urls()
+        elif entry == "session":
+            with telemetry_session(config):
+                pass
+        else:
+            replace(config)
+
+    class CallbackSink(io.StringIO):
+        """Reenter from actual caller-side warning write/flush, never worker enqueue."""
+
+        def write(self, text):
+            """Invoke the selected write callback once before accepting its warning."""
+            if callback == "write" and UNSAFE_URL_WARNING in text:
+                reenter()
+            return super().write(text)
+
+        def flush(self):
+            """Invoke the selected flush callback only after the producer queued its warning."""
+            if callback == "flush" and enqueued.is_set():
+                reenter()
+            return super().flush()
+
+    def task(worker):
+        """Queue progress before holding the warning lock and waiting for caller acceptance."""
+        if callback == "progress":
+            _progress(worker)
+        get_telemetry_config().warn_unsafe_urls()
+
+    def cancel_deadlock():
+        """Bound a regressed cross-thread lock wait so failures cannot hang the test runner."""
+        watchdog_fired.set()
+        coordinator.cancel()
+
+    with (
+        telemetry_session(TelemetryConfig(url_redaction="unsafe", output=CallbackSink())),
+        DownloadTransport(client, DownloadOptions.sequential()) as root,
+        _Coordinator(
+            root._download_context,
+            progress_callback=(lambda event: reenter()) if callback == "progress" else None,
+        ) as coordinator,
+    ):
+        put = coordinator.queue.put
+
+        def signal_notice(record, **kwargs):
+            """Expose the real queued notice boundary without depending on worker timing."""
+            result = put(record, **kwargs)
+            if isinstance(record.payload, _Text) and record.payload.mandatory:
+                enqueued.set()
+            return result
+
+        watchdog = threading.Timer(10, cancel_deadlock)
+        watchdog.start()
+        try:
+            with patch.object(coordinator.queue, "put", side_effect=signal_notice):
+                with pytest.raises(RuntimeError, match="Unsafe URL warning output is reentrant"):
+                    coordinator.run([[_job("warning-reentry", task)]], on_result=lambda value: None)
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+    assert entered and not watchdog_fired.is_set()
+
+
+def test_nested_caller_session_exit_does_not_wait_on_worker_notice(client):
+    """A session entered before worker emission can unwind its own depth while acknowledgment is pending."""
+    from regshape.libs.decorators import telemetry_session
+
+    start, enqueued = threading.Event(), threading.Event()
+    config = TelemetryConfig(url_redaction="unsafe", output=io.StringIO())
+
+    def task(worker):
+        """Let the progress callback enter first, then hold the warning lock until caller acceptance."""
+        _progress(worker)
+        assert start.wait(5)
+        get_telemetry_config().warn_unsafe_urls()
+
+    def progress(event):
+        """Exit a valid nested session after emission begins without re-entering the warning itself."""
+        with telemetry_session(config):
+            start.set()
+            assert enqueued.wait(5)
+        assert config._session_depth == 1
+
+    with (
+        telemetry_session(config),
+        DownloadTransport(client, DownloadOptions.sequential()) as root,
+        _Coordinator(root._download_context, progress_callback=progress) as coordinator,
+    ):
+        put = coordinator.queue.put
+
+        def signal_notice(record, **kwargs):
+            """Release session teardown only once the real worker owns the warning boundary."""
+            result = put(record, **kwargs)
+            if isinstance(record.payload, _Text) and record.payload.mandatory:
+                enqueued.set()
+            return result
+
+        with patch.object(coordinator.queue, "put", side_effect=signal_notice):
+            coordinator.run([[_job("nested-session", task)]], on_result=lambda value: None)
+    assert config._session_depth == 0
+
+
+def test_concurrent_fragmented_json_diagnostics_remain_complete_lines(client):
+    """Forced interleaving cannot splice another worker's JSON into a URL or its terminating newline."""
+    import json
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+
+    output, log = io.StringIO(), io.StringIO()
+    barrier, lock = threading.Barrier(2), threading.Lock()
+    first_fragments = set()
+    urls = {"https://storage.example/" + name * 8000 + "?sig=" + name for name in ("a", "b")}
+
+    def task(worker):
+        """Publish a full diagnostic event through actual concurrent worker streams."""
+        config = get_telemetry_config()
+        name = worker.job.transfer_id
+        url = "https://storage.example/" + name * 8000 + "?sig=" + name
+        format_curl_debug_json(
+            "GET", url, {}, 200, "", {}, config.output,
+            log_file=config.log_file, url_redaction="unsafe",
+        )
+        return name
+
+    with telemetry_session(TelemetryConfig(
+        url_redaction="unsafe", output_format="json", output=output, log_file=log,
+    )), DownloadTransport(client, DownloadOptions(concurrency=2)) as root:
+        with _Coordinator(root._download_context) as coordinator:
+            put = coordinator.queue.put
+
+            def interleaved_put(record, **kwargs):
+                """Ensure both workers enqueue a JSON prefix before either can finish its event."""
+                result = put(record, **kwargs)
+                wait = False
+                if isinstance(record.payload, _Text) and record.payload.destination == "output":
+                    if record.payload.text is not None and len(record.payload.text) >= 4096:
+                        with lock:
+                            if record.task not in first_fragments:
+                                first_fragments.add(record.task)
+                                wait = True
+                if wait:
+                    barrier.wait(timeout=10)
+                return result
+
+            with patch.object(coordinator.queue, "put", side_effect=interleaved_put):
+                coordinator.run([[_job(name, task)] for name in ("a", "b")], on_result=lambda value: None)
+    assert len(first_fragments) == 2
+    for text in (output.getvalue(), log.getvalue()):
+        rows = [json.loads(line) for line in text.splitlines()]
+        assert len(rows) == 3 and sum(row["type"] == "warning" for row in rows) == 1
+        assert {row["request"]["url"] for row in rows if "request" in row} == urls
 
 
 def test_round_robin_and_global_cap(client):
@@ -683,6 +1031,57 @@ def test_fallback_reason_survives_cleanup_or_reset_failure(client, first_reason,
     failed = next(event for event in statuses if event.status.event == "failed")
     assert failed.status.reason == "etag_changed" and failed.attempt == 1
     assert not any(event.status.event == "fallback" for event in statuses)
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_fallback_retains_invocation_warning_before_replacement_raw_output(client, output_format):
+    """Fallback replacement raw output cannot overtake the acknowledged invocation warning."""
+    from regshape.libs.decorators import telemetry_session
+    from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    output, log = io.StringIO(), io.StringIO()
+    cancelled = threading.Event()
+    url = "https://storage.example/?sig=example-secret"
+    def stopped(worker):
+        """Await shared invocation notice acceptance before forcing a range fallback."""
+        config = get_telemetry_config()
+        config.warn_unsafe_urls()
+        raise _StrategyFallback("etag_changed")
+
+    def replacement(worker):
+        """Emit raw URLs without a new warning because the invocation already owns the original."""
+        config = get_telemetry_config()
+        formatter = format_curl_debug_json if output_format == "json" else format_curl_debug
+        formatter("GET", url, {}, 200, "", {}, config.output,
+                  log_file=config.log_file, url_redaction="unsafe")
+        return "verified"
+
+    def fallback(reason):
+        """Require both invocation notices to reach the caller before replacement dispatch."""
+        assert reason == "etag_changed" and cancelled.is_set()
+        assert output.getvalue().count(UNSAFE_URL_WARNING) == log.getvalue().count(UNSAFE_URL_WARNING) == 1
+        return [_job("a", replacement, attempt=2, terminal=True)]
+
+    with (
+        telemetry_session(TelemetryConfig(
+            url_redaction="unsafe", output_format=output_format, output=output, log_file=log,
+        )),
+        DownloadTransport(client, DownloadOptions(concurrency=2)) as root,
+        _Coordinator(root._download_context) as coordinator,
+    ):
+        coordinator.run([[replace(
+            _job("a", stopped), strategy="ranged", cancelled=cancelled, fallback=fallback,
+        )]], on_result=lambda value: None)
+    assert output.getvalue() == log.getvalue()
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    if output_format == "json":
+        import json
+
+        warning, event = map(json.loads, output.getvalue().splitlines())
+        assert warning["message"] == UNSAFE_URL_WARNING and event["request"]["url"] == url
+    else:
+        assert output.getvalue().startswith(UNSAFE_URL_WARNING + "\n") and url in output.getvalue()
 
 
 def test_fallback_drains_queued_logs_before_releasing_old_job(client, caplog):

@@ -7,7 +7,8 @@ supported registry transfers. Import the collector and configuration from
 `regshape.libs.decorators`; no Click or command-line interface (CLI) context
 is needed. These APIs target **unreleased 0.2 development builds**, not the
 published 0.1.1 package. They never alter an operation's return schema, issue
-diagnostic-only network probes, or print automatically.
+diagnostic-only network probes, or print safe reports automatically. Explicit
+unsafe capture/export emits a credential-bearing-data warning before use.
 
 See the [command coverage matrix](../cli/request-reports.md#operation-coverage),
 [workflow guide](../guides/request-reports.md), and
@@ -108,6 +109,69 @@ This creates one completed report with an empty Authentication group,
 empty calls/requests, zero remote elapsed/counts and unknown asset totals.
 It constructs no registry client and sends no request.
 
+## Explicit unsafe URL diagnosis
+
+Unsafe mode preserves every observed URL component, including userinfo, unknown
+query values and fragments. It does not expose bodies, opaque header credentials,
+local filesystem labels or raw exception messages, and never changes transport
+security. Use matching modes before collection:
+
+```python
+from regshape.libs.decorators import (
+    RequestReportCollector, TelemetryConfig, request_report_scope, telemetry_session,
+)
+
+with RequestReportCollector(url_redaction="unsafe") as collector:
+    config = TelemetryConfig(
+        request_report_collector=collector,
+        url_redaction="unsafe",
+    )
+    with telemetry_session(config):
+        with request_report_scope("local diagnosis", "pull"):
+            pass
+    print(collector.spool_directory)
+```
+
+Mismatches raise exactly
+`ValueError("URL redaction mode mismatch: collector and telemetry configuration must match.")`
+before dispatch/capture; unknown modes also raise `ValueError`. Mode is immutable
+for the collector. Later exports retain its stored mode and warn even after
+the telemetry context changes. Formatting cannot recover discarded safe URLs
+or make unsafe exports safe.
+
+The warning names credential-bearing crash-orphan spools. Reusing a telemetry
+configuration for a new session renews the warning, including in a reopened log;
+nested sessions and worker copies share the invocation's warning. Separately
+configured transport loggers also receive it before raw URLs, repeated at higher
+severity when needed for error-only handlers. Explicit unsafe collection/export
+with telemetry verbosity zero raises `ValueError` before allocation/output rather
+than hiding mandatory notices; automatic CLI diagnostics remain disabled.
+Full unsafe operation source/destination URLs live in the budgeted store, not
+retained Python labels. Budget exhaustion remains an explicit incomplete
+collection; URLs are not shortened to make storage appear successful.
+Before raw records,
+the library publishes the exact owned directory/PID and creates private
+`report-owner.json` containing `url_redaction`, `pid`, `process_start_identity`
+(`linux-proc-stat`: boot identity and kernel start-time ticks on Linux;
+`ps-lstart`: OS-provided `ps` start time in the C locale on macOS), and
+`created_at`; it contains no URLs or credentials. Linux requires readable procfs,
+not an installed `ps` executable.
+Directory/file permissions remain 0700/0600. Marker/allocation failures abort
+before raw capture. Normal close removes the marker and database.
+Custom exporters call `report.ensure_unsafe_warning()` before writing any
+report URL values. JSON export does this automatically; the public method emits
+nothing for safe reports and rejects unsafe exports at verbosity zero.
+
+Abrupt exit can leave both files. Before targeted manual cleanup, cross-check
+the reported exact directory, effective-user ownership, no symlinks, marker
+PID/start identity and stopped-process status. A live or reused PID, missing
+marker, foreign ownership or ambiguity means **stop**, not guess from age.
+Never sweep the temporary parent. Only after these checks, unlink verified
+regular `report.sqlite` and `report-owner.json` in that directory, then remove
+the now-empty directory. Unexpected entries require investigation, not recursive
+deletion. No crash recovery/export or secure-erasure guarantee is offered;
+revoke exposed credentials independently if needed.
+
 ## Collector, scopes and lifetime
 
 Signatures (type notation):
@@ -116,6 +180,7 @@ Signatures (type notation):
 RequestReportCollector(
     *, max_spool_bytes: int = 268435456,
     spool_dir: os.PathLike[str] | None = None,
+    url_redaction: Literal["safe", "unsafe"] = "safe",
 )
 collector.operation(
     name: str, direction: Literal["pull", "push"],
@@ -143,8 +208,9 @@ resetting the parent.
 `request_report_scope(...)` uses the active `TelemetryConfig` or active parent
 collector and yields `None` when neither is enabled. It acquires nothing when
 disabled. It chooses a boundary; it does not instrument arbitrary custom clients.
-`TelemetryConfig.verbosity=0` alone is **not** an SDK collector toggle: disable
-direct Python collection by leaving both collector and factory unset.
+`TelemetryConfig.verbosity=0` disables this configured scope helper, including
+lazy acquisition. Explicit construction and `collector.operation(...)` remain
+caller-owned APIs; do not construct a collector when no storage is wanted.
 
 `TelemetryConfig.request_report_factory` optionally acquires a caller-owned
 collector at the first explicit scope, after preflight. An explicit collector
@@ -154,7 +220,9 @@ The caller must close a factory-created collector too.
 
 For custom workers, enter `scope.bind()` explicitly in each worker; context
 variables do not implicitly propagate into new threads. The built-in download
-coordinator does this already. Drain/join workers and close streamed responses
+coordinator does this already. Unsafe workers must also propagate their selected
+telemetry configuration (for example with `copy_context().run`); a scope binding
+never silently changes a worker's safe configuration. Drain/join workers and close streamed responses
 **before** their owning scope exits. Observing or binding an exited child fails,
 even if its parent is still active.
 
@@ -162,7 +230,8 @@ even if its parent is still active.
 | --- | --- |
 | `collector.iter_reports()` | Completed top-level reports in invocation order; active operations are omitted. |
 | `report.operation`, `report.summary`, `report.collection` | Immutable typed records; operation success and collection completeness are separate. |
-| `collector.url_redaction`, `report.url_redaction` | Read-only persisted disclosure mode, currently `"safe"`; available only during collector lifetime. |
+| `collector.url_redaction`, `report.url_redaction` | Read-only persisted `"safe"` or `"unsafe"` disclosure mode; available only during collector lifetime. |
+| `collector.spool_directory` | Read-only absolute owned private directory while open, for targeted orphan identification. |
 | `report.iter_scopes()` | Parent-first immutable scope intervals. |
 | `report.iter_groups()` | Authentication first, discovery if present, then assets in deterministic selection order. |
 | `report.iter_references(group_id)` | Every descriptor occurrence for that group, including shared roles and zero-based ordinals. Python `Group` has no references array. |
@@ -309,7 +378,8 @@ it must not turn a different resource into an authorized public path.
 Malformed URL/structured headers are replaced wholly. Link retains only
 `rel` lists containing `next`, `prev`, `first`, `last`; all other attribute
 names and values are omitted. WWW-Authenticate retains a recognized scheme,
-sanitized realm and context-validated service/scope. Existing credential
+sanitized realm and context-validated service/scope. Unsafe mode preserves
+HTTP/HTTPS URL-valued realms but keeps opaque realm labels redacted. Existing credential
 header suppression remains, including API-key/token-specific headers.
 Debug text/JSON and enabled logs now use the same URL policy, finite validated
 header metadata and metadata-only response diagnostics. Operation errors omit
@@ -329,9 +399,9 @@ nonnegative numbers rounded to microseconds; no NaN or Infinity is emitted.
 timestamp, not the clock used for durations. IDs are invocation-local opaque
 strings, not credentials or stable cross-run identities.
 
-Version 2 requires top-level `url_redaction` provenance. Current writers collect
-and export only `"safe"`; unsafe collection/CLI selection is not implemented by
-this item. The complete schema-2 mode vocabulary is `"safe"` / `"unsafe"`;
+Version 2 requires top-level `url_redaction` provenance. Writers collect and
+export `"safe"` by default, or explicitly selected `"unsafe"` URLs.
+The complete schema-2 mode vocabulary is `"safe"` / `"unsafe"`;
 missing/unknown modes are invalid, not implicitly safe. Version-1-only readers
 must reject version 2 until upgraded. Legacy version 1 has unspecified
 provenance and must not be certified safe by adding a default.
@@ -343,7 +413,7 @@ contract; no old-spool import or backfill is provided.
 
 | Object | Required fields |
 | --- | --- |
-| Top level | `type` = `request_report`, `schema_version` = `2`, required `url_redaction` (currently `"safe"`), `operation`, `scopes`, `groups`, `calls`, `requests`, `summary`, `collection`. |
+| Top level | `type` = `request_report`, `schema_version` = `2`, required `url_redaction` (`"safe"` or `"unsafe"`), `operation`, `scopes`, `groups`, `calls`, `requests`, `summary`, `collection`. |
 | Operation | `id`, `name`, `direction` (`pull`/`push`), nullable `source`, nullable `destination`, `outcome` (`succeeded`/`failed`/`cancelled`), nullable `failure`, `started_at`. |
 | Scope | `id`, nullable `parent_id`, `name`, `started_offset_s`, nullable `finished_offset_s`. |
 | Group | `id`, `category` (`authentication`/`discovery`/`asset`), `name`, nullable `kind` (`unknown`/`index`/`manifest`/`config`/`layer`/`content`/`blob`), nullable `digest`, nullable `digest_source` (`requested`/`descriptor`/`response_header`/`verified`), `verified` (boolean), `references` (array). |
@@ -563,8 +633,10 @@ there is no insecure or unbounded-memory fallback.
 
 The default 256 mebibyte (MiB) ceiling covers the SQLite database plus conservative
 in-memory rollback-journal reservation; it can exhaust the usable budget before
-the database reaches 256 MiB. SQLite's 2 MiB page cache and at-most-256-record
-detail pages do **not** cap total application memory. Per-top-level-operation
+the database reaches 256 MiB. SQLite's 2 MiB page cache and detail pages of at most
+256 safe or 32 unsafe records do **not** cap total application memory. Unsafe
+pages are smaller to limit buffering of repeated long URLs; exhausted pages are
+released before their replacements are fetched. Per-top-level-operation
 accounting remains until collector close. The ephemeral database uses
 `journal_mode=MEMORY` and `synchronous=OFF`, not crash durability.
 Normal/error exits delete owned storage; abrupt termination may leave a private

@@ -16,13 +16,14 @@
     moduleauthor:: ToddySM <toddysm@gmail.com>
 """
 
+import logging
 import sys
-from _thread import LockType
+from _thread import LockType, RLock as RLockType
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from threading import Lock
+from threading import Lock, RLock
 from types import TracebackType
 from typing import IO, Literal, Optional
 
@@ -36,7 +37,64 @@ from regshape.libs.decorators.request_report import (
 )
 from regshape.libs.errors import RequestReportError
 from regshape.libs.decorators.streams import TextOutput
-from regshape.libs.decorators.sanitization import ReportURLContext
+from regshape.libs.decorators.sanitization import ReportURLContext, URLRedaction, validate_url_redaction
+
+
+@dataclass
+class _UnsafeURLWarning:
+    """Share diagnostic and enabled-logger warning boundaries across copied worker configurations."""
+
+    lock: RLockType = field(default_factory=RLock)
+    state: Literal["new", "emitting", "emitted"] = "new"
+    log_levels: dict[str, int] = field(default_factory=dict)
+    generation: object = field(default_factory=object)
+
+    def __enter__(self) -> None:
+        """Serialize producers, but reject reentry/caller waits that would prevent worker acknowledgment."""
+        from regshape.libs.decorators.streams import diagnostic_consumer, diagnostic_notice
+
+        blocking = not (diagnostic_notice.get() or diagnostic_consumer.get())
+        if not self.lock.acquire(blocking=blocking):
+            raise RuntimeError("Unsafe URL warning output is reentrant.")
+        if self.state == "emitting":
+            self.lock.release()
+            raise RuntimeError("Unsafe URL warning output is reentrant.")
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> Literal[False]:
+        """Release the warning lock without annotating/replacing immutable sink or operation exceptions."""
+        self.lock.release()
+        return False
+
+    def emit(self, logger: logging.Logger | None, log_level: int) -> None:
+        """Publish before capture, repeating logger notices only at higher emitted severity.
+
+        Raising a logger notice to the raw entry's severity prevents an error-only
+        handler from discarding the warning while retaining the credential URL.
+        Sink failures and warning-handler reentry block raw emission.
+        """
+        from regshape.libs._logging import emit_log
+        from regshape.libs.decorators.output import UNSAFE_URL_WARNING, url_diagnostic
+        with self:
+            level = max(logging.WARNING, log_level)
+            needs_log = logger is not None and self.log_levels.get(logger.name, -1) < level
+            if self.state == "emitted" and not needs_log:
+                return
+            previous = self.state
+            self.state = "emitting"
+            try:
+                if previous != "emitted":
+                    url_diagnostic(UNSAFE_URL_WARNING, warning=True)
+                if needs_log and logger is not None:
+                    emit_log(logger, level, UNSAFE_URL_WARNING)
+            except BaseException:
+                self.state = previous
+                raise
+            if needs_log and logger is not None:
+                self.log_levels[logger.name] = level
+            self.state = "emitted"
 
 
 @dataclass
@@ -74,6 +132,10 @@ class TelemetryConfig:
         The caller retains cleanup ownership and acquisition errors propagate.
         Acquisition is serialized per configuration, including copied contexts;
         the callback must not recursively establish reporting scopes.
+    :param url_redaction: Per-invocation URL disclosure, ``safe`` by default.
+        A supplied collector must have the same immutable mode before dispatch.
+        Dataclass copies start independent warning lifetimes; only the transport
+        coordinator explicitly shares its invocation's warning with workers.
     :ivar cleanup_failed: Session-owned flush/owned-log cleanup status, reset on
         successful entry. True even when an operation error suppresses a cleanup
         exception; outer coordinators must not retry a failed diagnostic log.
@@ -91,8 +153,41 @@ class TelemetryConfig:
     metrics: PerformanceMetrics = field(default_factory=PerformanceMetrics)
     request_report_collector: RequestReportCollector | None = field(default=None, repr=False)
     request_report_factory: Callable[[], RequestReportCollector] | None = field(default=None, repr=False)
+    url_redaction: URLRedaction = "safe"
+    _unsafe_warning: _UnsafeURLWarning = field(default_factory=_UnsafeURLWarning, init=False, repr=False, compare=False)
+    _warning_shared: bool = field(default=False, init=False, repr=False, compare=False)
+    _session_depth: int = field(default=0, init=False, repr=False, compare=False)
+    _session_lock: RLockType = field(default_factory=RLock, init=False, repr=False, compare=False)
     _request_report_lock: LockType = field(default_factory=Lock, init=False, repr=False, compare=False)
     cleanup_failed: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """Validate explicit policy before any configuration can initiate diagnostics."""
+        self.validate_url_mode()
+
+    def validate_url_mode(self) -> None:
+        """Reject unknown/mismatched capture policy without acquiring storage or dispatching."""
+        validate_url_redaction(self.url_redaction)
+        collector = self.request_report_collector
+        if collector is not None and collector._url_redaction != self.url_redaction:
+            raise ValueError(
+                "URL redaction mode mismatch: collector and telemetry configuration must match."
+            )
+
+    def warn_unsafe_urls(
+        self, logger: logging.Logger | None = None, *, log_level: int = logging.WARNING,
+    ) -> None:
+        """Warn once through diagnostics and before raw URLs in each enabled middleware logger.
+
+        Logger warnings repeat when a higher-severity raw entry could reach
+        handlers that filtered the earlier notice. Worker copies share state.
+        """
+        if self.url_redaction != "unsafe":
+            return
+        from regshape.libs.decorators.output import _require_url_diagnostics
+
+        _require_url_diagnostics(self.verbosity)
+        self._unsafe_warning.emit(logger, log_level)
 
 
 _telemetry_config: ContextVar[TelemetryConfig] = ContextVar(
@@ -109,7 +204,9 @@ def configure_telemetry(config: TelemetryConfig) -> None:
 
     :param config: The telemetry configuration to activate.
     :type config: TelemetryConfig
+    :raises ValueError: If URL mode is unknown or disagrees with a supplied collector.
     """
+    config.validate_url_mode()
     _telemetry_config.set(config)
 
 
@@ -135,18 +232,32 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
         self._owned_log_file: IO | None = None
 
     def __enter__(self) -> TelemetryConfig:
-        """Reject closed logs, acquire the owned log and reset this scope's cleanup status."""
+        """Acquire logs and renew reused invocation warnings without splitting worker-copy ownership."""
+        self.config.validate_url_mode()
         if self.config.log_file is not None and self.config.log_file.closed:
             raise ValueError(
                 "Telemetry log stream is closed; supply an open log_file or set "
                 "log_file=None before entering another telemetry session."
             )
-        self._previous_config = get_telemetry_config()
-        if self.config.log_file_path and self.config.log_file is None:
-            self._owned_log_file = open(self.config.log_file_path, "a")
-            self.config.log_file = self._owned_log_file
-        self.config.cleanup_failed = False
-        configure_telemetry(self.config)
+        warning = self.config._unsafe_warning
+        with warning if self.config.url_redaction == "unsafe" else nullcontext():
+            return self._activate()
+
+    def _activate(self) -> TelemetryConfig:
+        """Update session metadata separately from any pending unsafe-warning delivery."""
+        warning = self.config._unsafe_warning
+        with self.config._session_lock:
+            self._previous_config = get_telemetry_config()
+            if self.config.log_file_path and self.config.log_file is None:
+                self._owned_log_file = open(self.config.log_file_path, "a")
+                self.config.log_file = self._owned_log_file
+            if not self.config._warning_shared and self.config._session_depth == 0:
+                warning.state = "new"
+                warning.log_levels.clear()
+                warning.generation = object()
+            self.config.cleanup_failed = False
+            configure_telemetry(self.config)
+            self.config._session_depth += 1
         return self.config
 
     def __exit__(
@@ -183,6 +294,8 @@ class _TelemetrySession(AbstractContextManager[TelemetryConfig]):
             _telemetry_config.reset(token)
             if self.restore_config:
                 _telemetry_config.set(self._previous_config)
+            with self.config._session_lock:
+                self.config._session_depth -= 1
         return False
 
 
@@ -251,6 +364,7 @@ __all__ = [
     'RequestReportError',
     'ReportScope',
     'ReportURLContext',
+    'URLRedaction',
     'request_report_scope',
     'PerformanceMetrics',
     'TextOutput',

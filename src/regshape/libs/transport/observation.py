@@ -559,10 +559,13 @@ class _Hop:
         self, chain: _Attempt, sequence: int, url: str, started: float, method: str,
         url_context: ReportURLContext | None,
     ) -> None:
-        """Retain the physical method, sanitized endpoint and counters, never payloads/credentials."""
+        """Retain selected-mode endpoint/counters, never payloads; safe mode discards credentials."""
         self.chain, self.sequence, self.started = chain, sequence, started
         self.url_context = url_context
-        self.endpoint = sanitize_report_url(url, url_context=url_context)
+        self.endpoint = sanitize_report_url(
+            url, url_context=url_context,
+            url_redaction=chain.logical.scope._inv.collector._url_redaction,
+        )
         self.status: int | None = None
         self.headers_at: float | None = None
         self.sent: int | None = None
@@ -881,8 +884,14 @@ class ObservedHTTPAdapter(requests.adapters.HTTPAdapter):
     """Observe owned adapter dispatches; never install on caller-owned sessions globally."""
 
     def send(self, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
-        """Observe below hooks, allocating a new attempt for direct adapter auth/retry resends."""
+        """Isolate changed hook scopes before observing direct adapter auth/retry resends."""
         attempt = _attempt.get()
+        scope = current_report_scope()
+        if attempt is not None and attempt.logical.scope is not scope:
+            with _ObservationSuspension():
+                if scope is None:
+                    return super().send(request, **kwargs)
+                return _send_in_scope(scope, request, kwargs, self.send)
         if attempt is None:
             return super().send(request, **kwargs)
         if attempt.current is None and attempt.logical.identity is None:
@@ -920,6 +929,28 @@ class _ObservedSession(requests.Session):
         return send_observed(self, request, kwargs, super().send)
 
 
+class _ObservationSuspension(AbstractContextManager[None]):
+    """Suspend parent orchestration without assigning attributes to primary exceptions."""
+
+    def __enter__(self) -> None:
+        """Temporarily clear observation ownership for one disabled/reentrant send."""
+        self.attempt = _attempt.set(None)
+        self.redirect = _redirect_chain.set(None)
+        self.logical = _logical.set(None)
+        self.dispatch = _registry_dispatch.set(None)
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> Literal[False]:
+        """Restore all ownership tokens and propagate the original exception unchanged."""
+        _registry_dispatch.reset(self.dispatch)
+        _logical.reset(self.logical)
+        _redirect_chain.reset(self.redirect)
+        _attempt.reset(self.attempt)
+        return False
+
+
 def send_observed(
     session: requests.Session, request: requests.PreparedRequest, kwargs: dict[str, Any],
     send: Callable[..., requests.Response],
@@ -932,9 +963,22 @@ def send_observed(
     """
     scope = current_report_scope()
     if scope is None:
-        return send(request, **kwargs)
+        with _ObservationSuspension():
+            return send(request, **kwargs)
+    enclosing = _attempt.get()
+    if enclosing is not None and enclosing.logical.scope is not scope:
+        with _ObservationSuspension():
+            return send_observed(session, request, kwargs, send)
     if not isinstance(session.get_adapter(request.url), ObservedHTTPAdapter):
         raise RequestReportError("report_coverage")
+    return _send_in_scope(scope, request, kwargs, send)
+
+
+def _send_in_scope(
+    scope: ReportScope, request: requests.PreparedRequest, kwargs: dict[str, Any],
+    send: Callable[..., requests.Response],
+) -> requests.Response:
+    """Share attempt/failure orchestration between session sends and isolated direct adapter resends."""
     if _attempt.get() is not None:
         return send(request, **kwargs)
     logical = _logical.get()
@@ -999,12 +1043,13 @@ def observed_http_request(
 
     scope = current_report_scope()
     if scope is None:
-        if session is not None:
-            return dispatch(session)
-        if suppress_implicit_auth:
-            with requests.Session() as owned:
-                return dispatch(owned)
-        return requests.request(method, url, headers=headers, **kwargs)
+        with _ObservationSuspension():
+            if session is not None:
+                return dispatch(session)
+            if suppress_implicit_auth:
+                with requests.Session() as owned:
+                    return dispatch(owned)
+            return requests.request(method, url, headers=headers, **kwargs)
     # Each wrapper invocation is a new orchestration boundary. Only Requests'
     # recursive Session.send calls, not HTTP calls made inside hooks, share hops.
     enclosing = _attempt.get()

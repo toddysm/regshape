@@ -30,6 +30,193 @@ from regshape.libs.decorators.metrics import PerformanceMetrics
 
 @pytest.mark.parametrize("output_format", ["text", "json"])
 @pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("url_realm", [False, True])
+def test_unsafe_debug_preserves_url_components_not_other_secrets(output_format, direct, url_realm):
+    """URL/header/log values are raw only on explicit selection; bodies and opaque credentials stay hidden."""
+    import requests
+    from regshape.libs.decorators.call_details import debug_call, format_curl_debug, format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    url = "https://example-user:example-password@storage.example/private/path?secret=example-signature&unknown-name=unknown-value#example-fragment"
+    headers = {
+        "Location": url,
+        "Content-Location": "../private?sig=relative-signature#relative-fragment",
+        "Link": f'<{url}>; rel="next"; private-extension="hidden-extension"',
+        "WWW-Authenticate": f'Bearer realm="{url if url_realm else "hidden-opaque-realm"}", nonce="hidden-nonce"',
+        "Authorization": "Bearer hidden-authorization",
+        "Cookie": "hidden-cookie",
+        "X-Custom": "hidden-opaque",
+        "Content-Type": 'application/json; unknown="hidden-media"',
+    }
+    output, log = io.StringIO(), io.StringIO()
+    if direct:
+        formatter = format_curl_debug_json if output_format == "json" else format_curl_debug
+        formatter("GET", url, headers, 200, "hidden-reason", headers, output,
+                  resp_body=b"hidden-body", log_file=log, url_redaction="unsafe")
+    else:
+        response = requests.Response()
+        response.status_code, response.headers, response._content = 200, headers, b"hidden-body"
+        response.request = requests.Request("GET", url, headers=headers).prepare()
+
+        @debug_call
+        def send():
+            """Assert the warning is already published before any request-side work."""
+            assert UNSAFE_URL_WARNING in output.getvalue()
+            return response
+
+        with telemetry_session(TelemetryConfig(
+            debug_calls_enabled=True, output_format=output_format,
+            output=output, log_file=log, url_redaction="unsafe",
+        )):
+            send()
+    rendered = output.getvalue()
+    assert rendered == log.getvalue() and rendered.count(UNSAFE_URL_WARNING) == 1
+    assert url in rendered
+    assert "../private?sig=relative-signature#relative-fragment" in rendered
+    assert "hidden-" not in rendered
+    if output_format == "json":
+        warning, event = map(json.loads, rendered.splitlines())
+        assert warning["type"] == "warning"
+        assert event["request"]["url"] == url
+        assert event["request"]["headers"]["Location"] == url
+        assert event["response"]["body_preview"] is None
+
+
+def test_explicit_worker_configs_share_warning_and_new_invocations_do_not():
+    """Only explicit invocation workers share warning ownership, not independent dataclass copies."""
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    output = io.StringIO()
+    config = TelemetryConfig(url_redaction="unsafe", output=output)
+
+    def worker():
+        """Use an independently activated worker copy with shared invocation warning ownership."""
+        copied = replace(config)
+        copied._unsafe_warning = config._unsafe_warning
+        copied._warning_shared = True
+        with telemetry_session(copied):
+            get_telemetry_config().warn_unsafe_urls()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda _: worker(), range(8)))
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=output)) as fresh:
+        fresh.warn_unsafe_urls()
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 2
+
+
+def test_copied_unsafe_config_warns_before_new_output_and_log():
+    """A fresh copy cannot inherit an emitted notice for different diagnostic destinations."""
+    from dataclasses import replace
+    from regshape.libs.decorators.call_details import format_curl_debug
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    original = TelemetryConfig(url_redaction="unsafe", output=io.StringIO())
+    with telemetry_session(original):
+        original.warn_unsafe_urls()
+    output, log = io.StringIO(), io.StringIO()
+    copied = replace(original, output=output, log_file=log)
+    with telemetry_session(copied):
+        format_curl_debug(
+            "GET", "https://registry.example/?sig=copied-secret", {}, 200, "", {},
+            output, log_file=log, url_redaction="unsafe",
+        )
+    assert output.getvalue() == log.getvalue()
+    assert output.getvalue().startswith(UNSAFE_URL_WARNING + "\n")
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+    assert "copied-secret" in output.getvalue()
+
+
+def test_safe_config_clone_and_session_do_not_contend_on_warning_lock():
+    """A coordinator caller can clone/enter safe telemetry while another thread owns its warning lock."""
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from threading import Event
+    from regshape.libs.decorators.streams import diagnostic_consumer
+
+    config = TelemetryConfig(output=io.StringIO())
+    acquired, release = Event(), Event()
+
+    def hold():
+        """Model a concurrent configuration operation without emitting an unsafe notice."""
+        with config._unsafe_warning.lock:
+            acquired.set()
+            assert release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(hold)
+        assert acquired.wait(5)
+        token = diagnostic_consumer.set(True)
+        try:
+            copied = replace(config)
+            with telemetry_session(config), telemetry_session(copied):
+                assert get_telemetry_config() is copied
+        finally:
+            diagnostic_consumer.reset(token)
+            release.set()
+        future.result(timeout=5)
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Native report spool required")
+def test_reused_unsafe_config_renews_warning_before_capture_and_reopened_log(tmp_path):
+    """New invocations renew collector/log notices; nested sessions and worker copies do not."""
+    from regshape.libs.decorators import RequestReportCollector
+    from regshape.libs.decorators.call_details import format_curl_debug
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    output = io.StringIO()
+    url = "https://registry.example/?sig=example-secret"
+    with telemetry_session(TelemetryConfig(output=io.StringIO())), RequestReportCollector(
+        spool_dir=tmp_path, url_redaction="unsafe",
+    ) as collector:
+        config = TelemetryConfig(
+            url_redaction="unsafe", request_report_collector=collector, output=output,
+        )
+        for index in range(2):
+            path = tmp_path / f"diagnostics-{index}.log"
+            config.log_file, config.log_file_path = None, str(path)
+            with telemetry_session(config):
+                with collector.operation("unsafe", "pull", source=url):
+                    assert path.read_text().startswith(UNSAFE_URL_WARNING + "\n")
+                with telemetry_session(config):
+                    format_curl_debug(
+                        "GET", url, {}, 200, "", {}, output,
+                        log_file=config.log_file, url_redaction="unsafe",
+                    )
+            text = path.read_text()
+            assert text.count(UNSAFE_URL_WARNING) == 1 and url in text
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 2
+
+
+@pytest.mark.parametrize("json_format", [False, True])
+def test_direct_unsafe_formatter_warning_uses_its_own_format(json_format):
+    """Direct formatter selection keeps warning/result streams parseable despite opposite ambient format."""
+    from regshape.libs.decorators.call_details import format_curl_debug, format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    output, log = io.StringIO(), io.StringIO()
+    formatter = format_curl_debug_json if json_format else format_curl_debug
+    with telemetry_session(TelemetryConfig(
+        url_redaction="unsafe", output=output, log_file=log,
+        output_format="text" if json_format else "json",
+    )):
+        formatter(
+            "GET", "https://registry.example/?sig=example-secret", {}, 200, "", {}, output,
+            log_file=log, url_redaction="unsafe",
+        )
+    assert output.getvalue() == log.getvalue()
+    if json_format:
+        warning, event = map(json.loads, output.getvalue().splitlines())
+        assert warning == {"type": "warning", "message": UNSAFE_URL_WARNING}
+        assert event["request"]["url"].endswith("sig=example-secret")
+    else:
+        assert output.getvalue().startswith(UNSAFE_URL_WARNING + "\n")
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+@pytest.mark.parametrize("direct", [False, True])
 def test_debug_metadata_policy_covers_primary_and_log(output_format, direct) -> None:
     """Direct/decorated debug output cannot leak URLs through headers, previews or reasons."""
     import requests
@@ -88,6 +275,48 @@ def test_debug_metadata_policy_covers_primary_and_log(output_format, direct) -> 
         assert event["response"]["reason"] == ""
         assert event["response"]["body_preview"] is None
         assert event["response"]["body_size"] == len(body)
+
+
+@pytest.mark.parametrize("channel", ["output", "log"])
+@pytest.mark.parametrize("action", [
+    "report", "debug", "debug-safe-default", "debug-different-sink", "debug-opposite-format",
+])
+def test_short_unsafe_notice_write_stops_raw_output_and_capture(tmp_path, channel, action):
+    """Explicit short notice writes in either borrowed sink reject unsafe debug/capture before raw data."""
+    from regshape.libs.decorators import RequestReportCollector
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+    class ShortNotice(io.StringIO):
+        """Accept raw text normally but report a genuinely incomplete warning write."""
+
+        def write(self, text):
+            """Retain a notice prefix and return its actual short length."""
+            if UNSAFE_URL_WARNING in text:
+                return super().write(text[:12])
+            return super().write(text)
+
+    output, log = io.StringIO(), io.StringIO()
+    if channel == "output":
+        output = ShortNotice()
+    else:
+        log = ShortNotice()
+    with telemetry_session(TelemetryConfig(
+        url_redaction="safe" if action == "debug-safe-default" else "unsafe",
+        output_format="text" if action == "debug-opposite-format" else "json",
+        output=io.StringIO() if action == "debug-different-sink" else output, log_file=log,
+    )):
+        with pytest.raises(OSError, match="Incomplete URL diagnostic notice write"):
+            if action != "report":
+                format_curl_debug_json(
+                    "GET", "https://storage.example/?sig=short-write-secret", {}, 200, "", {},
+                    output, log_file=log, url_redaction="unsafe",
+                )
+            else:
+                with RequestReportCollector(spool_dir=tmp_path, url_redaction="unsafe"):
+                    pytest.fail("Unsafe capture proceeded after an incomplete warning")
+    assert "short-write-secret" not in output.getvalue() + log.getvalue()
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("formatter_name", ["format_curl_debug", "format_curl_debug_json"])
@@ -190,8 +419,9 @@ def test_raw_transport_errors_are_detached_before_library_handoff(error_name) ->
     assert "canary" not in str(error) + repr(error.args) + repr(vars(error))
 
 
-def test_middleware_logs_do_not_capture_raw_failures(caplog) -> None:
-    """Normal and exception log records, including structured extras, contain only safe metadata."""
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+def test_middleware_logs_do_not_capture_raw_failures(caplog, mode) -> None:
+    """Selected URL policy applies to log text/extras while exception/header secrets stay protected."""
     import logging
     import requests
     from regshape.libs.transport.middleware import LoggingMiddleware
@@ -200,16 +430,106 @@ def test_middleware_logs_do_not_capture_raw_failures(caplog) -> None:
     middleware = LoggingMiddleware("regshape.safety-test")
     request = RegistryRequest(
         "GET", "https://registry.example/private-canary?sig=signature-canary",
-        headers={"X-Custom": "header-canary", "Content-Type": "application/json; name-canary=value-canary"},
+        headers={
+            "X-Custom": "header-canary", "Content-Type": "application/json; name-canary=value-canary",
+            "WWW-Authenticate": 'Basic realm="customer realm-canary private-password"',
+        },
     )
     raw = requests.ConnectionError("error-canary")
     caplog.set_level(logging.INFO, logger="regshape.safety-test")
-    middleware.process_request(request)
-    with pytest.raises(requests.ConnectionError):
-        middleware.handle_error(request, raw)
-    assert len(caplog.records) == 2
+    with telemetry_session(TelemetryConfig(url_redaction=mode, output=io.StringIO())):
+        middleware.process_request(request)
+        with pytest.raises(requests.ConnectionError):
+            middleware.handle_error(request, raw)
+    assert len(caplog.records) == (4 if mode == "unsafe" else 2)
+    if mode == "unsafe":
+        from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+
+        assert caplog.records[0].getMessage() == UNSAFE_URL_WARNING
+        assert caplog.records[2].getMessage() == UNSAFE_URL_WARNING
     assert all(not record.exc_info for record in caplog.records)
-    assert "canary" not in caplog.text + repr([vars(record) for record in caplog.records])
+    recorded = caplog.text + repr([vars(record) for record in caplog.records])
+    assert "error-canary" not in recorded and "header-canary" not in recorded
+    assert "name-canary" not in recorded and "value-canary" not in recorded
+    assert "realm-canary" not in recorded and "private-password" not in recorded
+    assert ("signature-canary" in recorded) == (mode == "unsafe")
+
+
+@pytest.mark.parametrize("mode", ["safe", "unsafe"])
+def test_middleware_safe_logging_preserves_verbosity_zero_behavior(caplog, mode):
+    """Telemetry-off keeps existing safe transport logging but cannot enable raw URL logs."""
+    import logging
+    import requests
+    from regshape.libs.transport.middleware import LoggingMiddleware
+    from regshape.libs.transport.models import RegistryRequest, RegistryResponse
+
+    middleware = LoggingMiddleware("regshape.telemetry-off")
+    request = RegistryRequest("GET", "https://registry.example/?sig=hidden-signature", headers={})
+    response = RegistryResponse(200, {}, b"", requests.Response())
+    error = requests.ConnectionError("hidden-error")
+    diagnostics = io.StringIO()
+    caplog.set_level(logging.INFO, logger="regshape.telemetry-off")
+    with telemetry_session(TelemetryConfig(url_redaction=mode, verbosity=0, output=diagnostics)):
+        assert middleware.process_request(request) is request
+        assert middleware.process_response(request, response) is response
+        with pytest.raises(requests.ConnectionError) as caught:
+            middleware.handle_error(request, error)
+        assert caught.value is error
+    assert len(caplog.records) == (3 if mode == "safe" else 0)
+    if mode == "safe":
+        assert [record.getMessage().split(":")[0] for record in caplog.records[:2]] == [
+            "HTTP Request", "HTTP Response",
+        ]
+        assert caplog.records[-1].getMessage().startswith("HTTP Error for GET ")
+    assert "hidden-" not in caplog.text
+    assert diagnostics.getvalue() == ""
+
+
+def test_unsafe_middleware_warning_precedes_error_with_filtered_handler(caplog):
+    """A handler filtering lower-severity notices still receives warning before raw error URLs."""
+    import logging
+    import requests
+    from regshape.libs.decorators.output import UNSAFE_URL_WARNING
+    from regshape.libs.transport.middleware import LoggingMiddleware
+    from regshape.libs.transport.models import RegistryRequest
+
+    output = io.StringIO()
+    middleware = LoggingMiddleware("regshape.filtered-unsafe")
+    request = RegistryRequest("GET", "https://registry.example/?sig=example-secret", headers={})
+    caplog.set_level(logging.INFO, logger="regshape.filtered-unsafe")
+    caplog.handler.setLevel(logging.ERROR)
+    with telemetry_session(TelemetryConfig(url_redaction="unsafe", output=output)):
+        middleware.process_request(request)
+        with pytest.raises(requests.ConnectionError):
+            middleware.handle_error(request, requests.ConnectionError("hidden-error"))
+    assert [record.getMessage() for record in caplog.records] == [
+        UNSAFE_URL_WARNING,
+        "HTTP Error for GET https://registry.example/?sig=example-secret",
+    ]
+    assert output.getvalue().count(UNSAFE_URL_WARNING) == 1
+
+
+def test_unsafe_control_representation_and_authentication_protections():
+    """URL control/bidi characters are escaped, and unsafe auth still suppresses body/non-URL metadata."""
+    from regshape.libs.decorators import ReportURLContext
+    from regshape.libs.decorators.call_details import format_curl_debug_json
+
+    output = io.StringIO()
+    url = "https://user:example-password@auth.example/private\x1b/path?unknown=value\u202e#fragment"
+    format_curl_debug_json(
+        "POST", url, {"Authorization": "Bearer hidden-authorization", "Content-Length": "91"},
+        401, "hidden-reason", {"Location": url, "WWW-Authenticate": 'Bearer realm="https://auth.example/?sig=raw", nonce="hidden-nonce"'},
+        output, req_content_length=91, resp_body=b"hidden-body",
+        url_redaction="unsafe", url_context=ReportURLContext("authentication", "https://auth.example"),
+    )
+    warning, event = map(json.loads, output.getvalue().splitlines())
+    assert event["request"]["url"] == url.replace("\x1b", "\\u001b").replace("\u202e", "\\u202e")
+    assert "\x1b" not in output.getvalue() and "\u202e" not in output.getvalue()
+    assert event["response"]["headers"]["Location"] == event["request"]["url"]
+    assert event["request"]["headers"] == {}
+    assert "content_length" not in event["request"]
+    assert event["response"]["body_preview"] is None and event["response"]["body_size"] == 0
+    assert "hidden-" not in output.getvalue()
 
 
 class TestTelemetryWrite:

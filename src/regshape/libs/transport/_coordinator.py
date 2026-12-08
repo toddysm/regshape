@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import Context
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from queue import Empty, Full, Queue
 from types import TracebackType
 from typing import Generic, Literal, TypeVar, cast
@@ -31,6 +31,9 @@ from regshape.libs.decorators import (
 )
 from regshape.libs.decorators.metrics import PerformanceMetrics, metrics_collector
 from regshape.libs.decorators.request_report import ReportScope, current_report_scope
+from regshape.libs.decorators.streams import (
+    diagnostic_consumer, diagnostic_notice, write_notice,
+)
 from regshape.libs.progress import TransferDirection, TransferPhase, TransferProgress
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.download import (
@@ -44,6 +47,7 @@ from regshape.libs.transport.observation import observe_transfer
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 _MAX_RECORD_BYTES = 65_536
+_TEXT_CHUNK_CHARACTERS = _MAX_RECORD_BYTES // 16
 _MAX_SOURCES = 100_000
 _REASONS = frozenset(
     {
@@ -152,10 +156,21 @@ class _Observation:
 
 @dataclass(frozen=True)
 class _Text:
-    """One bounded write/flush for either of the borrowed telemetry destinations."""
+    """Bounded writes/flushes; invocation notices survive cancellation and can require caller acknowledgment."""
 
     destination: Literal["output", "log"]
     text: str | None
+    final: bool = True
+    mandatory: bool = False
+    acknowledged: threading.Event | None = None
+
+
+@dataclass(frozen=True)
+class _LogPart:
+    """One bounded JSON fragment; only a complete sequence becomes a caller-thread log entry."""
+
+    text: str
+    final: bool
 
 
 @dataclass(frozen=True)
@@ -163,7 +178,7 @@ class _Record:
     """Bounded immutable bridge record, identified by an invocation-local task number."""
 
     task: int
-    payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage
+    payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage | _LogPart
     stats: _Stats
 
 
@@ -179,13 +194,25 @@ class _QueuedOutput(io.StringIO):
         self.destination = destination
 
     def write(self, text: str) -> int:
-        """Enqueue one write; reject an oversized write rather than split or retain it."""
-        self.worker.emit(_Text(self.destination, text))
+        """Split writes into bounded representation-safe pieces without truncation or sink access."""
+        for offset in range(0, max(1, len(text)), _TEXT_CHUNK_CHARACTERS):
+            end = offset + _TEXT_CHUNK_CHARACTERS
+            self.worker.emit(_Text(
+                self.destination, text[offset:end], end >= len(text), diagnostic_notice.get(),
+            ))
         return len(text)
 
     def flush(self) -> None:
-        """Queue a flush; no external stream method executes on the worker."""
-        self.worker.emit(_Text(self.destination, None))
+        """Await caller acceptance for mandatory notices; cancellation interrupts acknowledgment waits."""
+        mandatory = diagnostic_notice.get()
+        acknowledged = threading.Event() if mandatory else None
+        self.worker.emit(_Text(
+            self.destination, None, mandatory=mandatory, acknowledged=acknowledged,
+        ))
+        if acknowledged is not None:
+            while not acknowledged.wait(0.02):
+                self.worker.check_cancelled()
+            self.worker.check_cancelled()
 
 
 class _Timings(list[tuple[str, float]]):
@@ -324,7 +351,7 @@ class _Outcome(Generic[T]):
 
 @dataclass
 class _Pending(Generic[T]):
-    """Caller-owned reservation retained until ordered consumption or joined cleanup."""
+    """Caller-owned reservation and fragmented diagnostics, retained until consumption/joined cleanup."""
 
     number: int
     job: _Job[T]
@@ -332,6 +359,8 @@ class _Pending(Generic[T]):
     stats: _Stats = _Stats()
     merged: bool = False
     delivered_records: int = 0
+    log_parts: list[str] = field(default_factory=list)
+    text_parts: dict[Literal["output", "log"], list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -386,7 +415,7 @@ class _Worker:
 
     def emit(
         self,
-        payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage,
+        payload: TransferProgress | ArtifactProgress | _Status | _Text | LogMessage | _LogPart,
     ) -> None:
         """Apply bounded cancellation-aware backpressure; payloads never contain entity bytes."""
         if isinstance(payload, (TransferProgress, ArtifactProgress)) and (
@@ -399,6 +428,12 @@ class _Worker:
         record = _Record(self.number, payload, self.stats)
         size = len(repr(record).encode("utf-8"))
         if size > _MAX_RECORD_BYTES:
+            if isinstance(payload, LogMessage):
+                serialized = json.dumps(asdict(payload), ensure_ascii=True)
+                for offset in range(0, len(serialized), _TEXT_CHUNK_CHARACTERS):
+                    end = offset + _TEXT_CHUNK_CHARACTERS
+                    self.emit(_LogPart(serialized[offset:end], end >= len(serialized)))
+                return
             raise ValueError("Download diagnostic record exceeds 64 KiB")
         started = time.perf_counter()
         while True:
@@ -669,6 +704,7 @@ class _Coordinator:
 
     def _bound_task(self, number: int, job: _Job[T]) -> _Outcome[T]:
         """Run with isolated metrics/timing and queued diagnostics, sharing only report storage."""
+        diagnostic_consumer.set(False)
         worker = _Worker(self, number, job)
         timings = _Timings()
         collector = PerformanceMetrics()
@@ -683,6 +719,8 @@ class _Coordinator:
             metrics=PerformanceMetrics(),
             method_timings=timings,
         )
+        config._unsafe_warning = self.parent._unsafe_warning
+        config._warning_shared = True
         configure_telemetry(config)
         metrics_collector.set(collector)
         log_dispatch.set(worker.emit)
@@ -758,15 +796,29 @@ class _Coordinator:
             return
         pending.delivered_records += 1
         pending.stats = record.stats
-        if discard or (
-            pending.job.cancelled is not None and pending.job.cancelled.is_set()
-        ):
-            if isinstance(record.payload, LogMessage):
-                logger = logging.getLogger(record.payload.name)
-                if id(logger) not in self.failed_observers:
-                    self._log_message(record.payload)
-            return
         payload = record.payload
+        if isinstance(payload, _Text) and payload.text is not None:
+            if not payload.final or payload.destination in pending.text_parts:
+                parts = pending.text_parts.setdefault(payload.destination, [])
+                parts.append(payload.text)
+                if not payload.final:
+                    return
+                payload = _Text(payload.destination, "".join(parts), mandatory=payload.mandatory)
+                del pending.text_parts[payload.destination]
+        if isinstance(payload, _LogPart):
+            pending.log_parts.append(payload.text)
+            if not payload.final:
+                return
+            payload = LogMessage(**json.loads("".join(pending.log_parts)))
+            pending.log_parts.clear()
+        if (discard or (
+            pending.job.cancelled is not None and pending.job.cancelled.is_set()
+        )) and not (isinstance(payload, _Text) and payload.mandatory):
+            if isinstance(payload, LogMessage):
+                logger = logging.getLogger(payload.name)
+                if id(logger) not in self.failed_observers:
+                    self._log_message(payload)
+            return
         self.failure_transfer = pending.job.transfer_id
         if isinstance(payload, (TransferProgress, ArtifactProgress)):
             self.last_progress[pending.job.transfer_id] = payload
@@ -785,18 +837,27 @@ class _Coordinator:
                 if payload.destination == "output"
                 else self.parent.log_file
             )
-            if destination is not None and id(destination) not in self.failed_observers:
-                succeeded = False
-                try:
-                    if payload.text is None:
-                        destination.flush()
-                    else:
-                        destination.write(payload.text)
-                    succeeded = True
-                finally:
-                    if not succeeded:
-                        self.failed_observers.add(id(destination))
-                        self.cancel()
+            notice_token = diagnostic_notice.set(True) if payload.mandatory else None
+            try:
+                if destination is not None and id(destination) not in self.failed_observers:
+                    succeeded = False
+                    try:
+                        if payload.text is None:
+                            destination.flush()
+                        elif payload.mandatory:
+                            write_notice(destination, payload.text)
+                        else:
+                            destination.write(payload.text)
+                        succeeded = True
+                    finally:
+                        if not succeeded:
+                            self.failed_observers.add(id(destination))
+                            self.cancel()
+                if payload.acknowledged is not None:
+                    payload.acknowledged.set()
+            finally:
+                if notice_token is not None:
+                    diagnostic_notice.reset(notice_token)
         else:
             logger = logging.getLogger(payload.name)
             if id(logger) not in self.failed_observers:
@@ -912,6 +973,16 @@ class _Coordinator:
                     raise errors[0]
 
     def run(
+        self, sources: Sequence[Iterable[_Job[T]]], *, on_result: Callable[[T], None],
+    ) -> _Stats:
+        """Run bounded ordered sources under a caller role, preserving immutable operation exceptions."""
+        token = diagnostic_consumer.set(True)
+        try:
+            return self._run(sources, on_result=on_result)
+        finally:
+            diagnostic_consumer.reset(token)
+
+    def _run(
         self,
         sources: Sequence[Iterable[_Job[T]]],
         *,

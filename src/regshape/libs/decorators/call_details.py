@@ -29,7 +29,7 @@ import requests
 
 from regshape.libs._http import close_response, safe_request_error
 from regshape.libs.decorators.sanitization import (
-    ReportURLContext, redact_headers, sanitize_report_url,
+    ReportURLContext, URLRedaction, redact_headers, sanitize_report_url, validate_url_redaction,
 )
 from regshape.libs.decorators.streams import TextOutput
 
@@ -48,6 +48,7 @@ def format_curl_debug(
     verbosity: int = 1,
     log_file: IO | None = None,
     url_context: ReportURLContext | None = None,
+    url_redaction: URLRedaction = "safe",
 ) -> None:
     """
     Print one HTTP round-trip in ``curl -v`` style.
@@ -55,8 +56,8 @@ def format_curl_debug(
     The ``* Connected to`` line is always emitted using the host and port
     parsed from *url*. Request lines are prefixed with ``>``, response lines
     with ``<``, and each block is terminated by a bare ``>`` / ``<`` separator.
-    URLs and headers use the shared safe disclosure policy, including when
-    called directly. Raw response previews and reason phrases are not emitted.
+    URLs and headers use the explicitly selected disclosure policy, including
+    direct calls. Raw response previews and reason phrases are never emitted.
 
     :param method: HTTP method string (e.g. ``"GET"``).
     :param url: Full request URL (scheme + host + path + query).
@@ -71,22 +72,34 @@ def format_curl_debug(
     :param verbosity: Ignored; retained for call compatibility.
     :param log_file: Secondary log file stream, or ``None``.
     :param url_context: Optional operation-owned public URL evidence.
+    :param url_redaction: Explicit unsafe disclosure warns before output, including the log.
     """
     from regshape.libs.decorators.output import telemetry_write
 
     if out is None:
         out = sys.stderr
 
-    shown, safe_req, safe_resp, authentication = _debug_metadata(url, req_headers, resp_headers, url_context)
-    parsed = urlparse(shown)
-    host = parsed.hostname
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    _debug_warning(url_redaction, out, log_file, json_format=False)
+    shown, safe_req, safe_resp, authentication = _debug_metadata(
+        url, req_headers, resp_headers, url_context, url_redaction,
+    )
+    parsed = None
+    try:
+        parsed = urlparse(shown)
+        host = parsed.hostname
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        raise ValueError("Invalid request-report endpoint")
     path = parsed.path or "/"
     if parsed.query:
         path = f"{path}?{parsed.query}"
 
     # Connection info
     telemetry_write(f"* Connected to {host} port {port}", out, log_file)
+    if url_redaction == "unsafe":
+        telemetry_write(f"* URL: {shown}", out, log_file)
 
     # Request block
     telemetry_write(f"> {method} {path} HTTP/1.1", out, log_file)
@@ -130,6 +143,7 @@ def format_curl_debug_json(
     verbosity: int = 1,
     log_file: IO | None = None,
     url_context: ReportURLContext | None = None,
+    url_redaction: URLRedaction = "safe",
 ) -> None:
     """Emit a single debug_call event as an NDJSON line.
 
@@ -146,13 +160,17 @@ def format_curl_debug_json(
     :param verbosity: Ignored; retained for call compatibility.
     :param log_file: Secondary log file stream, or ``None``.
     :param url_context: Optional operation-owned public URL evidence.
+    :param url_redaction: Explicit unsafe disclosure warns before output, including the log.
     """
     from regshape.libs.decorators.output import telemetry_write
 
     if out is None:
         out = sys.stderr
 
-    shown, safe_req, safe_resp, authentication = _debug_metadata(url, req_headers, resp_headers, url_context)
+    _debug_warning(url_redaction, out, log_file, json_format=True)
+    shown, safe_req, safe_resp, authentication = _debug_metadata(
+        url, req_headers, resp_headers, url_context, url_redaction,
+    )
     body_size = len(resp_body) if resp_body is not None and not authentication else 0
 
     request_event: dict[str, object] = {
@@ -179,11 +197,36 @@ def format_curl_debug_json(
     telemetry_write(json.dumps(event, separators=(",", ":")), out, log_file)
 
 
+def _debug_warning(
+    mode: URLRedaction, output: TextOutput, log_file: IO | None, *, json_format: bool,
+) -> None:
+    """Check direct notices before raw formatting; matching calls reuse the invocation's earlier warning."""
+    from regshape.libs.decorators import get_telemetry_config
+    from regshape.libs.decorators.output import (
+        UNSAFE_URL_WARNING, _require_url_diagnostics, _write_url_notice,
+    )
+
+    validate_url_redaction(mode)
+    if mode != "unsafe":
+        return
+    config = get_telemetry_config()
+    _require_url_diagnostics(config.verbosity)
+    if (config.url_redaction == "unsafe" and output is config.output and log_file is config.log_file
+            and config.output_format == ("json" if json_format else "text")):
+        config.warn_unsafe_urls()
+    else:
+        message = (
+            json.dumps({"type": "warning", "message": UNSAFE_URL_WARNING}, separators=(",", ":"))
+            if json_format else UNSAFE_URL_WARNING
+        )
+        _write_url_notice(message, output, log_file)
+
+
 def _debug_metadata(
     url: str, req_headers: dict, resp_headers: dict,
-    context: ReportURLContext | None,
+    context: ReportURLContext | None, mode: URLRedaction,
 ) -> tuple[str, dict, dict, bool]:
-    """Apply one safe policy before either formatter or its secondary log sees metadata.
+    """Apply selected URL policy and unchanged finite non-URL protections before all sinks.
 
     Explicit authentication traffic retains stronger whole-header suppression,
     including when URL provenance is narrowed after a cross-origin redirect.
@@ -195,18 +238,25 @@ def _debug_metadata(
     authentication = is_authentication_request() or (
         context is not None and context.kind == "authentication"
     )
-    shown = sanitize_report_url(url, url_context=context)
-    actual_context = _context_for_url(context, url)
+    shown = sanitize_report_url(url, url_context=context, url_redaction=mode)
+    actual_context = _context_for_url(context, url) if mode == "safe" else context
     if actual_context != context:
         context = actual_context
-        shown = sanitize_report_url(url, url_context=context)
+        shown = sanitize_report_url(url, url_context=context, url_redaction=mode)
     if authentication:
-        return shown, {}, {}, True
+        if mode == "safe":
+            return shown, {}, {}, True
+        req_headers, resp_headers = (
+            {key: value for key, value in (headers or {}).items() if key.lower() in {
+                "location", "content-location", "link", "www-authenticate",
+            }}
+            for headers in (req_headers, resp_headers)
+        )
     return (
         shown,
-        redact_headers(dict(req_headers or {}), url_context=context, base_url=url),
-        redact_headers(dict(resp_headers or {}), url_context=context, base_url=url),
-        False,
+        redact_headers(dict(req_headers or {}), url_context=context, base_url=url, url_redaction=mode),
+        redact_headers(dict(resp_headers or {}), url_context=context, base_url=url, url_redaction=mode),
+        authentication,
     )
 
 
@@ -238,9 +288,12 @@ def debug_call(func):
         from regshape.libs.decorators import get_telemetry_config
         from regshape.libs.transport.observation import diagnostic_url_context
         config = get_telemetry_config()
+        config.validate_url_mode()
 
-        if not config.debug_calls_enabled and not config.metrics_enabled:
+        if config.verbosity == 0 or (not config.debug_calls_enabled and not config.metrics_enabled):
             return func(*args, **kwargs)
+        if config.debug_calls_enabled:
+            config.warn_unsafe_urls()
 
         # Extract request details from the bound function arguments
         params = {}
@@ -347,6 +400,7 @@ def debug_call(func):
                             verbosity=config.verbosity,
                             log_file=config.log_file,
                             url_context=url_context,
+                            url_redaction=config.url_redaction,
                         )
                     else:
                         format_curl_debug(
@@ -361,6 +415,7 @@ def debug_call(func):
                             verbosity=config.verbosity,
                             log_file=config.log_file,
                             url_context=url_context,
+                            url_redaction=config.url_redaction,
                         )
         except BaseException as error:
             if kwargs.get("stream") and isinstance(result, requests.Response):

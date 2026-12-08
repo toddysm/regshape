@@ -611,20 +611,28 @@ class LoggingMiddleware(BaseMiddleware):
         self.level = level
     
     def process_request(self, request: RegistryRequest) -> RegistryRequest:
-        """Log safe URL/header metadata, never raw request targets or unknown values."""
+        """Log selected-mode URLs and protected headers only when existing logging is enabled."""
         from regshape.libs._logging import emit_log
+        from regshape.libs.decorators import get_telemetry_config
 
-        if self.logger.isEnabledFor(self.level):
+        config = get_telemetry_config()
+        if self.logger.isEnabledFor(self.level) and (config.url_redaction == "safe" or config.verbosity > 0):
             from regshape.libs.decorators.sanitization import redact_header_value, redact_headers
 
-            shown = redact_header_value("Location", request.url)
+            config.validate_url_mode()
+            config.warn_unsafe_urls(self.logger, log_level=self.level)
+            shown = redact_header_value("Location", request.url, url_redaction=config.url_redaction)
             emit_log(
                 self.logger, self.level,
                 f"HTTP Request: {request.method} {shown}",
                 extra={
                     'method': request.method,
                     'url': shown,
-                    'headers': redact_headers(request.headers, base_url=request.url if request.url.startswith(("http://", "https://")) else None),
+                    'headers': redact_headers(
+                        request.headers,
+                        base_url=request.url if request.url.startswith(("http://", "https://")) else None,
+                        url_redaction=config.url_redaction,
+                    ),
                     'has_body': request.body is not None
                 }
             )
@@ -632,12 +640,16 @@ class LoggingMiddleware(BaseMiddleware):
         return request
     
     def process_response(self, request: RegistryRequest, response: RegistryResponse) -> RegistryResponse:
-        """Log status and available length without payloads or unstructured reasons."""
+        """Log status, selected-mode URL and available length without payloads or reasons."""
         from regshape.libs._logging import emit_log
+        from regshape.libs.decorators import get_telemetry_config
         from regshape.libs.decorators.sanitization import redact_header_value
 
-        if self.logger.isEnabledFor(self.level):
-            shown = redact_header_value("Location", request.url)
+        config = get_telemetry_config()
+        if self.logger.isEnabledFor(self.level) and (config.url_redaction == "safe" or config.verbosity > 0):
+            config.validate_url_mode()
+            config.warn_unsafe_urls(self.logger, log_level=self.level)
+            shown = redact_header_value("Location", request.url, url_redaction=config.url_redaction)
             emit_log(
                 self.logger, self.level,
                 f"HTTP Response: {response.status_code} for {request.method} {shown}",
@@ -652,21 +664,26 @@ class LoggingMiddleware(BaseMiddleware):
         return response
     
     def handle_error(self, request: RegistryRequest, error: Exception) -> RegistryResponse:
-        """Log only fixed failure metadata; preserve the primary failure without traceback logging."""
+        """Log selected-mode URL and fixed failure metadata, preserving the original exception."""
         from regshape.libs._logging import emit_log
+        from regshape.libs.decorators import get_telemetry_config
         from regshape.libs.decorators.sanitization import redact_header_value
 
-        shown = redact_header_value("Location", request.url)
-        emit_log(self.logger, logging.ERROR,
-            f"HTTP Error for {request.method} {shown}",
-            extra={
-                'method': request.method,
-                'url': shown,
-                'error_type': type(error).__name__,
-                'error_message': "HTTP request processing failed"
-            },
-            method="error",
-        )
+        config = get_telemetry_config()
+        if self.logger.isEnabledFor(logging.ERROR) and (config.url_redaction == "safe" or config.verbosity > 0):
+            config.validate_url_mode()
+            config.warn_unsafe_urls(self.logger, log_level=logging.ERROR)
+            shown = redact_header_value("Location", request.url, url_redaction=config.url_redaction)
+            emit_log(self.logger, logging.ERROR,
+                f"HTTP Error for {request.method} {shown}",
+                extra={
+                    'method': request.method,
+                    'url': shown,
+                    'error_type': type(error).__name__,
+                    'error_message': "HTTP request processing failed"
+                },
+                method="error",
+            )
         
         # Re-raise the error after logging
         raise error

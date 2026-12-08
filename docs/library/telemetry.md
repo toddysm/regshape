@@ -82,8 +82,37 @@ not in the library. It maps the existing six
 and root `--log-file` value into a library session. Option names, defaults,
 output formats are unchanged; automatic request reporting and sole-report-failure
 exit behavior extend the supported commands as described below. The adapter uses
-`restore_config=False` so existing outer result/warning scopes retain access
-to the command configuration after the owned log closes.
+`restore_config=False` for marked reporting commands so outer result/warning
+scopes retain access to the command configuration after the owned log closes.
+The outer report adapter restores the invoking library configuration after
+deferred results, errors and reports, including early Click exits. Unmarked
+commands use the library session's normal context restoration.
+
+The additional leaf flag `--unsafe-urls` selects
+`TelemetryConfig(url_redaction="unsafe")` and a matching collector mode.
+It has no alias or environment/persistent default and enables neither debug,
+logging nor new report coverage. Verbosity zero suppresses it. Direct debug
+formatters accept the same keyword-only `url_redaction="safe"` setting.
+Unsafe mode preserves all observed URL components in diagnostics and enabled
+logs, but leaves body, opaque header/attribute/parameter, filesystem-label and
+exception protections active. Warnings precede unsafe capture/output. An explicit
+short warning write raises `OSError` and stops delivery; borrowed streams returning
+`None` instead of a character count promise complete acceptance.
+Workers wait for the caller's warning and private-directory notice writes and
+flushes to succeed before acquiring or writing credential-bearing report storage.
+Caller callbacks that re-enter the same pending warning state raise `RuntimeError`
+instead of blocking the worker's acknowledgment.
+Ordinary configuration copies have independent warning lifetimes; only the
+coordinator explicitly shares a warning with workers in the same invocation.
+Safe transport middleware logs retain their logger-controlled behavior even at
+telemetry verbosity zero; only unsafe logging is suppressed at that verbosity.
+Worker text and structured logs cross the existing bounded queue in pieces,
+without shortening URLs; complete structured entries are reconstructed only on
+the invoking thread. Explicit unsafe library capture/export at verbosity zero
+raises `ValueError` rather than suppressing mandatory credential warnings.
+Retained report scopes recheck this before each URL observation; a new telemetry
+invocation receives its own warning before those scopes can persist new URLs.
+See [unsafe Python usage and targeted orphan cleanup](request-reports.md#explicit-unsafe-url-diagnosis).
 
 ### Safe debug metadata and operation errors
 
@@ -104,6 +133,7 @@ reduces legacy debug detail, even without request reporting:
 - `Link` keeps only the finite public `rel` values `next`, `prev`, `first` and
   `last`; unknown extension names and values are omitted.
 - `WWW-Authenticate` retains a recognized scheme and sanitized realm.
+  Unsafe mode discloses HTTP/HTTPS URL-valued realms, not opaque realm labels.
   `service`/`scope` values without matching public authentication context are
   redacted, and other attributes, including `error`, are omitted.
 - Other header values retain only validated Host, media types, Content-Length,

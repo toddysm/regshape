@@ -22,16 +22,65 @@ import sys
 from datetime import datetime, timezone
 from typing import IO, Optional
 
-from regshape.libs.decorators.streams import TextOutput
+from regshape.libs.decorators.streams import TextOutput, diagnostic_notice, write_notice
 
 _BLOCK_WIDTH = 66
 _LABEL_COL = 12        # "  scenario  " / "    method  "
 _ELAPSED_WIDTH = 7     # " 0.523s" — right-justified
 _NAME_WIDTH = _BLOCK_WIDTH - _LABEL_COL - _ELAPSED_WIDTH  # 47
+UNSAFE_URL_WARNING = (
+    "WARNING: --unsafe-urls is enabled. Diagnostic URLs are not redacted and may contain live "
+    "credentials. Reports, exports, enabled logs and private report spool files must be treated "
+    "as secrets. Abrupt termination may leave credential-bearing spool files; use the reported "
+    "private directory for targeted cleanup after verifying the owning process has stopped."
+)
 
 
-def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO = None) -> None:
-    """Write a telemetry line to *out* and optionally to the log file.
+def _require_url_diagnostics(verbosity: int) -> None:
+    """Reject explicit unsafe output/capture when telemetry-off would suppress mandatory notices."""
+    if verbosity == 0:
+        raise ValueError("Unsafe URL diagnostics require verbosity greater than zero.")
+
+
+def _write_url_notice(message: str, output: TextOutput, log_file: TextOutput | None) -> None:
+    """Deliver one encoded notice to both sinks, checking short writes and retaining worker ownership."""
+    token = diagnostic_notice.set(True)
+    try:
+        write_notice(output, message + "\n")
+        if log_file is not None:
+            write_notice(log_file, message + "\n")
+        output.flush()
+        if log_file is not None:
+            log_file.flush()
+    finally:
+        diagnostic_notice.reset(token)
+
+
+def url_diagnostic(message: str, *, warning: bool = False) -> None:
+    """Publish non-secret URL-mode/owned-spool notices to diagnostics and the enabled log.
+
+    JSON sessions retain their newline-delimited event format. Sink failures
+    and explicit short writes propagate; workers await actual caller acceptance.
+    Invocation-owned queued notices survive task cancellation.
+    Telemetry verbosity zero rejects unsafe diagnostics instead of hiding notices.
+    """
+    from regshape.libs.decorators import get_telemetry_config
+
+    config = get_telemetry_config()
+    _require_url_diagnostics(config.verbosity)
+    if config.output_format == "json":
+        message = json.dumps(
+            {"type": "warning" if warning else "diagnostic", "message": message},
+            ensure_ascii=True, separators=(",", ":"),
+        )
+    _write_url_notice(message, config.output, config.log_file)
+
+
+def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO | None = None) -> None:
+    """Write a complete newline-terminated line in one write to each selected destination.
+
+    Keeping the newline in the same write lets worker bridges preserve JSON
+    event boundaries when different producers' fragments arrive interleaved.
 
     :param line: Text to write (newline appended automatically).
     :param out: Primary output stream (defaults to stderr).
@@ -39,9 +88,9 @@ def telemetry_write(line: str, out: TextOutput | None = None, log_file: IO = Non
     """
     if out is None:
         out = sys.stderr
-    print(line, file=out)
+    out.write(line + "\n")
     if log_file is not None:
-        print(line, file=log_file)
+        log_file.write(line + "\n")
 
 
 def _format_row(indent: str, label: str, name: str, elapsed: float) -> str:
