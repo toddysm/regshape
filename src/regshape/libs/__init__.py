@@ -2,4 +2,4 @@
 
 """Expose library module names without importing command-line adapters."""
 
-__all__ = ["constants", "errors", "models", "progress", "components", "version"]
+__all__ = ["constants", "errors", "models", "progress", "validation", "components", "version"]
