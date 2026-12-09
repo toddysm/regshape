@@ -128,12 +128,17 @@ def test_pull_validation_pass_purpose_and_exact_work(tmp_path, mode):
 
 @pytest.mark.parametrize("mode", ["parallel", "sequential", "legacy"])
 @pytest.mark.parametrize("surface", ["receipt", "validation"])
-def test_validation_callback_failure_is_primary_and_stops_publication(tmp_path, mode, surface):
-    """A shared sink failing either channel is disabled across sibling notifications."""
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("error_type", [OSError, KeyboardInterrupt])
+def test_validation_callback_failure_is_primary_and_stops_publication(
+    tmp_path, mode, surface, shared, error_type,
+):
+    """Disable only the failing sink; healthy sibling sinks still receive failure/cancellation."""
     registry, _, _ = nested_registry()
-    primary = OSError("validation observer")
+    primary = error_type("validation observer")
     failed = False
     reentered = False
+    receipts, validation_events = [], []
 
     def observe(event):
         """Fail on receipt or real local bytes, detecting even secondary recursive notifications."""
@@ -156,13 +161,24 @@ def test_validation_callback_failure_is_primary_and_stops_publication(tmp_path, 
         "sequential": DownloadOptions.sequential(),
         "legacy": DownloadOptions.legacy(),
     }[mode]
-    with patch.object(RegistryClient, "get", side_effect=registry.get), pytest.raises(OSError) as caught:
+    with patch.object(RegistryClient, "get", side_effect=registry.get), pytest.raises(error_type) as caught:
         pull_artifact(
             _client(), "repo", "moving", tmp_path / "out", download_options=options,
-            progress_callback=observe, validation_callback=observe,
+            progress_callback=observe if shared or surface == "receipt" else receipts.append,
+            validation_callback=observe if shared or surface == "validation" else validation_events.append,
         )
     assert failed and caught.value is primary
     assert not reentered
+    if not shared:
+        if surface == "validation":
+            assert receipts[-1].phase == ("cancelled" if error_type is KeyboardInterrupt else "failed")
+            assert receipts[-2].phase == "verifying"
+            assert receipts[-1].transfer_id == receipts[-2].transfer_id
+        else:
+            assert validation_events[-1].scope is ValidationScope.VALIDATION
+            assert validation_events[-1].state is (
+                ValidationState.CANCELLED if error_type is KeyboardInterrupt else ValidationState.FAILED
+            )
     assert not list(tmp_path.iterdir())
     assert all(response.close_calls == 1 for response in registry.responses)
 

@@ -231,8 +231,10 @@ Pull graph validation succeeds before packaging/publication and does not prove
 either succeeded. Only the returned result establishes complete publication.
 
 Callback failures propagate unchanged after required cleanup and disable the
-failed observer before unwind. A failure-notification error is secondary to an
-existing operation error. Closed enum and
+failed callable before unwind. Distinct healthy receipt callbacks still receive
+their existing failure/cancellation notification; sharing the failed callable
+across channels never reenters it. A failure-notification error is secondary to
+an existing operation error. Closed enum and
 [typed observation contracts](../../src/regshape/libs/validation.py) apply.
 
 For recursive local validation, use the same callback on

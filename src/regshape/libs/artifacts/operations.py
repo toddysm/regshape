@@ -335,7 +335,9 @@ def pull_artifact(
         from receipt/phase callbacks. Discovery is non-acceptance; the final
         parallel or interleaved serial graph pass accepts objects. Graph scope
         success does not establish packaging/publication success. Observer
-        exceptions propagate unchanged after required cleanup.
+        exceptions propagate unchanged after required cleanup. Only the failed
+        callable is disabled; a distinct healthy receipt observer still receives
+        its existing failure/cancellation notification.
     Opt-in request reporting spans preparation through publication/transport
     teardown and retains every graph occurrence, including local embedded assets.
     """
@@ -570,8 +572,6 @@ def _pull_artifact(
                 )
             return result
     except BaseException as primary:
-        if validation.callback_failed:
-            observers.failed = True
         observers.failure(primary)
         raise
 
