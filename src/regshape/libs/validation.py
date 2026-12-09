@@ -13,6 +13,7 @@ from collections.abc import Callable
 from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from enum import Enum
+from sys import exc_info
 from threading import get_ident
 from time import monotonic
 from types import TracebackType
@@ -251,6 +252,7 @@ class _ValidationProgress:
         self.callback_failed = False
         self._terminal = False
         self._notifying = False
+        self._cleanup_failure: tuple[BaseException, BaseException] | None = None
         if callback is None:
             return
         self._thread = get_ident()
@@ -280,7 +282,14 @@ class _ValidationProgress:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]:
-        """Attempt one eligible failure/cancellation notification; never infer success."""
+        """Report deferred cleanup-observer failure after cleanup, then notify eligible failure."""
+        if self._cleanup_failure is not None:
+            primary, secondary = self._cleanup_failure
+            self._cleanup_failure = None
+            report_secondary_failure(
+                exc if exc is not None else primary, secondary,
+                "Validation cleanup observer", logger=logger,
+            )
         if exc is not None:
             self.fail(exc)
         return False
@@ -400,18 +409,27 @@ class _ValidationProgress:
         if not self._pass.started or self._pass.terminal:
             raise ValueError("Validation work requires an active pass")
 
-    def set_phase(self, phase: ValidationPhase) -> None:
+    def set_phase(
+        self, phase: ValidationPhase, *, primary_error: BaseException | None = None,
+    ) -> None:
         """Force an activity boundary without changing the pass's purpose or counts.
 
         Changing byte units requires a new pass, not this method. Graph checks
         and cleanup may retain the last verification pass's counters. Cleanup is
         also allowed while unwinding decompression; expanded-byte context is
         cleared outside decompression so it cannot mask an operation error.
+
+        :param primary_error: Existing cleanup primary, or the active exception
+            when omitted. Applies only to CLEANING_UP. A failing cleanup observer
+            is disabled immediately and reported at recorder context exit, after
+            the owner's remaining cleanup; a sole callback failure still propagates.
         """
         if not self._ready():
             return
         if not isinstance(phase, ValidationPhase):
             raise TypeError("Validation requires a typed phase")
+        if primary_error is not None and phase is not ValidationPhase.CLEANING_UP:
+            raise ValueError("A primary cleanup error requires the cleanup phase")
         if phase is self._pass.phase:
             return
         if phase not in (ValidationPhase.CHECKING_GRAPH, ValidationPhase.CLEANING_UP):
@@ -428,7 +446,15 @@ class _ValidationProgress:
             if self._pass.started and not self._pass.terminal
             else ValidationScope.VALIDATION
         )
-        self._emit(scope, ValidationState.ADVANCED)
+        primary = (
+            primary_error if primary_error is not None else exc_info()[1]
+        ) if phase is ValidationPhase.CLEANING_UP else None
+        try:
+            self._emit(scope, ValidationState.ADVANCED)
+        except BaseException as secondary:
+            if primary is None:
+                raise
+            self._cleanup_failure = (primary, secondary)
 
     def set_totals(self, total_bytes: int | None, total_objects: int | None) -> None:
         """Publish newly trusted totals without scanning; known totals cannot change.

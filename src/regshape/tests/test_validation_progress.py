@@ -362,20 +362,83 @@ def test_cleanup_after_finished_decompression_clears_expanded_context() -> None:
 
 
 @pytest.mark.parametrize("primary", [OSError("decompression failed"), KeyboardInterrupt()])
-def test_cleanup_during_failed_decompression_preserves_primary(primary: BaseException) -> None:
-    """A finally-owned cleanup boundary cannot replace an interrupted decompression's primary error."""
+@pytest.mark.parametrize("observer_fails", [False, True])
+@pytest.mark.parametrize("logging_fails", [False, True])
+def test_cleanup_during_failed_decompression_preserves_primary(
+    primary: BaseException, observer_fails: bool, logging_fails: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Even failed cleanup notification/diagnostics preserve the primary and allow required cleanup."""
     events = []
-    with pytest.raises(type(primary)) as caught, _ValidationProgress(events.append) as recorder:
+    cleanup = []
+
+    def observe(snapshot: ValidationProgress) -> None:
+        """Fail on the cleanup boundary only, not the preexisting decompression work."""
+        events.append(snapshot)
+        if observer_fails and snapshot.phase is Phase.CLEANING_UP:
+            raise ValueError("private cleanup sink failure")
+
+    with (
+        patch.object(validation.logger, "error", side_effect=RuntimeError("diagnostic"))
+        if logging_fails else caplog.at_level("ERROR"),
+        pytest.raises(type(primary)) as caught,
+        _ValidationProgress(observe) as recorder,
+    ):
         recorder.start_pass(Phase.DECOMPRESSING, is_acceptance_pass=False)
         recorder.advance(3, expanded_bytes_completed=10)
         try:
             raise primary
         finally:
             recorder.set_phase(Phase.CLEANING_UP)
+            cleanup.append("required cleanup ran")
     assert caught.value is primary
-    assert events[-1].state is (State.CANCELLED if isinstance(primary, KeyboardInterrupt) else State.FAILED)
+    assert cleanup == ["required cleanup ran"]
+    if observer_fails:
+        assert events[-1].state is State.ADVANCED and recorder.callback_failed
+        if not logging_fails:
+            assert "Validation cleanup observer failed (ValueError)" in caplog.text
+            assert "private cleanup sink failure" not in caplog.text
+    else:
+        assert events[-1].state is (State.CANCELLED if isinstance(primary, KeyboardInterrupt) else State.FAILED)
     assert events[-1].phase is Phase.CLEANING_UP and events[-1].expanded_bytes_completed is None
     assert not any(e.state is State.PASSED for e in events)
+
+
+def test_cleanup_observer_without_primary_propagates_unchanged() -> None:
+    """A cleanup callback's sole exception is not deferred or turned into successful exit."""
+    primary = OSError("cleanup observer")
+
+    def observe(snapshot: ValidationProgress) -> None:
+        """Reject only the cleanup phase boundary."""
+        if snapshot.phase is Phase.CLEANING_UP:
+            raise primary
+
+    with pytest.raises(OSError) as caught, _ValidationProgress(observe) as recorder:
+        recorder.set_phase(Phase.CLEANING_UP)
+    assert caught.value is primary and recorder.callback_failed
+
+
+def test_explicit_cleanup_primary_is_reported_after_owner_cleanup(caplog: pytest.LogCaptureFixture) -> None:
+    """Owners can supply their existing error outside its handler without interrupting cleanup."""
+    primary = OSError("operation")
+    cleanup = []
+
+    def observe(snapshot: ValidationProgress) -> None:
+        """Fail only after a primary error already exists."""
+        if snapshot.phase is Phase.CLEANING_UP:
+            raise ValueError("sink")
+
+    with (
+        caplog.at_level("ERROR"),
+        pytest.raises(OSError) as caught,
+        _ValidationProgress(observe) as recorder,
+    ):
+        recorder.set_phase(Phase.CLEANING_UP, primary_error=primary)
+        assert not caplog.records
+        cleanup.append("done")
+        raise primary
+    assert caught.value is primary and cleanup == ["done"]
+    assert "Validation cleanup observer failed (ValueError)" in caplog.text
 
 
 def test_first_partial_and_forced_boundaries_bypass_100ms_coalescing() -> None:
