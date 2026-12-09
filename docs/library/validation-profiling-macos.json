@@ -1,0 +1,3728 @@
+{
+  "schema_version": 1,
+  "purpose": "W1 baseline, not a performance acceptance result",
+  "candidate_revision": "1a599ac052abc1b22b302b3524d4a213890f0f61",
+  "tracked_worktree_dirty": false,
+  "source_sha256": {
+    "tests/benchmark_validation_progress.py": "994cbffbd9d8a7799729f1abc20560702f483ffbaebe4887170ea084696eb164",
+    "tests/artifact_fixtures.py": "166f0b6734ddf10cdc51d66e710678ed389e5b5216b50819e7bda13f7e8a5045",
+    "libs/artifacts/__init__.py": "d4ae618248a4f49998386ffaca86d12f0e9832ed9d46dab68221fc4cf1072bfc",
+    "libs/artifacts/archive.py": "b2249882747d43e33663ef755ea590b59ef7274ed972da0d93dab394ccf064b9",
+    "libs/artifacts/download.py": "6e2599fdde068f129b66f6bed9fc4fcff782b6964f27af3434003f9cf4c83ef7",
+    "libs/artifacts/graph.py": "1218dc74a7f30eb4234c05e059b897ee9fb49b130f51b240e98d861bcfd46e61",
+    "libs/artifacts/models.py": "0617dea8bdf223b35de960d30e5c25ff3b37cb8362124d99f8ffb58d01aa0564",
+    "libs/artifacts/native.py": "21603e04584c15f137311eb65f086293c142fd1158d22c6344536f894be399b9",
+    "libs/artifacts/operations.py": "1828ce0da10dc14e58572720417fa00606c6338743c45f524348de3587dc8b50",
+    "libs/artifacts/storage.py": "311432f41cf8b788c3862ae4baffe51d521ca520a5dc32ac219b01202ab250b4",
+    "libs/blobs/__init__.py": "0e04f513c59a0529ff40e07fbd4ade5d13c30cd070f68d33cb55664ea67c7bb2",
+    "libs/blobs/_download_worker.py": "6371a49bd7816f91df1dd07b30ba989db25c5dba66f8d333c6bb970e59c44807",
+    "libs/blobs/_ranges.py": "1c3125901c8a996703371ee67e3c8c98e25abcfa17032acb7adbd7d1ba4af454",
+    "libs/blobs/batch.py": "525cd5791fd81ec040922e6d1677e7ee9acffd013e55080675e24c8da2ee9b98",
+    "libs/blobs/download.py": "671856ac8d0cbaf60d2ed10438060ceae6da83da8e5392435d6e8fa99274afcd",
+    "libs/blobs/operations.py": "81e0cfad4f8c04340b3dec58d0f53f7285806a3d79903e709d0b800fc1e1a186",
+    "libs/manifests/__init__.py": "e849ab6fe4923cb2fbd10df958824733d837b34368796db3e342ac159e189992",
+    "libs/manifests/_stream.py": "ba62a3f11869bdbafb63afc6c847f9b863e9bcbe2fbdcce02a2e800bcb55dfc5",
+    "libs/manifests/download.py": "dbfde10993cc27fc4c32f6ce0a01d650346a4fea881540ab0621c888392d057a",
+    "libs/manifests/operations.py": "704c7a647d546f3f50529bf525520bb4d4f7f4cc40fedd6aaa774b8833c29b01",
+    "libs/transport/__init__.py": "7065db8651c1ac90d641d5101ee8d8a0a42520e8d5cbdc9dc8193a0c69e71077",
+    "libs/transport/_coordinator.py": "65c35d82cd5133db5730d2da555407b16030872ed1f59272e8e5369612aa669a",
+    "libs/transport/body.py": "314dbf9a76313d537e59145829b1115d0c50226f93a0abab3c2d1f66bea0b68e",
+    "libs/transport/client.py": "b9e666a3df5aadc1151d3156c0a61b54afa4af0711ddf9b47f6ec5c39765580a",
+    "libs/transport/download.py": "dd82c3314b1e11a75e3c327b6b65dd7a665e879848e58f0afe50914ff3b0f515",
+    "libs/transport/middleware.py": "031c974d393ce9ca240792723fc577e94db51e5f6f8b7e71a3168372eea339f7",
+    "libs/transport/models.py": "6e9076100e2b7a018b7acf315624208378f568d35a16ab954a9cc21d4fd33ba8",
+    "libs/transport/observation.py": "78851ec44b5a464744f19dc0a573e6cef99e60e074283e8350729d71ae92b7c6",
+    "libs/transport/urls.py": "52ab6d3f5949602be65b9781dea5e59713045ff3e6b9529bf1ed42f93589202a"
+  },
+  "environment": {
+    "platform": "darwin",
+    "os_release": "27.2.0",
+    "machine": "arm64",
+    "python": "3.15.2",
+    "dependencies": {
+      "requests": "2.34.2",
+      "urllib3": "2.8.0"
+    },
+    "perf_counter_resolution_seconds": 4.166666666666666e-08,
+    "cache": "freshly written fixtures; warm OS cache; no eviction or cold-cache claim",
+    "io": "successful binary stream bytes, not OS syscalls or physical device traffic",
+    "timings": "instrumented inclusive spans; process CPU overlaps; do not sum nested spans",
+    "memory": "RSS includes imports/setup; Python traced peak covers measured operation/probes",
+    "scope": "loopback only, no ranges/retries/live registries; fixed <=~1.01 MiB unique fixtures"
+  },
+  "future_callback_protocol": {
+    "status": "not-measured-instrumentation-not-implemented",
+    "minimum_pairs_per_fixture_path": 7,
+    "pair_order": [
+      "no-callback,no-op",
+      "no-op,no-callback"
+    ],
+    "median_no_op_overhead_limit_percent": 5,
+    "formula": "100 * (median(no_op_seconds) / median(no_callback_seconds) - 1)",
+    "progress_only_content_reads_scans": 0,
+    "rendering": "measure separately; no rendered 5% guarantee",
+    "noise_policy": "inconclusive blocks W7; increase bounded repetitions only within approval"
+  },
+  "samples": [
+    {
+      "case": "parallel-pull",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 78668,
+          "hash_bytes": 67054,
+          "network_read_wall_ns": 1045917,
+          "network_receive_bytes": 67054,
+          "file_write_wall_ns": 21666,
+          "write_calls": 4,
+          "receive_write_bytes": 67054
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 12
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 2709,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 30040,
+          "hash_bytes": 1521,
+          "file_read_wall_ns": 37835,
+          "read_calls": 6,
+          "content_read_bytes": 1519,
+          "file_write_wall_ns": 1000,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 68416,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 67374,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 13542,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015460322566750,
+          "end_monotonic_ns": 2015460341361208,
+          "wall_seconds": 0.018794458,
+          "process_cpu_seconds": 0.008638
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015460347846375,
+          "end_monotonic_ns": 2015460351745958,
+          "wall_seconds": 0.003899583,
+          "process_cpu_seconds": 0.003416
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2015460346099708,
+          "end_monotonic_ns": 2015460356721541,
+          "wall_seconds": 0.010621833,
+          "process_cpu_seconds": 0.008802
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2015460356774375,
+          "end_monotonic_ns": 2015460367961500,
+          "wall_seconds": 0.011187125,
+          "process_cpu_seconds": 0.011695
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015460367990458,
+          "end_monotonic_ns": 2015460375980541,
+          "wall_seconds": 0.007990083,
+          "process_cpu_seconds": 0.006009
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015460376239958,
+          "end_monotonic_ns": 2015460380116083,
+          "wall_seconds": 0.003876125,
+          "process_cpu_seconds": 0.003048
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2015460305336000,
+          "end_monotonic_ns": 2015460381078375,
+          "wall_seconds": 0.075742375,
+          "process_cpu_seconds": 0.049831
+        }
+      ],
+      "peak_python_traced_bytes": 872251,
+      "peak_process_rss_bytes": 51200000,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "parallel-pull",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 108833,
+          "hash_bytes": 67054,
+          "network_read_wall_ns": 706917,
+          "network_receive_bytes": 67054,
+          "file_write_wall_ns": 15417,
+          "write_calls": 4,
+          "receive_write_bytes": 67054
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 12
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 2458,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 23708,
+          "hash_bytes": 1521,
+          "file_read_wall_ns": 30333,
+          "read_calls": 6,
+          "content_read_bytes": 1519,
+          "file_write_wall_ns": 791,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 65082,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 67623,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 13000,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015461134533458,
+          "end_monotonic_ns": 2015461147499083,
+          "wall_seconds": 0.012965625,
+          "process_cpu_seconds": 0.008363
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015461150773875,
+          "end_monotonic_ns": 2015461155118666,
+          "wall_seconds": 0.004344791,
+          "process_cpu_seconds": 0.003376
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2015461149263666,
+          "end_monotonic_ns": 2015461161073833,
+          "wall_seconds": 0.011810167,
+          "process_cpu_seconds": 0.00864
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2015461161119083,
+          "end_monotonic_ns": 2015461172466666,
+          "wall_seconds": 0.011347583,
+          "process_cpu_seconds": 0.01174
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015461172495875,
+          "end_monotonic_ns": 2015461179383916,
+          "wall_seconds": 0.006888041,
+          "process_cpu_seconds": 0.005921
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015461179699208,
+          "end_monotonic_ns": 2015461186176375,
+          "wall_seconds": 0.006477167,
+          "process_cpu_seconds": 0.002838
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2015461107588875,
+          "end_monotonic_ns": 2015461187081250,
+          "wall_seconds": 0.079492375,
+          "process_cpu_seconds": 0.048545
+        }
+      ],
+      "peak_python_traced_bytes": 814055,
+      "peak_process_rss_bytes": 51183616,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "parallel-pull",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 187709,
+          "hash_bytes": 67054,
+          "network_read_wall_ns": 491751,
+          "network_receive_bytes": 67054,
+          "file_write_wall_ns": 19957,
+          "write_calls": 4,
+          "receive_write_bytes": 67054
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 12
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 3249,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 23834,
+          "hash_bytes": 1521,
+          "file_read_wall_ns": 37501,
+          "read_calls": 6,
+          "content_read_bytes": 1519,
+          "file_write_wall_ns": 834,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 60582,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 67582,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 15832,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015461895796125,
+          "end_monotonic_ns": 2015461909414208,
+          "wall_seconds": 0.013618083,
+          "process_cpu_seconds": 0.007834
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015461912588750,
+          "end_monotonic_ns": 2015461916279083,
+          "wall_seconds": 0.003690333,
+          "process_cpu_seconds": 0.003343
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2015461911104333,
+          "end_monotonic_ns": 2015461920918083,
+          "wall_seconds": 0.00981375,
+          "process_cpu_seconds": 0.008524
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2015461920959166,
+          "end_monotonic_ns": 2015461933882125,
+          "wall_seconds": 0.012922959,
+          "process_cpu_seconds": 0.011791
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015461933908708,
+          "end_monotonic_ns": 2015461939836166,
+          "wall_seconds": 0.005927458,
+          "process_cpu_seconds": 0.005689
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015461940092916,
+          "end_monotonic_ns": 2015461945829791,
+          "wall_seconds": 0.005736875,
+          "process_cpu_seconds": 0.002812
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2015461884367208,
+          "end_monotonic_ns": 2015461946912041,
+          "wall_seconds": 0.062544833,
+          "process_cpu_seconds": 0.047269
+        }
+      ],
+      "peak_python_traced_bytes": 813706,
+      "peak_process_rss_bytes": 51281920,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 18,
+          "hash_wall_ns": 75582,
+          "hash_bytes": 67054,
+          "network_read_wall_ns": 246251,
+          "network_receive_bytes": 67054,
+          "file_write_wall_ns": 15291,
+          "write_calls": 4,
+          "receive_write_bytes": 67054
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 2417,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 63666,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 70124,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 917,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 13167,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015462620930958,
+          "end_monotonic_ns": 2015462632219916,
+          "wall_seconds": 0.011288958,
+          "process_cpu_seconds": 0.008144
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015462636233083,
+          "end_monotonic_ns": 2015462639957041,
+          "wall_seconds": 0.003723958,
+          "process_cpu_seconds": 0.003341
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015462644258375,
+          "end_monotonic_ns": 2015462647665500,
+          "wall_seconds": 0.003407125,
+          "process_cpu_seconds": 0.003162
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015462649760500,
+          "end_monotonic_ns": 2015462653318416,
+          "wall_seconds": 0.003557916,
+          "process_cpu_seconds": 0.00327
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015462634794666,
+          "end_monotonic_ns": 2015462655638875,
+          "wall_seconds": 0.020844209,
+          "process_cpu_seconds": 0.018663
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015462655820666,
+          "end_monotonic_ns": 2015462659523000,
+          "wall_seconds": 0.003702334,
+          "process_cpu_seconds": 0.003009
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2015462584448458,
+          "end_monotonic_ns": 2015462660268000,
+          "wall_seconds": 0.075819542,
+          "process_cpu_seconds": 0.03955
+        }
+      ],
+      "peak_python_traced_bytes": 646603,
+      "peak_process_rss_bytes": 50692096,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 18,
+          "hash_wall_ns": 67709,
+          "hash_bytes": 67054,
+          "network_read_wall_ns": 215583,
+          "network_receive_bytes": 67054,
+          "file_write_wall_ns": 13833,
+          "write_calls": 4,
+          "receive_write_bytes": 67054
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 3624,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 74333,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 93374,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 792,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 13833,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015463318381791,
+          "end_monotonic_ns": 2015463331377958,
+          "wall_seconds": 0.012996167,
+          "process_cpu_seconds": 0.00866
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015463334677708,
+          "end_monotonic_ns": 2015463338657166,
+          "wall_seconds": 0.003979458,
+          "process_cpu_seconds": 0.003467
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015463343401041,
+          "end_monotonic_ns": 2015463347170333,
+          "wall_seconds": 0.003769292,
+          "process_cpu_seconds": 0.003278
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015463357912916,
+          "end_monotonic_ns": 2015463361967333,
+          "wall_seconds": 0.004054417,
+          "process_cpu_seconds": 0.003489
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015463332972583,
+          "end_monotonic_ns": 2015463364627833,
+          "wall_seconds": 0.03165525,
+          "process_cpu_seconds": 0.019437
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015463364812458,
+          "end_monotonic_ns": 2015463385057250,
+          "wall_seconds": 0.020244792,
+          "process_cpu_seconds": 0.003191
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2015463301501625,
+          "end_monotonic_ns": 2015463389242791,
+          "wall_seconds": 0.087741166,
+          "process_cpu_seconds": 0.041244
+        }
+      ],
+      "peak_python_traced_bytes": 602898,
+      "peak_process_rss_bytes": 50855936,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 18,
+          "hash_wall_ns": 67958,
+          "hash_bytes": 67054,
+          "network_read_wall_ns": 283208,
+          "network_receive_bytes": 67054,
+          "file_write_wall_ns": 14917,
+          "write_calls": 4,
+          "receive_write_bytes": 67054
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 2667,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 67125,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 67333,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 792,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 13126,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015464154237458,
+          "end_monotonic_ns": 2015464167151500,
+          "wall_seconds": 0.012914042,
+          "process_cpu_seconds": 0.008403
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015464170260541,
+          "end_monotonic_ns": 2015464174111833,
+          "wall_seconds": 0.003851292,
+          "process_cpu_seconds": 0.003326
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015464179135750,
+          "end_monotonic_ns": 2015464183124916,
+          "wall_seconds": 0.003989166,
+          "process_cpu_seconds": 0.003126
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015464185388458,
+          "end_monotonic_ns": 2015464189277333,
+          "wall_seconds": 0.003888875,
+          "process_cpu_seconds": 0.003298
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015464168818750,
+          "end_monotonic_ns": 2015464193382958,
+          "wall_seconds": 0.024564208,
+          "process_cpu_seconds": 0.018659
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015464193574750,
+          "end_monotonic_ns": 2015464196950916,
+          "wall_seconds": 0.003376166,
+          "process_cpu_seconds": 0.002865
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2015464136993375,
+          "end_monotonic_ns": 2015464197841333,
+          "wall_seconds": 0.060847958,
+          "process_cpu_seconds": 0.039502
+        }
+      ],
+      "peak_python_traced_bytes": 603033,
+      "peak_process_rss_bytes": 51052544,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-publication",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-publication": {
+          "file_write_wall_ns": 3584,
+          "write_calls": 3,
+          "metadata_write_bytes": 309
+        }
+      },
+      "spans": [
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015464830065250,
+          "end_monotonic_ns": 2015464834957583,
+          "wall_seconds": 0.004892333,
+          "process_cpu_seconds": 0.003026
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015464830053083,
+          "end_monotonic_ns": 2015464834974416,
+          "wall_seconds": 0.004921333,
+          "process_cpu_seconds": 0.003054
+        }
+      ],
+      "peak_python_traced_bytes": 178946,
+      "peak_process_rss_bytes": 48922624,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-publication",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-publication",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-publication": {
+          "file_write_wall_ns": 3333,
+          "write_calls": 3,
+          "metadata_write_bytes": 309
+        }
+      },
+      "spans": [
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015465466590125,
+          "end_monotonic_ns": 2015465470517416,
+          "wall_seconds": 0.003927291,
+          "process_cpu_seconds": 0.002631
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015465466579416,
+          "end_monotonic_ns": 2015465470526833,
+          "wall_seconds": 0.003947417,
+          "process_cpu_seconds": 0.002648
+        }
+      ],
+      "peak_python_traced_bytes": 178946,
+      "peak_process_rss_bytes": 48693248,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-publication",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-publication",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-publication": {
+          "file_write_wall_ns": 3375,
+          "write_calls": 3,
+          "metadata_write_bytes": 309
+        }
+      },
+      "spans": [
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015466180933083,
+          "end_monotonic_ns": 2015466187524583,
+          "wall_seconds": 0.0065915,
+          "process_cpu_seconds": 0.002653
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015466180917750,
+          "end_monotonic_ns": 2015466187535875,
+          "wall_seconds": 0.006618125,
+          "process_cpu_seconds": 0.002676
+        }
+      ],
+      "peak_python_traced_bytes": 178946,
+      "peak_process_rss_bytes": 48857088,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-publication",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 15623,
+          "write_calls": 24,
+          "compressed_write_bytes": 66728,
+          "hash_wall_ns": 53210,
+          "hash_bytes": 67056,
+          "file_read_wall_ns": 57291,
+          "read_calls": 10,
+          "content_read_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2015466856456291,
+          "end_monotonic_ns": 2015466857889125,
+          "wall_seconds": 0.001432834,
+          "process_cpu_seconds": 0.000915
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2015466852660458,
+          "end_monotonic_ns": 2015466857903750,
+          "wall_seconds": 0.005243292,
+          "process_cpu_seconds": 0.004608
+        }
+      ],
+      "peak_python_traced_bytes": 770411,
+      "peak_process_rss_bytes": 48873472,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 14581,
+          "write_calls": 24,
+          "compressed_write_bytes": 66728,
+          "hash_wall_ns": 51791,
+          "hash_bytes": 67056,
+          "file_read_wall_ns": 61251,
+          "read_calls": 10,
+          "content_read_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2015467509904583,
+          "end_monotonic_ns": 2015467511328500,
+          "wall_seconds": 0.001423917,
+          "process_cpu_seconds": 0.000891
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2015467506260041,
+          "end_monotonic_ns": 2015467511343375,
+          "wall_seconds": 0.005083334,
+          "process_cpu_seconds": 0.004419
+        }
+      ],
+      "peak_python_traced_bytes": 770411,
+      "peak_process_rss_bytes": 48578560,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 14333,
+          "write_calls": 24,
+          "compressed_write_bytes": 66728,
+          "hash_wall_ns": 51541,
+          "hash_bytes": 67056,
+          "file_read_wall_ns": 56293,
+          "read_calls": 10,
+          "content_read_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2015468367154500,
+          "end_monotonic_ns": 2015468368326416,
+          "wall_seconds": 0.001171916,
+          "process_cpu_seconds": 0.000929
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2015468363428291,
+          "end_monotonic_ns": 2015468368341916,
+          "wall_seconds": 0.004913625,
+          "process_cpu_seconds": 0.004576
+        }
+      ],
+      "peak_python_traced_bytes": 770411,
+      "peak_process_rss_bytes": 48824320,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 29249,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 1334,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 88291,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 54584,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 83917,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 10458,
+          "write_calls": 5,
+          "content_write_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469113162625,
+          "end_monotonic_ns": 2015469114689833,
+          "wall_seconds": 0.001527208,
+          "process_cpu_seconds": 0.001089
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469116400000,
+          "end_monotonic_ns": 2015469117810916,
+          "wall_seconds": 0.001410916,
+          "process_cpu_seconds": 0.000923
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469119218625,
+          "end_monotonic_ns": 2015469120850583,
+          "wall_seconds": 0.001631958,
+          "process_cpu_seconds": 0.000885
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469122058458,
+          "end_monotonic_ns": 2015469123242458,
+          "wall_seconds": 0.001184,
+          "process_cpu_seconds": 0.000799
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469124470416,
+          "end_monotonic_ns": 2015469125612541,
+          "wall_seconds": 0.001142125,
+          "process_cpu_seconds": 0.000999
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015469113125000,
+          "end_monotonic_ns": 2015469126927541,
+          "wall_seconds": 0.013802541,
+          "process_cpu_seconds": 0.010852
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2015469088576208,
+          "end_monotonic_ns": 2015469135564166,
+          "wall_seconds": 0.046987958,
+          "process_cpu_seconds": 0.025157
+        }
+      ],
+      "peak_python_traced_bytes": 501213,
+      "peak_process_rss_bytes": 49070080,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 28374,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 2291,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 88462,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 62250,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 92334,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 9958,
+          "write_calls": 5,
+          "content_write_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469795063333,
+          "end_monotonic_ns": 2015469803657833,
+          "wall_seconds": 0.0085945,
+          "process_cpu_seconds": 0.001282
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469805523708,
+          "end_monotonic_ns": 2015469806978625,
+          "wall_seconds": 0.001454917,
+          "process_cpu_seconds": 0.000953
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469808774791,
+          "end_monotonic_ns": 2015469810292500,
+          "wall_seconds": 0.001517709,
+          "process_cpu_seconds": 0.00108
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469811524500,
+          "end_monotonic_ns": 2015469812456666,
+          "wall_seconds": 0.000932166,
+          "process_cpu_seconds": 0.0008
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015469813646416,
+          "end_monotonic_ns": 2015469814833916,
+          "wall_seconds": 0.0011875,
+          "process_cpu_seconds": 0.001026
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015469795024916,
+          "end_monotonic_ns": 2015469816111916,
+          "wall_seconds": 0.021087,
+          "process_cpu_seconds": 0.011349
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2015469768324375,
+          "end_monotonic_ns": 2015469822152291,
+          "wall_seconds": 0.053827916,
+          "process_cpu_seconds": 0.026458
+        }
+      ],
+      "peak_python_traced_bytes": 500742,
+      "peak_process_rss_bytes": 48775168,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 32958,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 1291,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 88373,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 54334,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 92584,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 11833,
+          "write_calls": 5,
+          "content_write_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015470477695916,
+          "end_monotonic_ns": 2015470479261208,
+          "wall_seconds": 0.001565292,
+          "process_cpu_seconds": 0.001102
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015470481030458,
+          "end_monotonic_ns": 2015470482251875,
+          "wall_seconds": 0.001221417,
+          "process_cpu_seconds": 0.000989
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015470483807458,
+          "end_monotonic_ns": 2015470485033166,
+          "wall_seconds": 0.001225708,
+          "process_cpu_seconds": 0.000867
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015470487908416,
+          "end_monotonic_ns": 2015470489889791,
+          "wall_seconds": 0.001981375,
+          "process_cpu_seconds": 0.00085
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015470491119166,
+          "end_monotonic_ns": 2015470492557791,
+          "wall_seconds": 0.001438625,
+          "process_cpu_seconds": 0.0011
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015470477660125,
+          "end_monotonic_ns": 2015470493838375,
+          "wall_seconds": 0.01617825,
+          "process_cpu_seconds": 0.011058
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2015470462312833,
+          "end_monotonic_ns": 2015470501741958,
+          "wall_seconds": 0.039429125,
+          "process_cpu_seconds": 0.02559
+        }
+      ],
+      "peak_python_traced_bytes": 500543,
+      "peak_process_rss_bytes": 48857088,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 81408,
+          "file_read_wall_ns": 20335,
+          "read_calls": 7,
+          "spool_read_bytes": 67333,
+          "file_write_wall_ns": 9708,
+          "write_calls": 7,
+          "content_write_bytes": 67056,
+          "seek_forward_bytes": 4889,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 44499,
+          "read_calls": 4,
+          "compressed_read_bytes": 66546,
+          "file_write_wall_ns": 10916,
+          "write_calls": 3,
+          "spool_write_bytes": 81920
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 67333,
+          "file_read_wall_ns": 29999,
+          "read_calls": 15,
+          "spool_read_bytes": 14587
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 33375,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 85877,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 84583,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2015471172763833,
+          "end_monotonic_ns": 2015471173077791,
+          "wall_seconds": 0.000313958,
+          "process_cpu_seconds": 0.000313
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2015471173660416,
+          "end_monotonic_ns": 2015471174340333,
+          "wall_seconds": 0.000679917,
+          "process_cpu_seconds": 0.000643
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2015471174360166,
+          "end_monotonic_ns": 2015471179272750,
+          "wall_seconds": 0.004912584,
+          "process_cpu_seconds": 0.003502
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015471180540958,
+          "end_monotonic_ns": 2015471187418166,
+          "wall_seconds": 0.006877208,
+          "process_cpu_seconds": 0.006215
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2015471157086125,
+          "end_monotonic_ns": 2015471194434666,
+          "wall_seconds": 0.037348541,
+          "process_cpu_seconds": 0.026225
+        }
+      ],
+      "peak_python_traced_bytes": 537036,
+      "peak_process_rss_bytes": 49135616,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 81408,
+          "file_read_wall_ns": 18125,
+          "read_calls": 7,
+          "spool_read_bytes": 67333,
+          "file_write_wall_ns": 4916,
+          "write_calls": 7,
+          "content_write_bytes": 67056,
+          "seek_forward_bytes": 4889,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 37333,
+          "read_calls": 4,
+          "compressed_read_bytes": 66546,
+          "file_write_wall_ns": 8792,
+          "write_calls": 3,
+          "spool_write_bytes": 81920
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 67333,
+          "file_read_wall_ns": 26958,
+          "read_calls": 15,
+          "spool_read_bytes": 14587
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 19625,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 73581,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 59374,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2015471968474875,
+          "end_monotonic_ns": 2015471968769166,
+          "wall_seconds": 0.000294291,
+          "process_cpu_seconds": 0.000294
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2015471969488833,
+          "end_monotonic_ns": 2015471970062833,
+          "wall_seconds": 0.000574,
+          "process_cpu_seconds": 0.000573
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2015471970077250,
+          "end_monotonic_ns": 2015471975835416,
+          "wall_seconds": 0.005758166,
+          "process_cpu_seconds": 0.002544
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015471976812083,
+          "end_monotonic_ns": 2015471983996291,
+          "wall_seconds": 0.007184208,
+          "process_cpu_seconds": 0.005834
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2015471943087625,
+          "end_monotonic_ns": 2015471993031500,
+          "wall_seconds": 0.049943875,
+          "process_cpu_seconds": 0.024087
+        }
+      ],
+      "peak_python_traced_bytes": 537036,
+      "peak_process_rss_bytes": 48971776,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 81408,
+          "file_read_wall_ns": 23417,
+          "read_calls": 7,
+          "spool_read_bytes": 67333,
+          "file_write_wall_ns": 6418,
+          "write_calls": 7,
+          "content_write_bytes": 67056,
+          "seek_forward_bytes": 4889,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 43792,
+          "read_calls": 4,
+          "compressed_read_bytes": 66546,
+          "file_write_wall_ns": 10250,
+          "write_calls": 3,
+          "spool_write_bytes": 81920
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 67333,
+          "file_read_wall_ns": 32289,
+          "read_calls": 15,
+          "spool_read_bytes": 14587
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 38459,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 86625,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 75831,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2015472685194208,
+          "end_monotonic_ns": 2015472685522125,
+          "wall_seconds": 0.000327917,
+          "process_cpu_seconds": 0.000327
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2015472686613583,
+          "end_monotonic_ns": 2015472687236416,
+          "wall_seconds": 0.000622833,
+          "process_cpu_seconds": 0.000623
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2015472687250500,
+          "end_monotonic_ns": 2015472692474375,
+          "wall_seconds": 0.005223875,
+          "process_cpu_seconds": 0.003217
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015472693987000,
+          "end_monotonic_ns": 2015472701805708,
+          "wall_seconds": 0.007818708,
+          "process_cpu_seconds": 0.006549
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2015472669775166,
+          "end_monotonic_ns": 2015472707888958,
+          "wall_seconds": 0.038113792,
+          "process_cpu_seconds": 0.026598
+        }
+      ],
+      "peak_python_traced_bytes": 537036,
+      "peak_process_rss_bytes": 48906240,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "parallel-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 1165626,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 1791626,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 422039,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 27
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 3333,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 40040,
+          "hash_bytes": 1525,
+          "file_read_wall_ns": 39792,
+          "read_calls": 6,
+          "content_read_bytes": 1523,
+          "file_write_wall_ns": 1375,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 494999,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 200456,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 16709,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015473532009208,
+          "end_monotonic_ns": 2015473544877875,
+          "wall_seconds": 0.012868667,
+          "process_cpu_seconds": 0.00823
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015473548166666,
+          "end_monotonic_ns": 2015473552066041,
+          "wall_seconds": 0.003899375,
+          "process_cpu_seconds": 0.003551
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2015473546603000,
+          "end_monotonic_ns": 2015473574808916,
+          "wall_seconds": 0.028205916,
+          "process_cpu_seconds": 0.009372
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2015473574860333,
+          "end_monotonic_ns": 2015473600431833,
+          "wall_seconds": 0.0255715,
+          "process_cpu_seconds": 0.017938
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015473600461625,
+          "end_monotonic_ns": 2015473608535708,
+          "wall_seconds": 0.008074083,
+          "process_cpu_seconds": 0.006886
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015473608810250,
+          "end_monotonic_ns": 2015473612978666,
+          "wall_seconds": 0.004168416,
+          "process_cpu_seconds": 0.003228
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2015473509714708,
+          "end_monotonic_ns": 2015473614126291,
+          "wall_seconds": 0.104411583,
+          "process_cpu_seconds": 0.057109
+        }
+      ],
+      "peak_python_traced_bytes": 1004416,
+      "peak_process_rss_bytes": 55001088,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "parallel-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 1166872,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 1607417,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 412835,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 27
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 4000,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 30377,
+          "hash_bytes": 1525,
+          "file_read_wall_ns": 48834,
+          "read_calls": 6,
+          "content_read_bytes": 1523,
+          "file_write_wall_ns": 792,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 489584,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 167710,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 18750,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015474535564625,
+          "end_monotonic_ns": 2015474550490250,
+          "wall_seconds": 0.014925625,
+          "process_cpu_seconds": 0.008779
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015474555253083,
+          "end_monotonic_ns": 2015474559180916,
+          "wall_seconds": 0.003927833,
+          "process_cpu_seconds": 0.003538
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2015474552650416,
+          "end_monotonic_ns": 2015474564487041,
+          "wall_seconds": 0.011836625,
+          "process_cpu_seconds": 0.00895
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2015474564538250,
+          "end_monotonic_ns": 2015474579896708,
+          "wall_seconds": 0.015358458,
+          "process_cpu_seconds": 0.016692
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015474579928333,
+          "end_monotonic_ns": 2015474586642916,
+          "wall_seconds": 0.006714583,
+          "process_cpu_seconds": 0.006483
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015474586909500,
+          "end_monotonic_ns": 2015474593805208,
+          "wall_seconds": 0.006895708,
+          "process_cpu_seconds": 0.003389
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2015474496498916,
+          "end_monotonic_ns": 2015474594786625,
+          "wall_seconds": 0.098287709,
+          "process_cpu_seconds": 0.056111
+        }
+      ],
+      "peak_python_traced_bytes": 1007803,
+      "peak_process_rss_bytes": 53919744,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "parallel-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 1353041,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 1412461,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 428418,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 27
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 6292,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 30167,
+          "hash_bytes": 1525,
+          "file_read_wall_ns": 35667,
+          "read_calls": 6,
+          "content_read_bytes": 1523,
+          "file_write_wall_ns": 959,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 485582,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 167458,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 14667,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015475331937666,
+          "end_monotonic_ns": 2015475345203541,
+          "wall_seconds": 0.013265875,
+          "process_cpu_seconds": 0.008067
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015475348996125,
+          "end_monotonic_ns": 2015475352672583,
+          "wall_seconds": 0.003676458,
+          "process_cpu_seconds": 0.003282
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2015475347461166,
+          "end_monotonic_ns": 2015475357540916,
+          "wall_seconds": 0.01007975,
+          "process_cpu_seconds": 0.008669
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2015475357589250,
+          "end_monotonic_ns": 2015475372472875,
+          "wall_seconds": 0.014883625,
+          "process_cpu_seconds": 0.016776
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015475372500000,
+          "end_monotonic_ns": 2015475379271083,
+          "wall_seconds": 0.006771083,
+          "process_cpu_seconds": 0.006505
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015475379583583,
+          "end_monotonic_ns": 2015475385117208,
+          "wall_seconds": 0.005533625,
+          "process_cpu_seconds": 0.002943
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2015475316480416,
+          "end_monotonic_ns": 2015475386100125,
+          "wall_seconds": 0.069619709,
+          "process_cpu_seconds": 0.053855
+        }
+      ],
+      "peak_python_traced_bytes": 802782,
+      "peak_process_rss_bytes": 54083584,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 33,
+          "hash_wall_ns": 514419,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 683001,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 271417,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 3875,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 511957,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 199457,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 1125,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 19750,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015476216926291,
+          "end_monotonic_ns": 2015476230629833,
+          "wall_seconds": 0.013703542,
+          "process_cpu_seconds": 0.008787
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015476234346000,
+          "end_monotonic_ns": 2015476238478375,
+          "wall_seconds": 0.004132375,
+          "process_cpu_seconds": 0.003751
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015476243410458,
+          "end_monotonic_ns": 2015476247364333,
+          "wall_seconds": 0.003953875,
+          "process_cpu_seconds": 0.003584
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015476249472250,
+          "end_monotonic_ns": 2015476254880125,
+          "wall_seconds": 0.005407875,
+          "process_cpu_seconds": 0.00528
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015476232768958,
+          "end_monotonic_ns": 2015476260300750,
+          "wall_seconds": 0.027531792,
+          "process_cpu_seconds": 0.02237
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015476260505000,
+          "end_monotonic_ns": 2015476265505250,
+          "wall_seconds": 0.00500025,
+          "process_cpu_seconds": 0.003679
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2015476200905625,
+          "end_monotonic_ns": 2015476266395458,
+          "wall_seconds": 0.065489833,
+          "process_cpu_seconds": 0.045122
+        }
+      ],
+      "peak_python_traced_bytes": 712423,
+      "peak_process_rss_bytes": 53379072,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 33,
+          "hash_wall_ns": 518667,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 649540,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 291585,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 3501,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 501585,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 193168,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 875,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 17542,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015477072642500,
+          "end_monotonic_ns": 2015477085517708,
+          "wall_seconds": 0.012875208,
+          "process_cpu_seconds": 0.008975
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015477088860291,
+          "end_monotonic_ns": 2015477092727166,
+          "wall_seconds": 0.003866875,
+          "process_cpu_seconds": 0.003592
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015477099569000,
+          "end_monotonic_ns": 2015477103150708,
+          "wall_seconds": 0.003581708,
+          "process_cpu_seconds": 0.003148
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015477111344208,
+          "end_monotonic_ns": 2015477117436250,
+          "wall_seconds": 0.006092042,
+          "process_cpu_seconds": 0.005315
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015477087350375,
+          "end_monotonic_ns": 2015477132900083,
+          "wall_seconds": 0.045549708,
+          "process_cpu_seconds": 0.022037
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015477133114208,
+          "end_monotonic_ns": 2015477144167791,
+          "wall_seconds": 0.011053583,
+          "process_cpu_seconds": 0.002984
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2015477045527625,
+          "end_monotonic_ns": 2015477145180125,
+          "wall_seconds": 0.0996525,
+          "process_cpu_seconds": 0.045126
+        }
+      ],
+      "peak_python_traced_bytes": 712564,
+      "peak_process_rss_bytes": 53362688,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 33,
+          "hash_wall_ns": 569001,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 951914,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 310582,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 3207,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 519209,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 5026414,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 1042,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 15709,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015477953330583,
+          "end_monotonic_ns": 2015477998204791,
+          "wall_seconds": 0.044874208,
+          "process_cpu_seconds": 0.008854
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015478008939041,
+          "end_monotonic_ns": 2015478013904958,
+          "wall_seconds": 0.004965917,
+          "process_cpu_seconds": 0.004152
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015478020014541,
+          "end_monotonic_ns": 2015478024382291,
+          "wall_seconds": 0.00436775,
+          "process_cpu_seconds": 0.003995
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2015478027513458,
+          "end_monotonic_ns": 2015478034467791,
+          "wall_seconds": 0.006954333,
+          "process_cpu_seconds": 0.006005
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015478006576541,
+          "end_monotonic_ns": 2015478042695500,
+          "wall_seconds": 0.036118959,
+          "process_cpu_seconds": 0.025086
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015478042897708,
+          "end_monotonic_ns": 2015478047080916,
+          "wall_seconds": 0.004183208,
+          "process_cpu_seconds": 0.003439
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2015477941166750,
+          "end_monotonic_ns": 2015478047970666,
+          "wall_seconds": 0.106803916,
+          "process_cpu_seconds": 0.046951
+        }
+      ],
+      "peak_python_traced_bytes": 712166,
+      "peak_process_rss_bytes": 54575104,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-publication",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-publication": {
+          "file_write_wall_ns": 6293,
+          "write_calls": 3,
+          "metadata_write_bytes": 309
+        }
+      },
+      "spans": [
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015478762695375,
+          "end_monotonic_ns": 2015478777039833,
+          "wall_seconds": 0.014344458,
+          "process_cpu_seconds": 0.002999
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015478762682625,
+          "end_monotonic_ns": 2015478777061083,
+          "wall_seconds": 0.014378458,
+          "process_cpu_seconds": 0.003031
+        }
+      ],
+      "peak_python_traced_bytes": 178946,
+      "peak_process_rss_bytes": 51347456,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-publication",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-publication",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-publication": {
+          "file_write_wall_ns": 5999,
+          "write_calls": 3,
+          "metadata_write_bytes": 309
+        }
+      },
+      "spans": [
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015479518708041,
+          "end_monotonic_ns": 2015479522431500,
+          "wall_seconds": 0.003723459,
+          "process_cpu_seconds": 0.003005
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015479518696083,
+          "end_monotonic_ns": 2015479522448375,
+          "wall_seconds": 0.003752292,
+          "process_cpu_seconds": 0.003033
+        }
+      ],
+      "peak_python_traced_bytes": 178946,
+      "peak_process_rss_bytes": 52232192,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-publication",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-publication",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-publication": {
+          "file_write_wall_ns": 7874,
+          "write_calls": 3,
+          "metadata_write_bytes": 309
+        }
+      },
+      "spans": [
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015480207320750,
+          "end_monotonic_ns": 2015480211355708,
+          "wall_seconds": 0.004034958,
+          "process_cpu_seconds": 0.003028
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2015480207308916,
+          "end_monotonic_ns": 2015480211375041,
+          "wall_seconds": 0.004066125,
+          "process_cpu_seconds": 0.003057
+        }
+      ],
+      "peak_python_traced_bytes": 178946,
+      "peak_process_rss_bytes": 51462144,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-publication",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 417246,
+          "write_calls": 39,
+          "compressed_write_bytes": 1050218,
+          "hash_wall_ns": 478999,
+          "hash_bytes": 1050116,
+          "file_read_wall_ns": 334749,
+          "read_calls": 25,
+          "content_read_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2015480989590791,
+          "end_monotonic_ns": 2015481019063875,
+          "wall_seconds": 0.029473084,
+          "process_cpu_seconds": 0.001071
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2015480966642916,
+          "end_monotonic_ns": 2015481019090500,
+          "wall_seconds": 0.052447584,
+          "process_cpu_seconds": 0.023471
+        }
+      ],
+      "peak_python_traced_bytes": 770911,
+      "peak_process_rss_bytes": 51363840,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 410207,
+          "write_calls": 39,
+          "compressed_write_bytes": 1050218,
+          "hash_wall_ns": 487041,
+          "hash_bytes": 1050116,
+          "file_read_wall_ns": 370958,
+          "read_calls": 25,
+          "content_read_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2015481727966208,
+          "end_monotonic_ns": 2015481729585291,
+          "wall_seconds": 0.001619083,
+          "process_cpu_seconds": 0.001046
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2015481705161375,
+          "end_monotonic_ns": 2015481729615041,
+          "wall_seconds": 0.024453666,
+          "process_cpu_seconds": 0.023685
+        }
+      ],
+      "peak_python_traced_bytes": 770911,
+      "peak_process_rss_bytes": 51511296,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 413499,
+          "write_calls": 39,
+          "compressed_write_bytes": 1050218,
+          "hash_wall_ns": 481917,
+          "hash_bytes": 1050116,
+          "file_read_wall_ns": 353665,
+          "read_calls": 25,
+          "content_read_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2015482470208875,
+          "end_monotonic_ns": 2015482471402125,
+          "wall_seconds": 0.00119325,
+          "process_cpu_seconds": 0.001052
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2015482446399291,
+          "end_monotonic_ns": 2015482471439541,
+          "wall_seconds": 0.02504025,
+          "process_cpu_seconds": 0.023737
+        }
+      ],
+      "peak_python_traced_bytes": 770911,
+      "peak_process_rss_bytes": 51642368,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 28165,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 4833,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 519333,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 174791,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 224541,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 255417,
+          "write_calls": 20,
+          "content_write_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483176915375,
+          "end_monotonic_ns": 2015483178443250,
+          "wall_seconds": 0.001527875,
+          "process_cpu_seconds": 0.001084
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483179973833,
+          "end_monotonic_ns": 2015483181296583,
+          "wall_seconds": 0.00132275,
+          "process_cpu_seconds": 0.000928
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483183700958,
+          "end_monotonic_ns": 2015483184842333,
+          "wall_seconds": 0.001141375,
+          "process_cpu_seconds": 0.000967
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483186135916,
+          "end_monotonic_ns": 2015483187096125,
+          "wall_seconds": 0.000960209,
+          "process_cpu_seconds": 0.000811
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483188374625,
+          "end_monotonic_ns": 2015483190333583,
+          "wall_seconds": 0.001958958,
+          "process_cpu_seconds": 0.001618
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015483176881541,
+          "end_monotonic_ns": 2015483192392208,
+          "wall_seconds": 0.015510667,
+          "process_cpu_seconds": 0.012387
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2015483159356041,
+          "end_monotonic_ns": 2015483201155208,
+          "wall_seconds": 0.041799167,
+          "process_cpu_seconds": 0.02687
+        }
+      ],
+      "peak_python_traced_bytes": 501266,
+      "peak_process_rss_bytes": 51904512,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 51916,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 1209,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 531415,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 153834,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 210958,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 213250,
+          "write_calls": 20,
+          "content_write_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483924857375,
+          "end_monotonic_ns": 2015483930226125,
+          "wall_seconds": 0.00536875,
+          "process_cpu_seconds": 0.00125
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483932080458,
+          "end_monotonic_ns": 2015483934051416,
+          "wall_seconds": 0.001970958,
+          "process_cpu_seconds": 0.001034
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483936203583,
+          "end_monotonic_ns": 2015483937705041,
+          "wall_seconds": 0.001501458,
+          "process_cpu_seconds": 0.000962
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483938904541,
+          "end_monotonic_ns": 2015483939843041,
+          "wall_seconds": 0.0009385,
+          "process_cpu_seconds": 0.000802
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015483941678791,
+          "end_monotonic_ns": 2015483943482166,
+          "wall_seconds": 0.001803375,
+          "process_cpu_seconds": 0.001448
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015483924822041,
+          "end_monotonic_ns": 2015483945414291,
+          "wall_seconds": 0.02059225,
+          "process_cpu_seconds": 0.012611
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2015483867389541,
+          "end_monotonic_ns": 2015483951766125,
+          "wall_seconds": 0.084376584,
+          "process_cpu_seconds": 0.02767
+        }
+      ],
+      "peak_python_traced_bytes": 501162,
+      "peak_process_rss_bytes": 53051392,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 36083,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 1333,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 511376,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 155833,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 238249,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 303835,
+          "write_calls": 20,
+          "content_write_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015484651036750,
+          "end_monotonic_ns": 2015484657510000,
+          "wall_seconds": 0.00647325,
+          "process_cpu_seconds": 0.001048
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015484658944500,
+          "end_monotonic_ns": 2015484660034083,
+          "wall_seconds": 0.001089583,
+          "process_cpu_seconds": 0.000839
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015484661479541,
+          "end_monotonic_ns": 2015484662751875,
+          "wall_seconds": 0.001272334,
+          "process_cpu_seconds": 0.001079
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015484664076958,
+          "end_monotonic_ns": 2015484665068541,
+          "wall_seconds": 0.000991583,
+          "process_cpu_seconds": 0.000862
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2015484666250041,
+          "end_monotonic_ns": 2015484668029041,
+          "wall_seconds": 0.001779,
+          "process_cpu_seconds": 0.001555
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015484651005916,
+          "end_monotonic_ns": 2015484669991500,
+          "wall_seconds": 0.018985584,
+          "process_cpu_seconds": 0.012107
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2015484634176666,
+          "end_monotonic_ns": 2015484677034250,
+          "wall_seconds": 0.042857584,
+          "process_cpu_seconds": 0.025958
+        }
+      ],
+      "peak_python_traced_bytes": 501373,
+      "peak_process_rss_bytes": 51757056,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 1064448,
+          "file_read_wall_ns": 127501,
+          "read_calls": 22,
+          "spool_read_bytes": 1050393,
+          "file_write_wall_ns": 207792,
+          "write_calls": 22,
+          "content_write_bytes": 1050116,
+          "seek_forward_bytes": 4869,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 190419,
+          "read_calls": 19,
+          "compressed_read_bytes": 1050279,
+          "file_write_wall_ns": 273291,
+          "write_calls": 18,
+          "spool_write_bytes": 1064960
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 1050393,
+          "file_read_wall_ns": 35291,
+          "read_calls": 15,
+          "spool_read_bytes": 14567
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 18875,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 509419,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 190790,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2015485358240458,
+          "end_monotonic_ns": 2015485359339791,
+          "wall_seconds": 0.001099333,
+          "process_cpu_seconds": 0.001098
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2015485360601208,
+          "end_monotonic_ns": 2015485361205750,
+          "wall_seconds": 0.000604542,
+          "process_cpu_seconds": 0.000605
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2015485361218708,
+          "end_monotonic_ns": 2015485364758791,
+          "wall_seconds": 0.003540083,
+          "process_cpu_seconds": 0.003108
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015485366166833,
+          "end_monotonic_ns": 2015485373792833,
+          "wall_seconds": 0.007626,
+          "process_cpu_seconds": 0.006808
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2015485343252250,
+          "end_monotonic_ns": 2015485379701708,
+          "wall_seconds": 0.036449458,
+          "process_cpu_seconds": 0.026632
+        }
+      ],
+      "peak_python_traced_bytes": 602560,
+      "peak_process_rss_bytes": 51888128,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 1064448,
+          "file_read_wall_ns": 299290,
+          "read_calls": 22,
+          "spool_read_bytes": 1050393,
+          "file_write_wall_ns": 240167,
+          "write_calls": 22,
+          "content_write_bytes": 1050116,
+          "seek_forward_bytes": 4869,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 221291,
+          "read_calls": 19,
+          "compressed_read_bytes": 1050279,
+          "file_write_wall_ns": 263667,
+          "write_calls": 18,
+          "spool_write_bytes": 1064960
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 1050393,
+          "file_read_wall_ns": 41000,
+          "read_calls": 15,
+          "spool_read_bytes": 14567
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 42542,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 521369,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 294374,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2015486221118958,
+          "end_monotonic_ns": 2015486222295791,
+          "wall_seconds": 0.001176833,
+          "process_cpu_seconds": 0.001176
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2015486223246333,
+          "end_monotonic_ns": 2015486223901583,
+          "wall_seconds": 0.00065525,
+          "process_cpu_seconds": 0.000656
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2015486223917083,
+          "end_monotonic_ns": 2015486228487916,
+          "wall_seconds": 0.004570833,
+          "process_cpu_seconds": 0.003737
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015486229805666,
+          "end_monotonic_ns": 2015486237366666,
+          "wall_seconds": 0.007561,
+          "process_cpu_seconds": 0.006948
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2015486203675500,
+          "end_monotonic_ns": 2015486244989750,
+          "wall_seconds": 0.04131425,
+          "process_cpu_seconds": 0.02871
+        }
+      ],
+      "peak_python_traced_bytes": 602560,
+      "peak_process_rss_bytes": 51625984,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 1064448,
+          "file_read_wall_ns": 129458,
+          "read_calls": 22,
+          "spool_read_bytes": 1050393,
+          "file_write_wall_ns": 208041,
+          "write_calls": 22,
+          "content_write_bytes": 1050116,
+          "seek_forward_bytes": 4869,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 167086,
+          "read_calls": 19,
+          "compressed_read_bytes": 1050279,
+          "file_write_wall_ns": 260167,
+          "write_calls": 18,
+          "spool_write_bytes": 1064960
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 1050393,
+          "file_read_wall_ns": 31209,
+          "read_calls": 15,
+          "spool_read_bytes": 14567
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 19834,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 492544,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 162249,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2015487127032916,
+          "end_monotonic_ns": 2015487128063875,
+          "wall_seconds": 0.001030959,
+          "process_cpu_seconds": 0.001029
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2015487128668583,
+          "end_monotonic_ns": 2015487129258791,
+          "wall_seconds": 0.000590208,
+          "process_cpu_seconds": 0.000591
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2015487129272458,
+          "end_monotonic_ns": 2015487133165583,
+          "wall_seconds": 0.003893125,
+          "process_cpu_seconds": 0.003144
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2015487134243458,
+          "end_monotonic_ns": 2015487141840250,
+          "wall_seconds": 0.007596792,
+          "process_cpu_seconds": 0.006314
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2015487114496125,
+          "end_monotonic_ns": 2015487147098625,
+          "wall_seconds": 0.0326025,
+          "process_cpu_seconds": 0.02489
+        }
+      ],
+      "peak_python_traced_bytes": 602512,
+      "peak_process_rss_bytes": 51265536,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "physical_device_io_bytes": null,
+      "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "shared"
+      ]
+    }
+  ]
+}

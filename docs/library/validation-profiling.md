@@ -145,3 +145,37 @@ six paths, or obtain approval for a different bounded fixture set:
 The report's `future_callback_protocol` records this contract as unmeasured.
 W1 does not claim Linux certification from a local macOS run, validation
 callback performance, operator acceptance or overall feature completion.
+
+## Retained macOS baseline
+
+The [raw 36-sample evidence](validation-profiling-macos.json) was collected on
+2026-12-09 (UTC) from clean candidate
+`1a599ac052abc1b22b302b3524d4a213890f0f61`. Its driver and implementation source
+fingerprints bind the measured code independently of later evidence/document
+commits. Environment: macOS/Darwin 27.2.0, arm64, APFS, Python 3.15.2,
+Requests 2.34.2 and urllib3 2.8.0. This local interpreter differs from the
+hosted Python 3.10-3.12 matrix; neither run substitutes for the other.
+
+Each cell below is the median **instrumented whole-path wall time** of three
+samples, in milliseconds. These are descriptive baselines, not performance
+acceptance thresholds, phase-cost rankings, or callback comparisons.
+Preparation is excluded from isolated publication/packing but included in
+snapshot paths, so the columns/paths must not be treated as equivalent work.
+
+| Path | `chunk-boundary` | `shared` |
+| --- | ---: | ---: |
+| Parallel pull | 75.742 | 98.288 |
+| Legacy sequential pull | 75.820 | 99.653 |
+| Directory publication | 4.892 | 4.035 |
+| Archive packing | 5.083 | 25.040 |
+| Directory snapshot | 46.988 | 42.858 |
+| Archive snapshot | 38.114 | 36.449 |
+
+Unique content is 67,056 / 1,050,116 bytes respectively; documents are
+1,517 / 1,521 bytes, and inline config is two bytes in each fixture.
+All samples preserve the expected stream/hash/seek passes, and all owned
+fixtures, private snapshots, spools and server threads pass cleanup checks.
+Maximum process resident high-water across the 36 samples is 55,001,088 bytes;
+this includes imports/setup and is not an operation-only memory delta.
+The raw per-phase spans, read/write/hash durations and Python traced peaks
+remain available without discarding slower samples.
