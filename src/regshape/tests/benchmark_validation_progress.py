@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import BinaryIO
 from unittest.mock import patch
 
+from requests.sessions import Session
 from urllib3.response import HTTPResponse
 
 from regshape.libs.artifacts import archive, download, operations
@@ -350,9 +351,18 @@ class Meter:
 def loopback(fixture: dict):
     """Serve only fixed synthetic bytes on loopback; join/close the owned server on every exit.
 
-    No registry authentication or host credential store is involved. The returned
-    real client exercises production pooled/legacy transport and receive hashing.
+    No registry authentication, host credential store, environment proxy or
+    netrc lookup is involved. Every Requests session created during the fixture,
+    including pooled worker sessions, disables trust_env. The real client still
+    exercises production pooled/legacy transport and receive hashing.
     """
+    initialize_session = Session.__init__
+
+    def isolated_session(session, *args, **kwargs):
+        """Retain normal session setup but forbid environment proxy/netrc inheritance."""
+        initialize_session(session, *args, **kwargs)
+        session.trust_env = False
+
     class Handler(BaseHTTPRequestHandler):
         """Serve the deterministic pinned documents/blobs with explicit identity framing."""
 
@@ -378,8 +388,11 @@ def loopback(fixture: dict):
     thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01))
     thread.start()
     try:
-        with patch("regshape.libs.transport.client.resolve_auth_credentials",
-                   return_value=RegistryCredentials(None, None)):
+        with (
+            patch("regshape.libs.transport.client.resolve_auth_credentials",
+                  return_value=RegistryCredentials(None, None)),
+            patch.object(Session, "__init__", isolated_session),
+        ):
             yield RegistryClient(TransportConfig(
                 f"127.0.0.1:{server.server_port}", insecure=True, timeout=5,
             ))

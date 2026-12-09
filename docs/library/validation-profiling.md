@@ -23,7 +23,11 @@ The output must not already exist. Native Linux/macOS storage is required;
 Windows is rejected before fixture creation. Each sample runs in a fresh child
 process with a 120-second parent timeout. Network requests use an ephemeral
 loopback registry serving only synthetic bytes, with anonymous credentials
-injected instead of consulting the host credential store. No live registry,
+injected instead of consulting the host credential store. Every Requests
+session created inside the fixture, including pooled workers, has `trust_env`
+disabled: host proxies and `.netrc` authentication are not consulted. Tests
+install hostile proxy settings and reject attempted proxy/netrc lookup in
+both transport modes. No live registry,
 original Python image, ranged downloads or retries are measured.
 
 There are two fixed fixtures, not configurable arbitrary inputs:

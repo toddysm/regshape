@@ -157,6 +157,32 @@ def test_validation_profiling_unavailable_kernel_counters_fail(monkeypatch, tmp_
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("case", ["parallel-pull", "legacy-pull"])
+def test_validation_profiling_never_inherits_proxy_or_netrc(monkeypatch, case):
+    """Both real transport paths ignore hostile host proxy/netrc settings and restore session setup."""
+    from requests.sessions import Session
+    from regshape.tests.benchmark_validation_progress import sample
+
+    original_init = Session.__init__
+
+    def forbidden(*args, **kwargs):
+        """Fail if Requests tries to consult the host proxy or netrc environment."""
+        raise AssertionError("Offline profiling consulted host request settings")
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr("requests.sessions.get_netrc_auth", forbidden)
+    monkeypatch.setattr("requests.sessions.get_environ_proxies", forbidden)
+    result = sample(case, "chunk-boundary")
+    expected = result["source_expectations"]
+    assert result["observed"]["acquisition"]["network_receive_bytes"] == (
+        expected["unique_content_bytes"] - expected["inline_bytes"]
+    )
+    assert Session.__init__ is original_init
+
+
 @pytest.mark.parametrize("ranges", [False, True])
 @pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
 def test_physical_objects_and_ranges_share_one_cap(tmp_path, ranges, output_format):
