@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "purpose": "W1 baseline, not a performance acceptance result",
-  "candidate_revision": "87c21c8d8f1fbdd40cb06b2d5110f17ec0483518",
+  "candidate_revision": "97dc021aa4730f5a74fb1303de654dc31ddf6902",
   "tracked_worktree_dirty": false,
   "source_sha256": {
-    "tests/benchmark_validation_progress.py": "2414732772344d6f8e216162bfd60b2a6a4c3b4c595d556c6849cd7cb7a78a24",
+    "tests/benchmark_validation_progress.py": "2a52e4225b119468e48c0a9a899133334f5f512322beee0eb22fc79ac3f5e5ff",
     "tests/artifact_fixtures.py": "166f0b6734ddf10cdc51d66e710678ed389e5b5216b50819e7bda13f7e8a5045",
     "libs/artifacts/__init__.py": "d4ae618248a4f49998386ffaca86d12f0e9832ed9d46dab68221fc4cf1072bfc",
     "libs/artifacts/archive.py": "b2249882747d43e33663ef755ea590b59ef7274ed972da0d93dab394ccf064b9",
@@ -83,11 +83,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 81542,
+          "hash_wall_ns": 153543,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 243958,
+          "network_read_wall_ns": 338125,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 14791,
+          "file_write_wall_ns": 18458,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
@@ -95,18 +95,18 @@
           "existing_progress_dispatches": 12
         },
         "directory-publication": {
-          "file_write_wall_ns": 2292,
+          "file_write_wall_ns": 4001,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 23335,
+          "hash_wall_ns": 35249,
           "hash_bytes": 1521,
-          "file_read_wall_ns": 30666,
+          "file_read_wall_ns": 42874,
           "read_calls": 6,
           "content_read_bytes": 1519,
-          "file_write_wall_ns": 1000,
+          "file_write_wall_ns": 1541,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -115,9 +115,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 58791,
+          "hash_wall_ns": 70457,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 57334,
+          "file_read_wall_ns": 83123,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -125,7 +125,7 @@
           "reused_references": 2
         },
         "parallel-pull": {
-          "file_read_wall_ns": 14708,
+          "file_read_wall_ns": 14042,
           "read_calls": 2,
           "metadata_read_bytes": 586,
           "existing_progress_dispatches": 5
@@ -134,56 +134,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016249514858666,
-          "end_monotonic_ns": 2016249519392000,
-          "wall_seconds": 0.004533334,
-          "process_cpu_seconds": 0.004112
+          "start_monotonic_ns": 2016665772343541,
+          "end_monotonic_ns": 2016665777252750,
+          "wall_seconds": 0.004909209,
+          "process_cpu_seconds": 0.004414
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016249522878583,
-          "end_monotonic_ns": 2016249526551833,
-          "wall_seconds": 0.00367325,
-          "process_cpu_seconds": 0.002831
+          "start_monotonic_ns": 2016665781111166,
+          "end_monotonic_ns": 2016665784570416,
+          "wall_seconds": 0.00345925,
+          "process_cpu_seconds": 0.00318
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2016249521334583,
-          "end_monotonic_ns": 2016249534066416,
-          "wall_seconds": 0.012731833,
-          "process_cpu_seconds": 0.007966
+          "start_monotonic_ns": 2016665779011625,
+          "end_monotonic_ns": 2016665803591208,
+          "wall_seconds": 0.024579583,
+          "process_cpu_seconds": 0.009309
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2016249534113375,
-          "end_monotonic_ns": 2016249545018541,
-          "wall_seconds": 0.010905166,
-          "process_cpu_seconds": 0.009688
+          "start_monotonic_ns": 2016665803644125,
+          "end_monotonic_ns": 2016665815814083,
+          "wall_seconds": 0.012169958,
+          "process_cpu_seconds": 0.011235
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016249545046708,
-          "end_monotonic_ns": 2016249552552750,
-          "wall_seconds": 0.007506042,
-          "process_cpu_seconds": 0.005723
+          "start_monotonic_ns": 2016665815851500,
+          "end_monotonic_ns": 2016665823949125,
+          "wall_seconds": 0.008097625,
+          "process_cpu_seconds": 0.006688
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016249552786375,
-          "end_monotonic_ns": 2016249560425041,
-          "wall_seconds": 0.007638666,
-          "process_cpu_seconds": 0.002953
+          "start_monotonic_ns": 2016665824275583,
+          "end_monotonic_ns": 2016665828633875,
+          "wall_seconds": 0.004358292,
+          "process_cpu_seconds": 0.003559
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2016249503122625,
-          "end_monotonic_ns": 2016249561356958,
-          "wall_seconds": 0.058234333,
-          "process_cpu_seconds": 0.041371
+          "start_monotonic_ns": 2016665755834916,
+          "end_monotonic_ns": 2016665829836833,
+          "wall_seconds": 0.074001917,
+          "process_cpu_seconds": 0.046784
         }
       ],
-      "peak_python_traced_bytes": 793525,
-      "peak_process_rss_bytes": 49430528,
+      "peak_python_traced_bytes": 791888,
+      "peak_process_rss_bytes": 49758208,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -223,11 +223,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 237501,
+          "hash_wall_ns": 148335,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 676375,
+          "network_read_wall_ns": 670292,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 15584,
+          "file_write_wall_ns": 15708,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
@@ -235,18 +235,18 @@
           "existing_progress_dispatches": 12
         },
         "directory-publication": {
-          "file_write_wall_ns": 3375,
+          "file_write_wall_ns": 3666,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 30914,
+          "hash_wall_ns": 35168,
           "hash_bytes": 1521,
-          "file_read_wall_ns": 41500,
+          "file_read_wall_ns": 50624,
           "read_calls": 6,
           "content_read_bytes": 1519,
-          "file_write_wall_ns": 1209,
+          "file_write_wall_ns": 1167,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -255,9 +255,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 66831,
+          "hash_wall_ns": 63917,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 94501,
+          "file_read_wall_ns": 78417,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -265,7 +265,7 @@
           "reused_references": 2
         },
         "parallel-pull": {
-          "file_read_wall_ns": 14000,
+          "file_read_wall_ns": 16959,
           "read_calls": 2,
           "metadata_read_bytes": 586,
           "existing_progress_dispatches": 5
@@ -274,56 +274,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016250239222291,
-          "end_monotonic_ns": 2016250244248250,
-          "wall_seconds": 0.005025959,
-          "process_cpu_seconds": 0.00416
+          "start_monotonic_ns": 2016666526865541,
+          "end_monotonic_ns": 2016666531544708,
+          "wall_seconds": 0.004679167,
+          "process_cpu_seconds": 0.004333
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016250247630375,
-          "end_monotonic_ns": 2016250251155500,
-          "wall_seconds": 0.003525125,
-          "process_cpu_seconds": 0.003281
+          "start_monotonic_ns": 2016666535324166,
+          "end_monotonic_ns": 2016666538731500,
+          "wall_seconds": 0.003407334,
+          "process_cpu_seconds": 0.003096
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2016250246073500,
-          "end_monotonic_ns": 2016250255901583,
-          "wall_seconds": 0.009828083,
-          "process_cpu_seconds": 0.00872
+          "start_monotonic_ns": 2016666533572625,
+          "end_monotonic_ns": 2016666544640291,
+          "wall_seconds": 0.011067666,
+          "process_cpu_seconds": 0.009308
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2016250255956000,
-          "end_monotonic_ns": 2016250270383000,
-          "wall_seconds": 0.014427,
-          "process_cpu_seconds": 0.01048
+          "start_monotonic_ns": 2016666544701208,
+          "end_monotonic_ns": 2016666554800250,
+          "wall_seconds": 0.010099042,
+          "process_cpu_seconds": 0.010536
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016250270410791,
-          "end_monotonic_ns": 2016250276749291,
-          "wall_seconds": 0.0063385,
-          "process_cpu_seconds": 0.006109
+          "start_monotonic_ns": 2016666554827750,
+          "end_monotonic_ns": 2016666562580750,
+          "wall_seconds": 0.007753,
+          "process_cpu_seconds": 0.006368
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016250277011291,
-          "end_monotonic_ns": 2016250280590250,
-          "wall_seconds": 0.003578959,
-          "process_cpu_seconds": 0.002997
+          "start_monotonic_ns": 2016666562864416,
+          "end_monotonic_ns": 2016666567632791,
+          "wall_seconds": 0.004768375,
+          "process_cpu_seconds": 0.003281
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2016250221431125,
-          "end_monotonic_ns": 2016250281480041,
-          "wall_seconds": 0.060048916,
-          "process_cpu_seconds": 0.043255
+          "start_monotonic_ns": 2016666511690416,
+          "end_monotonic_ns": 2016666568646750,
+          "wall_seconds": 0.056956334,
+          "process_cpu_seconds": 0.046178
         }
       ],
-      "peak_python_traced_bytes": 848724,
-      "peak_process_rss_bytes": 49971200,
+      "peak_python_traced_bytes": 848671,
+      "peak_process_rss_bytes": 49414144,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -363,11 +363,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 106457,
+          "hash_wall_ns": 102792,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 959167,
+          "network_read_wall_ns": 566708,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 17501,
+          "file_write_wall_ns": 14123,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
@@ -375,18 +375,18 @@
           "existing_progress_dispatches": 12
         },
         "directory-publication": {
-          "file_write_wall_ns": 2083,
+          "file_write_wall_ns": 5833,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 27709,
+          "hash_wall_ns": 29169,
           "hash_bytes": 1521,
-          "file_read_wall_ns": 36665,
+          "file_read_wall_ns": 39082,
           "read_calls": 6,
           "content_read_bytes": 1519,
-          "file_write_wall_ns": 1334,
+          "file_write_wall_ns": 792,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -395,9 +395,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 58541,
+          "hash_wall_ns": 69165,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 70335,
+          "file_read_wall_ns": 72417,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -405,7 +405,7 @@
           "reused_references": 2
         },
         "parallel-pull": {
-          "file_read_wall_ns": 15333,
+          "file_read_wall_ns": 20083,
           "read_calls": 2,
           "metadata_read_bytes": 586,
           "existing_progress_dispatches": 5
@@ -414,56 +414,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016251041920791,
-          "end_monotonic_ns": 2016251050520041,
-          "wall_seconds": 0.00859925,
-          "process_cpu_seconds": 0.004064
+          "start_monotonic_ns": 2016667367827958,
+          "end_monotonic_ns": 2016667372610625,
+          "wall_seconds": 0.004782667,
+          "process_cpu_seconds": 0.004167
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016251054125750,
-          "end_monotonic_ns": 2016251057322500,
-          "wall_seconds": 0.00319675,
-          "process_cpu_seconds": 0.002839
+          "start_monotonic_ns": 2016667377761583,
+          "end_monotonic_ns": 2016667380927125,
+          "wall_seconds": 0.003165542,
+          "process_cpu_seconds": 0.002818
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2016251052677958,
-          "end_monotonic_ns": 2016251062145041,
-          "wall_seconds": 0.009467083,
-          "process_cpu_seconds": 0.00812
+          "start_monotonic_ns": 2016667375059791,
+          "end_monotonic_ns": 2016667387171250,
+          "wall_seconds": 0.012111459,
+          "process_cpu_seconds": 0.008697
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2016251062198416,
-          "end_monotonic_ns": 2016251072654208,
-          "wall_seconds": 0.010455792,
-          "process_cpu_seconds": 0.010994
+          "start_monotonic_ns": 2016667387222333,
+          "end_monotonic_ns": 2016667398131041,
+          "wall_seconds": 0.010908708,
+          "process_cpu_seconds": 0.010252
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016251072688333,
-          "end_monotonic_ns": 2016251078708875,
-          "wall_seconds": 0.006020542,
-          "process_cpu_seconds": 0.005713
+          "start_monotonic_ns": 2016667398161875,
+          "end_monotonic_ns": 2016667404984875,
+          "wall_seconds": 0.006823,
+          "process_cpu_seconds": 0.006416
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016251078938916,
-          "end_monotonic_ns": 2016251082648166,
-          "wall_seconds": 0.00370925,
-          "process_cpu_seconds": 0.002848
+          "start_monotonic_ns": 2016667405267125,
+          "end_monotonic_ns": 2016667410198666,
+          "wall_seconds": 0.004931541,
+          "process_cpu_seconds": 0.003371
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2016251028943916,
-          "end_monotonic_ns": 2016251083809333,
-          "wall_seconds": 0.054865417,
-          "process_cpu_seconds": 0.042574
+          "start_monotonic_ns": 2016667351621250,
+          "end_monotonic_ns": 2016667411301333,
+          "wall_seconds": 0.059680083,
+          "process_cpu_seconds": 0.044794
         }
       ],
-      "peak_python_traced_bytes": 851053,
-      "peak_process_rss_bytes": 49692672,
+      "peak_python_traced_bytes": 797948,
+      "peak_process_rss_bytes": 49741824,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -503,27 +503,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 18,
-          "hash_wall_ns": 71334,
+          "hash_wall_ns": 68875,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 291499,
+          "network_read_wall_ns": 275374,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 14124,
+          "file_write_wall_ns": 16084,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
         "directory-publication": {
-          "file_write_wall_ns": 2084,
+          "file_write_wall_ns": 2791,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 72249,
+          "hash_wall_ns": 72126,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 72873,
+          "file_read_wall_ns": 72082,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 3459,
+          "file_write_wall_ns": 1042,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -539,56 +539,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016251806688541,
-          "end_monotonic_ns": 2016251811776458,
-          "wall_seconds": 0.005087917,
-          "process_cpu_seconds": 0.004535
+          "start_monotonic_ns": 2016668105761291,
+          "end_monotonic_ns": 2016668110731500,
+          "wall_seconds": 0.004970209,
+          "process_cpu_seconds": 0.004046
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016251814920125,
-          "end_monotonic_ns": 2016251818159833,
-          "wall_seconds": 0.003239708,
-          "process_cpu_seconds": 0.00288
+          "start_monotonic_ns": 2016668114692708,
+          "end_monotonic_ns": 2016668117907208,
+          "wall_seconds": 0.0032145,
+          "process_cpu_seconds": 0.002746
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016251824945250,
-          "end_monotonic_ns": 2016251828209041,
-          "wall_seconds": 0.003263791,
-          "process_cpu_seconds": 0.002948
+          "start_monotonic_ns": 2016668129765500,
+          "end_monotonic_ns": 2016668132949416,
+          "wall_seconds": 0.003183916,
+          "process_cpu_seconds": 0.002845
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016251831568166,
-          "end_monotonic_ns": 2016251835156625,
-          "wall_seconds": 0.003588459,
-          "process_cpu_seconds": 0.00338
+          "start_monotonic_ns": 2016668136002666,
+          "end_monotonic_ns": 2016668139282583,
+          "wall_seconds": 0.003279917,
+          "process_cpu_seconds": 0.002929
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016251813453916,
-          "end_monotonic_ns": 2016251838065875,
-          "wall_seconds": 0.024611959,
-          "process_cpu_seconds": 0.018343
+          "start_monotonic_ns": 2016668113224583,
+          "end_monotonic_ns": 2016668143783833,
+          "wall_seconds": 0.03055925,
+          "process_cpu_seconds": 0.017981
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016251838227916,
-          "end_monotonic_ns": 2016251847676833,
-          "wall_seconds": 0.009448917,
-          "process_cpu_seconds": 0.002902
+          "start_monotonic_ns": 2016668143955583,
+          "end_monotonic_ns": 2016668147532625,
+          "wall_seconds": 0.003577042,
+          "process_cpu_seconds": 0.003019
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2016251775581083,
-          "end_monotonic_ns": 2016251848500708,
-          "wall_seconds": 0.072919625,
-          "process_cpu_seconds": 0.035626
+          "start_monotonic_ns": 2016668093123916,
+          "end_monotonic_ns": 2016668148345291,
+          "wall_seconds": 0.055221375,
+          "process_cpu_seconds": 0.03525
         }
       ],
-      "peak_python_traced_bytes": 619541,
-      "peak_process_rss_bytes": 49446912,
+      "peak_python_traced_bytes": 620875,
+      "peak_process_rss_bytes": 49250304,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -628,27 +628,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 18,
-          "hash_wall_ns": 75875,
+          "hash_wall_ns": 73999,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 222666,
+          "network_read_wall_ns": 375165,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 14083,
+          "file_write_wall_ns": 17959,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
         "directory-publication": {
-          "file_write_wall_ns": 2667,
+          "file_write_wall_ns": 6834,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 62124,
+          "hash_wall_ns": 80457,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 67500,
+          "file_read_wall_ns": 75333,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 916,
+          "file_write_wall_ns": 2916,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -656,7 +656,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 14083,
+          "file_read_wall_ns": 12333,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -664,56 +664,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016252553279166,
-          "end_monotonic_ns": 2016252557974541,
-          "wall_seconds": 0.004695375,
-          "process_cpu_seconds": 0.004059
+          "start_monotonic_ns": 2016668841299333,
+          "end_monotonic_ns": 2016668846126833,
+          "wall_seconds": 0.0048275,
+          "process_cpu_seconds": 0.00409
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016252560826916,
-          "end_monotonic_ns": 2016252563801916,
-          "wall_seconds": 0.002975,
-          "process_cpu_seconds": 0.002584
+          "start_monotonic_ns": 2016668849538500,
+          "end_monotonic_ns": 2016668852824958,
+          "wall_seconds": 0.003286458,
+          "process_cpu_seconds": 0.002962
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016252569508375,
-          "end_monotonic_ns": 2016252572616125,
-          "wall_seconds": 0.00310775,
-          "process_cpu_seconds": 0.00274
+          "start_monotonic_ns": 2016668858582875,
+          "end_monotonic_ns": 2016668861869625,
+          "wall_seconds": 0.00328675,
+          "process_cpu_seconds": 0.002966
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016252574712416,
-          "end_monotonic_ns": 2016252579959708,
-          "wall_seconds": 0.005247292,
-          "process_cpu_seconds": 0.003195
+          "start_monotonic_ns": 2016668879251791,
+          "end_monotonic_ns": 2016668883211916,
+          "wall_seconds": 0.003960125,
+          "process_cpu_seconds": 0.003575
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016252559494208,
-          "end_monotonic_ns": 2016252583535625,
-          "wall_seconds": 0.024041417,
-          "process_cpu_seconds": 0.017084
+          "start_monotonic_ns": 2016668847979791,
+          "end_monotonic_ns": 2016668888486333,
+          "wall_seconds": 0.040506542,
+          "process_cpu_seconds": 0.019581
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016252583828291,
-          "end_monotonic_ns": 2016252587612458,
-          "wall_seconds": 0.003784167,
-          "process_cpu_seconds": 0.002996
+          "start_monotonic_ns": 2016668888678500,
+          "end_monotonic_ns": 2016668905042416,
+          "wall_seconds": 0.016363916,
+          "process_cpu_seconds": 0.003553
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2016252529970166,
-          "end_monotonic_ns": 2016252588363791,
-          "wall_seconds": 0.058393625,
-          "process_cpu_seconds": 0.033761
+          "start_monotonic_ns": 2016668826652291,
+          "end_monotonic_ns": 2016668905980125,
+          "wall_seconds": 0.079327834,
+          "process_cpu_seconds": 0.03762
         }
       ],
-      "peak_python_traced_bytes": 619405,
-      "peak_process_rss_bytes": 49577984,
+      "peak_python_traced_bytes": 621185,
+      "peak_process_rss_bytes": 49332224,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -753,27 +753,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 18,
-          "hash_wall_ns": 71291,
+          "hash_wall_ns": 81584,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 276417,
+          "network_read_wall_ns": 293459,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 18374,
+          "file_write_wall_ns": 15082,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
         "directory-publication": {
-          "file_write_wall_ns": 3458,
+          "file_write_wall_ns": 3001,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 72250,
+          "hash_wall_ns": 77041,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 76541,
+          "file_read_wall_ns": 70417,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 875,
+          "file_write_wall_ns": 4208,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -781,7 +781,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 14625,
+          "file_read_wall_ns": 13125,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -789,56 +789,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016253266368750,
-          "end_monotonic_ns": 2016253272287833,
-          "wall_seconds": 0.005919083,
-          "process_cpu_seconds": 0.004329
+          "start_monotonic_ns": 2016669675427083,
+          "end_monotonic_ns": 2016669681130000,
+          "wall_seconds": 0.005702917,
+          "process_cpu_seconds": 0.004236
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016253278072250,
-          "end_monotonic_ns": 2016253281561666,
-          "wall_seconds": 0.003489416,
-          "process_cpu_seconds": 0.003237
+          "start_monotonic_ns": 2016669684716875,
+          "end_monotonic_ns": 2016669688123291,
+          "wall_seconds": 0.003406416,
+          "process_cpu_seconds": 0.003128
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016253286320958,
-          "end_monotonic_ns": 2016253289466166,
-          "wall_seconds": 0.003145208,
-          "process_cpu_seconds": 0.002811
+          "start_monotonic_ns": 2016669694082083,
+          "end_monotonic_ns": 2016669697431041,
+          "wall_seconds": 0.003348958,
+          "process_cpu_seconds": 0.002942
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016253293603500,
-          "end_monotonic_ns": 2016253296996791,
-          "wall_seconds": 0.003393291,
-          "process_cpu_seconds": 0.002972
+          "start_monotonic_ns": 2016669710314083,
+          "end_monotonic_ns": 2016669713993750,
+          "wall_seconds": 0.003679667,
+          "process_cpu_seconds": 0.003319
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016253276505541,
-          "end_monotonic_ns": 2016253305007958,
-          "wall_seconds": 0.028502417,
-          "process_cpu_seconds": 0.017985
+          "start_monotonic_ns": 2016669682966333,
+          "end_monotonic_ns": 2016669720983083,
+          "wall_seconds": 0.03801675,
+          "process_cpu_seconds": 0.019368
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016253305211875,
-          "end_monotonic_ns": 2016253310937541,
-          "wall_seconds": 0.005725666,
-          "process_cpu_seconds": 0.003067
+          "start_monotonic_ns": 2016669721166666,
+          "end_monotonic_ns": 2016669725373375,
+          "wall_seconds": 0.004206709,
+          "process_cpu_seconds": 0.003229
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2016253246513166,
-          "end_monotonic_ns": 2016253311662416,
-          "wall_seconds": 0.06514925,
-          "process_cpu_seconds": 0.035122
+          "start_monotonic_ns": 2016669650099000,
+          "end_monotonic_ns": 2016669726150750,
+          "wall_seconds": 0.07605175,
+          "process_cpu_seconds": 0.037829
         }
       ],
-      "peak_python_traced_bytes": 619391,
-      "peak_process_rss_bytes": 49299456,
+      "peak_python_traced_bytes": 620607,
+      "peak_process_rss_bytes": 49364992,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -877,7 +877,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 4625,
+          "file_write_wall_ns": 7791,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -885,21 +885,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016253989179583,
-          "end_monotonic_ns": 2016254013221916,
-          "wall_seconds": 0.024042333,
-          "process_cpu_seconds": 0.002859
+          "start_monotonic_ns": 2016670529602416,
+          "end_monotonic_ns": 2016670539094250,
+          "wall_seconds": 0.009491834,
+          "process_cpu_seconds": 0.003683
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016253989168291,
-          "end_monotonic_ns": 2016254013241291,
-          "wall_seconds": 0.024073,
-          "process_cpu_seconds": 0.002888
+          "start_monotonic_ns": 2016670529582375,
+          "end_monotonic_ns": 2016670539112916,
+          "wall_seconds": 0.009530541,
+          "process_cpu_seconds": 0.003717
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 48742400,
+      "peak_process_rss_bytes": 48529408,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -938,7 +938,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 4457,
+          "file_write_wall_ns": 6542,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -946,21 +946,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016254787750583,
-          "end_monotonic_ns": 2016254791378250,
-          "wall_seconds": 0.003627667,
-          "process_cpu_seconds": 0.002754
+          "start_monotonic_ns": 2016671201819625,
+          "end_monotonic_ns": 2016671205974125,
+          "wall_seconds": 0.0041545,
+          "process_cpu_seconds": 0.003145
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016254787738833,
-          "end_monotonic_ns": 2016254791392791,
-          "wall_seconds": 0.003653958,
-          "process_cpu_seconds": 0.002777
+          "start_monotonic_ns": 2016671201806208,
+          "end_monotonic_ns": 2016671205992583,
+          "wall_seconds": 0.004186375,
+          "process_cpu_seconds": 0.003177
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 48807936,
+      "peak_process_rss_bytes": 48644096,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -999,7 +999,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 5042,
+          "file_write_wall_ns": 4499,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -1007,21 +1007,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016255433257166,
-          "end_monotonic_ns": 2016255448397291,
-          "wall_seconds": 0.015140125,
-          "process_cpu_seconds": 0.002708
+          "start_monotonic_ns": 2016671969148625,
+          "end_monotonic_ns": 2016671973106583,
+          "wall_seconds": 0.003957958,
+          "process_cpu_seconds": 0.002736
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016255433245916,
-          "end_monotonic_ns": 2016255448413416,
-          "wall_seconds": 0.0151675,
-          "process_cpu_seconds": 0.002736
+          "start_monotonic_ns": 2016671969135916,
+          "end_monotonic_ns": 2016671973119541,
+          "wall_seconds": 0.003983625,
+          "process_cpu_seconds": 0.002761
         }
       ],
-      "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 48545792,
+      "peak_python_traced_bytes": 180746,
+      "peak_process_rss_bytes": 48857088,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1060,12 +1060,144 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 14458,
+          "file_write_wall_ns": 15043,
+          "write_calls": 24,
+          "compressed_write_bytes": 66728,
+          "hash_wall_ns": 54583,
+          "hash_bytes": 67056,
+          "file_read_wall_ns": 64625,
+          "read_calls": 10,
+          "content_read_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2016672706200375,
+          "end_monotonic_ns": 2016672707618875,
+          "wall_seconds": 0.0014185,
+          "process_cpu_seconds": 0.001036
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2016672702207750,
+          "end_monotonic_ns": 2016672707641666,
+          "wall_seconds": 0.005433916,
+          "process_cpu_seconds": 0.004981
+        }
+      ],
+      "peak_python_traced_bytes": 771883,
+      "peak_process_rss_bytes": 48840704,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 69632
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 13459,
+          "write_calls": 24,
+          "compressed_write_bytes": 66728,
+          "hash_wall_ns": 52082,
+          "hash_bytes": 67056,
+          "file_read_wall_ns": 62709,
+          "read_calls": 10,
+          "content_read_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2016673459227916,
+          "end_monotonic_ns": 2016673460870958,
+          "wall_seconds": 0.001643042,
+          "process_cpu_seconds": 0.000978
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2016673455395208,
+          "end_monotonic_ns": 2016673460887708,
+          "wall_seconds": 0.0054925,
+          "process_cpu_seconds": 0.004649
+        }
+      ],
+      "peak_python_traced_bytes": 771883,
+      "peak_process_rss_bytes": 48726016,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 69632
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 14081,
           "write_calls": 24,
           "compressed_write_bytes": 66728,
           "hash_wall_ns": 53791,
           "hash_bytes": 67056,
-          "file_read_wall_ns": 57915,
+          "file_read_wall_ns": 63919,
           "read_calls": 10,
           "content_read_bytes": 67056
         }
@@ -1073,153 +1205,21 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2016256135598541,
-          "end_monotonic_ns": 2016256136764958,
-          "wall_seconds": 0.001166417,
-          "process_cpu_seconds": 0.000997
+          "start_monotonic_ns": 2016674192922958,
+          "end_monotonic_ns": 2016674207371166,
+          "wall_seconds": 0.014448208,
+          "process_cpu_seconds": 0.001128
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2016256131885291,
-          "end_monotonic_ns": 2016256136789166,
-          "wall_seconds": 0.004903875,
-          "process_cpu_seconds": 0.004664
+          "start_monotonic_ns": 2016674188989041,
+          "end_monotonic_ns": 2016674207402416,
+          "wall_seconds": 0.018413375,
+          "process_cpu_seconds": 0.005004
         }
       ],
       "peak_python_traced_bytes": 771883,
-      "peak_process_rss_bytes": 48758784,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 69632
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 1,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "archive-packing",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "archive-packing",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "archive-packing": {
-          "file_write_wall_ns": 15208,
-          "write_calls": 24,
-          "compressed_write_bytes": 66728,
-          "hash_wall_ns": 54083,
-          "hash_bytes": 67056,
-          "file_read_wall_ns": 57542,
-          "read_calls": 10,
-          "content_read_bytes": 67056
-        }
-      },
-      "spans": [
-        {
-          "phase": "archive-publication",
-          "start_monotonic_ns": 2016256848554083,
-          "end_monotonic_ns": 2016256849710041,
-          "wall_seconds": 0.001155958,
-          "process_cpu_seconds": 0.001077
-        },
-        {
-          "phase": "archive-packing",
-          "start_monotonic_ns": 2016256844502791,
-          "end_monotonic_ns": 2016256849732708,
-          "wall_seconds": 0.005229917,
-          "process_cpu_seconds": 0.005109
-        }
-      ],
-      "peak_python_traced_bytes": 771883,
-      "peak_process_rss_bytes": 49135616,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 69632
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 2,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "archive-packing",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "archive-packing",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "archive-packing": {
-          "file_write_wall_ns": 14418,
-          "write_calls": 24,
-          "compressed_write_bytes": 66728,
-          "hash_wall_ns": 55959,
-          "hash_bytes": 67056,
-          "file_read_wall_ns": 74456,
-          "read_calls": 10,
-          "content_read_bytes": 67056
-        }
-      },
-      "spans": [
-        {
-          "phase": "archive-publication",
-          "start_monotonic_ns": 2016257549504041,
-          "end_monotonic_ns": 2016257550871166,
-          "wall_seconds": 0.001367125,
-          "process_cpu_seconds": 0.001134
-        },
-        {
-          "phase": "archive-packing",
-          "start_monotonic_ns": 2016257545298958,
-          "end_monotonic_ns": 2016257550902291,
-          "wall_seconds": 0.005603333,
-          "process_cpu_seconds": 0.005015
-        }
-      ],
-      "peak_python_traced_bytes": 771883,
-      "peak_process_rss_bytes": 49119232,
+      "peak_process_rss_bytes": 48955392,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1258,17 +1258,17 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 31833,
+          "file_read_wall_ns": 28582,
           "read_calls": 4,
           "metadata_read_bytes": 277,
-          "file_write_wall_ns": 2499,
+          "file_write_wall_ns": 1917,
           "write_calls": 2,
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 89249,
+          "hash_wall_ns": 81336,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 62085,
+          "file_read_wall_ns": 57333,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -1276,10 +1276,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 105876,
+          "file_read_wall_ns": 83083,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 11041,
+          "file_write_wall_ns": 9626,
           "write_calls": 5,
           "content_write_bytes": 67056
         }
@@ -1287,56 +1287,56 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016258298302875,
-          "end_monotonic_ns": 2016258300599375,
-          "wall_seconds": 0.0022965,
-          "process_cpu_seconds": 0.001325
+          "start_monotonic_ns": 2016674963618125,
+          "end_monotonic_ns": 2016674965559708,
+          "wall_seconds": 0.001941583,
+          "process_cpu_seconds": 0.00112
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016258302387291,
-          "end_monotonic_ns": 2016258303692625,
-          "wall_seconds": 0.001305334,
-          "process_cpu_seconds": 0.001084
+          "start_monotonic_ns": 2016674967155541,
+          "end_monotonic_ns": 2016674968917875,
+          "wall_seconds": 0.001762334,
+          "process_cpu_seconds": 0.001087
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016258305957000,
-          "end_monotonic_ns": 2016258308733791,
-          "wall_seconds": 0.002776791,
-          "process_cpu_seconds": 0.001144
+          "start_monotonic_ns": 2016674970449458,
+          "end_monotonic_ns": 2016674972680541,
+          "wall_seconds": 0.002231083,
+          "process_cpu_seconds": 0.00104
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016258310066583,
-          "end_monotonic_ns": 2016258311139791,
-          "wall_seconds": 0.001073208,
-          "process_cpu_seconds": 0.000872
+          "start_monotonic_ns": 2016674974075041,
+          "end_monotonic_ns": 2016674975069041,
+          "wall_seconds": 0.000994,
+          "process_cpu_seconds": 0.000862
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016258312352500,
-          "end_monotonic_ns": 2016258313808500,
-          "wall_seconds": 0.001456,
-          "process_cpu_seconds": 0.001036
+          "start_monotonic_ns": 2016674976518875,
+          "end_monotonic_ns": 2016674977858250,
+          "wall_seconds": 0.001339375,
+          "process_cpu_seconds": 0.001118
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016258298266208,
-          "end_monotonic_ns": 2016258316036041,
-          "wall_seconds": 0.017769833,
-          "process_cpu_seconds": 0.011908
+          "start_monotonic_ns": 2016674963591083,
+          "end_monotonic_ns": 2016674979224791,
+          "wall_seconds": 0.015633708,
+          "process_cpu_seconds": 0.011904
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2016258271928875,
-          "end_monotonic_ns": 2016258324861375,
-          "wall_seconds": 0.0529325,
-          "process_cpu_seconds": 0.027308
+          "start_monotonic_ns": 2016674949057208,
+          "end_monotonic_ns": 2016674987102375,
+          "wall_seconds": 0.038045167,
+          "process_cpu_seconds": 0.026809
         }
       ],
-      "peak_python_traced_bytes": 503294,
-      "peak_process_rss_bytes": 48857088,
+      "peak_python_traced_bytes": 505656,
+      "peak_process_rss_bytes": 49053696,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1375,17 +1375,17 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 36500,
+          "file_read_wall_ns": 30376,
           "read_calls": 4,
           "metadata_read_bytes": 277,
-          "file_write_wall_ns": 1459,
+          "file_write_wall_ns": 1624,
           "write_calls": 2,
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 80706,
+          "hash_wall_ns": 88291,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 51709,
+          "file_read_wall_ns": 52752,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -1393,10 +1393,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 78669,
+          "file_read_wall_ns": 79669,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 9625,
+          "file_write_wall_ns": 8999,
           "write_calls": 5,
           "content_write_bytes": 67056
         }
@@ -1404,55 +1404,529 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259038380791,
-          "end_monotonic_ns": 2016259040118750,
-          "wall_seconds": 0.001737959,
-          "process_cpu_seconds": 0.001053
+          "start_monotonic_ns": 2016675717969250,
+          "end_monotonic_ns": 2016675719462166,
+          "wall_seconds": 0.001492916,
+          "process_cpu_seconds": 0.001116
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259041842666,
-          "end_monotonic_ns": 2016259045515958,
-          "wall_seconds": 0.003673292,
-          "process_cpu_seconds": 0.001029
+          "start_monotonic_ns": 2016675720917750,
+          "end_monotonic_ns": 2016675722009500,
+          "wall_seconds": 0.00109175,
+          "process_cpu_seconds": 0.000946
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259047122375,
-          "end_monotonic_ns": 2016259048962416,
-          "wall_seconds": 0.001840041,
-          "process_cpu_seconds": 0.000884
+          "start_monotonic_ns": 2016675724892791,
+          "end_monotonic_ns": 2016675726384625,
+          "wall_seconds": 0.001491834,
+          "process_cpu_seconds": 0.001066
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259050465500,
-          "end_monotonic_ns": 2016259051659541,
-          "wall_seconds": 0.001194041,
-          "process_cpu_seconds": 0.000822
+          "start_monotonic_ns": 2016675727990625,
+          "end_monotonic_ns": 2016675729334833,
+          "wall_seconds": 0.001344208,
+          "process_cpu_seconds": 0.000904
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259052914708,
-          "end_monotonic_ns": 2016259054429791,
-          "wall_seconds": 0.001515083,
-          "process_cpu_seconds": 0.000915
+          "start_monotonic_ns": 2016675730560541,
+          "end_monotonic_ns": 2016675731790875,
+          "wall_seconds": 0.001230334,
+          "process_cpu_seconds": 0.000967
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016259038341500,
-          "end_monotonic_ns": 2016259055986625,
-          "wall_seconds": 0.017645125,
-          "process_cpu_seconds": 0.010814
+          "start_monotonic_ns": 2016675717936833,
+          "end_monotonic_ns": 2016675733684333,
+          "wall_seconds": 0.0157475,
+          "process_cpu_seconds": 0.011606
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2016259000877583,
-          "end_monotonic_ns": 2016259065560583,
-          "wall_seconds": 0.064683,
-          "process_cpu_seconds": 0.025113
+          "start_monotonic_ns": 2016675700745458,
+          "end_monotonic_ns": 2016675740942000,
+          "wall_seconds": 0.040196542,
+          "process_cpu_seconds": 0.02628
         }
       ],
-      "peak_python_traced_bytes": 503369,
+      "peak_python_traced_bytes": 505671,
+      "peak_process_rss_bytes": 49102848,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 90112
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 31333,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 2000,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 98876,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 97583,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 102499,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 11127,
+          "write_calls": 5,
+          "content_write_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016676516300333,
+          "end_monotonic_ns": 2016676519122333,
+          "wall_seconds": 0.002822,
+          "process_cpu_seconds": 0.001473
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016676526737541,
+          "end_monotonic_ns": 2016676529282875,
+          "wall_seconds": 0.002545334,
+          "process_cpu_seconds": 0.001213
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016676531179041,
+          "end_monotonic_ns": 2016676532384833,
+          "wall_seconds": 0.001205792,
+          "process_cpu_seconds": 0.00105
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016676534415125,
+          "end_monotonic_ns": 2016676535584458,
+          "wall_seconds": 0.001169333,
+          "process_cpu_seconds": 0.00102
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016676541171458,
+          "end_monotonic_ns": 2016676542585083,
+          "wall_seconds": 0.001413625,
+          "process_cpu_seconds": 0.001216
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016676516260750,
+          "end_monotonic_ns": 2016676544088500,
+          "wall_seconds": 0.02782775,
+          "process_cpu_seconds": 0.013223
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2016676493797750,
+          "end_monotonic_ns": 2016676552476166,
+          "wall_seconds": 0.058678416,
+          "process_cpu_seconds": 0.029711
+        }
+      ],
+      "peak_python_traced_bytes": 505563,
+      "peak_process_rss_bytes": 49053696,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 90112
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 81408,
+          "file_read_wall_ns": 23790,
+          "read_calls": 7,
+          "spool_read_bytes": 67333,
+          "file_write_wall_ns": 5417,
+          "write_calls": 7,
+          "content_write_bytes": 67056,
+          "seek_forward_bytes": 4889,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 38917,
+          "read_calls": 4,
+          "compressed_read_bytes": 66546,
+          "file_write_wall_ns": 9208,
+          "write_calls": 3,
+          "spool_write_bytes": 81920
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 67333,
+          "file_read_wall_ns": 34496,
+          "read_calls": 15,
+          "spool_read_bytes": 14587
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 27958,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 77583,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 61417,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2016677231432416,
+          "end_monotonic_ns": 2016677231742875,
+          "wall_seconds": 0.000310459,
+          "process_cpu_seconds": 0.00031
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2016677232608250,
+          "end_monotonic_ns": 2016677233258416,
+          "wall_seconds": 0.000650166,
+          "process_cpu_seconds": 0.00065
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2016677233270666,
+          "end_monotonic_ns": 2016677238029208,
+          "wall_seconds": 0.004758542,
+          "process_cpu_seconds": 0.003038
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016677239257708,
+          "end_monotonic_ns": 2016677246391541,
+          "wall_seconds": 0.007133833,
+          "process_cpu_seconds": 0.00644
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2016677211588291,
+          "end_monotonic_ns": 2016677252231041,
+          "wall_seconds": 0.04064275,
+          "process_cpu_seconds": 0.02631
+        }
+      ],
+      "peak_python_traced_bytes": 541432,
+      "peak_process_rss_bytes": 49037312,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 172032
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 81408,
+          "file_read_wall_ns": 22792,
+          "read_calls": 7,
+          "spool_read_bytes": 67333,
+          "file_write_wall_ns": 5291,
+          "write_calls": 7,
+          "content_write_bytes": 67056,
+          "seek_forward_bytes": 4889,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 54500,
+          "read_calls": 4,
+          "compressed_read_bytes": 66546,
+          "file_write_wall_ns": 11333,
+          "write_calls": 3,
+          "spool_write_bytes": 81920
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 67333,
+          "file_read_wall_ns": 27001,
+          "read_calls": 15,
+          "spool_read_bytes": 14587
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 21500,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 68541,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 56374,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2016678017666666,
+          "end_monotonic_ns": 2016678018024916,
+          "wall_seconds": 0.00035825,
+          "process_cpu_seconds": 0.000358
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2016678018776000,
+          "end_monotonic_ns": 2016678019393750,
+          "wall_seconds": 0.00061775,
+          "process_cpu_seconds": 0.000618
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2016678019406125,
+          "end_monotonic_ns": 2016678023477791,
+          "wall_seconds": 0.004071666,
+          "process_cpu_seconds": 0.003206
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016678024805875,
+          "end_monotonic_ns": 2016678031621791,
+          "wall_seconds": 0.006815916,
+          "process_cpu_seconds": 0.006107
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2016677991569916,
+          "end_monotonic_ns": 2016678039291083,
+          "wall_seconds": 0.047721167,
+          "process_cpu_seconds": 0.026498
+        }
+      ],
+      "peak_python_traced_bytes": 541432,
+      "peak_process_rss_bytes": 49201152,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 172032
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 81408,
+          "file_read_wall_ns": 18042,
+          "read_calls": 7,
+          "spool_read_bytes": 67333,
+          "file_write_wall_ns": 6377,
+          "write_calls": 7,
+          "content_write_bytes": 67056,
+          "seek_forward_bytes": 4889,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 41958,
+          "read_calls": 4,
+          "compressed_read_bytes": 66546,
+          "file_write_wall_ns": 9208,
+          "write_calls": 3,
+          "spool_write_bytes": 81920
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 67333,
+          "file_read_wall_ns": 31584,
+          "read_calls": 15,
+          "spool_read_bytes": 14587
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 32208,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 75250,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 67666,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2016678730385041,
+          "end_monotonic_ns": 2016678730718166,
+          "wall_seconds": 0.000333125,
+          "process_cpu_seconds": 0.000333
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2016678731971875,
+          "end_monotonic_ns": 2016678732600041,
+          "wall_seconds": 0.000628166,
+          "process_cpu_seconds": 0.000628
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2016678732611625,
+          "end_monotonic_ns": 2016678772697750,
+          "wall_seconds": 0.040086125,
+          "process_cpu_seconds": 0.003747
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016678774103041,
+          "end_monotonic_ns": 2016678781870500,
+          "wall_seconds": 0.007767459,
+          "process_cpu_seconds": 0.00701
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2016678699367875,
+          "end_monotonic_ns": 2016678817350541,
+          "wall_seconds": 0.117982666,
+          "process_cpu_seconds": 0.028775
+        }
+      ],
+      "peak_python_traced_bytes": 541400,
       "peak_process_rss_bytes": 48709632,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
@@ -1460,480 +1934,6 @@
       "rendered_frames": 0,
       "kernel_storage_io_bytes": {
         "read_bytes": 0,
-        "write_bytes": 90112
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 2,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "directory-snapshot",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "directory-snapshot",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "directory-snapshot": {
-          "file_read_wall_ns": 31500,
-          "read_calls": 4,
-          "metadata_read_bytes": 277,
-          "file_write_wall_ns": 1749,
-          "write_calls": 2,
-          "metadata_write_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 95042,
-          "hash_bytes": 67058,
-          "file_read_wall_ns": 59957,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "snapshot-copy": {
-          "file_read_wall_ns": 98705,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "file_write_wall_ns": 14542,
-          "write_calls": 5,
-          "content_write_bytes": 67056
-        }
-      },
-      "spans": [
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259831207250,
-          "end_monotonic_ns": 2016259833396833,
-          "wall_seconds": 0.002189583,
-          "process_cpu_seconds": 0.001385
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259835890708,
-          "end_monotonic_ns": 2016259837799791,
-          "wall_seconds": 0.001909083,
-          "process_cpu_seconds": 0.001127
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259839687541,
-          "end_monotonic_ns": 2016259841046958,
-          "wall_seconds": 0.001359417,
-          "process_cpu_seconds": 0.001073
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259842466208,
-          "end_monotonic_ns": 2016259843561750,
-          "wall_seconds": 0.001095542,
-          "process_cpu_seconds": 0.000919
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016259844933208,
-          "end_monotonic_ns": 2016259846308833,
-          "wall_seconds": 0.001375625,
-          "process_cpu_seconds": 0.001026
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016259831163833,
-          "end_monotonic_ns": 2016259847602208,
-          "wall_seconds": 0.016438375,
-          "process_cpu_seconds": 0.012111
-        },
-        {
-          "phase": "directory-snapshot",
-          "start_monotonic_ns": 2016259771233041,
-          "end_monotonic_ns": 2016259853824500,
-          "wall_seconds": 0.082591459,
-          "process_cpu_seconds": 0.027728
-        }
-      ],
-      "peak_python_traced_bytes": 503238,
-      "peak_process_rss_bytes": 48906240,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 90112
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 3,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "directory-snapshot",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "archive-snapshot",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "archive-copy": {
-          "seek_calls": 7,
-          "seek_backward_bytes": 81408,
-          "file_read_wall_ns": 15293,
-          "read_calls": 7,
-          "spool_read_bytes": 67333,
-          "file_write_wall_ns": 4376,
-          "write_calls": 7,
-          "content_write_bytes": 67056,
-          "seek_forward_bytes": 4889,
-          "metadata_write_bytes": 277
-        },
-        "archive-inflate": {
-          "file_read_wall_ns": 40168,
-          "read_calls": 4,
-          "compressed_read_bytes": 66546,
-          "file_write_wall_ns": 8291,
-          "write_calls": 3,
-          "spool_write_bytes": 81920
-        },
-        "archive-preflight": {
-          "seek_calls": 8,
-          "seek_forward_bytes": 67333,
-          "file_read_wall_ns": 27832,
-          "read_calls": 15,
-          "spool_read_bytes": 14587
-        },
-        "archive-snapshot": {
-          "file_read_wall_ns": 17291,
-          "read_calls": 4,
-          "metadata_read_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 64084,
-          "hash_bytes": 67058,
-          "file_read_wall_ns": 50251,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        }
-      },
-      "spans": [
-        {
-          "phase": "archive-inflate",
-          "start_monotonic_ns": 2016260516711791,
-          "end_monotonic_ns": 2016260517004833,
-          "wall_seconds": 0.000293042,
-          "process_cpu_seconds": 0.000294
-        },
-        {
-          "phase": "archive-preflight",
-          "start_monotonic_ns": 2016260517643916,
-          "end_monotonic_ns": 2016260518231208,
-          "wall_seconds": 0.000587292,
-          "process_cpu_seconds": 0.000587
-        },
-        {
-          "phase": "archive-copy",
-          "start_monotonic_ns": 2016260518242291,
-          "end_monotonic_ns": 2016260521333333,
-          "wall_seconds": 0.003091042,
-          "process_cpu_seconds": 0.00249
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016260522426708,
-          "end_monotonic_ns": 2016260528881458,
-          "wall_seconds": 0.00645475,
-          "process_cpu_seconds": 0.00558
-        },
-        {
-          "phase": "archive-snapshot",
-          "start_monotonic_ns": 2016260500033583,
-          "end_monotonic_ns": 2016260539344208,
-          "wall_seconds": 0.039310625,
-          "process_cpu_seconds": 0.023355
-        }
-      ],
-      "peak_python_traced_bytes": 539052,
-      "peak_process_rss_bytes": 48873472,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 172032
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 1,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "archive-snapshot",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "archive-snapshot",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "archive-copy": {
-          "seek_calls": 7,
-          "seek_backward_bytes": 81408,
-          "file_read_wall_ns": 14500,
-          "read_calls": 7,
-          "spool_read_bytes": 67333,
-          "file_write_wall_ns": 5166,
-          "write_calls": 7,
-          "content_write_bytes": 67056,
-          "seek_forward_bytes": 4889,
-          "metadata_write_bytes": 277
-        },
-        "archive-inflate": {
-          "file_read_wall_ns": 53334,
-          "read_calls": 4,
-          "compressed_read_bytes": 66546,
-          "file_write_wall_ns": 8916,
-          "write_calls": 3,
-          "spool_write_bytes": 81920
-        },
-        "archive-preflight": {
-          "seek_calls": 8,
-          "seek_forward_bytes": 67333,
-          "file_read_wall_ns": 32458,
-          "read_calls": 15,
-          "spool_read_bytes": 14587
-        },
-        "archive-snapshot": {
-          "file_read_wall_ns": 28374,
-          "read_calls": 4,
-          "metadata_read_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 83000,
-          "hash_bytes": 67058,
-          "file_read_wall_ns": 69667,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        }
-      },
-      "spans": [
-        {
-          "phase": "archive-inflate",
-          "start_monotonic_ns": 2016261233618708,
-          "end_monotonic_ns": 2016261233978541,
-          "wall_seconds": 0.000359833,
-          "process_cpu_seconds": 0.000359
-        },
-        {
-          "phase": "archive-preflight",
-          "start_monotonic_ns": 2016261238180458,
-          "end_monotonic_ns": 2016261238819375,
-          "wall_seconds": 0.000638917,
-          "process_cpu_seconds": 0.000639
-        },
-        {
-          "phase": "archive-copy",
-          "start_monotonic_ns": 2016261238833708,
-          "end_monotonic_ns": 2016261242248833,
-          "wall_seconds": 0.003415125,
-          "process_cpu_seconds": 0.002656
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016261243299250,
-          "end_monotonic_ns": 2016261250398583,
-          "wall_seconds": 0.007099333,
-          "process_cpu_seconds": 0.006152
-        },
-        {
-          "phase": "archive-snapshot",
-          "start_monotonic_ns": 2016261187813541,
-          "end_monotonic_ns": 2016261256105541,
-          "wall_seconds": 0.068292,
-          "process_cpu_seconds": 0.025788
-        }
-      ],
-      "peak_python_traced_bytes": 539004,
-      "peak_process_rss_bytes": 48889856,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 172032
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 2,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "archive-snapshot",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "archive-snapshot",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "archive-copy": {
-          "seek_calls": 7,
-          "seek_backward_bytes": 81408,
-          "file_read_wall_ns": 14956,
-          "read_calls": 7,
-          "spool_read_bytes": 67333,
-          "file_write_wall_ns": 5376,
-          "write_calls": 7,
-          "content_write_bytes": 67056,
-          "seek_forward_bytes": 4889,
-          "metadata_write_bytes": 277
-        },
-        "archive-inflate": {
-          "file_read_wall_ns": 45083,
-          "read_calls": 4,
-          "compressed_read_bytes": 66546,
-          "file_write_wall_ns": 8918,
-          "write_calls": 3,
-          "spool_write_bytes": 81920
-        },
-        "archive-preflight": {
-          "seek_calls": 8,
-          "seek_forward_bytes": 67333,
-          "file_read_wall_ns": 36457,
-          "read_calls": 15,
-          "spool_read_bytes": 14587
-        },
-        "archive-snapshot": {
-          "file_read_wall_ns": 20708,
-          "read_calls": 4,
-          "metadata_read_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 78543,
-          "hash_bytes": 67058,
-          "file_read_wall_ns": 69167,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        }
-      },
-      "spans": [
-        {
-          "phase": "archive-inflate",
-          "start_monotonic_ns": 2016261940314583,
-          "end_monotonic_ns": 2016261940634416,
-          "wall_seconds": 0.000319833,
-          "process_cpu_seconds": 0.000319
-        },
-        {
-          "phase": "archive-preflight",
-          "start_monotonic_ns": 2016261941286583,
-          "end_monotonic_ns": 2016261941900291,
-          "wall_seconds": 0.000613708,
-          "process_cpu_seconds": 0.000613
-        },
-        {
-          "phase": "archive-copy",
-          "start_monotonic_ns": 2016261941916791,
-          "end_monotonic_ns": 2016261945582250,
-          "wall_seconds": 0.003665459,
-          "process_cpu_seconds": 0.002895
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016261946707875,
-          "end_monotonic_ns": 2016261953684541,
-          "wall_seconds": 0.006976666,
-          "process_cpu_seconds": 0.006276
-        },
-        {
-          "phase": "archive-snapshot",
-          "start_monotonic_ns": 2016261923950000,
-          "end_monotonic_ns": 2016261971190750,
-          "wall_seconds": 0.04724075,
-          "process_cpu_seconds": 0.025267
-        }
-      ],
-      "peak_python_traced_bytes": 539052,
-      "peak_process_rss_bytes": 48857088,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
         "write_bytes": 172032
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
@@ -1967,11 +1967,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 779668,
+          "hash_wall_ns": 1129626,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 847331,
+          "network_read_wall_ns": 2013958,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 444170,
+          "file_write_wall_ns": 410582,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
@@ -1979,500 +1979,95 @@
           "existing_progress_dispatches": 27
         },
         "directory-publication": {
-          "file_write_wall_ns": 2500,
-          "write_calls": 3,
-          "metadata_write_bytes": 360
-        },
-        "graph-discovery": {
-          "existing_progress_dispatches": 6,
-          "hash_wall_ns": 23623,
-          "hash_bytes": 1525,
-          "file_read_wall_ns": 40957,
-          "read_calls": 6,
-          "content_read_bytes": 1523,
-          "file_write_wall_ns": 791,
-          "write_calls": 1,
-          "content_write_bytes": 2,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "graph-verification": {
-          "existing_progress_dispatches": 5,
-          "hash_wall_ns": 481172,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 195540,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "parallel-pull": {
-          "file_read_wall_ns": 14958,
-          "read_calls": 2,
-          "metadata_read_bytes": 586,
-          "existing_progress_dispatches": 5
-        }
-      },
-      "spans": [
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016262625268333,
-          "end_monotonic_ns": 2016262633591416,
-          "wall_seconds": 0.008323083,
-          "process_cpu_seconds": 0.003796
-        },
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016262640309625,
-          "end_monotonic_ns": 2016262643647500,
-          "wall_seconds": 0.003337875,
-          "process_cpu_seconds": 0.003012
-        },
-        {
-          "phase": "graph-discovery",
-          "start_monotonic_ns": 2016262638701166,
-          "end_monotonic_ns": 2016262648024333,
-          "wall_seconds": 0.009323167,
-          "process_cpu_seconds": 0.008374
-        },
-        {
-          "phase": "blob-acquisition",
-          "start_monotonic_ns": 2016262648068916,
-          "end_monotonic_ns": 2016262682011541,
-          "wall_seconds": 0.033942625,
-          "process_cpu_seconds": 0.01497
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016262682042583,
-          "end_monotonic_ns": 2016262688824166,
-          "wall_seconds": 0.006781583,
-          "process_cpu_seconds": 0.006515
-        },
-        {
-          "phase": "directory-publication",
-          "start_monotonic_ns": 2016262689060625,
-          "end_monotonic_ns": 2016262692859083,
-          "wall_seconds": 0.003798458,
-          "process_cpu_seconds": 0.0028
-        },
-        {
-          "phase": "parallel-pull",
-          "start_monotonic_ns": 2016262613900416,
-          "end_monotonic_ns": 2016262693797291,
-          "wall_seconds": 0.079896875,
-          "process_cpu_seconds": 0.046796
-        }
-      ],
-      "peak_python_traced_bytes": 793346,
-      "peak_process_rss_bytes": 51871744,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 1077248
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 1,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "parallel-pull",
-        "--shape",
-        "shared"
-      ]
-    },
-    {
-      "case": "parallel-pull",
-      "shape": "shared",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 1050116,
-        "document_bytes": 1521,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 1050279,
-        "expanded_tar_bytes": 1064960
-      },
-      "observed": {
-        "acquisition": {
-          "existing_progress_dispatches": 8,
-          "hash_wall_ns": 1049252,
-          "hash_bytes": 1050114,
-          "network_read_wall_ns": 1367958,
-          "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 490166,
-          "write_calls": 19,
-          "receive_write_bytes": 1050114
-        },
-        "blob-acquisition": {
-          "existing_progress_dispatches": 27
-        },
-        "directory-publication": {
-          "file_write_wall_ns": 3458,
-          "write_calls": 3,
-          "metadata_write_bytes": 360
-        },
-        "graph-discovery": {
-          "existing_progress_dispatches": 6,
-          "hash_wall_ns": 32293,
-          "hash_bytes": 1525,
-          "file_read_wall_ns": 46375,
-          "read_calls": 6,
-          "content_read_bytes": 1523,
-          "file_write_wall_ns": 1250,
-          "write_calls": 1,
-          "content_write_bytes": 2,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "graph-verification": {
-          "existing_progress_dispatches": 5,
-          "hash_wall_ns": 495333,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 230792,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "parallel-pull": {
-          "file_read_wall_ns": 15292,
-          "read_calls": 2,
-          "metadata_read_bytes": 586,
-          "existing_progress_dispatches": 5
-        }
-      },
-      "spans": [
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016263418278875,
-          "end_monotonic_ns": 2016263423053625,
-          "wall_seconds": 0.00477475,
-          "process_cpu_seconds": 0.003967
-        },
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016263433587541,
-          "end_monotonic_ns": 2016263436959833,
-          "wall_seconds": 0.003372292,
-          "process_cpu_seconds": 0.003094
-        },
-        {
-          "phase": "graph-discovery",
-          "start_monotonic_ns": 2016263431935583,
-          "end_monotonic_ns": 2016263441359458,
-          "wall_seconds": 0.009423875,
-          "process_cpu_seconds": 0.00872
-        },
-        {
-          "phase": "blob-acquisition",
-          "start_monotonic_ns": 2016263441411875,
-          "end_monotonic_ns": 2016263459001416,
-          "wall_seconds": 0.017589541,
-          "process_cpu_seconds": 0.015683
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016263459035333,
-          "end_monotonic_ns": 2016263466157166,
-          "wall_seconds": 0.007121833,
-          "process_cpu_seconds": 0.006719
-        },
-        {
-          "phase": "directory-publication",
-          "start_monotonic_ns": 2016263466408958,
-          "end_monotonic_ns": 2016263469890250,
-          "wall_seconds": 0.003481292,
-          "process_cpu_seconds": 0.002981
-        },
-        {
-          "phase": "parallel-pull",
-          "start_monotonic_ns": 2016263389003916,
-          "end_monotonic_ns": 2016263471021833,
-          "wall_seconds": 0.082017917,
-          "process_cpu_seconds": 0.048917
-        }
-      ],
-      "peak_python_traced_bytes": 914592,
-      "peak_process_rss_bytes": 52215808,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 1077248
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 2,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "parallel-pull",
-        "--shape",
-        "shared"
-      ]
-    },
-    {
-      "case": "parallel-pull",
-      "shape": "shared",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 1050116,
-        "document_bytes": 1521,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 1050279,
-        "expanded_tar_bytes": 1064960
-      },
-      "observed": {
-        "acquisition": {
-          "existing_progress_dispatches": 8,
-          "hash_wall_ns": 645499,
-          "hash_bytes": 1050114,
-          "network_read_wall_ns": 1340246,
-          "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 353459,
-          "write_calls": 19,
-          "receive_write_bytes": 1050114
-        },
-        "blob-acquisition": {
-          "existing_progress_dispatches": 27
-        },
-        "directory-publication": {
-          "file_write_wall_ns": 2375,
-          "write_calls": 3,
-          "metadata_write_bytes": 360
-        },
-        "graph-discovery": {
-          "existing_progress_dispatches": 6,
-          "hash_wall_ns": 24167,
-          "hash_bytes": 1525,
-          "file_read_wall_ns": 32166,
-          "read_calls": 6,
-          "content_read_bytes": 1523,
-          "file_write_wall_ns": 833,
-          "write_calls": 1,
-          "content_write_bytes": 2,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "graph-verification": {
-          "existing_progress_dispatches": 5,
-          "hash_wall_ns": 500205,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 193668,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "parallel-pull": {
-          "file_read_wall_ns": 16667,
-          "read_calls": 2,
-          "metadata_read_bytes": 586,
-          "existing_progress_dispatches": 5
-        }
-      },
-      "spans": [
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016264191228916,
-          "end_monotonic_ns": 2016264197211458,
-          "wall_seconds": 0.005982542,
-          "process_cpu_seconds": 0.004459
-        },
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016264200772375,
-          "end_monotonic_ns": 2016264204340666,
-          "wall_seconds": 0.003568291,
-          "process_cpu_seconds": 0.003114
-        },
-        {
-          "phase": "graph-discovery",
-          "start_monotonic_ns": 2016264199150416,
-          "end_monotonic_ns": 2016264211273291,
-          "wall_seconds": 0.012122875,
-          "process_cpu_seconds": 0.008256
-        },
-        {
-          "phase": "blob-acquisition",
-          "start_monotonic_ns": 2016264211318583,
-          "end_monotonic_ns": 2016264226531000,
-          "wall_seconds": 0.015212417,
-          "process_cpu_seconds": 0.014799
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016264226555541,
-          "end_monotonic_ns": 2016264233654041,
-          "wall_seconds": 0.0070985,
-          "process_cpu_seconds": 0.006745
-        },
-        {
-          "phase": "directory-publication",
-          "start_monotonic_ns": 2016264233895041,
-          "end_monotonic_ns": 2016264237229666,
-          "wall_seconds": 0.003334625,
-          "process_cpu_seconds": 0.002831
-        },
-        {
-          "phase": "parallel-pull",
-          "start_monotonic_ns": 2016264173341041,
-          "end_monotonic_ns": 2016264238164500,
-          "wall_seconds": 0.064823459,
-          "process_cpu_seconds": 0.047642
-        }
-      ],
-      "peak_python_traced_bytes": 784395,
-      "peak_process_rss_bytes": 53248000,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 1077248
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 3,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "parallel-pull",
-        "--shape",
-        "shared"
-      ]
-    },
-    {
-      "case": "legacy-pull",
-      "shape": "shared",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 1050116,
-        "document_bytes": 1521,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 1050279,
-        "expanded_tar_bytes": 1064960
-      },
-      "observed": {
-        "acquisition": {
-          "existing_progress_dispatches": 33,
-          "hash_wall_ns": 500287,
-          "hash_bytes": 1050114,
-          "network_read_wall_ns": 608289,
-          "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 251748,
-          "write_calls": 19,
-          "receive_write_bytes": 1050114
-        },
-        "directory-publication": {
-          "file_write_wall_ns": 2209,
-          "write_calls": 3,
-          "metadata_write_bytes": 360
-        },
-        "graph-verification": {
-          "existing_progress_dispatches": 10,
-          "hash_wall_ns": 511420,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 204790,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
           "file_write_wall_ns": 3541,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 26750,
+          "hash_bytes": 1525,
+          "file_read_wall_ns": 40124,
+          "read_calls": 6,
+          "content_read_bytes": 1523,
+          "file_write_wall_ns": 834,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
           "descriptor_occurrences": 7,
           "reused_references": 2
         },
-        "legacy-pull": {
-          "file_read_wall_ns": 19208,
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 491121,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 183003,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 16500,
           "read_calls": 2,
-          "metadata_read_bytes": 586
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
         }
       },
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016264997257416,
-          "end_monotonic_ns": 2016265003502000,
-          "wall_seconds": 0.006244584,
-          "process_cpu_seconds": 0.004863
+          "start_monotonic_ns": 2016679572437708,
+          "end_monotonic_ns": 2016679578824583,
+          "wall_seconds": 0.006386875,
+          "process_cpu_seconds": 0.004233
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016265018988083,
-          "end_monotonic_ns": 2016265022543000,
-          "wall_seconds": 0.003554917,
-          "process_cpu_seconds": 0.003195
+          "start_monotonic_ns": 2016679582056958,
+          "end_monotonic_ns": 2016679585181416,
+          "wall_seconds": 0.003124458,
+          "process_cpu_seconds": 0.002894
         },
         {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016265028610625,
-          "end_monotonic_ns": 2016265031918416,
-          "wall_seconds": 0.003307791,
-          "process_cpu_seconds": 0.002995
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2016679580571333,
+          "end_monotonic_ns": 2016679590979083,
+          "wall_seconds": 0.01040775,
+          "process_cpu_seconds": 0.008553
         },
         {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016265035420125,
-          "end_monotonic_ns": 2016265040124666,
-          "wall_seconds": 0.004704541,
-          "process_cpu_seconds": 0.004573
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2016679591029375,
+          "end_monotonic_ns": 2016679606132416,
+          "wall_seconds": 0.015103041,
+          "process_cpu_seconds": 0.015476
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016265017016125,
-          "end_monotonic_ns": 2016265042892250,
-          "wall_seconds": 0.025876125,
-          "process_cpu_seconds": 0.02125
+          "start_monotonic_ns": 2016679606161666,
+          "end_monotonic_ns": 2016679613906000,
+          "wall_seconds": 0.007744334,
+          "process_cpu_seconds": 0.006915
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016265043090083,
-          "end_monotonic_ns": 2016265046629250,
-          "wall_seconds": 0.003539167,
-          "process_cpu_seconds": 0.002849
+          "start_monotonic_ns": 2016679614166375,
+          "end_monotonic_ns": 2016679619515541,
+          "wall_seconds": 0.005349166,
+          "process_cpu_seconds": 0.00333
         },
         {
-          "phase": "legacy-pull",
-          "start_monotonic_ns": 2016264976639000,
-          "end_monotonic_ns": 2016265047375166,
-          "wall_seconds": 0.070736166,
-          "process_cpu_seconds": 0.039622
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2016679558366125,
+          "end_monotonic_ns": 2016679620906125,
+          "wall_seconds": 0.06254,
+          "process_cpu_seconds": 0.050458
         }
       ],
-      "peak_python_traced_bytes": 685327,
-      "peak_process_rss_bytes": 52068352,
+      "peak_python_traced_bytes": 915347,
+      "peak_process_rss_bytes": 52314112,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2489,13 +2084,13 @@
         "-m",
         "regshape.tests.benchmark_validation_progress",
         "--worker",
-        "legacy-pull",
+        "parallel-pull",
         "--shape",
         "shared"
       ]
     },
     {
-      "case": "legacy-pull",
+      "case": "parallel-pull",
       "shape": "shared",
       "filesystem": "APFS",
       "source_expectations": {
@@ -2511,93 +2106,108 @@
       },
       "observed": {
         "acquisition": {
-          "existing_progress_dispatches": 33,
-          "hash_wall_ns": 505042,
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 874666,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 535040,
+          "network_read_wall_ns": 1336208,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 261499,
+          "file_write_wall_ns": 396374,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 27
+        },
         "directory-publication": {
-          "file_write_wall_ns": 2210,
+          "file_write_wall_ns": 3250,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
-        "graph-verification": {
-          "existing_progress_dispatches": 10,
-          "hash_wall_ns": 491253,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 169373,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "file_write_wall_ns": 750,
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 40749,
+          "hash_bytes": 1525,
+          "file_read_wall_ns": 51750,
+          "read_calls": 6,
+          "content_read_bytes": 1523,
+          "file_write_wall_ns": 1375,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
           "descriptor_occurrences": 7,
           "reused_references": 2
         },
-        "legacy-pull": {
-          "file_read_wall_ns": 12500,
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 491458,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 178706,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 16042,
           "read_calls": 2,
-          "metadata_read_bytes": 586
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
         }
       },
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016265744634208,
-          "end_monotonic_ns": 2016265749592291,
-          "wall_seconds": 0.004958083,
-          "process_cpu_seconds": 0.004127
+          "start_monotonic_ns": 2016680510276666,
+          "end_monotonic_ns": 2016680516375500,
+          "wall_seconds": 0.006098834,
+          "process_cpu_seconds": 0.005019
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016265753412041,
-          "end_monotonic_ns": 2016265756733958,
-          "wall_seconds": 0.003321917,
-          "process_cpu_seconds": 0.002903
+          "start_monotonic_ns": 2016680520601750,
+          "end_monotonic_ns": 2016680524595666,
+          "wall_seconds": 0.003993916,
+          "process_cpu_seconds": 0.00321
         },
         {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016265762328041,
-          "end_monotonic_ns": 2016265765436166,
-          "wall_seconds": 0.003108125,
-          "process_cpu_seconds": 0.002663
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2016680518709500,
+          "end_monotonic_ns": 2016680530801833,
+          "wall_seconds": 0.012092333,
+          "process_cpu_seconds": 0.009514
         },
         {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016265774124083,
-          "end_monotonic_ns": 2016265779174083,
-          "wall_seconds": 0.00505,
-          "process_cpu_seconds": 0.004411
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2016680530861208,
+          "end_monotonic_ns": 2016680545315791,
+          "wall_seconds": 0.014454583,
+          "process_cpu_seconds": 0.015667
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016265751792208,
-          "end_monotonic_ns": 2016265784337416,
-          "wall_seconds": 0.032545208,
-          "process_cpu_seconds": 0.019277
+          "start_monotonic_ns": 2016680545347250,
+          "end_monotonic_ns": 2016680552835291,
+          "wall_seconds": 0.007488041,
+          "process_cpu_seconds": 0.007249
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016265784519250,
-          "end_monotonic_ns": 2016265793756375,
-          "wall_seconds": 0.009237125,
-          "process_cpu_seconds": 0.002799
+          "start_monotonic_ns": 2016680553096916,
+          "end_monotonic_ns": 2016680560386916,
+          "wall_seconds": 0.00729,
+          "process_cpu_seconds": 0.003523
         },
         {
-          "phase": "legacy-pull",
-          "start_monotonic_ns": 2016265731592791,
-          "end_monotonic_ns": 2016265794471583,
-          "wall_seconds": 0.062878792,
-          "process_cpu_seconds": 0.035744
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2016680407564708,
+          "end_monotonic_ns": 2016680562213000,
+          "wall_seconds": 0.154648292,
+          "process_cpu_seconds": 0.055016
         }
       ],
-      "peak_python_traced_bytes": 685056,
-      "peak_process_rss_bytes": 52838400,
+      "peak_python_traced_bytes": 796887,
+      "peak_process_rss_bytes": 52232192,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2614,7 +2224,147 @@
         "-m",
         "regshape.tests.benchmark_validation_progress",
         "--worker",
-        "legacy-pull",
+        "parallel-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "parallel-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 1182542,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 1545249,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 337833,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 27
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 3749,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 34417,
+          "hash_bytes": 1525,
+          "file_read_wall_ns": 47584,
+          "read_calls": 6,
+          "content_read_bytes": 1523,
+          "file_write_wall_ns": 1209,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 494249,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 209000,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 20291,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016681291998541,
+          "end_monotonic_ns": 2016681299144791,
+          "wall_seconds": 0.00714625,
+          "process_cpu_seconds": 0.004196
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016681308670125,
+          "end_monotonic_ns": 2016681312435250,
+          "wall_seconds": 0.003765125,
+          "process_cpu_seconds": 0.003385
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2016681306938250,
+          "end_monotonic_ns": 2016681318360916,
+          "wall_seconds": 0.011422666,
+          "process_cpu_seconds": 0.009344
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2016681318407916,
+          "end_monotonic_ns": 2016681342744041,
+          "wall_seconds": 0.024336125,
+          "process_cpu_seconds": 0.016168
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016681342774916,
+          "end_monotonic_ns": 2016681350821708,
+          "wall_seconds": 0.008046792,
+          "process_cpu_seconds": 0.007356
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2016681351088875,
+          "end_monotonic_ns": 2016681355440208,
+          "wall_seconds": 0.004351333,
+          "process_cpu_seconds": 0.00343
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2016681268079333,
+          "end_monotonic_ns": 2016681356452083,
+          "wall_seconds": 0.08837275,
+          "process_cpu_seconds": 0.052707
+        }
+      ],
+      "peak_python_traced_bytes": 986713,
+      "peak_process_rss_bytes": 52445184,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 1077248
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
         "--shape",
         "shared"
       ]
@@ -2637,27 +2387,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 33,
-          "hash_wall_ns": 515288,
+          "hash_wall_ns": 503374,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 638039,
+          "network_read_wall_ns": 623420,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 316541,
+          "file_write_wall_ns": 294418,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
         "directory-publication": {
-          "file_write_wall_ns": 2709,
+          "file_write_wall_ns": 3250,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 491169,
+          "hash_wall_ns": 511419,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 192832,
+          "file_read_wall_ns": 233291,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 1167,
+          "file_write_wall_ns": 1500,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -2665,7 +2415,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 12709,
+          "file_read_wall_ns": 18209,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -2673,56 +2423,306 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016266558776625,
-          "end_monotonic_ns": 2016266564830791,
-          "wall_seconds": 0.006054166,
-          "process_cpu_seconds": 0.004235
+          "start_monotonic_ns": 2016682189440791,
+          "end_monotonic_ns": 2016682198547083,
+          "wall_seconds": 0.009106292,
+          "process_cpu_seconds": 0.004678
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016266568879000,
-          "end_monotonic_ns": 2016266572297708,
-          "wall_seconds": 0.003418708,
-          "process_cpu_seconds": 0.002734
+          "start_monotonic_ns": 2016682204343250,
+          "end_monotonic_ns": 2016682207908750,
+          "wall_seconds": 0.0035655,
+          "process_cpu_seconds": 0.002937
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2016266580510750,
-          "end_monotonic_ns": 2016266584107500,
-          "wall_seconds": 0.00359675,
-          "process_cpu_seconds": 0.003236
-        },
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2016266586933166,
-          "end_monotonic_ns": 2016266591750583,
-          "wall_seconds": 0.004817417,
-          "process_cpu_seconds": 0.004815
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2016266566972541,
-          "end_monotonic_ns": 2016266595239416,
-          "wall_seconds": 0.028266875,
-          "process_cpu_seconds": 0.020668
-        },
-        {
-          "phase": "directory-publication",
-          "start_monotonic_ns": 2016266595441625,
-          "end_monotonic_ns": 2016266601140083,
-          "wall_seconds": 0.005698458,
+          "start_monotonic_ns": 2016682218641458,
+          "end_monotonic_ns": 2016682225085750,
+          "wall_seconds": 0.006444292,
           "process_cpu_seconds": 0.003126
         },
         {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016682230131541,
+          "end_monotonic_ns": 2016682235363791,
+          "wall_seconds": 0.00523225,
+          "process_cpu_seconds": 0.005061
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016682202756541,
+          "end_monotonic_ns": 2016682258143833,
+          "wall_seconds": 0.055387292,
+          "process_cpu_seconds": 0.021907
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2016682258356166,
+          "end_monotonic_ns": 2016682262773583,
+          "wall_seconds": 0.004417417,
+          "process_cpu_seconds": 0.003446
+        },
+        {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2016266545933166,
-          "end_monotonic_ns": 2016266601982458,
-          "wall_seconds": 0.056049292,
-          "process_cpu_seconds": 0.037838
+          "start_monotonic_ns": 2016682171075458,
+          "end_monotonic_ns": 2016682263683708,
+          "wall_seconds": 0.09260825,
+          "process_cpu_seconds": 0.040539
         }
       ],
-      "peak_python_traced_bytes": 684707,
-      "peak_process_rss_bytes": 51970048,
+      "peak_python_traced_bytes": 687047,
+      "peak_process_rss_bytes": 52166656,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 1077248
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 33,
+          "hash_wall_ns": 501626,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 640665,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 278206,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 5042,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 487790,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 191499,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 2458,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 13709,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016683098759833,
+          "end_monotonic_ns": 2016683103907000,
+          "wall_seconds": 0.005147167,
+          "process_cpu_seconds": 0.004346
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016683107428791,
+          "end_monotonic_ns": 2016683110842958,
+          "wall_seconds": 0.003414167,
+          "process_cpu_seconds": 0.003045
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016683124573250,
+          "end_monotonic_ns": 2016683128106750,
+          "wall_seconds": 0.0035335,
+          "process_cpu_seconds": 0.003243
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016683130678333,
+          "end_monotonic_ns": 2016683136664333,
+          "wall_seconds": 0.005986,
+          "process_cpu_seconds": 0.004918
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016683105815041,
+          "end_monotonic_ns": 2016683139643250,
+          "wall_seconds": 0.033828209,
+          "process_cpu_seconds": 0.021213
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2016683139839041,
+          "end_monotonic_ns": 2016683145284250,
+          "wall_seconds": 0.005445209,
+          "process_cpu_seconds": 0.003034
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2016683073845625,
+          "end_monotonic_ns": 2016683146043375,
+          "wall_seconds": 0.07219775,
+          "process_cpu_seconds": 0.038677
+        }
+      ],
+      "peak_python_traced_bytes": 620740,
+      "peak_process_rss_bytes": 51773440,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 1077248
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "legacy-pull",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "legacy-pull",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 33,
+          "hash_wall_ns": 515291,
+          "hash_bytes": 1050114,
+          "network_read_wall_ns": 642042,
+          "network_receive_bytes": 1050114,
+          "file_write_wall_ns": 284459,
+          "write_calls": 19,
+          "receive_write_bytes": 1050114
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 2083,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 10,
+          "hash_wall_ns": 504253,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 191873,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 3375,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "legacy-pull": {
+          "file_read_wall_ns": 15751,
+          "read_calls": 2,
+          "metadata_read_bytes": 586
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016684072991750,
+          "end_monotonic_ns": 2016684083902041,
+          "wall_seconds": 0.010910291,
+          "process_cpu_seconds": 0.004571
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016684093468791,
+          "end_monotonic_ns": 2016684099154125,
+          "wall_seconds": 0.005685334,
+          "process_cpu_seconds": 0.003123
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016684104901875,
+          "end_monotonic_ns": 2016684108497750,
+          "wall_seconds": 0.003595875,
+          "process_cpu_seconds": 0.002936
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016684110982750,
+          "end_monotonic_ns": 2016684116657583,
+          "wall_seconds": 0.005674833,
+          "process_cpu_seconds": 0.005021
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016684091478916,
+          "end_monotonic_ns": 2016684119790666,
+          "wall_seconds": 0.02831175,
+          "process_cpu_seconds": 0.022064
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2016684119964333,
+          "end_monotonic_ns": 2016684124571500,
+          "wall_seconds": 0.004607167,
+          "process_cpu_seconds": 0.00306
+        },
+        {
+          "phase": "legacy-pull",
+          "start_monotonic_ns": 2016684058663125,
+          "end_monotonic_ns": 2016684125808791,
+          "wall_seconds": 0.067145666,
+          "process_cpu_seconds": 0.04006
+        }
+      ],
+      "peak_python_traced_bytes": 621323,
+      "peak_process_rss_bytes": 52002816,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2761,7 +2761,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 6541,
+          "file_write_wall_ns": 4166,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -2769,21 +2769,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016267313385291,
-          "end_monotonic_ns": 2016267318834625,
-          "wall_seconds": 0.005449334,
-          "process_cpu_seconds": 0.003268
+          "start_monotonic_ns": 2016684853168833,
+          "end_monotonic_ns": 2016684860908500,
+          "wall_seconds": 0.007739667,
+          "process_cpu_seconds": 0.00302
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016267313370333,
-          "end_monotonic_ns": 2016267318855666,
-          "wall_seconds": 0.005485333,
-          "process_cpu_seconds": 0.0033
+          "start_monotonic_ns": 2016684853157458,
+          "end_monotonic_ns": 2016684860921416,
+          "wall_seconds": 0.007763958,
+          "process_cpu_seconds": 0.003042
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 51445760,
+      "peak_process_rss_bytes": 50970624,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2822,7 +2822,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 4666,
+          "file_write_wall_ns": 4334,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -2830,21 +2830,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016268067903916,
-          "end_monotonic_ns": 2016268072753375,
-          "wall_seconds": 0.004849459,
-          "process_cpu_seconds": 0.002633
+          "start_monotonic_ns": 2016685595880291,
+          "end_monotonic_ns": 2016685600310500,
+          "wall_seconds": 0.004430209,
+          "process_cpu_seconds": 0.002752
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016268067892291,
-          "end_monotonic_ns": 2016268072764750,
-          "wall_seconds": 0.004872459,
-          "process_cpu_seconds": 0.002655
+          "start_monotonic_ns": 2016685595869083,
+          "end_monotonic_ns": 2016685600321833,
+          "wall_seconds": 0.00445275,
+          "process_cpu_seconds": 0.002773
         }
       ],
-      "peak_python_traced_bytes": 180746,
-      "peak_process_rss_bytes": 51363840,
+      "peak_python_traced_bytes": 180714,
+      "peak_process_rss_bytes": 51200000,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2883,7 +2883,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 5292,
+          "file_write_wall_ns": 5333,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -2891,21 +2891,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016268899270750,
-          "end_monotonic_ns": 2016268902592291,
-          "wall_seconds": 0.003321541,
-          "process_cpu_seconds": 0.002785
+          "start_monotonic_ns": 2016686400762416,
+          "end_monotonic_ns": 2016686404347375,
+          "wall_seconds": 0.003584959,
+          "process_cpu_seconds": 0.002934
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2016268899258666,
-          "end_monotonic_ns": 2016268902605833,
-          "wall_seconds": 0.003347167,
-          "process_cpu_seconds": 0.002809
+          "start_monotonic_ns": 2016686400750250,
+          "end_monotonic_ns": 2016686404361375,
+          "wall_seconds": 0.003611125,
+          "process_cpu_seconds": 0.002959
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 51511296,
+      "peak_process_rss_bytes": 51396608,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2944,12 +2944,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 475499,
+          "file_write_wall_ns": 561502,
           "write_calls": 39,
           "compressed_write_bytes": 1050218,
-          "hash_wall_ns": 480208,
+          "hash_wall_ns": 481332,
           "hash_bytes": 1050116,
-          "file_read_wall_ns": 352664,
+          "file_read_wall_ns": 331208,
           "read_calls": 25,
           "content_read_bytes": 1050116
         }
@@ -2957,27 +2957,27 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2016269601420208,
-          "end_monotonic_ns": 2016269602607125,
-          "wall_seconds": 0.001186917,
-          "process_cpu_seconds": 0.00106
+          "start_monotonic_ns": 2016687204575541,
+          "end_monotonic_ns": 2016687211076375,
+          "wall_seconds": 0.006500834,
+          "process_cpu_seconds": 0.00124
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2016269578528583,
-          "end_monotonic_ns": 2016269602634375,
-          "wall_seconds": 0.024105792,
-          "process_cpu_seconds": 0.023719
+          "start_monotonic_ns": 2016687181112750,
+          "end_monotonic_ns": 2016687211112833,
+          "wall_seconds": 0.030000083,
+          "process_cpu_seconds": 0.024161
         }
       ],
       "peak_python_traced_bytes": 772383,
-      "peak_process_rss_bytes": 51511296,
+      "peak_process_rss_bytes": 51331072,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
       "rendered_frames": 0,
       "kernel_storage_io_bytes": {
-        "read_bytes": 0,
+        "read_bytes": 8192,
         "write_bytes": 1052672
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
@@ -3010,12 +3010,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 575210,
+          "file_write_wall_ns": 445044,
           "write_calls": 39,
           "compressed_write_bytes": 1050218,
-          "hash_wall_ns": 488623,
+          "hash_wall_ns": 486376,
           "hash_bytes": 1050116,
-          "file_read_wall_ns": 365542,
+          "file_read_wall_ns": 353958,
           "read_calls": 25,
           "content_read_bytes": 1050116
         }
@@ -3023,21 +3023,21 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2016270395633625,
-          "end_monotonic_ns": 2016270397430500,
-          "wall_seconds": 0.001796875,
-          "process_cpu_seconds": 0.00105
+          "start_monotonic_ns": 2016688100642583,
+          "end_monotonic_ns": 2016688102142458,
+          "wall_seconds": 0.001499875,
+          "process_cpu_seconds": 0.001018
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2016270370517583,
-          "end_monotonic_ns": 2016270397457416,
-          "wall_seconds": 0.026939833,
-          "process_cpu_seconds": 0.024008
+          "start_monotonic_ns": 2016688074633625,
+          "end_monotonic_ns": 2016688102166666,
+          "wall_seconds": 0.027533041,
+          "process_cpu_seconds": 0.023895
         }
       ],
       "peak_python_traced_bytes": 772383,
-      "peak_process_rss_bytes": 52379648,
+      "peak_process_rss_bytes": 51773440,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3076,12 +3076,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 430079,
+          "file_write_wall_ns": 439294,
           "write_calls": 39,
           "compressed_write_bytes": 1050218,
-          "hash_wall_ns": 476376,
+          "hash_wall_ns": 476665,
           "hash_bytes": 1050116,
-          "file_read_wall_ns": 342915,
+          "file_read_wall_ns": 237872,
           "read_calls": 25,
           "content_read_bytes": 1050116
         }
@@ -3089,21 +3089,21 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2016271174948333,
-          "end_monotonic_ns": 2016271176251208,
-          "wall_seconds": 0.001302875,
-          "process_cpu_seconds": 0.001061
+          "start_monotonic_ns": 2016689024833625,
+          "end_monotonic_ns": 2016689026105416,
+          "wall_seconds": 0.001271791,
+          "process_cpu_seconds": 0.001047
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2016271152503958,
-          "end_monotonic_ns": 2016271176280916,
-          "wall_seconds": 0.023776958,
-          "process_cpu_seconds": 0.023361
+          "start_monotonic_ns": 2016689002415958,
+          "end_monotonic_ns": 2016689026139416,
+          "wall_seconds": 0.023723458,
+          "process_cpu_seconds": 0.023372
         }
       ],
       "peak_python_traced_bytes": 772383,
-      "peak_process_rss_bytes": 53002240,
+      "peak_process_rss_bytes": 52346880,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3142,7 +3142,7 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 31501,
+          "file_read_wall_ns": 36499,
           "read_calls": 4,
           "metadata_read_bytes": 277,
           "file_write_wall_ns": 1625,
@@ -3150,9 +3150,9 @@
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 515041,
+          "hash_wall_ns": 539043,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 165501,
+          "file_read_wall_ns": 175583,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3160,10 +3160,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 250082,
+          "file_read_wall_ns": 208289,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 287834,
+          "file_write_wall_ns": 228749,
           "write_calls": 20,
           "content_write_bytes": 1050116
         }
@@ -3171,56 +3171,56 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016271858400541,
-          "end_monotonic_ns": 2016271863977708,
-          "wall_seconds": 0.005577167,
-          "process_cpu_seconds": 0.001316
+          "start_monotonic_ns": 2016689843309208,
+          "end_monotonic_ns": 2016689844855958,
+          "wall_seconds": 0.00154675,
+          "process_cpu_seconds": 0.001194
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016271865587375,
-          "end_monotonic_ns": 2016271866967000,
-          "wall_seconds": 0.001379625,
-          "process_cpu_seconds": 0.001025
+          "start_monotonic_ns": 2016689846383875,
+          "end_monotonic_ns": 2016689847466166,
+          "wall_seconds": 0.001082291,
+          "process_cpu_seconds": 0.000922
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016271868624083,
-          "end_monotonic_ns": 2016271869721000,
-          "wall_seconds": 0.001096917,
-          "process_cpu_seconds": 0.000946
+          "start_monotonic_ns": 2016689849400458,
+          "end_monotonic_ns": 2016689850557416,
+          "wall_seconds": 0.001156958,
+          "process_cpu_seconds": 0.000994
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016271870930166,
-          "end_monotonic_ns": 2016271875069791,
-          "wall_seconds": 0.004139625,
-          "process_cpu_seconds": 0.000969
+          "start_monotonic_ns": 2016689852085208,
+          "end_monotonic_ns": 2016689853172875,
+          "wall_seconds": 0.001087667,
+          "process_cpu_seconds": 0.000943
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016271877975541,
-          "end_monotonic_ns": 2016271883185333,
-          "wall_seconds": 0.005209792,
-          "process_cpu_seconds": 0.00183
+          "start_monotonic_ns": 2016689854526708,
+          "end_monotonic_ns": 2016689856297416,
+          "wall_seconds": 0.001770708,
+          "process_cpu_seconds": 0.001566
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016271858360750,
-          "end_monotonic_ns": 2016271885455041,
-          "wall_seconds": 0.027094291,
-          "process_cpu_seconds": 0.013209
+          "start_monotonic_ns": 2016689843269166,
+          "end_monotonic_ns": 2016689858491291,
+          "wall_seconds": 0.015222125,
+          "process_cpu_seconds": 0.012886
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2016271842922291,
-          "end_monotonic_ns": 2016271896408333,
-          "wall_seconds": 0.053486042,
-          "process_cpu_seconds": 0.027741
+          "start_monotonic_ns": 2016689815077750,
+          "end_monotonic_ns": 2016689865370291,
+          "wall_seconds": 0.050292541,
+          "process_cpu_seconds": 0.028783
         }
       ],
-      "peak_python_traced_bytes": 503177,
-      "peak_process_rss_bytes": 52133888,
+      "peak_python_traced_bytes": 505749,
+      "peak_process_rss_bytes": 51789824,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3259,17 +3259,17 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 29834,
+          "file_read_wall_ns": 30166,
           "read_calls": 4,
           "metadata_read_bytes": 277,
-          "file_write_wall_ns": 1500,
+          "file_write_wall_ns": 1583,
           "write_calls": 2,
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 518457,
+          "hash_wall_ns": 539375,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 170086,
+          "file_read_wall_ns": 184499,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3277,10 +3277,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 225707,
+          "file_read_wall_ns": 221668,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 244207,
+          "file_write_wall_ns": 271709,
           "write_calls": 20,
           "content_write_bytes": 1050116
         }
@@ -3288,62 +3288,62 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016272587350291,
-          "end_monotonic_ns": 2016272588849375,
-          "wall_seconds": 0.001499084,
-          "process_cpu_seconds": 0.001023
+          "start_monotonic_ns": 2016690698112291,
+          "end_monotonic_ns": 2016690699669666,
+          "wall_seconds": 0.001557375,
+          "process_cpu_seconds": 0.001277
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016272590241375,
-          "end_monotonic_ns": 2016272591742375,
-          "wall_seconds": 0.001501,
-          "process_cpu_seconds": 0.000982
+          "start_monotonic_ns": 2016690701319458,
+          "end_monotonic_ns": 2016690702635708,
+          "wall_seconds": 0.00131625,
+          "process_cpu_seconds": 0.001132
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016272593589750,
-          "end_monotonic_ns": 2016272595553166,
-          "wall_seconds": 0.001963416,
-          "process_cpu_seconds": 0.00113
+          "start_monotonic_ns": 2016690708837458,
+          "end_monotonic_ns": 2016690710710250,
+          "wall_seconds": 0.001872792,
+          "process_cpu_seconds": 0.001157
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016272597330958,
-          "end_monotonic_ns": 2016272598399250,
-          "wall_seconds": 0.001068292,
-          "process_cpu_seconds": 0.000911
+          "start_monotonic_ns": 2016690712851083,
+          "end_monotonic_ns": 2016690716210958,
+          "wall_seconds": 0.003359875,
+          "process_cpu_seconds": 0.000872
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016272599769583,
-          "end_monotonic_ns": 2016272604602791,
-          "wall_seconds": 0.004833208,
-          "process_cpu_seconds": 0.001753
+          "start_monotonic_ns": 2016690719122541,
+          "end_monotonic_ns": 2016690720960208,
+          "wall_seconds": 0.001837667,
+          "process_cpu_seconds": 0.001567
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016272587320916,
-          "end_monotonic_ns": 2016272606646208,
-          "wall_seconds": 0.019325292,
-          "process_cpu_seconds": 0.012816
+          "start_monotonic_ns": 2016690698076833,
+          "end_monotonic_ns": 2016690723495041,
+          "wall_seconds": 0.025418208,
+          "process_cpu_seconds": 0.013446
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2016272570091791,
-          "end_monotonic_ns": 2016272613415541,
-          "wall_seconds": 0.04332375,
-          "process_cpu_seconds": 0.027307
+          "start_monotonic_ns": 2016690667998833,
+          "end_monotonic_ns": 2016690740901333,
+          "wall_seconds": 0.0729025,
+          "process_cpu_seconds": 0.029708
         }
       ],
-      "peak_python_traced_bytes": 503289,
-      "peak_process_rss_bytes": 51462144,
+      "peak_python_traced_bytes": 505474,
+      "peak_process_rss_bytes": 52346880,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
       "rendered_frames": 0,
       "kernel_storage_io_bytes": {
-        "read_bytes": 4096,
+        "read_bytes": 0,
         "write_bytes": 1073152
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
@@ -3376,17 +3376,17 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 31166,
+          "file_read_wall_ns": 35417,
           "read_calls": 4,
           "metadata_read_bytes": 277,
-          "file_write_wall_ns": 2167,
+          "file_write_wall_ns": 2209,
           "write_calls": 2,
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 506002,
+          "hash_wall_ns": 530790,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 152662,
+          "file_read_wall_ns": 185126,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3394,10 +3394,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 216001,
+          "file_read_wall_ns": 216292,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 228791,
+          "file_write_wall_ns": 247789,
           "write_calls": 20,
           "content_write_bytes": 1050116
         }
@@ -3405,56 +3405,56 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016273340466458,
-          "end_monotonic_ns": 2016273347144875,
-          "wall_seconds": 0.006678417,
-          "process_cpu_seconds": 0.001139
+          "start_monotonic_ns": 2016691588105083,
+          "end_monotonic_ns": 2016691589793166,
+          "wall_seconds": 0.001688083,
+          "process_cpu_seconds": 0.001212
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016273348560291,
-          "end_monotonic_ns": 2016273349887833,
-          "wall_seconds": 0.001327542,
-          "process_cpu_seconds": 0.001
+          "start_monotonic_ns": 2016691591367125,
+          "end_monotonic_ns": 2016691592453500,
+          "wall_seconds": 0.001086375,
+          "process_cpu_seconds": 0.000927
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016273351459291,
-          "end_monotonic_ns": 2016273352608166,
-          "wall_seconds": 0.001148875,
-          "process_cpu_seconds": 0.001003
+          "start_monotonic_ns": 2016691594684458,
+          "end_monotonic_ns": 2016691596245500,
+          "wall_seconds": 0.001561042,
+          "process_cpu_seconds": 0.000994
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016273353806833,
-          "end_monotonic_ns": 2016273354923958,
-          "wall_seconds": 0.001117125,
-          "process_cpu_seconds": 0.000964
+          "start_monotonic_ns": 2016691597927708,
+          "end_monotonic_ns": 2016691599627208,
+          "wall_seconds": 0.0016995,
+          "process_cpu_seconds": 0.000914
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2016273356208833,
-          "end_monotonic_ns": 2016273357954958,
-          "wall_seconds": 0.001746125,
-          "process_cpu_seconds": 0.001496
+          "start_monotonic_ns": 2016691601646000,
+          "end_monotonic_ns": 2016691603500958,
+          "wall_seconds": 0.001854958,
+          "process_cpu_seconds": 0.0016
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016273340435166,
-          "end_monotonic_ns": 2016273360081708,
-          "wall_seconds": 0.019646542,
-          "process_cpu_seconds": 0.012374
+          "start_monotonic_ns": 2016691588056375,
+          "end_monotonic_ns": 2016691606702041,
+          "wall_seconds": 0.018645666,
+          "process_cpu_seconds": 0.012942
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2016273322364833,
-          "end_monotonic_ns": 2016273370317000,
-          "wall_seconds": 0.047952167,
-          "process_cpu_seconds": 0.02728
+          "start_monotonic_ns": 2016691567412291,
+          "end_monotonic_ns": 2016691614287291,
+          "wall_seconds": 0.046875,
+          "process_cpu_seconds": 0.029205
         }
       ],
-      "peak_python_traced_bytes": 503341,
-      "peak_process_rss_bytes": 51544064,
+      "peak_python_traced_bytes": 505715,
+      "peak_process_rss_bytes": 51642368,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3495,39 +3495,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 1064448,
-          "file_read_wall_ns": 128334,
+          "file_read_wall_ns": 136333,
           "read_calls": 22,
           "spool_read_bytes": 1050393,
-          "file_write_wall_ns": 199459,
+          "file_write_wall_ns": 217580,
           "write_calls": 22,
           "content_write_bytes": 1050116,
           "seek_forward_bytes": 4869,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 196247,
+          "file_read_wall_ns": 192917,
           "read_calls": 19,
           "compressed_read_bytes": 1050279,
-          "file_write_wall_ns": 287666,
+          "file_write_wall_ns": 256624,
           "write_calls": 18,
           "spool_write_bytes": 1064960
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 1050393,
-          "file_read_wall_ns": 34710,
+          "file_read_wall_ns": 35459,
           "read_calls": 15,
           "spool_read_bytes": 14567
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 20750,
+          "file_read_wall_ns": 25250,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 496167,
+          "hash_wall_ns": 499542,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 175623,
+          "file_read_wall_ns": 187583,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3538,48 +3538,48 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2016274107518625,
-          "end_monotonic_ns": 2016274108665541,
-          "wall_seconds": 0.001146916,
-          "process_cpu_seconds": 0.001146
+          "start_monotonic_ns": 2016692336662458,
+          "end_monotonic_ns": 2016692337789041,
+          "wall_seconds": 0.001126583,
+          "process_cpu_seconds": 0.001125
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2016274109320041,
-          "end_monotonic_ns": 2016274109922666,
-          "wall_seconds": 0.000602625,
-          "process_cpu_seconds": 0.000603
+          "start_monotonic_ns": 2016692338506166,
+          "end_monotonic_ns": 2016692339110625,
+          "wall_seconds": 0.000604459,
+          "process_cpu_seconds": 0.000604
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2016274109934708,
-          "end_monotonic_ns": 2016274113616166,
-          "wall_seconds": 0.003681458,
-          "process_cpu_seconds": 0.003161
+          "start_monotonic_ns": 2016692339123041,
+          "end_monotonic_ns": 2016692343619291,
+          "wall_seconds": 0.00449625,
+          "process_cpu_seconds": 0.00358
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016274114694625,
-          "end_monotonic_ns": 2016274122010125,
-          "wall_seconds": 0.0073155,
-          "process_cpu_seconds": 0.006378
+          "start_monotonic_ns": 2016692344963375,
+          "end_monotonic_ns": 2016692353551750,
+          "wall_seconds": 0.008588375,
+          "process_cpu_seconds": 0.007437
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2016274075023583,
-          "end_monotonic_ns": 2016274130560916,
-          "wall_seconds": 0.055537333,
-          "process_cpu_seconds": 0.026101
+          "start_monotonic_ns": 2016692310167416,
+          "end_monotonic_ns": 2016692368399791,
+          "wall_seconds": 0.058232375,
+          "process_cpu_seconds": 0.029818
         }
       ],
-      "peak_python_traced_bytes": 604528,
-      "peak_process_rss_bytes": 51904512,
+      "peak_python_traced_bytes": 606956,
+      "peak_process_rss_bytes": 52183040,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
       "rendered_frames": 0,
       "kernel_storage_io_bytes": {
-        "read_bytes": 0,
+        "read_bytes": 4096,
         "write_bytes": 2138112
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
@@ -3614,39 +3614,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 1064448,
-          "file_read_wall_ns": 130503,
+          "file_read_wall_ns": 143998,
           "read_calls": 22,
           "spool_read_bytes": 1050393,
-          "file_write_wall_ns": 210917,
+          "file_write_wall_ns": 239084,
           "write_calls": 22,
           "content_write_bytes": 1050116,
           "seek_forward_bytes": 4869,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 185834,
+          "file_read_wall_ns": 178083,
           "read_calls": 19,
           "compressed_read_bytes": 1050279,
-          "file_write_wall_ns": 269834,
+          "file_write_wall_ns": 236876,
           "write_calls": 18,
           "spool_write_bytes": 1064960
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 1050393,
-          "file_read_wall_ns": 36374,
+          "file_read_wall_ns": 36959,
           "read_calls": 15,
           "spool_read_bytes": 14567
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 18666,
+          "file_read_wall_ns": 26125,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 517790,
+          "hash_wall_ns": 581667,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 175417,
+          "file_read_wall_ns": 309251,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3657,48 +3657,48 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2016274842298583,
-          "end_monotonic_ns": 2016274843424041,
-          "wall_seconds": 0.001125458,
-          "process_cpu_seconds": 0.001125
+          "start_monotonic_ns": 2016693213975291,
+          "end_monotonic_ns": 2016693215094916,
+          "wall_seconds": 0.001119625,
+          "process_cpu_seconds": 0.001107
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2016274844192833,
-          "end_monotonic_ns": 2016274844804416,
-          "wall_seconds": 0.000611583,
-          "process_cpu_seconds": 0.000613
+          "start_monotonic_ns": 2016693215793458,
+          "end_monotonic_ns": 2016693216445333,
+          "wall_seconds": 0.000651875,
+          "process_cpu_seconds": 0.000652
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2016274844821708,
-          "end_monotonic_ns": 2016274849732000,
-          "wall_seconds": 0.004910292,
-          "process_cpu_seconds": 0.003323
+          "start_monotonic_ns": 2016693216460625,
+          "end_monotonic_ns": 2016693222129208,
+          "wall_seconds": 0.005668583,
+          "process_cpu_seconds": 0.004015
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016274850953291,
-          "end_monotonic_ns": 2016274859216125,
-          "wall_seconds": 0.008262834,
-          "process_cpu_seconds": 0.006775
+          "start_monotonic_ns": 2016693223294500,
+          "end_monotonic_ns": 2016693243801916,
+          "wall_seconds": 0.020507416,
+          "process_cpu_seconds": 0.007515
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2016274824799000,
-          "end_monotonic_ns": 2016274864627750,
-          "wall_seconds": 0.03982875,
-          "process_cpu_seconds": 0.026418
+          "start_monotonic_ns": 2016693193399666,
+          "end_monotonic_ns": 2016693252538666,
+          "wall_seconds": 0.059139,
+          "process_cpu_seconds": 0.030606
         }
       ],
-      "peak_python_traced_bytes": 604576,
-      "peak_process_rss_bytes": 51658752,
+      "peak_python_traced_bytes": 606924,
+      "peak_process_rss_bytes": 51675136,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
       "rendered_frames": 0,
       "kernel_storage_io_bytes": {
-        "read_bytes": 0,
+        "read_bytes": 4096,
         "write_bytes": 2138112
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
@@ -3733,39 +3733,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 1064448,
-          "file_read_wall_ns": 135291,
+          "file_read_wall_ns": 134416,
           "read_calls": 22,
           "spool_read_bytes": 1050393,
-          "file_write_wall_ns": 210620,
+          "file_write_wall_ns": 208625,
           "write_calls": 22,
           "content_write_bytes": 1050116,
           "seek_forward_bytes": 4869,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 206541,
+          "file_read_wall_ns": 176666,
           "read_calls": 19,
           "compressed_read_bytes": 1050279,
-          "file_write_wall_ns": 270501,
+          "file_write_wall_ns": 294587,
           "write_calls": 18,
           "spool_write_bytes": 1064960
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 1050393,
-          "file_read_wall_ns": 37374,
+          "file_read_wall_ns": 36624,
           "read_calls": 15,
           "spool_read_bytes": 14567
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 22417,
+          "file_read_wall_ns": 20623,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 559669,
+          "hash_wall_ns": 520665,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 204586,
+          "file_read_wall_ns": 202209,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3776,48 +3776,48 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2016275641905416,
-          "end_monotonic_ns": 2016275643144916,
-          "wall_seconds": 0.0012395,
-          "process_cpu_seconds": 0.001184
+          "start_monotonic_ns": 2016693951263208,
+          "end_monotonic_ns": 2016693952410375,
+          "wall_seconds": 0.001147167,
+          "process_cpu_seconds": 0.001118
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2016275643750916,
-          "end_monotonic_ns": 2016275644383000,
-          "wall_seconds": 0.000632084,
-          "process_cpu_seconds": 0.000633
+          "start_monotonic_ns": 2016693953209583,
+          "end_monotonic_ns": 2016693953850166,
+          "wall_seconds": 0.000640583,
+          "process_cpu_seconds": 0.000641
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2016275644397416,
-          "end_monotonic_ns": 2016275651704958,
-          "wall_seconds": 0.007307542,
-          "process_cpu_seconds": 0.003343
+          "start_monotonic_ns": 2016693953862833,
+          "end_monotonic_ns": 2016693959105416,
+          "wall_seconds": 0.005242583,
+          "process_cpu_seconds": 0.003467
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2016275652945500,
-          "end_monotonic_ns": 2016275660415750,
-          "wall_seconds": 0.00747025,
-          "process_cpu_seconds": 0.007012
+          "start_monotonic_ns": 2016693960144125,
+          "end_monotonic_ns": 2016693968935666,
+          "wall_seconds": 0.008791541,
+          "process_cpu_seconds": 0.007207
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2016275605876833,
-          "end_monotonic_ns": 2016275670197333,
-          "wall_seconds": 0.0643205,
-          "process_cpu_seconds": 0.02755
+          "start_monotonic_ns": 2016693936701958,
+          "end_monotonic_ns": 2016693974472333,
+          "wall_seconds": 0.037770375,
+          "process_cpu_seconds": 0.028569
         }
       ],
-      "peak_python_traced_bytes": 604576,
-      "peak_process_rss_bytes": 51445760,
+      "peak_python_traced_bytes": 606924,
+      "peak_process_rss_bytes": 51347456,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
       "rendered_frames": 0,
       "kernel_storage_io_bytes": {
-        "read_bytes": 0,
+        "read_bytes": 4096,
         "write_bytes": 2138112
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",

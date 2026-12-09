@@ -168,7 +168,7 @@ callback performance, operator acceptance or overall feature completion.
 
 The [raw 36-sample evidence](validation-profiling-macos.json) was collected on
 2026-12-09 (UTC) from clean candidate
-`87c21c8d8f1fbdd40cb06b2d5110f17ec0483518`. Its driver and implementation source
+`97dc021aa4730f5a74fb1303de654dc31ddf6902`. Its driver and implementation source
 fingerprints bind the measured code independently of later evidence/document
 commits. Environment: macOS/Darwin 27.2.0, arm64, APFS, Python 3.15.2,
 Requests 2.34.2 and urllib3 2.8.0. This local interpreter differs from the
@@ -182,22 +182,22 @@ snapshot paths, so the columns/paths must not be treated as equivalent work.
 
 | Path | `chunk-boundary` | `shared` |
 | --- | ---: | ---: |
-| Parallel pull | 58.234 | 79.897 |
-| Legacy sequential pull | 65.149 | 62.879 |
-| Directory publication | 15.140 | 4.849 |
-| Archive packing | 5.230 | 24.106 |
-| Directory snapshot | 64.683 | 47.952 |
-| Archive snapshot | 47.241 | 55.537 |
+| Parallel pull | 59.680 | 88.373 |
+| Legacy sequential pull | 76.052 | 72.198 |
+| Directory publication | 4.155 | 4.430 |
+| Archive packing | 5.492 | 27.533 |
+| Directory snapshot | 40.197 | 50.293 |
+| Archive snapshot | 47.721 | 58.232 |
 
 Unique content is 67,056 / 1,050,116 bytes respectively; documents are
 1,517 / 1,521 bytes, and inline config is two bytes in each fixture.
 All samples preserve the expected stream/hash/seek passes, and all owned
 fixtures, private snapshots, spools and server threads pass cleanup checks.
-Maximum process resident high-water across the 36 samples is 53,248,000 bytes;
+Maximum process resident high-water across the 36 samples is 52,445,184 bytes;
 this includes imports/setup and is not an operation-only memory delta.
 The raw per-phase spans, read/write/hash durations and Python traced peaks
 remain available without discarding slower samples.
-Kernel-accounted reads range from zero to 4,096 bytes in the warm-cache samples,
+Kernel-accounted reads range from zero to 8,192 bytes in the warm-cache samples,
 despite much larger stream reads. Kernel-accounted writes range from 12,288 bytes for
 isolated directory publication to 2,138,112 bytes for the larger archive
 snapshot. These cache/filesystem effects are why stream and kernel counters
