@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ctypes
 import gzip
 import hashlib
 import io
 import json
+import os
 import platform
 import random
 import subprocess
@@ -60,6 +62,49 @@ PROTOCOL = {
     "rendering": "measure separately; no rendered 5% guarantee",
     "noise_policy": "inconclusive blocks W7; increase bounded repetitions only within approval",
 }
+
+
+class _RusageV2(ctypes.Structure):
+    """Match Darwin's stable rusage_info_v2 ABI for this process's disk I/O counters.
+
+    The UUID and sixteen accounting fields precede the two disk counters.
+    Field order/types follow sys/resource.h, RUSAGE_INFO_V2 (flavor 2).
+    """
+
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [
+        (name, ctypes.c_uint64) for name in (
+            "user_time", "system_time", "pkg_idle_wkups", "interrupt_wkups",
+            "pageins", "wired_size", "resident_size", "phys_footprint",
+            "proc_start_abstime", "proc_exit_abstime", "child_user_time",
+            "child_system_time", "child_pkg_idle_wkups", "child_interrupt_wkups",
+            "child_pageins", "child_elapsed_abstime", "disk_read_bytes", "disk_write_bytes",
+        )
+    ]
+
+
+def physical_io() -> dict[str, int]:
+    """Read kernel-accounted process storage bytes, not application stream bytes.
+
+    Darwin uses proc_pid_rusage v2; Linux uses /proc/self/io read_bytes/write_bytes.
+    Cache hits and delayed writeback affect these process-wide counters; they are
+    not hardware-bus traffic or a per-file attribution. Unsupported/unavailable
+    counters fail explicitly rather than being replaced with zero.
+    """
+    if sys.platform == "darwin":
+        library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        read_usage = library.proc_pid_rusage
+        read_usage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(_RusageV2)]
+        read_usage.restype = ctypes.c_int
+        usage = _RusageV2()
+        if read_usage(os.getpid(), 2, ctypes.byref(usage)) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+        return {"read_bytes": usage.disk_read_bytes, "write_bytes": usage.disk_write_bytes}
+    if sys.platform == "linux":
+        counters = dict(line.split(": ", 1) for line in Path("/proc/self/io").read_text().splitlines())
+        return {"read_bytes": int(counters["read_bytes"]),
+                "write_bytes": int(counters["write_bytes"])}
+    raise ValueError("Kernel I/O profiling requires Linux/macOS")
 
 
 def build_fixture(root: Path, shape: str) -> dict:
@@ -398,6 +443,7 @@ def sample(case: str, shape: str) -> dict:
                 for digest, raw in fixture["objects"].items():
                     store.put(digest, raw)
             wrapper = (root / "layout" / "index.json").read_bytes()
+            io_before = physical_io()
             tracemalloc.start()
             try:
                 with meter.observe(), meter.phase(case):
@@ -426,6 +472,7 @@ def sample(case: str, shape: str) -> dict:
                 _, peak_python = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()
+            io_after = physical_io()
         assert {entry.name for entry in root.iterdir()} == (
             {"layout", "fixture.tar.gz", "out"} if case.endswith("-pull") or
             case in ("directory-publication", "archive-packing") else {"layout", "fixture.tar.gz"}
@@ -438,8 +485,10 @@ def sample(case: str, shape: str) -> dict:
             "peak_process_rss_bytes": peak_rss_bytes(),
             "validation_callback_count": None, "validation_callback_status": "not-implemented",
             "external_progress_callbacks": 0, "rendered_frames": 0,
-            "physical_device_io_bytes": None,
-            "physical_device_io_status": "not-measured; stream bytes are not disk traffic",
+            "kernel_storage_io_bytes": {
+                name: io_after[name] - io_before[name] for name in io_before
+            },
+            "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
         }
     assert not root.exists(), "Fixture cleanup failed"
     return {**result, "cleanup_verified": True}
@@ -501,6 +550,8 @@ def main() -> None:
             "perf_counter_resolution_seconds": time.get_clock_info("perf_counter").resolution,
             "cache": "freshly written fixtures; warm OS cache; no eviction or cold-cache claim",
             "io": "successful binary stream bytes, not OS syscalls or physical device traffic",
+            "kernel_io": ("proc_pid_rusage RUSAGE_INFO_V2 diskio bytes" if sys.platform == "darwin"
+                          else "/proc/self/io read_bytes/write_bytes"),
             "timings": "instrumented inclusive spans; process CPU overlaps; do not sum nested spans",
             "memory": "RSS includes imports/setup; Python traced peak covers measured operation/probes",
             "scope": "loopback only, no ranges/retries/live registries; fixed <=~1.01 MiB unique fixtures",

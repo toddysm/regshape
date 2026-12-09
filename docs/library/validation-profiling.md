@@ -73,8 +73,18 @@ credentials, mount paths or registry URLs.
 These are **observed stream bytes**, not source-derived estimates, operating
 system syscall counts or physical device traffic. Buffered I/O, cache hits,
 filesystem metadata, compression implementation reads and device amplification
-prevent equating them with disk reads/writes. Physical device I/O is explicitly
-unmeasured (`null`), not estimated or reported as zero.
+prevent equating them with disk reads/writes.
+
+`kernel_storage_io_bytes` separately measures the kernel-accounted process I/O
+delta around the operation: macOS `proc_pid_rusage` with the stable
+`RUSAGE_INFO_V2` disk I/O fields, or Linux `/proc/self/io`
+`read_bytes`/`write_bytes`. These are actual kernel counters, not inferred from
+stream lengths. Cache hits can yield zero reads despite nonzero content reads;
+delayed writeback and dirty-page accounting affect writes. They include the
+whole process (including the local server), not per-phase/per-object attribution
+or hardware-bus traffic. Counter acquisition failures abort the sample rather
+than fabricate zero. Setup is outside the measurement boundary, but delayed
+writeback from setup may still be charged during the operation.
 
 Each timing span contains labeled monotonic start/end, wall duration and
 process CPU duration. Counters belong to the innermost active phase; timings

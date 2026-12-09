@@ -97,6 +97,7 @@ def test_validation_profiling_exact_stream_passes(case, shape):
         assert preflight["seek_forward_bytes"] == unique + expected["wrapper_bytes"]
         assert preflight.get("hash_bytes", 0) == 0
     assert measured["cleanup_verified"]
+    assert all(value >= 0 for value in measured["kernel_storage_io_bytes"].values())
     assert measured["validation_callback_count"] is None
     assert measured["external_progress_callbacks"] == measured["rendered_frames"] == 0
 
