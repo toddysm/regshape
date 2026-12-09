@@ -418,7 +418,8 @@ class _ValidationProgress:
         Changing byte units requires a new pass, not this method. Graph checks
         and cleanup may retain the last verification pass's counters. Cleanup is
         also allowed while unwinding decompression; expanded-byte context is
-        cleared outside decompression so it cannot mask an operation error.
+        flushed before leaving decompression, then cleared so it cannot mask
+        an operation error or disappear behind coalescing.
 
         :param primary_error: Existing cleanup primary, or the active exception
             when omitted. Applies only to CLEANING_UP. A failing cleanup observer
@@ -441,8 +442,6 @@ class _ValidationProgress:
             and not self._pass.terminal and phase is not ValidationPhase.CLEANING_UP
         ):
             raise ValueError("End decompression and start a distinct activity pass")
-        self._pass.expanded_bytes_completed = None
-        self._pass.phase = phase
         scope = (
             ValidationScope.PASS
             if self._pass.started and not self._pass.terminal
@@ -452,6 +451,10 @@ class _ValidationProgress:
             primary_error if primary_error is not None else exc_info()[1]
         ) if phase is ValidationPhase.CLEANING_UP else None
         try:
+            if self._pass.expanded_bytes_completed is not None and not self._pass.terminal:
+                self._emit(scope, ValidationState.ADVANCED)
+            self._pass.expanded_bytes_completed = None
+            self._pass.phase = phase
             self._emit(scope, ValidationState.ADVANCED)
         except BaseException as secondary:
             if primary is None:
