@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "purpose": "W1 baseline, not a performance acceptance result",
-  "candidate_revision": "ab10267ffd81a139b60480a2ff4e1b97aefbf304",
+  "candidate_revision": "87c21c8d8f1fbdd40cb06b2d5110f17ec0483518",
   "tracked_worktree_dirty": false,
   "source_sha256": {
-    "tests/benchmark_validation_progress.py": "4bfab473282a6a16b0fea70a42233887808516cc9e955c3a084a08a8541c1048",
+    "tests/benchmark_validation_progress.py": "2414732772344d6f8e216162bfd60b2a6a4c3b4c595d556c6849cd7cb7a78a24",
     "tests/artifact_fixtures.py": "166f0b6734ddf10cdc51d66e710678ed389e5b5216b50819e7bda13f7e8a5045",
     "libs/artifacts/__init__.py": "d4ae618248a4f49998386ffaca86d12f0e9832ed9d46dab68221fc4cf1072bfc",
     "libs/artifacts/archive.py": "b2249882747d43e33663ef755ea590b59ef7274ed972da0d93dab394ccf064b9",
@@ -83,11 +83,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 94250,
+          "hash_wall_ns": 81542,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 779667,
+          "network_read_wall_ns": 243958,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 17874,
+          "file_write_wall_ns": 14791,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
@@ -95,18 +95,18 @@
           "existing_progress_dispatches": 12
         },
         "directory-publication": {
-          "file_write_wall_ns": 2541,
+          "file_write_wall_ns": 2292,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 21626,
+          "hash_wall_ns": 23335,
           "hash_bytes": 1521,
-          "file_read_wall_ns": 35792,
+          "file_read_wall_ns": 30666,
           "read_calls": 6,
           "content_read_bytes": 1519,
-          "file_write_wall_ns": 833,
+          "file_write_wall_ns": 1000,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -115,9 +115,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 57542,
+          "hash_wall_ns": 58791,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 63040,
+          "file_read_wall_ns": 57334,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -125,7 +125,7 @@
           "reused_references": 2
         },
         "parallel-pull": {
-          "file_read_wall_ns": 15917,
+          "file_read_wall_ns": 14708,
           "read_calls": 2,
           "metadata_read_bytes": 586,
           "existing_progress_dispatches": 5
@@ -134,56 +134,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015906404401416,
-          "end_monotonic_ns": 2015906418245833,
-          "wall_seconds": 0.013844417,
-          "process_cpu_seconds": 0.008526
+          "start_monotonic_ns": 2016249514858666,
+          "end_monotonic_ns": 2016249519392000,
+          "wall_seconds": 0.004533334,
+          "process_cpu_seconds": 0.004112
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015906421277416,
-          "end_monotonic_ns": 2015906425092125,
-          "wall_seconds": 0.003814709,
-          "process_cpu_seconds": 0.003205
+          "start_monotonic_ns": 2016249522878583,
+          "end_monotonic_ns": 2016249526551833,
+          "wall_seconds": 0.00367325,
+          "process_cpu_seconds": 0.002831
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2015906419922750,
-          "end_monotonic_ns": 2015906430303500,
-          "wall_seconds": 0.01038075,
-          "process_cpu_seconds": 0.008351
+          "start_monotonic_ns": 2016249521334583,
+          "end_monotonic_ns": 2016249534066416,
+          "wall_seconds": 0.012731833,
+          "process_cpu_seconds": 0.007966
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2015906430351291,
-          "end_monotonic_ns": 2015906441130125,
-          "wall_seconds": 0.010778834,
-          "process_cpu_seconds": 0.011231
+          "start_monotonic_ns": 2016249534113375,
+          "end_monotonic_ns": 2016249545018541,
+          "wall_seconds": 0.010905166,
+          "process_cpu_seconds": 0.009688
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015906441157791,
-          "end_monotonic_ns": 2015906447099833,
-          "wall_seconds": 0.005942042,
-          "process_cpu_seconds": 0.005562
+          "start_monotonic_ns": 2016249545046708,
+          "end_monotonic_ns": 2016249552552750,
+          "wall_seconds": 0.007506042,
+          "process_cpu_seconds": 0.005723
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015906447337791,
-          "end_monotonic_ns": 2015906451542500,
-          "wall_seconds": 0.004204709,
-          "process_cpu_seconds": 0.002905
+          "start_monotonic_ns": 2016249552786375,
+          "end_monotonic_ns": 2016249560425041,
+          "wall_seconds": 0.007638666,
+          "process_cpu_seconds": 0.002953
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2015906386543541,
-          "end_monotonic_ns": 2015906452594875,
-          "wall_seconds": 0.066051334,
-          "process_cpu_seconds": 0.047165
+          "start_monotonic_ns": 2016249503122625,
+          "end_monotonic_ns": 2016249561356958,
+          "wall_seconds": 0.058234333,
+          "process_cpu_seconds": 0.041371
         }
       ],
-      "peak_python_traced_bytes": 905028,
-      "peak_process_rss_bytes": 51724288,
+      "peak_python_traced_bytes": 793525,
+      "peak_process_rss_bytes": 49430528,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -223,11 +223,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 127291,
+          "hash_wall_ns": 237501,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 914166,
+          "network_read_wall_ns": 676375,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 18999,
+          "file_write_wall_ns": 15584,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
@@ -235,18 +235,18 @@
           "existing_progress_dispatches": 12
         },
         "directory-publication": {
-          "file_write_wall_ns": 2917,
+          "file_write_wall_ns": 3375,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 44291,
+          "hash_wall_ns": 30914,
           "hash_bytes": 1521,
-          "file_read_wall_ns": 52876,
+          "file_read_wall_ns": 41500,
           "read_calls": 6,
           "content_read_bytes": 1519,
-          "file_write_wall_ns": 1500,
+          "file_write_wall_ns": 1209,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -255,149 +255,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 76999,
+          "hash_wall_ns": 66831,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 86251,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "parallel-pull": {
-          "file_read_wall_ns": 15000,
-          "read_calls": 2,
-          "metadata_read_bytes": 586,
-          "existing_progress_dispatches": 5
-        }
-      },
-      "spans": [
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2015907173133416,
-          "end_monotonic_ns": 2015907184989250,
-          "wall_seconds": 0.011855834,
-          "process_cpu_seconds": 0.008062
-        },
-        {
-          "phase": "acquisition",
-          "start_monotonic_ns": 2015907190414541,
-          "end_monotonic_ns": 2015907212977416,
-          "wall_seconds": 0.022562875,
-          "process_cpu_seconds": 0.004444
-        },
-        {
-          "phase": "graph-discovery",
-          "start_monotonic_ns": 2015907188452458,
-          "end_monotonic_ns": 2015907227985375,
-          "wall_seconds": 0.039532917,
-          "process_cpu_seconds": 0.011206
-        },
-        {
-          "phase": "blob-acquisition",
-          "start_monotonic_ns": 2015907228052625,
-          "end_monotonic_ns": 2015907239603583,
-          "wall_seconds": 0.011550958,
-          "process_cpu_seconds": 0.012358
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2015907239631666,
-          "end_monotonic_ns": 2015907246814958,
-          "wall_seconds": 0.007183292,
-          "process_cpu_seconds": 0.006473
-        },
-        {
-          "phase": "directory-publication",
-          "start_monotonic_ns": 2015907247131416,
-          "end_monotonic_ns": 2015907253728916,
-          "wall_seconds": 0.0065975,
-          "process_cpu_seconds": 0.003011
-        },
-        {
-          "phase": "parallel-pull",
-          "start_monotonic_ns": 2015907161101708,
-          "end_monotonic_ns": 2015907254849833,
-          "wall_seconds": 0.093748125,
-          "process_cpu_seconds": 0.052064
-        }
-      ],
-      "peak_python_traced_bytes": 913507,
-      "peak_process_rss_bytes": 51429376,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 94208
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 2,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "parallel-pull",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "parallel-pull",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "acquisition": {
-          "existing_progress_dispatches": 8,
-          "hash_wall_ns": 74709,
-          "hash_bytes": 67054,
-          "network_read_wall_ns": 309292,
-          "network_receive_bytes": 67054,
-          "file_write_wall_ns": 18168,
-          "write_calls": 4,
-          "receive_write_bytes": 67054
-        },
-        "blob-acquisition": {
-          "existing_progress_dispatches": 12
-        },
-        "directory-publication": {
-          "file_write_wall_ns": 3291,
-          "write_calls": 3,
-          "metadata_write_bytes": 360
-        },
-        "graph-discovery": {
-          "existing_progress_dispatches": 6,
-          "hash_wall_ns": 32832,
-          "hash_bytes": 1521,
-          "file_read_wall_ns": 37709,
-          "read_calls": 6,
-          "content_read_bytes": 1519,
-          "file_write_wall_ns": 1250,
-          "write_calls": 1,
-          "content_write_bytes": 2,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "graph-verification": {
-          "existing_progress_dispatches": 5,
-          "hash_wall_ns": 64581,
-          "hash_bytes": 67058,
-          "file_read_wall_ns": 65335,
+          "file_read_wall_ns": 94501,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -414,56 +274,196 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015907984183125,
-          "end_monotonic_ns": 2015907997527041,
-          "wall_seconds": 0.013343916,
-          "process_cpu_seconds": 0.008943
+          "start_monotonic_ns": 2016250239222291,
+          "end_monotonic_ns": 2016250244248250,
+          "wall_seconds": 0.005025959,
+          "process_cpu_seconds": 0.00416
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015908001388833,
-          "end_monotonic_ns": 2015908008138625,
-          "wall_seconds": 0.006749792,
-          "process_cpu_seconds": 0.003559
+          "start_monotonic_ns": 2016250247630375,
+          "end_monotonic_ns": 2016250251155500,
+          "wall_seconds": 0.003525125,
+          "process_cpu_seconds": 0.003281
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2015907999820583,
-          "end_monotonic_ns": 2015908012657250,
-          "wall_seconds": 0.012836667,
-          "process_cpu_seconds": 0.009192
+          "start_monotonic_ns": 2016250246073500,
+          "end_monotonic_ns": 2016250255901583,
+          "wall_seconds": 0.009828083,
+          "process_cpu_seconds": 0.00872
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2015908012711958,
-          "end_monotonic_ns": 2015908024407083,
-          "wall_seconds": 0.011695125,
-          "process_cpu_seconds": 0.012247
+          "start_monotonic_ns": 2016250255956000,
+          "end_monotonic_ns": 2016250270383000,
+          "wall_seconds": 0.014427,
+          "process_cpu_seconds": 0.01048
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015908024437791,
-          "end_monotonic_ns": 2015908030371166,
-          "wall_seconds": 0.005933375,
-          "process_cpu_seconds": 0.005811
+          "start_monotonic_ns": 2016250270410791,
+          "end_monotonic_ns": 2016250276749291,
+          "wall_seconds": 0.0063385,
+          "process_cpu_seconds": 0.006109
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015908030671125,
-          "end_monotonic_ns": 2015908036536166,
-          "wall_seconds": 0.005865041,
-          "process_cpu_seconds": 0.003201
+          "start_monotonic_ns": 2016250277011291,
+          "end_monotonic_ns": 2016250280590250,
+          "wall_seconds": 0.003578959,
+          "process_cpu_seconds": 0.002997
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2015907939065791,
-          "end_monotonic_ns": 2015908037458291,
-          "wall_seconds": 0.0983925,
-          "process_cpu_seconds": 0.051732
+          "start_monotonic_ns": 2016250221431125,
+          "end_monotonic_ns": 2016250281480041,
+          "wall_seconds": 0.060048916,
+          "process_cpu_seconds": 0.043255
         }
       ],
-      "peak_python_traced_bytes": 861681,
-      "peak_process_rss_bytes": 51412992,
+      "peak_python_traced_bytes": 848724,
+      "peak_process_rss_bytes": 49971200,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 94208
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "parallel-pull",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "parallel-pull",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "acquisition": {
+          "existing_progress_dispatches": 8,
+          "hash_wall_ns": 106457,
+          "hash_bytes": 67054,
+          "network_read_wall_ns": 959167,
+          "network_receive_bytes": 67054,
+          "file_write_wall_ns": 17501,
+          "write_calls": 4,
+          "receive_write_bytes": 67054
+        },
+        "blob-acquisition": {
+          "existing_progress_dispatches": 12
+        },
+        "directory-publication": {
+          "file_write_wall_ns": 2083,
+          "write_calls": 3,
+          "metadata_write_bytes": 360
+        },
+        "graph-discovery": {
+          "existing_progress_dispatches": 6,
+          "hash_wall_ns": 27709,
+          "hash_bytes": 1521,
+          "file_read_wall_ns": 36665,
+          "read_calls": 6,
+          "content_read_bytes": 1519,
+          "file_write_wall_ns": 1334,
+          "write_calls": 1,
+          "content_write_bytes": 2,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "graph-verification": {
+          "existing_progress_dispatches": 5,
+          "hash_wall_ns": 58541,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 70335,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "parallel-pull": {
+          "file_read_wall_ns": 15333,
+          "read_calls": 2,
+          "metadata_read_bytes": 586,
+          "existing_progress_dispatches": 5
+        }
+      },
+      "spans": [
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016251041920791,
+          "end_monotonic_ns": 2016251050520041,
+          "wall_seconds": 0.00859925,
+          "process_cpu_seconds": 0.004064
+        },
+        {
+          "phase": "acquisition",
+          "start_monotonic_ns": 2016251054125750,
+          "end_monotonic_ns": 2016251057322500,
+          "wall_seconds": 0.00319675,
+          "process_cpu_seconds": 0.002839
+        },
+        {
+          "phase": "graph-discovery",
+          "start_monotonic_ns": 2016251052677958,
+          "end_monotonic_ns": 2016251062145041,
+          "wall_seconds": 0.009467083,
+          "process_cpu_seconds": 0.00812
+        },
+        {
+          "phase": "blob-acquisition",
+          "start_monotonic_ns": 2016251062198416,
+          "end_monotonic_ns": 2016251072654208,
+          "wall_seconds": 0.010455792,
+          "process_cpu_seconds": 0.010994
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016251072688333,
+          "end_monotonic_ns": 2016251078708875,
+          "wall_seconds": 0.006020542,
+          "process_cpu_seconds": 0.005713
+        },
+        {
+          "phase": "directory-publication",
+          "start_monotonic_ns": 2016251078938916,
+          "end_monotonic_ns": 2016251082648166,
+          "wall_seconds": 0.00370925,
+          "process_cpu_seconds": 0.002848
+        },
+        {
+          "phase": "parallel-pull",
+          "start_monotonic_ns": 2016251028943916,
+          "end_monotonic_ns": 2016251083809333,
+          "wall_seconds": 0.054865417,
+          "process_cpu_seconds": 0.042574
+        }
+      ],
+      "peak_python_traced_bytes": 851053,
+      "peak_process_rss_bytes": 49692672,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -503,27 +503,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 18,
-          "hash_wall_ns": 77542,
+          "hash_wall_ns": 71334,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 424376,
+          "network_read_wall_ns": 291499,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 17000,
+          "file_write_wall_ns": 14124,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
         "directory-publication": {
-          "file_write_wall_ns": 2583,
+          "file_write_wall_ns": 2084,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 76082,
+          "hash_wall_ns": 72249,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 63834,
+          "file_read_wall_ns": 72873,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 1083,
+          "file_write_wall_ns": 3459,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -531,7 +531,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 28166,
+          "file_read_wall_ns": 13125,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -539,56 +539,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015908763654250,
-          "end_monotonic_ns": 2015908781658333,
-          "wall_seconds": 0.018004083,
-          "process_cpu_seconds": 0.008838
+          "start_monotonic_ns": 2016251806688541,
+          "end_monotonic_ns": 2016251811776458,
+          "wall_seconds": 0.005087917,
+          "process_cpu_seconds": 0.004535
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015908785270208,
-          "end_monotonic_ns": 2015908789557916,
-          "wall_seconds": 0.004287708,
-          "process_cpu_seconds": 0.00359
+          "start_monotonic_ns": 2016251814920125,
+          "end_monotonic_ns": 2016251818159833,
+          "wall_seconds": 0.003239708,
+          "process_cpu_seconds": 0.00288
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015908795317791,
-          "end_monotonic_ns": 2015908799201375,
-          "wall_seconds": 0.003883584,
-          "process_cpu_seconds": 0.003534
+          "start_monotonic_ns": 2016251824945250,
+          "end_monotonic_ns": 2016251828209041,
+          "wall_seconds": 0.003263791,
+          "process_cpu_seconds": 0.002948
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015908801736375,
-          "end_monotonic_ns": 2015908805586291,
-          "wall_seconds": 0.003849916,
-          "process_cpu_seconds": 0.003539
+          "start_monotonic_ns": 2016251831568166,
+          "end_monotonic_ns": 2016251835156625,
+          "wall_seconds": 0.003588459,
+          "process_cpu_seconds": 0.00338
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015908783745541,
-          "end_monotonic_ns": 2015908808208583,
-          "wall_seconds": 0.024463042,
-          "process_cpu_seconds": 0.019863
+          "start_monotonic_ns": 2016251813453916,
+          "end_monotonic_ns": 2016251838065875,
+          "wall_seconds": 0.024611959,
+          "process_cpu_seconds": 0.018343
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015908808396916,
-          "end_monotonic_ns": 2015908811946541,
-          "wall_seconds": 0.003549625,
-          "process_cpu_seconds": 0.003018
+          "start_monotonic_ns": 2016251838227916,
+          "end_monotonic_ns": 2016251847676833,
+          "wall_seconds": 0.009448917,
+          "process_cpu_seconds": 0.002902
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2015908744482750,
-          "end_monotonic_ns": 2015908812667166,
-          "wall_seconds": 0.068184416,
-          "process_cpu_seconds": 0.04149
+          "start_monotonic_ns": 2016251775581083,
+          "end_monotonic_ns": 2016251848500708,
+          "wall_seconds": 0.072919625,
+          "process_cpu_seconds": 0.035626
         }
       ],
-      "peak_python_traced_bytes": 640441,
-      "peak_process_rss_bytes": 51036160,
+      "peak_python_traced_bytes": 619541,
+      "peak_process_rss_bytes": 49446912,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -628,27 +628,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 18,
-          "hash_wall_ns": 73458,
+          "hash_wall_ns": 75875,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 233168,
+          "network_read_wall_ns": 222666,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 17625,
+          "file_write_wall_ns": 14083,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
         "directory-publication": {
-          "file_write_wall_ns": 2708,
+          "file_write_wall_ns": 2667,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 78540,
+          "hash_wall_ns": 62124,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 74747,
+          "file_read_wall_ns": 67500,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 1292,
+          "file_write_wall_ns": 916,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -656,7 +656,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 16708,
+          "file_read_wall_ns": 14083,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -664,56 +664,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015909582213208,
-          "end_monotonic_ns": 2015909598156458,
-          "wall_seconds": 0.01594325,
-          "process_cpu_seconds": 0.008868
+          "start_monotonic_ns": 2016252553279166,
+          "end_monotonic_ns": 2016252557974541,
+          "wall_seconds": 0.004695375,
+          "process_cpu_seconds": 0.004059
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015909602040166,
-          "end_monotonic_ns": 2015909606010791,
-          "wall_seconds": 0.003970625,
-          "process_cpu_seconds": 0.003484
+          "start_monotonic_ns": 2016252560826916,
+          "end_monotonic_ns": 2016252563801916,
+          "wall_seconds": 0.002975,
+          "process_cpu_seconds": 0.002584
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015909610725958,
-          "end_monotonic_ns": 2015909614575125,
-          "wall_seconds": 0.003849167,
-          "process_cpu_seconds": 0.003446
+          "start_monotonic_ns": 2016252569508375,
+          "end_monotonic_ns": 2016252572616125,
+          "wall_seconds": 0.00310775,
+          "process_cpu_seconds": 0.00274
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015909616598375,
-          "end_monotonic_ns": 2015909620564333,
-          "wall_seconds": 0.003965958,
-          "process_cpu_seconds": 0.003363
+          "start_monotonic_ns": 2016252574712416,
+          "end_monotonic_ns": 2016252579959708,
+          "wall_seconds": 0.005247292,
+          "process_cpu_seconds": 0.003195
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015909600471833,
-          "end_monotonic_ns": 2015909622695541,
-          "wall_seconds": 0.022223708,
-          "process_cpu_seconds": 0.019566
+          "start_monotonic_ns": 2016252559494208,
+          "end_monotonic_ns": 2016252583535625,
+          "wall_seconds": 0.024041417,
+          "process_cpu_seconds": 0.017084
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015909622869791,
-          "end_monotonic_ns": 2015909626364583,
-          "wall_seconds": 0.003494792,
-          "process_cpu_seconds": 0.002938
+          "start_monotonic_ns": 2016252583828291,
+          "end_monotonic_ns": 2016252587612458,
+          "wall_seconds": 0.003784167,
+          "process_cpu_seconds": 0.002996
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2015909556577083,
-          "end_monotonic_ns": 2015909627100833,
-          "wall_seconds": 0.07052375,
-          "process_cpu_seconds": 0.041697
+          "start_monotonic_ns": 2016252529970166,
+          "end_monotonic_ns": 2016252588363791,
+          "wall_seconds": 0.058393625,
+          "process_cpu_seconds": 0.033761
         }
       ],
-      "peak_python_traced_bytes": 684052,
-      "peak_process_rss_bytes": 51331072,
+      "peak_python_traced_bytes": 619405,
+      "peak_process_rss_bytes": 49577984,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -753,27 +753,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 18,
-          "hash_wall_ns": 74792,
+          "hash_wall_ns": 71291,
           "hash_bytes": 67054,
-          "network_read_wall_ns": 363835,
+          "network_read_wall_ns": 276417,
           "network_receive_bytes": 67054,
-          "file_write_wall_ns": 17042,
+          "file_write_wall_ns": 18374,
           "write_calls": 4,
           "receive_write_bytes": 67054
         },
         "directory-publication": {
-          "file_write_wall_ns": 3749,
+          "file_write_wall_ns": 3458,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 85207,
+          "hash_wall_ns": 72250,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 65208,
+          "file_read_wall_ns": 76541,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 1541,
+          "file_write_wall_ns": 875,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -781,7 +781,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 17750,
+          "file_read_wall_ns": 14625,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -789,56 +789,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015910324040125,
-          "end_monotonic_ns": 2015910338285791,
-          "wall_seconds": 0.014245666,
-          "process_cpu_seconds": 0.009243
+          "start_monotonic_ns": 2016253266368750,
+          "end_monotonic_ns": 2016253272287833,
+          "wall_seconds": 0.005919083,
+          "process_cpu_seconds": 0.004329
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015910342264458,
-          "end_monotonic_ns": 2015910346153208,
-          "wall_seconds": 0.00388875,
-          "process_cpu_seconds": 0.003342
+          "start_monotonic_ns": 2016253278072250,
+          "end_monotonic_ns": 2016253281561666,
+          "wall_seconds": 0.003489416,
+          "process_cpu_seconds": 0.003237
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015910351880625,
-          "end_monotonic_ns": 2015910355799041,
-          "wall_seconds": 0.003918416,
-          "process_cpu_seconds": 0.003426
+          "start_monotonic_ns": 2016253286320958,
+          "end_monotonic_ns": 2016253289466166,
+          "wall_seconds": 0.003145208,
+          "process_cpu_seconds": 0.002811
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015910358390875,
-          "end_monotonic_ns": 2015910365366458,
-          "wall_seconds": 0.006975583,
-          "process_cpu_seconds": 0.003842
+          "start_monotonic_ns": 2016253293603500,
+          "end_monotonic_ns": 2016253296996791,
+          "wall_seconds": 0.003393291,
+          "process_cpu_seconds": 0.002972
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015910340369208,
-          "end_monotonic_ns": 2015910376128250,
-          "wall_seconds": 0.035759042,
-          "process_cpu_seconds": 0.020221
+          "start_monotonic_ns": 2016253276505541,
+          "end_monotonic_ns": 2016253305007958,
+          "wall_seconds": 0.028502417,
+          "process_cpu_seconds": 0.017985
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015910376322583,
-          "end_monotonic_ns": 2015910384711583,
-          "wall_seconds": 0.008389,
-          "process_cpu_seconds": 0.003406
+          "start_monotonic_ns": 2016253305211875,
+          "end_monotonic_ns": 2016253310937541,
+          "wall_seconds": 0.005725666,
+          "process_cpu_seconds": 0.003067
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2015910304444041,
-          "end_monotonic_ns": 2015910385524250,
-          "wall_seconds": 0.081080209,
-          "process_cpu_seconds": 0.043196
+          "start_monotonic_ns": 2016253246513166,
+          "end_monotonic_ns": 2016253311662416,
+          "wall_seconds": 0.06514925,
+          "process_cpu_seconds": 0.035122
         }
       ],
-      "peak_python_traced_bytes": 640811,
-      "peak_process_rss_bytes": 51134464,
+      "peak_python_traced_bytes": 619391,
+      "peak_process_rss_bytes": 49299456,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -877,7 +877,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 5250,
+          "file_write_wall_ns": 4625,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -885,21 +885,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015911141964583,
-          "end_monotonic_ns": 2015911145830000,
-          "wall_seconds": 0.003865417,
-          "process_cpu_seconds": 0.002939
+          "start_monotonic_ns": 2016253989179583,
+          "end_monotonic_ns": 2016254013221916,
+          "wall_seconds": 0.024042333,
+          "process_cpu_seconds": 0.002859
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015911141945041,
-          "end_monotonic_ns": 2015911145844916,
-          "wall_seconds": 0.003899875,
-          "process_cpu_seconds": 0.002964
+          "start_monotonic_ns": 2016253989168291,
+          "end_monotonic_ns": 2016254013241291,
+          "wall_seconds": 0.024073,
+          "process_cpu_seconds": 0.002888
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 49020928,
+      "peak_process_rss_bytes": 48742400,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -938,7 +938,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 6791,
+          "file_write_wall_ns": 4457,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -946,21 +946,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015911781608083,
-          "end_monotonic_ns": 2015911786712958,
-          "wall_seconds": 0.005104875,
-          "process_cpu_seconds": 0.003378
+          "start_monotonic_ns": 2016254787750583,
+          "end_monotonic_ns": 2016254791378250,
+          "wall_seconds": 0.003627667,
+          "process_cpu_seconds": 0.002754
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015911781596666,
-          "end_monotonic_ns": 2015911786734875,
-          "wall_seconds": 0.005138209,
-          "process_cpu_seconds": 0.003408
+          "start_monotonic_ns": 2016254787738833,
+          "end_monotonic_ns": 2016254791392791,
+          "wall_seconds": 0.003653958,
+          "process_cpu_seconds": 0.002777
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 49037312,
+      "peak_process_rss_bytes": 48807936,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -999,7 +999,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 6375,
+          "file_write_wall_ns": 5042,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -1007,21 +1007,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015912487748833,
-          "end_monotonic_ns": 2015912491676291,
-          "wall_seconds": 0.003927458,
-          "process_cpu_seconds": 0.003252
+          "start_monotonic_ns": 2016255433257166,
+          "end_monotonic_ns": 2016255448397291,
+          "wall_seconds": 0.015140125,
+          "process_cpu_seconds": 0.002708
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015912487734583,
-          "end_monotonic_ns": 2015912491696250,
-          "wall_seconds": 0.003961667,
-          "process_cpu_seconds": 0.003283
+          "start_monotonic_ns": 2016255433245916,
+          "end_monotonic_ns": 2016255448413416,
+          "wall_seconds": 0.0151675,
+          "process_cpu_seconds": 0.002736
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 48988160,
+      "peak_process_rss_bytes": 48545792,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1060,12 +1060,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 14420,
+          "file_write_wall_ns": 14458,
           "write_calls": 24,
           "compressed_write_bytes": 66728,
-          "hash_wall_ns": 55458,
+          "hash_wall_ns": 53791,
           "hash_bytes": 67056,
-          "file_read_wall_ns": 56499,
+          "file_read_wall_ns": 57915,
           "read_calls": 10,
           "content_read_bytes": 67056
         }
@@ -1073,21 +1073,21 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2015913128025416,
-          "end_monotonic_ns": 2015913129065291,
-          "wall_seconds": 0.001039875,
-          "process_cpu_seconds": 0.000927
+          "start_monotonic_ns": 2016256135598541,
+          "end_monotonic_ns": 2016256136764958,
+          "wall_seconds": 0.001166417,
+          "process_cpu_seconds": 0.000997
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2015913124205208,
-          "end_monotonic_ns": 2015913129084041,
-          "wall_seconds": 0.004878833,
-          "process_cpu_seconds": 0.004712
+          "start_monotonic_ns": 2016256131885291,
+          "end_monotonic_ns": 2016256136789166,
+          "wall_seconds": 0.004903875,
+          "process_cpu_seconds": 0.004664
         }
       ],
       "peak_python_traced_bytes": 771883,
-      "peak_process_rss_bytes": 49037312,
+      "peak_process_rss_bytes": 48758784,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1126,12 +1126,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 17919,
+          "file_write_wall_ns": 15208,
           "write_calls": 24,
           "compressed_write_bytes": 66728,
-          "hash_wall_ns": 63669,
+          "hash_wall_ns": 54083,
           "hash_bytes": 67056,
-          "file_read_wall_ns": 66832,
+          "file_read_wall_ns": 57542,
           "read_calls": 10,
           "content_read_bytes": 67056
         }
@@ -1139,83 +1139,17 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2015913926335791,
-          "end_monotonic_ns": 2015913927850875,
-          "wall_seconds": 0.001515084,
-          "process_cpu_seconds": 0.000965
+          "start_monotonic_ns": 2016256848554083,
+          "end_monotonic_ns": 2016256849710041,
+          "wall_seconds": 0.001155958,
+          "process_cpu_seconds": 0.001077
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2015913922029458,
-          "end_monotonic_ns": 2015913927874708,
-          "wall_seconds": 0.00584525,
-          "process_cpu_seconds": 0.005024
-        }
-      ],
-      "peak_python_traced_bytes": 771883,
-      "peak_process_rss_bytes": 48939008,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 69632
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 2,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "archive-packing",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "archive-packing",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "archive-packing": {
-          "file_write_wall_ns": 14414,
-          "write_calls": 24,
-          "compressed_write_bytes": 66728,
-          "hash_wall_ns": 55666,
-          "hash_bytes": 67056,
-          "file_read_wall_ns": 57166,
-          "read_calls": 10,
-          "content_read_bytes": 67056
-        }
-      },
-      "spans": [
-        {
-          "phase": "archive-publication",
-          "start_monotonic_ns": 2015914760845583,
-          "end_monotonic_ns": 2015914762203958,
-          "wall_seconds": 0.001358375,
-          "process_cpu_seconds": 0.000946
-        },
-        {
-          "phase": "archive-packing",
-          "start_monotonic_ns": 2015914757020041,
-          "end_monotonic_ns": 2015914762227708,
-          "wall_seconds": 0.005207667,
-          "process_cpu_seconds": 0.004731
+          "start_monotonic_ns": 2016256844502791,
+          "end_monotonic_ns": 2016256849732708,
+          "wall_seconds": 0.005229917,
+          "process_cpu_seconds": 0.005109
         }
       ],
       "peak_python_traced_bytes": 771883,
@@ -1230,6 +1164,72 @@
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
       "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "archive-packing",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "archive-packing",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "archive-packing": {
+          "file_write_wall_ns": 14418,
+          "write_calls": 24,
+          "compressed_write_bytes": 66728,
+          "hash_wall_ns": 55959,
+          "hash_bytes": 67056,
+          "file_read_wall_ns": 74456,
+          "read_calls": 10,
+          "content_read_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-publication",
+          "start_monotonic_ns": 2016257549504041,
+          "end_monotonic_ns": 2016257550871166,
+          "wall_seconds": 0.001367125,
+          "process_cpu_seconds": 0.001134
+        },
+        {
+          "phase": "archive-packing",
+          "start_monotonic_ns": 2016257545298958,
+          "end_monotonic_ns": 2016257550902291,
+          "wall_seconds": 0.005603333,
+          "process_cpu_seconds": 0.005015
+        }
+      ],
+      "peak_python_traced_bytes": 771883,
+      "peak_process_rss_bytes": 49119232,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 69632
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
       "sample": 3,
       "command": [
         "python",
@@ -1258,17 +1258,17 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 48500,
+          "file_read_wall_ns": 31833,
           "read_calls": 4,
           "metadata_read_bytes": 277,
-          "file_write_wall_ns": 1750,
+          "file_write_wall_ns": 2499,
           "write_calls": 2,
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 100500,
+          "hash_wall_ns": 89249,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 66334,
+          "file_read_wall_ns": 62085,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -1276,10 +1276,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 97709,
+          "file_read_wall_ns": 105876,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 12459,
+          "file_write_wall_ns": 11041,
           "write_calls": 5,
           "content_write_bytes": 67056
         }
@@ -1287,173 +1287,173 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015915502136791,
-          "end_monotonic_ns": 2015915505867666,
-          "wall_seconds": 0.003730875,
-          "process_cpu_seconds": 0.001469
+          "start_monotonic_ns": 2016258298302875,
+          "end_monotonic_ns": 2016258300599375,
+          "wall_seconds": 0.0022965,
+          "process_cpu_seconds": 0.001325
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015915507499958,
-          "end_monotonic_ns": 2015915508912041,
-          "wall_seconds": 0.001412083,
-          "process_cpu_seconds": 0.00125
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015915510690083,
-          "end_monotonic_ns": 2015915511894750,
-          "wall_seconds": 0.001204667,
-          "process_cpu_seconds": 0.001047
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015915513156458,
-          "end_monotonic_ns": 2015915514288125,
-          "wall_seconds": 0.001131667,
-          "process_cpu_seconds": 0.000933
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015915515667500,
-          "end_monotonic_ns": 2015915517178125,
-          "wall_seconds": 0.001510625,
-          "process_cpu_seconds": 0.00124
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2015915502097916,
-          "end_monotonic_ns": 2015915518495041,
-          "wall_seconds": 0.016397125,
-          "process_cpu_seconds": 0.012626
-        },
-        {
-          "phase": "directory-snapshot",
-          "start_monotonic_ns": 2015915484391750,
-          "end_monotonic_ns": 2015915525898625,
-          "wall_seconds": 0.041506875,
-          "process_cpu_seconds": 0.027857
-        }
-      ],
-      "peak_python_traced_bytes": 503342,
-      "peak_process_rss_bytes": 49053696,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 90112
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 1,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "directory-snapshot",
-        "--shape",
-        "chunk-boundary"
-      ]
-    },
-    {
-      "case": "directory-snapshot",
-      "shape": "chunk-boundary",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 67056,
-        "document_bytes": 1517,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 66546,
-        "expanded_tar_bytes": 81920
-      },
-      "observed": {
-        "directory-snapshot": {
-          "file_read_wall_ns": 27541,
-          "read_calls": 4,
-          "metadata_read_bytes": 277,
-          "file_write_wall_ns": 1667,
-          "write_calls": 2,
-          "metadata_write_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 97749,
-          "hash_bytes": 67058,
-          "file_read_wall_ns": 60916,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "snapshot-copy": {
-          "file_read_wall_ns": 99251,
-          "read_calls": 10,
-          "content_read_bytes": 67056,
-          "file_write_wall_ns": 15416,
-          "write_calls": 5,
-          "content_write_bytes": 67056
-        }
-      },
-      "spans": [
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916208265958,
-          "end_monotonic_ns": 2015916212322875,
-          "wall_seconds": 0.004056917,
-          "process_cpu_seconds": 0.001298
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916214016625,
-          "end_monotonic_ns": 2015916215741250,
-          "wall_seconds": 0.001724625,
-          "process_cpu_seconds": 0.001051
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916220035416,
-          "end_monotonic_ns": 2015916221316833,
-          "wall_seconds": 0.001281417,
-          "process_cpu_seconds": 0.000996
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916222471250,
-          "end_monotonic_ns": 2015916223428458,
-          "wall_seconds": 0.000957208,
-          "process_cpu_seconds": 0.000809
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916224773083,
-          "end_monotonic_ns": 2015916227636333,
-          "wall_seconds": 0.00286325,
+          "start_monotonic_ns": 2016258302387291,
+          "end_monotonic_ns": 2016258303692625,
+          "wall_seconds": 0.001305334,
           "process_cpu_seconds": 0.001084
         },
         {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016258305957000,
+          "end_monotonic_ns": 2016258308733791,
+          "wall_seconds": 0.002776791,
+          "process_cpu_seconds": 0.001144
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016258310066583,
+          "end_monotonic_ns": 2016258311139791,
+          "wall_seconds": 0.001073208,
+          "process_cpu_seconds": 0.000872
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016258312352500,
+          "end_monotonic_ns": 2016258313808500,
+          "wall_seconds": 0.001456,
+          "process_cpu_seconds": 0.001036
+        },
+        {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015916208228541,
-          "end_monotonic_ns": 2015916229030041,
-          "wall_seconds": 0.0208015,
-          "process_cpu_seconds": 0.011601
+          "start_monotonic_ns": 2016258298266208,
+          "end_monotonic_ns": 2016258316036041,
+          "wall_seconds": 0.017769833,
+          "process_cpu_seconds": 0.011908
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2015916194098666,
-          "end_monotonic_ns": 2015916236157791,
-          "wall_seconds": 0.042059125,
-          "process_cpu_seconds": 0.026368
+          "start_monotonic_ns": 2016258271928875,
+          "end_monotonic_ns": 2016258324861375,
+          "wall_seconds": 0.0529325,
+          "process_cpu_seconds": 0.027308
         }
       ],
-      "peak_python_traced_bytes": 503248,
-      "peak_process_rss_bytes": 49348608,
+      "peak_python_traced_bytes": 503294,
+      "peak_process_rss_bytes": 48857088,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 90112
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "chunk-boundary"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "chunk-boundary",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 67056,
+        "document_bytes": 1517,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 66546,
+        "expanded_tar_bytes": 81920
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 36500,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 1459,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 80706,
+          "hash_bytes": 67058,
+          "file_read_wall_ns": 51709,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 78669,
+          "read_calls": 10,
+          "content_read_bytes": 67056,
+          "file_write_wall_ns": 9625,
+          "write_calls": 5,
+          "content_write_bytes": 67056
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016259038380791,
+          "end_monotonic_ns": 2016259040118750,
+          "wall_seconds": 0.001737959,
+          "process_cpu_seconds": 0.001053
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016259041842666,
+          "end_monotonic_ns": 2016259045515958,
+          "wall_seconds": 0.003673292,
+          "process_cpu_seconds": 0.001029
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016259047122375,
+          "end_monotonic_ns": 2016259048962416,
+          "wall_seconds": 0.001840041,
+          "process_cpu_seconds": 0.000884
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016259050465500,
+          "end_monotonic_ns": 2016259051659541,
+          "wall_seconds": 0.001194041,
+          "process_cpu_seconds": 0.000822
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016259052914708,
+          "end_monotonic_ns": 2016259054429791,
+          "wall_seconds": 0.001515083,
+          "process_cpu_seconds": 0.000915
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016259038341500,
+          "end_monotonic_ns": 2016259055986625,
+          "wall_seconds": 0.017645125,
+          "process_cpu_seconds": 0.010814
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2016259000877583,
+          "end_monotonic_ns": 2016259065560583,
+          "wall_seconds": 0.064683,
+          "process_cpu_seconds": 0.025113
+        }
+      ],
+      "peak_python_traced_bytes": 503369,
+      "peak_process_rss_bytes": 48709632,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1492,17 +1492,17 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 29207,
+          "file_read_wall_ns": 31500,
           "read_calls": 4,
           "metadata_read_bytes": 277,
-          "file_write_wall_ns": 2042,
+          "file_write_wall_ns": 1749,
           "write_calls": 2,
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 93959,
+          "hash_wall_ns": 95042,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 58123,
+          "file_read_wall_ns": 59957,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -1510,10 +1510,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 86415,
+          "file_read_wall_ns": 98705,
           "read_calls": 10,
           "content_read_bytes": 67056,
-          "file_write_wall_ns": 13042,
+          "file_write_wall_ns": 14542,
           "write_calls": 5,
           "content_write_bytes": 67056
         }
@@ -1521,56 +1521,56 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916865982125,
-          "end_monotonic_ns": 2015916867614791,
-          "wall_seconds": 0.001632666,
-          "process_cpu_seconds": 0.001233
+          "start_monotonic_ns": 2016259831207250,
+          "end_monotonic_ns": 2016259833396833,
+          "wall_seconds": 0.002189583,
+          "process_cpu_seconds": 0.001385
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916869371875,
-          "end_monotonic_ns": 2015916870654250,
-          "wall_seconds": 0.001282375,
-          "process_cpu_seconds": 0.001007
+          "start_monotonic_ns": 2016259835890708,
+          "end_monotonic_ns": 2016259837799791,
+          "wall_seconds": 0.001909083,
+          "process_cpu_seconds": 0.001127
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916872091750,
-          "end_monotonic_ns": 2015916873216208,
-          "wall_seconds": 0.001124458,
-          "process_cpu_seconds": 0.001002
+          "start_monotonic_ns": 2016259839687541,
+          "end_monotonic_ns": 2016259841046958,
+          "wall_seconds": 0.001359417,
+          "process_cpu_seconds": 0.001073
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916874449416,
-          "end_monotonic_ns": 2015916875434750,
-          "wall_seconds": 0.000985334,
-          "process_cpu_seconds": 0.000874
+          "start_monotonic_ns": 2016259842466208,
+          "end_monotonic_ns": 2016259843561750,
+          "wall_seconds": 0.001095542,
+          "process_cpu_seconds": 0.000919
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015916876675750,
-          "end_monotonic_ns": 2015916877951750,
-          "wall_seconds": 0.001276,
-          "process_cpu_seconds": 0.001083
+          "start_monotonic_ns": 2016259844933208,
+          "end_monotonic_ns": 2016259846308833,
+          "wall_seconds": 0.001375625,
+          "process_cpu_seconds": 0.001026
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015916865942791,
-          "end_monotonic_ns": 2015916879339041,
-          "wall_seconds": 0.01339625,
-          "process_cpu_seconds": 0.011521
+          "start_monotonic_ns": 2016259831163833,
+          "end_monotonic_ns": 2016259847602208,
+          "wall_seconds": 0.016438375,
+          "process_cpu_seconds": 0.012111
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2015916853287916,
-          "end_monotonic_ns": 2015916885520208,
-          "wall_seconds": 0.032232292,
-          "process_cpu_seconds": 0.02646
+          "start_monotonic_ns": 2016259771233041,
+          "end_monotonic_ns": 2016259853824500,
+          "wall_seconds": 0.082591459,
+          "process_cpu_seconds": 0.027728
         }
       ],
-      "peak_python_traced_bytes": 503241,
-      "peak_process_rss_bytes": 49299456,
+      "peak_python_traced_bytes": 503238,
+      "peak_process_rss_bytes": 48906240,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1611,39 +1611,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 81408,
-          "file_read_wall_ns": 33874,
+          "file_read_wall_ns": 15293,
           "read_calls": 7,
           "spool_read_bytes": 67333,
-          "file_write_wall_ns": 7165,
+          "file_write_wall_ns": 4376,
           "write_calls": 7,
           "content_write_bytes": 67056,
           "seek_forward_bytes": 4889,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 36999,
+          "file_read_wall_ns": 40168,
           "read_calls": 4,
           "compressed_read_bytes": 66546,
-          "file_write_wall_ns": 12917,
+          "file_write_wall_ns": 8291,
           "write_calls": 3,
           "spool_write_bytes": 81920
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 67333,
-          "file_read_wall_ns": 30126,
+          "file_read_wall_ns": 27832,
           "read_calls": 15,
           "spool_read_bytes": 14587
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 26374,
+          "file_read_wall_ns": 17291,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 83292,
+          "hash_wall_ns": 64084,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 64500,
+          "file_read_wall_ns": 50251,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -1654,42 +1654,42 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2015917548240083,
-          "end_monotonic_ns": 2015917548571416,
-          "wall_seconds": 0.000331333,
-          "process_cpu_seconds": 0.00033
+          "start_monotonic_ns": 2016260516711791,
+          "end_monotonic_ns": 2016260517004833,
+          "wall_seconds": 0.000293042,
+          "process_cpu_seconds": 0.000294
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2015917549642291,
-          "end_monotonic_ns": 2015917550296166,
-          "wall_seconds": 0.000653875,
-          "process_cpu_seconds": 0.000653
+          "start_monotonic_ns": 2016260517643916,
+          "end_monotonic_ns": 2016260518231208,
+          "wall_seconds": 0.000587292,
+          "process_cpu_seconds": 0.000587
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2015917550310875,
-          "end_monotonic_ns": 2015917557975750,
-          "wall_seconds": 0.007664875,
-          "process_cpu_seconds": 0.00353
+          "start_monotonic_ns": 2016260518242291,
+          "end_monotonic_ns": 2016260521333333,
+          "wall_seconds": 0.003091042,
+          "process_cpu_seconds": 0.00249
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015917560316458,
-          "end_monotonic_ns": 2015917567473583,
-          "wall_seconds": 0.007157125,
-          "process_cpu_seconds": 0.006143
+          "start_monotonic_ns": 2016260522426708,
+          "end_monotonic_ns": 2016260528881458,
+          "wall_seconds": 0.00645475,
+          "process_cpu_seconds": 0.00558
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2015917519882916,
-          "end_monotonic_ns": 2015917575744500,
-          "wall_seconds": 0.055861584,
-          "process_cpu_seconds": 0.026725
+          "start_monotonic_ns": 2016260500033583,
+          "end_monotonic_ns": 2016260539344208,
+          "wall_seconds": 0.039310625,
+          "process_cpu_seconds": 0.023355
         }
       ],
       "peak_python_traced_bytes": 539052,
-      "peak_process_rss_bytes": 49119232,
+      "peak_process_rss_bytes": 48873472,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1730,39 +1730,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 81408,
-          "file_read_wall_ns": 27708,
+          "file_read_wall_ns": 14500,
           "read_calls": 7,
           "spool_read_bytes": 67333,
-          "file_write_wall_ns": 7084,
+          "file_write_wall_ns": 5166,
           "write_calls": 7,
           "content_write_bytes": 67056,
           "seek_forward_bytes": 4889,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 47709,
+          "file_read_wall_ns": 53334,
           "read_calls": 4,
           "compressed_read_bytes": 66546,
-          "file_write_wall_ns": 9500,
+          "file_write_wall_ns": 8916,
           "write_calls": 3,
           "spool_write_bytes": 81920
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 67333,
-          "file_read_wall_ns": 32208,
+          "file_read_wall_ns": 32458,
           "read_calls": 15,
           "spool_read_bytes": 14587
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 26043,
+          "file_read_wall_ns": 28374,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 91122,
+          "hash_wall_ns": 83000,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 80500,
+          "file_read_wall_ns": 69667,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -1773,42 +1773,42 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2015918201739666,
-          "end_monotonic_ns": 2015918202101208,
-          "wall_seconds": 0.000361542,
-          "process_cpu_seconds": 0.00036
+          "start_monotonic_ns": 2016261233618708,
+          "end_monotonic_ns": 2016261233978541,
+          "wall_seconds": 0.000359833,
+          "process_cpu_seconds": 0.000359
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2015918202828791,
-          "end_monotonic_ns": 2015918203492666,
-          "wall_seconds": 0.000663875,
-          "process_cpu_seconds": 0.000664
+          "start_monotonic_ns": 2016261238180458,
+          "end_monotonic_ns": 2016261238819375,
+          "wall_seconds": 0.000638917,
+          "process_cpu_seconds": 0.000639
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2015918203509875,
-          "end_monotonic_ns": 2015918207657125,
-          "wall_seconds": 0.00414725,
-          "process_cpu_seconds": 0.00336
+          "start_monotonic_ns": 2016261238833708,
+          "end_monotonic_ns": 2016261242248833,
+          "wall_seconds": 0.003415125,
+          "process_cpu_seconds": 0.002656
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015918208713833,
-          "end_monotonic_ns": 2015918217760916,
-          "wall_seconds": 0.009047083,
-          "process_cpu_seconds": 0.006452
+          "start_monotonic_ns": 2016261243299250,
+          "end_monotonic_ns": 2016261250398583,
+          "wall_seconds": 0.007099333,
+          "process_cpu_seconds": 0.006152
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2015918186407583,
-          "end_monotonic_ns": 2015918230911125,
-          "wall_seconds": 0.044503542,
-          "process_cpu_seconds": 0.026578
+          "start_monotonic_ns": 2016261187813541,
+          "end_monotonic_ns": 2016261256105541,
+          "wall_seconds": 0.068292,
+          "process_cpu_seconds": 0.025788
         }
       ],
-      "peak_python_traced_bytes": 539052,
-      "peak_process_rss_bytes": 49037312,
+      "peak_python_traced_bytes": 539004,
+      "peak_process_rss_bytes": 48889856,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1849,39 +1849,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 81408,
-          "file_read_wall_ns": 29415,
+          "file_read_wall_ns": 14956,
           "read_calls": 7,
           "spool_read_bytes": 67333,
-          "file_write_wall_ns": 6708,
+          "file_write_wall_ns": 5376,
           "write_calls": 7,
           "content_write_bytes": 67056,
           "seek_forward_bytes": 4889,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 41166,
+          "file_read_wall_ns": 45083,
           "read_calls": 4,
           "compressed_read_bytes": 66546,
-          "file_write_wall_ns": 13834,
+          "file_write_wall_ns": 8918,
           "write_calls": 3,
           "spool_write_bytes": 81920
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 67333,
-          "file_read_wall_ns": 31749,
+          "file_read_wall_ns": 36457,
           "read_calls": 15,
           "spool_read_bytes": 14587
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 37000,
+          "file_read_wall_ns": 20708,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 84915,
+          "hash_wall_ns": 78543,
           "hash_bytes": 67058,
-          "file_read_wall_ns": 63417,
+          "file_read_wall_ns": 69167,
           "read_calls": 10,
           "content_read_bytes": 67056,
           "unique_objects": 5,
@@ -1892,42 +1892,42 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2015918854540625,
-          "end_monotonic_ns": 2015918854872625,
-          "wall_seconds": 0.000332,
-          "process_cpu_seconds": 0.000331
+          "start_monotonic_ns": 2016261940314583,
+          "end_monotonic_ns": 2016261940634416,
+          "wall_seconds": 0.000319833,
+          "process_cpu_seconds": 0.000319
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2015918857415375,
-          "end_monotonic_ns": 2015918858062958,
-          "wall_seconds": 0.000647583,
-          "process_cpu_seconds": 0.000647
+          "start_monotonic_ns": 2016261941286583,
+          "end_monotonic_ns": 2016261941900291,
+          "wall_seconds": 0.000613708,
+          "process_cpu_seconds": 0.000613
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2015918858077708,
-          "end_monotonic_ns": 2015918871613000,
-          "wall_seconds": 0.013535292,
-          "process_cpu_seconds": 0.003743
+          "start_monotonic_ns": 2016261941916791,
+          "end_monotonic_ns": 2016261945582250,
+          "wall_seconds": 0.003665459,
+          "process_cpu_seconds": 0.002895
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015918872935916,
-          "end_monotonic_ns": 2015918880517125,
-          "wall_seconds": 0.007581209,
-          "process_cpu_seconds": 0.006258
+          "start_monotonic_ns": 2016261946707875,
+          "end_monotonic_ns": 2016261953684541,
+          "wall_seconds": 0.006976666,
+          "process_cpu_seconds": 0.006276
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2015918834984958,
-          "end_monotonic_ns": 2015918892325416,
-          "wall_seconds": 0.057340458,
-          "process_cpu_seconds": 0.027009
+          "start_monotonic_ns": 2016261923950000,
+          "end_monotonic_ns": 2016261971190750,
+          "wall_seconds": 0.04724075,
+          "process_cpu_seconds": 0.025267
         }
       ],
       "peak_python_traced_bytes": 539052,
-      "peak_process_rss_bytes": 49102848,
+      "peak_process_rss_bytes": 48857088,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -1967,11 +1967,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 1125088,
+          "hash_wall_ns": 779668,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 2010207,
+          "network_read_wall_ns": 847331,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 627457,
+          "file_write_wall_ns": 444170,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
@@ -1979,18 +1979,18 @@
           "existing_progress_dispatches": 27
         },
         "directory-publication": {
-          "file_write_wall_ns": 3499,
+          "file_write_wall_ns": 2500,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 41125,
+          "hash_wall_ns": 23623,
           "hash_bytes": 1525,
-          "file_read_wall_ns": 46167,
+          "file_read_wall_ns": 40957,
           "read_calls": 6,
           "content_read_bytes": 1523,
-          "file_write_wall_ns": 1959,
+          "file_write_wall_ns": 791,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -1999,9 +1999,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 502625,
+          "hash_wall_ns": 481172,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 185251,
+          "file_read_wall_ns": 195540,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -2009,7 +2009,7 @@
           "reused_references": 2
         },
         "parallel-pull": {
-          "file_read_wall_ns": 23750,
+          "file_read_wall_ns": 14958,
           "read_calls": 2,
           "metadata_read_bytes": 586,
           "existing_progress_dispatches": 5
@@ -2018,56 +2018,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015919571649666,
-          "end_monotonic_ns": 2015919585218000,
-          "wall_seconds": 0.013568334,
-          "process_cpu_seconds": 0.009911
+          "start_monotonic_ns": 2016262625268333,
+          "end_monotonic_ns": 2016262633591416,
+          "wall_seconds": 0.008323083,
+          "process_cpu_seconds": 0.003796
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015919602075125,
-          "end_monotonic_ns": 2015919606300583,
-          "wall_seconds": 0.004225458,
-          "process_cpu_seconds": 0.003837
+          "start_monotonic_ns": 2016262640309625,
+          "end_monotonic_ns": 2016262643647500,
+          "wall_seconds": 0.003337875,
+          "process_cpu_seconds": 0.003012
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2015919600437125,
-          "end_monotonic_ns": 2015919612738916,
-          "wall_seconds": 0.012301791,
-          "process_cpu_seconds": 0.009905
+          "start_monotonic_ns": 2016262638701166,
+          "end_monotonic_ns": 2016262648024333,
+          "wall_seconds": 0.009323167,
+          "process_cpu_seconds": 0.008374
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2015919612798375,
-          "end_monotonic_ns": 2015919636605791,
-          "wall_seconds": 0.023807416,
-          "process_cpu_seconds": 0.0194
+          "start_monotonic_ns": 2016262648068916,
+          "end_monotonic_ns": 2016262682011541,
+          "wall_seconds": 0.033942625,
+          "process_cpu_seconds": 0.01497
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015919636637375,
-          "end_monotonic_ns": 2015919644587166,
-          "wall_seconds": 0.007949791,
-          "process_cpu_seconds": 0.007235
+          "start_monotonic_ns": 2016262682042583,
+          "end_monotonic_ns": 2016262688824166,
+          "wall_seconds": 0.006781583,
+          "process_cpu_seconds": 0.006515
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015919644910333,
-          "end_monotonic_ns": 2015919653269500,
-          "wall_seconds": 0.008359167,
-          "process_cpu_seconds": 0.003337
+          "start_monotonic_ns": 2016262689060625,
+          "end_monotonic_ns": 2016262692859083,
+          "wall_seconds": 0.003798458,
+          "process_cpu_seconds": 0.0028
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2015919559086458,
-          "end_monotonic_ns": 2015919654373416,
-          "wall_seconds": 0.095286958,
-          "process_cpu_seconds": 0.06221
+          "start_monotonic_ns": 2016262613900416,
+          "end_monotonic_ns": 2016262693797291,
+          "wall_seconds": 0.079896875,
+          "process_cpu_seconds": 0.046796
         }
       ],
-      "peak_python_traced_bytes": 980952,
-      "peak_process_rss_bytes": 54149120,
+      "peak_python_traced_bytes": 793346,
+      "peak_process_rss_bytes": 51871744,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2107,11 +2107,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 1054040,
+          "hash_wall_ns": 1049252,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 1845750,
+          "network_read_wall_ns": 1367958,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 415540,
+          "file_write_wall_ns": 490166,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
@@ -2119,18 +2119,18 @@
           "existing_progress_dispatches": 27
         },
         "directory-publication": {
-          "file_write_wall_ns": 3208,
+          "file_write_wall_ns": 3458,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 34458,
+          "hash_wall_ns": 32293,
           "hash_bytes": 1525,
-          "file_read_wall_ns": 44043,
+          "file_read_wall_ns": 46375,
           "read_calls": 6,
           "content_read_bytes": 1523,
-          "file_write_wall_ns": 958,
+          "file_write_wall_ns": 1250,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -2139,9 +2139,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 503542,
+          "hash_wall_ns": 495333,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 204167,
+          "file_read_wall_ns": 230792,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -2149,7 +2149,7 @@
           "reused_references": 2
         },
         "parallel-pull": {
-          "file_read_wall_ns": 17625,
+          "file_read_wall_ns": 15292,
           "read_calls": 2,
           "metadata_read_bytes": 586,
           "existing_progress_dispatches": 5
@@ -2158,56 +2158,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015920306558375,
-          "end_monotonic_ns": 2015920318532958,
-          "wall_seconds": 0.011974583,
-          "process_cpu_seconds": 0.009011
+          "start_monotonic_ns": 2016263418278875,
+          "end_monotonic_ns": 2016263423053625,
+          "wall_seconds": 0.00477475,
+          "process_cpu_seconds": 0.003967
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015920324020583,
-          "end_monotonic_ns": 2015920328220333,
-          "wall_seconds": 0.00419975,
-          "process_cpu_seconds": 0.003775
+          "start_monotonic_ns": 2016263433587541,
+          "end_monotonic_ns": 2016263436959833,
+          "wall_seconds": 0.003372292,
+          "process_cpu_seconds": 0.003094
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2015920322466875,
-          "end_monotonic_ns": 2015920332975041,
-          "wall_seconds": 0.010508166,
-          "process_cpu_seconds": 0.009453
+          "start_monotonic_ns": 2016263431935583,
+          "end_monotonic_ns": 2016263441359458,
+          "wall_seconds": 0.009423875,
+          "process_cpu_seconds": 0.00872
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2015920333030875,
-          "end_monotonic_ns": 2015920350199833,
-          "wall_seconds": 0.017168958,
-          "process_cpu_seconds": 0.017218
+          "start_monotonic_ns": 2016263441411875,
+          "end_monotonic_ns": 2016263459001416,
+          "wall_seconds": 0.017589541,
+          "process_cpu_seconds": 0.015683
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015920350232583,
-          "end_monotonic_ns": 2015920357374791,
-          "wall_seconds": 0.007142208,
-          "process_cpu_seconds": 0.006965
+          "start_monotonic_ns": 2016263459035333,
+          "end_monotonic_ns": 2016263466157166,
+          "wall_seconds": 0.007121833,
+          "process_cpu_seconds": 0.006719
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015920357697708,
-          "end_monotonic_ns": 2015920363847291,
-          "wall_seconds": 0.006149583,
-          "process_cpu_seconds": 0.003224
+          "start_monotonic_ns": 2016263466408958,
+          "end_monotonic_ns": 2016263469890250,
+          "wall_seconds": 0.003481292,
+          "process_cpu_seconds": 0.002981
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2015920294443083,
-          "end_monotonic_ns": 2015920364910541,
-          "wall_seconds": 0.070467458,
-          "process_cpu_seconds": 0.057491
+          "start_monotonic_ns": 2016263389003916,
+          "end_monotonic_ns": 2016263471021833,
+          "wall_seconds": 0.082017917,
+          "process_cpu_seconds": 0.048917
         }
       ],
-      "peak_python_traced_bytes": 913311,
-      "peak_process_rss_bytes": 54067200,
+      "peak_python_traced_bytes": 914592,
+      "peak_process_rss_bytes": 52215808,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2247,11 +2247,11 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 8,
-          "hash_wall_ns": 1112416,
+          "hash_wall_ns": 645499,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 2219833,
+          "network_read_wall_ns": 1340246,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 645416,
+          "file_write_wall_ns": 353459,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
@@ -2259,15 +2259,15 @@
           "existing_progress_dispatches": 27
         },
         "directory-publication": {
-          "file_write_wall_ns": 4251,
+          "file_write_wall_ns": 2375,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-discovery": {
           "existing_progress_dispatches": 6,
-          "hash_wall_ns": 26417,
+          "hash_wall_ns": 24167,
           "hash_bytes": 1525,
-          "file_read_wall_ns": 39291,
+          "file_read_wall_ns": 32166,
           "read_calls": 6,
           "content_read_bytes": 1523,
           "file_write_wall_ns": 833,
@@ -2279,9 +2279,9 @@
         },
         "graph-verification": {
           "existing_progress_dispatches": 5,
-          "hash_wall_ns": 488251,
+          "hash_wall_ns": 500205,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 247751,
+          "file_read_wall_ns": 193668,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -2289,7 +2289,7 @@
           "reused_references": 2
         },
         "parallel-pull": {
-          "file_read_wall_ns": 13958,
+          "file_read_wall_ns": 16667,
           "read_calls": 2,
           "metadata_read_bytes": 586,
           "existing_progress_dispatches": 5
@@ -2298,56 +2298,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015921136540000,
-          "end_monotonic_ns": 2015921149078833,
-          "wall_seconds": 0.012538833,
-          "process_cpu_seconds": 0.009074
+          "start_monotonic_ns": 2016264191228916,
+          "end_monotonic_ns": 2016264197211458,
+          "wall_seconds": 0.005982542,
+          "process_cpu_seconds": 0.004459
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015921154064750,
-          "end_monotonic_ns": 2015921157795958,
-          "wall_seconds": 0.003731208,
-          "process_cpu_seconds": 0.003334
+          "start_monotonic_ns": 2016264200772375,
+          "end_monotonic_ns": 2016264204340666,
+          "wall_seconds": 0.003568291,
+          "process_cpu_seconds": 0.003114
         },
         {
           "phase": "graph-discovery",
-          "start_monotonic_ns": 2015921152370041,
-          "end_monotonic_ns": 2015921162064208,
-          "wall_seconds": 0.009694167,
-          "process_cpu_seconds": 0.008478
+          "start_monotonic_ns": 2016264199150416,
+          "end_monotonic_ns": 2016264211273291,
+          "wall_seconds": 0.012122875,
+          "process_cpu_seconds": 0.008256
         },
         {
           "phase": "blob-acquisition",
-          "start_monotonic_ns": 2015921162110166,
-          "end_monotonic_ns": 2015921177342416,
-          "wall_seconds": 0.01523225,
-          "process_cpu_seconds": 0.016715
+          "start_monotonic_ns": 2016264211318583,
+          "end_monotonic_ns": 2016264226531000,
+          "wall_seconds": 0.015212417,
+          "process_cpu_seconds": 0.014799
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015921177370333,
-          "end_monotonic_ns": 2015921186508666,
-          "wall_seconds": 0.009138333,
-          "process_cpu_seconds": 0.006401
+          "start_monotonic_ns": 2016264226555541,
+          "end_monotonic_ns": 2016264233654041,
+          "wall_seconds": 0.0070985,
+          "process_cpu_seconds": 0.006745
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015921186760083,
-          "end_monotonic_ns": 2015921195449708,
-          "wall_seconds": 0.008689625,
-          "process_cpu_seconds": 0.003171
+          "start_monotonic_ns": 2016264233895041,
+          "end_monotonic_ns": 2016264237229666,
+          "wall_seconds": 0.003334625,
+          "process_cpu_seconds": 0.002831
         },
         {
           "phase": "parallel-pull",
-          "start_monotonic_ns": 2015921123881208,
-          "end_monotonic_ns": 2015921196504333,
-          "wall_seconds": 0.072623125,
-          "process_cpu_seconds": 0.055248
+          "start_monotonic_ns": 2016264173341041,
+          "end_monotonic_ns": 2016264238164500,
+          "wall_seconds": 0.064823459,
+          "process_cpu_seconds": 0.047642
         }
       ],
-      "peak_python_traced_bytes": 1059601,
-      "peak_process_rss_bytes": 54394880,
+      "peak_python_traced_bytes": 784395,
+      "peak_process_rss_bytes": 53248000,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2387,27 +2387,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 33,
-          "hash_wall_ns": 517668,
+          "hash_wall_ns": 500287,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 694624,
+          "network_read_wall_ns": 608289,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 276751,
+          "file_write_wall_ns": 251748,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
         "directory-publication": {
-          "file_write_wall_ns": 5958,
+          "file_write_wall_ns": 2209,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 500916,
+          "hash_wall_ns": 511420,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 195169,
+          "file_read_wall_ns": 204790,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 1541,
+          "file_write_wall_ns": 3541,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -2415,7 +2415,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 19458,
+          "file_read_wall_ns": 19208,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -2423,56 +2423,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015921884108583,
-          "end_monotonic_ns": 2015921896703791,
-          "wall_seconds": 0.012595208,
-          "process_cpu_seconds": 0.008706
+          "start_monotonic_ns": 2016264997257416,
+          "end_monotonic_ns": 2016265003502000,
+          "wall_seconds": 0.006244584,
+          "process_cpu_seconds": 0.004863
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015921903888583,
-          "end_monotonic_ns": 2015921908156458,
-          "wall_seconds": 0.004267875,
-          "process_cpu_seconds": 0.004006
+          "start_monotonic_ns": 2016265018988083,
+          "end_monotonic_ns": 2016265022543000,
+          "wall_seconds": 0.003554917,
+          "process_cpu_seconds": 0.003195
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015921913213250,
-          "end_monotonic_ns": 2015921917186083,
-          "wall_seconds": 0.003972833,
-          "process_cpu_seconds": 0.003413
+          "start_monotonic_ns": 2016265028610625,
+          "end_monotonic_ns": 2016265031918416,
+          "wall_seconds": 0.003307791,
+          "process_cpu_seconds": 0.002995
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015921919967458,
-          "end_monotonic_ns": 2015921925317416,
-          "wall_seconds": 0.005349958,
-          "process_cpu_seconds": 0.005145
+          "start_monotonic_ns": 2016265035420125,
+          "end_monotonic_ns": 2016265040124666,
+          "wall_seconds": 0.004704541,
+          "process_cpu_seconds": 0.004573
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015921902360250,
-          "end_monotonic_ns": 2015921928178458,
-          "wall_seconds": 0.025818208,
-          "process_cpu_seconds": 0.022522
+          "start_monotonic_ns": 2016265017016125,
+          "end_monotonic_ns": 2016265042892250,
+          "wall_seconds": 0.025876125,
+          "process_cpu_seconds": 0.02125
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015921928355208,
-          "end_monotonic_ns": 2015921931942708,
-          "wall_seconds": 0.0035875,
-          "process_cpu_seconds": 0.002905
+          "start_monotonic_ns": 2016265043090083,
+          "end_monotonic_ns": 2016265046629250,
+          "wall_seconds": 0.003539167,
+          "process_cpu_seconds": 0.002849
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2015921856482958,
-          "end_monotonic_ns": 2015921932899166,
-          "wall_seconds": 0.076416208,
-          "process_cpu_seconds": 0.044832
+          "start_monotonic_ns": 2016264976639000,
+          "end_monotonic_ns": 2016265047375166,
+          "wall_seconds": 0.070736166,
+          "process_cpu_seconds": 0.039622
         }
       ],
-      "peak_python_traced_bytes": 750226,
-      "peak_process_rss_bytes": 53919744,
+      "peak_python_traced_bytes": 685327,
+      "peak_process_rss_bytes": 52068352,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2512,27 +2512,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 33,
-          "hash_wall_ns": 505707,
+          "hash_wall_ns": 505042,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 743586,
+          "network_read_wall_ns": 535040,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 274420,
+          "file_write_wall_ns": 261499,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
         "directory-publication": {
-          "file_write_wall_ns": 2417,
+          "file_write_wall_ns": 2210,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 507711,
+          "hash_wall_ns": 491253,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 191666,
+          "file_read_wall_ns": 169373,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 1375,
+          "file_write_wall_ns": 750,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -2540,7 +2540,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 15792,
+          "file_read_wall_ns": 12500,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -2548,56 +2548,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015922592468958,
-          "end_monotonic_ns": 2015922603874708,
-          "wall_seconds": 0.01140575,
-          "process_cpu_seconds": 0.008494
+          "start_monotonic_ns": 2016265744634208,
+          "end_monotonic_ns": 2016265749592291,
+          "wall_seconds": 0.004958083,
+          "process_cpu_seconds": 0.004127
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015922608294875,
-          "end_monotonic_ns": 2015922612758416,
-          "wall_seconds": 0.004463541,
-          "process_cpu_seconds": 0.004099
+          "start_monotonic_ns": 2016265753412041,
+          "end_monotonic_ns": 2016265756733958,
+          "wall_seconds": 0.003321917,
+          "process_cpu_seconds": 0.002903
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015922617905916,
-          "end_monotonic_ns": 2015922621916625,
-          "wall_seconds": 0.004010709,
-          "process_cpu_seconds": 0.003538
+          "start_monotonic_ns": 2016265762328041,
+          "end_monotonic_ns": 2016265765436166,
+          "wall_seconds": 0.003108125,
+          "process_cpu_seconds": 0.002663
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015922624169333,
-          "end_monotonic_ns": 2015922639357083,
-          "wall_seconds": 0.01518775,
-          "process_cpu_seconds": 0.005579
+          "start_monotonic_ns": 2016265774124083,
+          "end_monotonic_ns": 2016265779174083,
+          "wall_seconds": 0.00505,
+          "process_cpu_seconds": 0.004411
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015922606691000,
-          "end_monotonic_ns": 2015922642471291,
-          "wall_seconds": 0.035780291,
-          "process_cpu_seconds": 0.023603
+          "start_monotonic_ns": 2016265751792208,
+          "end_monotonic_ns": 2016265784337416,
+          "wall_seconds": 0.032545208,
+          "process_cpu_seconds": 0.019277
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015922642666000,
-          "end_monotonic_ns": 2015922646842666,
-          "wall_seconds": 0.004176666,
-          "process_cpu_seconds": 0.002921
+          "start_monotonic_ns": 2016265784519250,
+          "end_monotonic_ns": 2016265793756375,
+          "wall_seconds": 0.009237125,
+          "process_cpu_seconds": 0.002799
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2015922572888250,
-          "end_monotonic_ns": 2015922647658750,
-          "wall_seconds": 0.0747705,
-          "process_cpu_seconds": 0.045016
+          "start_monotonic_ns": 2016265731592791,
+          "end_monotonic_ns": 2016265794471583,
+          "wall_seconds": 0.062878792,
+          "process_cpu_seconds": 0.035744
         }
       ],
-      "peak_python_traced_bytes": 684906,
-      "peak_process_rss_bytes": 54116352,
+      "peak_python_traced_bytes": 685056,
+      "peak_process_rss_bytes": 52838400,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2637,27 +2637,27 @@
       "observed": {
         "acquisition": {
           "existing_progress_dispatches": 33,
-          "hash_wall_ns": 522833,
+          "hash_wall_ns": 515288,
           "hash_bytes": 1050114,
-          "network_read_wall_ns": 790788,
+          "network_read_wall_ns": 638039,
           "network_receive_bytes": 1050114,
-          "file_write_wall_ns": 307582,
+          "file_write_wall_ns": 316541,
           "write_calls": 19,
           "receive_write_bytes": 1050114
         },
         "directory-publication": {
-          "file_write_wall_ns": 3000,
+          "file_write_wall_ns": 2709,
           "write_calls": 3,
           "metadata_write_bytes": 360
         },
         "graph-verification": {
           "existing_progress_dispatches": 10,
-          "hash_wall_ns": 502790,
+          "hash_wall_ns": 491169,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 219544,
+          "file_read_wall_ns": 192832,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 1084,
+          "file_write_wall_ns": 1167,
           "write_calls": 1,
           "content_write_bytes": 2,
           "unique_objects": 5,
@@ -2665,7 +2665,7 @@
           "reused_references": 2
         },
         "legacy-pull": {
-          "file_read_wall_ns": 17875,
+          "file_read_wall_ns": 12709,
           "read_calls": 2,
           "metadata_read_bytes": 586
         }
@@ -2673,56 +2673,56 @@
       "spans": [
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015923344962625,
-          "end_monotonic_ns": 2015923359322958,
-          "wall_seconds": 0.014360333,
-          "process_cpu_seconds": 0.009073
+          "start_monotonic_ns": 2016266558776625,
+          "end_monotonic_ns": 2016266564830791,
+          "wall_seconds": 0.006054166,
+          "process_cpu_seconds": 0.004235
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015923363200583,
-          "end_monotonic_ns": 2015923367254291,
-          "wall_seconds": 0.004053708,
-          "process_cpu_seconds": 0.003518
+          "start_monotonic_ns": 2016266568879000,
+          "end_monotonic_ns": 2016266572297708,
+          "wall_seconds": 0.003418708,
+          "process_cpu_seconds": 0.002734
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015923373060333,
-          "end_monotonic_ns": 2015923376912833,
-          "wall_seconds": 0.0038525,
-          "process_cpu_seconds": 0.003504
+          "start_monotonic_ns": 2016266580510750,
+          "end_monotonic_ns": 2016266584107500,
+          "wall_seconds": 0.00359675,
+          "process_cpu_seconds": 0.003236
         },
         {
           "phase": "acquisition",
-          "start_monotonic_ns": 2015923378943625,
-          "end_monotonic_ns": 2015923384499500,
-          "wall_seconds": 0.005555875,
-          "process_cpu_seconds": 0.005426
+          "start_monotonic_ns": 2016266586933166,
+          "end_monotonic_ns": 2016266591750583,
+          "wall_seconds": 0.004817417,
+          "process_cpu_seconds": 0.004815
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015923361448666,
-          "end_monotonic_ns": 2015923387522291,
-          "wall_seconds": 0.026073625,
-          "process_cpu_seconds": 0.022223
+          "start_monotonic_ns": 2016266566972541,
+          "end_monotonic_ns": 2016266595239416,
+          "wall_seconds": 0.028266875,
+          "process_cpu_seconds": 0.020668
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015923387710500,
-          "end_monotonic_ns": 2015923391989208,
-          "wall_seconds": 0.004278708,
-          "process_cpu_seconds": 0.003192
+          "start_monotonic_ns": 2016266595441625,
+          "end_monotonic_ns": 2016266601140083,
+          "wall_seconds": 0.005698458,
+          "process_cpu_seconds": 0.003126
         },
         {
           "phase": "legacy-pull",
-          "start_monotonic_ns": 2015923323415041,
-          "end_monotonic_ns": 2015923393163958,
-          "wall_seconds": 0.069748917,
-          "process_cpu_seconds": 0.044974
+          "start_monotonic_ns": 2016266545933166,
+          "end_monotonic_ns": 2016266601982458,
+          "wall_seconds": 0.056049292,
+          "process_cpu_seconds": 0.037838
         }
       ],
-      "peak_python_traced_bytes": 750025,
-      "peak_process_rss_bytes": 54083584,
+      "peak_python_traced_bytes": 684707,
+      "peak_process_rss_bytes": 51970048,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2761,7 +2761,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 5250,
+          "file_write_wall_ns": 6541,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -2769,21 +2769,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015924024275083,
-          "end_monotonic_ns": 2015924027868583,
-          "wall_seconds": 0.0035935,
-          "process_cpu_seconds": 0.002697
+          "start_monotonic_ns": 2016267313385291,
+          "end_monotonic_ns": 2016267318834625,
+          "wall_seconds": 0.005449334,
+          "process_cpu_seconds": 0.003268
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015924024265083,
-          "end_monotonic_ns": 2015924027880833,
-          "wall_seconds": 0.00361575,
-          "process_cpu_seconds": 0.002718
+          "start_monotonic_ns": 2016267313370333,
+          "end_monotonic_ns": 2016267318855666,
+          "wall_seconds": 0.005485333,
+          "process_cpu_seconds": 0.0033
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 51937280,
+      "peak_process_rss_bytes": 51445760,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2822,7 +2822,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 6666,
+          "file_write_wall_ns": 4666,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -2830,21 +2830,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015924733041666,
-          "end_monotonic_ns": 2015924736866708,
-          "wall_seconds": 0.003825042,
-          "process_cpu_seconds": 0.003311
+          "start_monotonic_ns": 2016268067903916,
+          "end_monotonic_ns": 2016268072753375,
+          "wall_seconds": 0.004849459,
+          "process_cpu_seconds": 0.002633
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015924733028375,
-          "end_monotonic_ns": 2015924736883958,
-          "wall_seconds": 0.003855583,
-          "process_cpu_seconds": 0.00334
+          "start_monotonic_ns": 2016268067892291,
+          "end_monotonic_ns": 2016268072764750,
+          "wall_seconds": 0.004872459,
+          "process_cpu_seconds": 0.002655
         }
       ],
-      "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 51200000,
+      "peak_python_traced_bytes": 180746,
+      "peak_process_rss_bytes": 51363840,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2883,7 +2883,7 @@
       },
       "observed": {
         "directory-publication": {
-          "file_write_wall_ns": 5208,
+          "file_write_wall_ns": 5292,
           "write_calls": 3,
           "metadata_write_bytes": 309
         }
@@ -2891,21 +2891,21 @@
       "spans": [
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015925437451208,
-          "end_monotonic_ns": 2015925440748041,
-          "wall_seconds": 0.003296833,
-          "process_cpu_seconds": 0.002866
+          "start_monotonic_ns": 2016268899270750,
+          "end_monotonic_ns": 2016268902592291,
+          "wall_seconds": 0.003321541,
+          "process_cpu_seconds": 0.002785
         },
         {
           "phase": "directory-publication",
-          "start_monotonic_ns": 2015925437439791,
-          "end_monotonic_ns": 2015925440765750,
-          "wall_seconds": 0.003325959,
-          "process_cpu_seconds": 0.002894
+          "start_monotonic_ns": 2016268899258666,
+          "end_monotonic_ns": 2016268902605833,
+          "wall_seconds": 0.003347167,
+          "process_cpu_seconds": 0.002809
         }
       ],
       "peak_python_traced_bytes": 180714,
-      "peak_process_rss_bytes": 51560448,
+      "peak_process_rss_bytes": 51511296,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -2944,12 +2944,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 642127,
+          "file_write_wall_ns": 475499,
           "write_calls": 39,
           "compressed_write_bytes": 1050218,
-          "hash_wall_ns": 496000,
+          "hash_wall_ns": 480208,
           "hash_bytes": 1050116,
-          "file_read_wall_ns": 345502,
+          "file_read_wall_ns": 352664,
           "read_calls": 25,
           "content_read_bytes": 1050116
         }
@@ -2957,21 +2957,21 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2015926125149416,
-          "end_monotonic_ns": 2015926126407500,
-          "wall_seconds": 0.001258084,
-          "process_cpu_seconds": 0.000995
+          "start_monotonic_ns": 2016269601420208,
+          "end_monotonic_ns": 2016269602607125,
+          "wall_seconds": 0.001186917,
+          "process_cpu_seconds": 0.00106
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2015926101308750,
-          "end_monotonic_ns": 2015926126433708,
-          "wall_seconds": 0.025124958,
-          "process_cpu_seconds": 0.024595
+          "start_monotonic_ns": 2016269578528583,
+          "end_monotonic_ns": 2016269602634375,
+          "wall_seconds": 0.024105792,
+          "process_cpu_seconds": 0.023719
         }
       ],
       "peak_python_traced_bytes": 772383,
-      "peak_process_rss_bytes": 52428800,
+      "peak_process_rss_bytes": 51511296,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3010,12 +3010,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 654959,
+          "file_write_wall_ns": 575210,
           "write_calls": 39,
           "compressed_write_bytes": 1050218,
-          "hash_wall_ns": 652333,
+          "hash_wall_ns": 488623,
           "hash_bytes": 1050116,
-          "file_read_wall_ns": 459542,
+          "file_read_wall_ns": 365542,
           "read_calls": 25,
           "content_read_bytes": 1050116
         }
@@ -3023,21 +3023,21 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2015926960372916,
-          "end_monotonic_ns": 2015926968862250,
-          "wall_seconds": 0.008489334,
-          "process_cpu_seconds": 0.001274
+          "start_monotonic_ns": 2016270395633625,
+          "end_monotonic_ns": 2016270397430500,
+          "wall_seconds": 0.001796875,
+          "process_cpu_seconds": 0.00105
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2015926934676791,
-          "end_monotonic_ns": 2015926968901916,
-          "wall_seconds": 0.034225125,
-          "process_cpu_seconds": 0.025448
+          "start_monotonic_ns": 2016270370517583,
+          "end_monotonic_ns": 2016270397457416,
+          "wall_seconds": 0.026939833,
+          "process_cpu_seconds": 0.024008
         }
       ],
       "peak_python_traced_bytes": 772383,
-      "peak_process_rss_bytes": 51265536,
+      "peak_process_rss_bytes": 52379648,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3076,12 +3076,12 @@
       },
       "observed": {
         "archive-packing": {
-          "file_write_wall_ns": 450626,
+          "file_write_wall_ns": 430079,
           "write_calls": 39,
           "compressed_write_bytes": 1050218,
-          "hash_wall_ns": 490996,
+          "hash_wall_ns": 476376,
           "hash_bytes": 1050116,
-          "file_read_wall_ns": 373421,
+          "file_read_wall_ns": 342915,
           "read_calls": 25,
           "content_read_bytes": 1050116
         }
@@ -3089,21 +3089,21 @@
       "spans": [
         {
           "phase": "archive-publication",
-          "start_monotonic_ns": 2015927730131166,
-          "end_monotonic_ns": 2015927732078125,
-          "wall_seconds": 0.001946959,
-          "process_cpu_seconds": 0.001025
+          "start_monotonic_ns": 2016271174948333,
+          "end_monotonic_ns": 2016271176251208,
+          "wall_seconds": 0.001302875,
+          "process_cpu_seconds": 0.001061
         },
         {
           "phase": "archive-packing",
-          "start_monotonic_ns": 2015927706875041,
-          "end_monotonic_ns": 2015927732107375,
-          "wall_seconds": 0.025232334,
-          "process_cpu_seconds": 0.024143
+          "start_monotonic_ns": 2016271152503958,
+          "end_monotonic_ns": 2016271176280916,
+          "wall_seconds": 0.023776958,
+          "process_cpu_seconds": 0.023361
         }
       ],
       "peak_python_traced_bytes": 772383,
-      "peak_process_rss_bytes": 51740672,
+      "peak_process_rss_bytes": 53002240,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3142,17 +3142,17 @@
       },
       "observed": {
         "directory-snapshot": {
-          "file_read_wall_ns": 37166,
+          "file_read_wall_ns": 31501,
           "read_calls": 4,
           "metadata_read_bytes": 277,
-          "file_write_wall_ns": 2042,
+          "file_write_wall_ns": 1625,
           "write_calls": 2,
           "metadata_write_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 516667,
+          "hash_wall_ns": 515041,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 228460,
+          "file_read_wall_ns": 165501,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3160,10 +3160,10 @@
           "reused_references": 2
         },
         "snapshot-copy": {
-          "file_read_wall_ns": 271293,
+          "file_read_wall_ns": 250082,
           "read_calls": 25,
           "content_read_bytes": 1050116,
-          "file_write_wall_ns": 339956,
+          "file_write_wall_ns": 287834,
           "write_calls": 20,
           "content_write_bytes": 1050116
         }
@@ -3171,55 +3171,408 @@
       "spans": [
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015928479610833,
-          "end_monotonic_ns": 2015928483228041,
-          "wall_seconds": 0.003617208,
-          "process_cpu_seconds": 0.001341
+          "start_monotonic_ns": 2016271858400541,
+          "end_monotonic_ns": 2016271863977708,
+          "wall_seconds": 0.005577167,
+          "process_cpu_seconds": 0.001316
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015928484982708,
-          "end_monotonic_ns": 2015928486808541,
-          "wall_seconds": 0.001825833,
-          "process_cpu_seconds": 0.000979
+          "start_monotonic_ns": 2016271865587375,
+          "end_monotonic_ns": 2016271866967000,
+          "wall_seconds": 0.001379625,
+          "process_cpu_seconds": 0.001025
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015928491732750,
-          "end_monotonic_ns": 2015928493608791,
-          "wall_seconds": 0.001876041,
-          "process_cpu_seconds": 0.001202
+          "start_monotonic_ns": 2016271868624083,
+          "end_monotonic_ns": 2016271869721000,
+          "wall_seconds": 0.001096917,
+          "process_cpu_seconds": 0.000946
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015928494962333,
-          "end_monotonic_ns": 2015928496356750,
-          "wall_seconds": 0.001394417,
-          "process_cpu_seconds": 0.00102
+          "start_monotonic_ns": 2016271870930166,
+          "end_monotonic_ns": 2016271875069791,
+          "wall_seconds": 0.004139625,
+          "process_cpu_seconds": 0.000969
         },
         {
           "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015928497768250,
-          "end_monotonic_ns": 2015928499802875,
-          "wall_seconds": 0.002034625,
-          "process_cpu_seconds": 0.001782
+          "start_monotonic_ns": 2016271877975541,
+          "end_monotonic_ns": 2016271883185333,
+          "wall_seconds": 0.005209792,
+          "process_cpu_seconds": 0.00183
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015928479573708,
-          "end_monotonic_ns": 2015928502061041,
-          "wall_seconds": 0.022487333,
-          "process_cpu_seconds": 0.013578
+          "start_monotonic_ns": 2016271858360750,
+          "end_monotonic_ns": 2016271885455041,
+          "wall_seconds": 0.027094291,
+          "process_cpu_seconds": 0.013209
         },
         {
           "phase": "directory-snapshot",
-          "start_monotonic_ns": 2015928441038875,
-          "end_monotonic_ns": 2015928508858708,
-          "wall_seconds": 0.067819833,
-          "process_cpu_seconds": 0.028851
+          "start_monotonic_ns": 2016271842922291,
+          "end_monotonic_ns": 2016271896408333,
+          "wall_seconds": 0.053486042,
+          "process_cpu_seconds": 0.027741
         }
       ],
-      "peak_python_traced_bytes": 503186,
+      "peak_python_traced_bytes": 503177,
+      "peak_process_rss_bytes": 52133888,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 1073152
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 1,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 29834,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 1500,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 518457,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 170086,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 225707,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 244207,
+          "write_calls": 20,
+          "content_write_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016272587350291,
+          "end_monotonic_ns": 2016272588849375,
+          "wall_seconds": 0.001499084,
+          "process_cpu_seconds": 0.001023
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016272590241375,
+          "end_monotonic_ns": 2016272591742375,
+          "wall_seconds": 0.001501,
+          "process_cpu_seconds": 0.000982
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016272593589750,
+          "end_monotonic_ns": 2016272595553166,
+          "wall_seconds": 0.001963416,
+          "process_cpu_seconds": 0.00113
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016272597330958,
+          "end_monotonic_ns": 2016272598399250,
+          "wall_seconds": 0.001068292,
+          "process_cpu_seconds": 0.000911
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016272599769583,
+          "end_monotonic_ns": 2016272604602791,
+          "wall_seconds": 0.004833208,
+          "process_cpu_seconds": 0.001753
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016272587320916,
+          "end_monotonic_ns": 2016272606646208,
+          "wall_seconds": 0.019325292,
+          "process_cpu_seconds": 0.012816
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2016272570091791,
+          "end_monotonic_ns": 2016272613415541,
+          "wall_seconds": 0.04332375,
+          "process_cpu_seconds": 0.027307
+        }
+      ],
+      "peak_python_traced_bytes": 503289,
+      "peak_process_rss_bytes": 51462144,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 4096,
+        "write_bytes": 1073152
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 2,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "directory-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "directory-snapshot": {
+          "file_read_wall_ns": 31166,
+          "read_calls": 4,
+          "metadata_read_bytes": 277,
+          "file_write_wall_ns": 2167,
+          "write_calls": 2,
+          "metadata_write_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 506002,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 152662,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        },
+        "snapshot-copy": {
+          "file_read_wall_ns": 216001,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "file_write_wall_ns": 228791,
+          "write_calls": 20,
+          "content_write_bytes": 1050116
+        }
+      },
+      "spans": [
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016273340466458,
+          "end_monotonic_ns": 2016273347144875,
+          "wall_seconds": 0.006678417,
+          "process_cpu_seconds": 0.001139
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016273348560291,
+          "end_monotonic_ns": 2016273349887833,
+          "wall_seconds": 0.001327542,
+          "process_cpu_seconds": 0.001
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016273351459291,
+          "end_monotonic_ns": 2016273352608166,
+          "wall_seconds": 0.001148875,
+          "process_cpu_seconds": 0.001003
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016273353806833,
+          "end_monotonic_ns": 2016273354923958,
+          "wall_seconds": 0.001117125,
+          "process_cpu_seconds": 0.000964
+        },
+        {
+          "phase": "snapshot-copy",
+          "start_monotonic_ns": 2016273356208833,
+          "end_monotonic_ns": 2016273357954958,
+          "wall_seconds": 0.001746125,
+          "process_cpu_seconds": 0.001496
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016273340435166,
+          "end_monotonic_ns": 2016273360081708,
+          "wall_seconds": 0.019646542,
+          "process_cpu_seconds": 0.012374
+        },
+        {
+          "phase": "directory-snapshot",
+          "start_monotonic_ns": 2016273322364833,
+          "end_monotonic_ns": 2016273370317000,
+          "wall_seconds": 0.047952167,
+          "process_cpu_seconds": 0.02728
+        }
+      ],
+      "peak_python_traced_bytes": 503341,
+      "peak_process_rss_bytes": 51544064,
+      "validation_callback_count": null,
+      "validation_callback_status": "not-implemented",
+      "external_progress_callbacks": 0,
+      "rendered_frames": 0,
+      "kernel_storage_io_bytes": {
+        "read_bytes": 0,
+        "write_bytes": 1073152
+      },
+      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
+      "cleanup_verified": true,
+      "sample": 3,
+      "command": [
+        "python",
+        "-m",
+        "regshape.tests.benchmark_validation_progress",
+        "--worker",
+        "directory-snapshot",
+        "--shape",
+        "shared"
+      ]
+    },
+    {
+      "case": "archive-snapshot",
+      "shape": "shared",
+      "filesystem": "APFS",
+      "source_expectations": {
+        "unique_objects": 5,
+        "descriptor_occurrences": 7,
+        "reused_references": 2,
+        "unique_content_bytes": 1050116,
+        "document_bytes": 1521,
+        "inline_bytes": 2,
+        "wrapper_bytes": 277,
+        "compressed_input_bytes": 1050279,
+        "expanded_tar_bytes": 1064960
+      },
+      "observed": {
+        "archive-copy": {
+          "seek_calls": 7,
+          "seek_backward_bytes": 1064448,
+          "file_read_wall_ns": 128334,
+          "read_calls": 22,
+          "spool_read_bytes": 1050393,
+          "file_write_wall_ns": 199459,
+          "write_calls": 22,
+          "content_write_bytes": 1050116,
+          "seek_forward_bytes": 4869,
+          "metadata_write_bytes": 277
+        },
+        "archive-inflate": {
+          "file_read_wall_ns": 196247,
+          "read_calls": 19,
+          "compressed_read_bytes": 1050279,
+          "file_write_wall_ns": 287666,
+          "write_calls": 18,
+          "spool_write_bytes": 1064960
+        },
+        "archive-preflight": {
+          "seek_calls": 8,
+          "seek_forward_bytes": 1050393,
+          "file_read_wall_ns": 34710,
+          "read_calls": 15,
+          "spool_read_bytes": 14567
+        },
+        "archive-snapshot": {
+          "file_read_wall_ns": 20750,
+          "read_calls": 4,
+          "metadata_read_bytes": 277
+        },
+        "graph-verification": {
+          "hash_wall_ns": 496167,
+          "hash_bytes": 1050118,
+          "file_read_wall_ns": 175623,
+          "read_calls": 25,
+          "content_read_bytes": 1050116,
+          "unique_objects": 5,
+          "descriptor_occurrences": 7,
+          "reused_references": 2
+        }
+      },
+      "spans": [
+        {
+          "phase": "archive-inflate",
+          "start_monotonic_ns": 2016274107518625,
+          "end_monotonic_ns": 2016274108665541,
+          "wall_seconds": 0.001146916,
+          "process_cpu_seconds": 0.001146
+        },
+        {
+          "phase": "archive-preflight",
+          "start_monotonic_ns": 2016274109320041,
+          "end_monotonic_ns": 2016274109922666,
+          "wall_seconds": 0.000602625,
+          "process_cpu_seconds": 0.000603
+        },
+        {
+          "phase": "archive-copy",
+          "start_monotonic_ns": 2016274109934708,
+          "end_monotonic_ns": 2016274113616166,
+          "wall_seconds": 0.003681458,
+          "process_cpu_seconds": 0.003161
+        },
+        {
+          "phase": "graph-verification",
+          "start_monotonic_ns": 2016274114694625,
+          "end_monotonic_ns": 2016274122010125,
+          "wall_seconds": 0.0073155,
+          "process_cpu_seconds": 0.006378
+        },
+        {
+          "phase": "archive-snapshot",
+          "start_monotonic_ns": 2016274075023583,
+          "end_monotonic_ns": 2016274130560916,
+          "wall_seconds": 0.055537333,
+          "process_cpu_seconds": 0.026101
+        }
+      ],
+      "peak_python_traced_bytes": 604528,
       "peak_process_rss_bytes": 51904512,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
@@ -3227,359 +3580,6 @@
       "rendered_frames": 0,
       "kernel_storage_io_bytes": {
         "read_bytes": 0,
-        "write_bytes": 1073152
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 1,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "directory-snapshot",
-        "--shape",
-        "shared"
-      ]
-    },
-    {
-      "case": "directory-snapshot",
-      "shape": "shared",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 1050116,
-        "document_bytes": 1521,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 1050279,
-        "expanded_tar_bytes": 1064960
-      },
-      "observed": {
-        "directory-snapshot": {
-          "file_read_wall_ns": 33917,
-          "read_calls": 4,
-          "metadata_read_bytes": 277,
-          "file_write_wall_ns": 1624,
-          "write_calls": 2,
-          "metadata_write_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 513667,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 205125,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "snapshot-copy": {
-          "file_read_wall_ns": 229961,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "file_write_wall_ns": 224960,
-          "write_calls": 20,
-          "content_write_bytes": 1050116
-        }
-      },
-      "spans": [
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015929226235208,
-          "end_monotonic_ns": 2015929228611375,
-          "wall_seconds": 0.002376167,
-          "process_cpu_seconds": 0.001414
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015929231158500,
-          "end_monotonic_ns": 2015929233732791,
-          "wall_seconds": 0.002574291,
-          "process_cpu_seconds": 0.00122
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015929238834000,
-          "end_monotonic_ns": 2015929241159208,
-          "wall_seconds": 0.002325208,
-          "process_cpu_seconds": 0.00106
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015929243222833,
-          "end_monotonic_ns": 2015929244305291,
-          "wall_seconds": 0.001082458,
-          "process_cpu_seconds": 0.000853
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015929245762375,
-          "end_monotonic_ns": 2015929247574875,
-          "wall_seconds": 0.0018125,
-          "process_cpu_seconds": 0.001508
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2015929226203041,
-          "end_monotonic_ns": 2015929249756833,
-          "wall_seconds": 0.023553792,
-          "process_cpu_seconds": 0.013244
-        },
-        {
-          "phase": "directory-snapshot",
-          "start_monotonic_ns": 2015929205304833,
-          "end_monotonic_ns": 2015929257538375,
-          "wall_seconds": 0.052233542,
-          "process_cpu_seconds": 0.027878
-        }
-      ],
-      "peak_python_traced_bytes": 503389,
-      "peak_process_rss_bytes": 50708480,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 1073152
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 2,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "directory-snapshot",
-        "--shape",
-        "shared"
-      ]
-    },
-    {
-      "case": "directory-snapshot",
-      "shape": "shared",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 1050116,
-        "document_bytes": 1521,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 1050279,
-        "expanded_tar_bytes": 1064960
-      },
-      "observed": {
-        "directory-snapshot": {
-          "file_read_wall_ns": 42416,
-          "read_calls": 4,
-          "metadata_read_bytes": 277,
-          "file_write_wall_ns": 2709,
-          "write_calls": 2,
-          "metadata_write_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 536122,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 332792,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        },
-        "snapshot-copy": {
-          "file_read_wall_ns": 231833,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "file_write_wall_ns": 239459,
-          "write_calls": 20,
-          "content_write_bytes": 1050116
-        }
-      },
-      "spans": [
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015930009535958,
-          "end_monotonic_ns": 2015930011517083,
-          "wall_seconds": 0.001981125,
-          "process_cpu_seconds": 0.001312
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015930013244666,
-          "end_monotonic_ns": 2015930014596500,
-          "wall_seconds": 0.001351834,
-          "process_cpu_seconds": 0.001015
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015930016285000,
-          "end_monotonic_ns": 2015930017495875,
-          "wall_seconds": 0.001210875,
-          "process_cpu_seconds": 0.001041
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015930018723583,
-          "end_monotonic_ns": 2015930019918291,
-          "wall_seconds": 0.001194708,
-          "process_cpu_seconds": 0.001038
-        },
-        {
-          "phase": "snapshot-copy",
-          "start_monotonic_ns": 2015930021231458,
-          "end_monotonic_ns": 2015930022995583,
-          "wall_seconds": 0.001764125,
-          "process_cpu_seconds": 0.001596
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2015930009501166,
-          "end_monotonic_ns": 2015930025397041,
-          "wall_seconds": 0.015895875,
-          "process_cpu_seconds": 0.013457
-        },
-        {
-          "phase": "directory-snapshot",
-          "start_monotonic_ns": 2015929978853083,
-          "end_monotonic_ns": 2015930033018958,
-          "wall_seconds": 0.054165875,
-          "process_cpu_seconds": 0.02968
-        }
-      ],
-      "peak_python_traced_bytes": 503083,
-      "peak_process_rss_bytes": 51642368,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
-        "write_bytes": 1073152
-      },
-      "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
-      "cleanup_verified": true,
-      "sample": 3,
-      "command": [
-        "python",
-        "-m",
-        "regshape.tests.benchmark_validation_progress",
-        "--worker",
-        "directory-snapshot",
-        "--shape",
-        "shared"
-      ]
-    },
-    {
-      "case": "archive-snapshot",
-      "shape": "shared",
-      "filesystem": "APFS",
-      "source_expectations": {
-        "unique_objects": 5,
-        "descriptor_occurrences": 7,
-        "reused_references": 2,
-        "unique_content_bytes": 1050116,
-        "document_bytes": 1521,
-        "inline_bytes": 2,
-        "wrapper_bytes": 277,
-        "compressed_input_bytes": 1050279,
-        "expanded_tar_bytes": 1064960
-      },
-      "observed": {
-        "archive-copy": {
-          "seek_calls": 7,
-          "seek_backward_bytes": 1064448,
-          "file_read_wall_ns": 157331,
-          "read_calls": 22,
-          "spool_read_bytes": 1050393,
-          "file_write_wall_ns": 226874,
-          "write_calls": 22,
-          "content_write_bytes": 1050116,
-          "seek_forward_bytes": 4869,
-          "metadata_write_bytes": 277
-        },
-        "archive-inflate": {
-          "file_read_wall_ns": 236873,
-          "read_calls": 19,
-          "compressed_read_bytes": 1050279,
-          "file_write_wall_ns": 316414,
-          "write_calls": 18,
-          "spool_write_bytes": 1064960
-        },
-        "archive-preflight": {
-          "seek_calls": 8,
-          "seek_forward_bytes": 1050393,
-          "file_read_wall_ns": 36417,
-          "read_calls": 15,
-          "spool_read_bytes": 14567
-        },
-        "archive-snapshot": {
-          "file_read_wall_ns": 25750,
-          "read_calls": 4,
-          "metadata_read_bytes": 277
-        },
-        "graph-verification": {
-          "hash_wall_ns": 513624,
-          "hash_bytes": 1050118,
-          "file_read_wall_ns": 191209,
-          "read_calls": 25,
-          "content_read_bytes": 1050116,
-          "unique_objects": 5,
-          "descriptor_occurrences": 7,
-          "reused_references": 2
-        }
-      },
-      "spans": [
-        {
-          "phase": "archive-inflate",
-          "start_monotonic_ns": 2015930813291250,
-          "end_monotonic_ns": 2015930814580708,
-          "wall_seconds": 0.001289458,
-          "process_cpu_seconds": 0.001278
-        },
-        {
-          "phase": "archive-preflight",
-          "start_monotonic_ns": 2015930815245208,
-          "end_monotonic_ns": 2015930815870291,
-          "wall_seconds": 0.000625083,
-          "process_cpu_seconds": 0.000625
-        },
-        {
-          "phase": "archive-copy",
-          "start_monotonic_ns": 2015930815883125,
-          "end_monotonic_ns": 2015930823993458,
-          "wall_seconds": 0.008110333,
-          "process_cpu_seconds": 0.004019
-        },
-        {
-          "phase": "graph-verification",
-          "start_monotonic_ns": 2015930825161125,
-          "end_monotonic_ns": 2015930832684500,
-          "wall_seconds": 0.007523375,
-          "process_cpu_seconds": 0.006917
-        },
-        {
-          "phase": "archive-snapshot",
-          "start_monotonic_ns": 2015930796187125,
-          "end_monotonic_ns": 2015930850221083,
-          "wall_seconds": 0.054033958,
-          "process_cpu_seconds": 0.028924
-        }
-      ],
-      "peak_python_traced_bytes": 604576,
-      "peak_process_rss_bytes": 52592640,
-      "validation_callback_count": null,
-      "validation_callback_status": "not-implemented",
-      "external_progress_callbacks": 0,
-      "rendered_frames": 0,
-      "kernel_storage_io_bytes": {
-        "read_bytes": 0,
         "write_bytes": 2138112
       },
       "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
@@ -3614,39 +3614,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 1064448,
-          "file_read_wall_ns": 180043,
+          "file_read_wall_ns": 130503,
           "read_calls": 22,
           "spool_read_bytes": 1050393,
-          "file_write_wall_ns": 267664,
+          "file_write_wall_ns": 210917,
           "write_calls": 22,
           "content_write_bytes": 1050116,
           "seek_forward_bytes": 4869,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 208000,
+          "file_read_wall_ns": 185834,
           "read_calls": 19,
           "compressed_read_bytes": 1050279,
-          "file_write_wall_ns": 350835,
+          "file_write_wall_ns": 269834,
           "write_calls": 18,
           "spool_write_bytes": 1064960
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 1050393,
-          "file_read_wall_ns": 42251,
+          "file_read_wall_ns": 36374,
           "read_calls": 15,
           "spool_read_bytes": 14567
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 26583,
+          "file_read_wall_ns": 18666,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 516919,
+          "hash_wall_ns": 517790,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 285415,
+          "file_read_wall_ns": 175417,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3657,42 +3657,42 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2015931550551166,
-          "end_monotonic_ns": 2015931551857833,
-          "wall_seconds": 0.001306667,
-          "process_cpu_seconds": 0.001274
+          "start_monotonic_ns": 2016274842298583,
+          "end_monotonic_ns": 2016274843424041,
+          "wall_seconds": 0.001125458,
+          "process_cpu_seconds": 0.001125
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2015931552904083,
-          "end_monotonic_ns": 2015931553548916,
-          "wall_seconds": 0.000644833,
-          "process_cpu_seconds": 0.000644
+          "start_monotonic_ns": 2016274844192833,
+          "end_monotonic_ns": 2016274844804416,
+          "wall_seconds": 0.000611583,
+          "process_cpu_seconds": 0.000613
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2015931553563041,
-          "end_monotonic_ns": 2015931558482291,
-          "wall_seconds": 0.00491925,
-          "process_cpu_seconds": 0.00401
+          "start_monotonic_ns": 2016274844821708,
+          "end_monotonic_ns": 2016274849732000,
+          "wall_seconds": 0.004910292,
+          "process_cpu_seconds": 0.003323
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015931559804458,
-          "end_monotonic_ns": 2015931567838916,
-          "wall_seconds": 0.008034458,
-          "process_cpu_seconds": 0.007213
+          "start_monotonic_ns": 2016274850953291,
+          "end_monotonic_ns": 2016274859216125,
+          "wall_seconds": 0.008262834,
+          "process_cpu_seconds": 0.006775
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2015931528661583,
-          "end_monotonic_ns": 2015931574190500,
-          "wall_seconds": 0.045528917,
-          "process_cpu_seconds": 0.030902
+          "start_monotonic_ns": 2016274824799000,
+          "end_monotonic_ns": 2016274864627750,
+          "wall_seconds": 0.03982875,
+          "process_cpu_seconds": 0.026418
         }
       ],
-      "peak_python_traced_bytes": 604528,
-      "peak_process_rss_bytes": 52625408,
+      "peak_python_traced_bytes": 604576,
+      "peak_process_rss_bytes": 51658752,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
@@ -3733,39 +3733,39 @@
         "archive-copy": {
           "seek_calls": 7,
           "seek_backward_bytes": 1064448,
-          "file_read_wall_ns": 179499,
+          "file_read_wall_ns": 135291,
           "read_calls": 22,
           "spool_read_bytes": 1050393,
-          "file_write_wall_ns": 286084,
+          "file_write_wall_ns": 210620,
           "write_calls": 22,
           "content_write_bytes": 1050116,
           "seek_forward_bytes": 4869,
           "metadata_write_bytes": 277
         },
         "archive-inflate": {
-          "file_read_wall_ns": 175084,
+          "file_read_wall_ns": 206541,
           "read_calls": 19,
           "compressed_read_bytes": 1050279,
-          "file_write_wall_ns": 267336,
+          "file_write_wall_ns": 270501,
           "write_calls": 18,
           "spool_write_bytes": 1064960
         },
         "archive-preflight": {
           "seek_calls": 8,
           "seek_forward_bytes": 1050393,
-          "file_read_wall_ns": 36207,
+          "file_read_wall_ns": 37374,
           "read_calls": 15,
           "spool_read_bytes": 14567
         },
         "archive-snapshot": {
-          "file_read_wall_ns": 22959,
+          "file_read_wall_ns": 22417,
           "read_calls": 4,
           "metadata_read_bytes": 277
         },
         "graph-verification": {
-          "hash_wall_ns": 500458,
+          "hash_wall_ns": 559669,
           "hash_bytes": 1050118,
-          "file_read_wall_ns": 174709,
+          "file_read_wall_ns": 204586,
           "read_calls": 25,
           "content_read_bytes": 1050116,
           "unique_objects": 5,
@@ -3776,42 +3776,42 @@
       "spans": [
         {
           "phase": "archive-inflate",
-          "start_monotonic_ns": 2015932194511250,
-          "end_monotonic_ns": 2015932195597083,
-          "wall_seconds": 0.001085833,
-          "process_cpu_seconds": 0.001087
+          "start_monotonic_ns": 2016275641905416,
+          "end_monotonic_ns": 2016275643144916,
+          "wall_seconds": 0.0012395,
+          "process_cpu_seconds": 0.001184
         },
         {
           "phase": "archive-preflight",
-          "start_monotonic_ns": 2015932196170000,
-          "end_monotonic_ns": 2015932196795333,
-          "wall_seconds": 0.000625333,
-          "process_cpu_seconds": 0.000625
+          "start_monotonic_ns": 2016275643750916,
+          "end_monotonic_ns": 2016275644383000,
+          "wall_seconds": 0.000632084,
+          "process_cpu_seconds": 0.000633
         },
         {
           "phase": "archive-copy",
-          "start_monotonic_ns": 2015932196809291,
-          "end_monotonic_ns": 2015932200603791,
-          "wall_seconds": 0.0037945,
-          "process_cpu_seconds": 0.00364
+          "start_monotonic_ns": 2016275644397416,
+          "end_monotonic_ns": 2016275651704958,
+          "wall_seconds": 0.007307542,
+          "process_cpu_seconds": 0.003343
         },
         {
           "phase": "graph-verification",
-          "start_monotonic_ns": 2015932201728333,
-          "end_monotonic_ns": 2015932208918125,
-          "wall_seconds": 0.007189792,
-          "process_cpu_seconds": 0.00669
+          "start_monotonic_ns": 2016275652945500,
+          "end_monotonic_ns": 2016275660415750,
+          "wall_seconds": 0.00747025,
+          "process_cpu_seconds": 0.007012
         },
         {
           "phase": "archive-snapshot",
-          "start_monotonic_ns": 2015932184313416,
-          "end_monotonic_ns": 2015932213421458,
-          "wall_seconds": 0.029108042,
-          "process_cpu_seconds": 0.02651
+          "start_monotonic_ns": 2016275605876833,
+          "end_monotonic_ns": 2016275670197333,
+          "wall_seconds": 0.0643205,
+          "process_cpu_seconds": 0.02755
         }
       ],
       "peak_python_traced_bytes": 604576,
-      "peak_process_rss_bytes": 51494912,
+      "peak_process_rss_bytes": 51445760,
       "validation_callback_count": null,
       "validation_callback_status": "not-implemented",
       "external_progress_callbacks": 0,
