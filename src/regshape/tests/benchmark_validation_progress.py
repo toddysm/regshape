@@ -19,6 +19,7 @@ import json
 import os
 import platform
 import random
+import signal
 import subprocess
 import sys
 import tarfile
@@ -517,6 +518,28 @@ def source_identity() -> dict:
             for path in paths}
 
 
+def _run_sample(command: list[str], *, timeout: float = 120) -> str:
+    """Reap a worker and remove parent-owned fixture storage even after timeout or interruption.
+
+    Called on the driver thread. TMPDIR contains every child-created fixture,
+    snapshot and spool. SIGTERM unwinds ownership before restoring the original
+    handler. The timeout is in seconds; errors propagate after cleanup.
+    """
+    def terminate(signum, frame):
+        """Convert termination into normal unwinding with the conventional signal exit status."""
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        with tempfile.TemporaryDirectory(prefix="regshape-w1-driver-") as temporary:
+            return subprocess.check_output(
+                command, timeout=timeout, text=True,
+                env={**os.environ, "TMPDIR": temporary},
+            )
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def main() -> None:
     """Collect at most seven samples per fixed path/shape in fresh, timeout-bounded processes.
 
@@ -546,7 +569,7 @@ def main() -> None:
             for number in range(args.samples):
                 command = [sys.executable, "-m", "regshape.tests.benchmark_validation_progress",
                            "--worker", case, "--shape", shape]
-                value = json.loads(subprocess.check_output(command, timeout=120, text=True))
+                value = json.loads(_run_sample(command))
                 samples.append({**value, "sample": number + 1,
                                 "command": ["python", *command[1:]]})
     report = {

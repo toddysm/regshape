@@ -21,7 +21,11 @@ python -m pytest -q src/regshape/tests/test_artifact_download.py -k validation_p
 
 The output must not already exist. Native Linux/macOS storage is required;
 Windows is rejected before fixture creation. Each sample runs in a fresh child
-process with a 120-second parent timeout. Network requests use an ephemeral
+process with a 120-second parent timeout. A parent-owned temporary root,
+passed through `TMPDIR`, contains all worker
+fixtures, snapshots and spools. The parent reaps a failed/timed-out worker
+before removing that root; termination/interrupt unwinding also retains this
+ownership boundary. Network requests use an ephemeral
 loopback registry serving only synthetic bytes, with anonymous credentials
 injected instead of consulting the host credential store. Every Requests
 session created inside the fixture, including pooled workers, has `trust_env`

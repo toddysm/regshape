@@ -183,6 +183,31 @@ def test_validation_profiling_never_inherits_proxy_or_netrc(monkeypatch, case):
     assert Session.__init__ is original_init
 
 
+def test_validation_profiling_parent_cleans_timed_out_worker(monkeypatch, tmp_path):
+    """A killed worker's nested fixtures/spools are removed by its parent after reaping."""
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    from regshape.tests.benchmark_validation_progress import _run_sample
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    previous = signal.getsignal(signal.SIGTERM)
+    command = [
+        sys.executable, "-c",
+        "import pathlib,tempfile,time; "
+        "root=pathlib.Path(tempfile.mkdtemp()); "
+        "(root/'snapshot').mkdir(); "
+        "(root/'snapshot'/'archive.tar').write_bytes(b'spool'); "
+        "print('fixture-created',flush=True); time.sleep(60)",
+    ]
+    with pytest.raises(subprocess.TimeoutExpired) as failure:
+        _run_sample(command, timeout=1)
+    assert b"fixture-created" in failure.value.output
+    assert list(tmp_path.iterdir()) == []
+    assert signal.getsignal(signal.SIGTERM) is previous
+
+
 @pytest.mark.parametrize("ranges", [False, True])
 @pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
 def test_physical_objects_and_ranges_share_one_cap(tmp_path, ranges, output_format):
