@@ -88,6 +88,9 @@ for the distinction between absent credentials and a broken configured helper.
   for CLI forms, the pinned BusyBox/referrer example and incomplete recovery.
   [`read_index`](layout-inspection.md#read_index) remains an unchanged,
   non-deprecated entry-point-only reader.
+  The contributor-only [validation profiling baseline](validation-profiling.md)
+  documents bounded offline pass/I/O measurements, not delivered validation
+  progress callbacks or a performance acceptance result.
 - **Blob results:** `upload_blob_stream_result`, `upload_blob_chunked_result`
   and `mount_blob_result` in `regshape.libs.blobs` return library-owned
   [upload/mount result metadata](transfer-progress.md#upload-and-mount-results);

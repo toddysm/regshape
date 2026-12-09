@@ -48,6 +48,166 @@ pytestmark = pytest.mark.skipif(
 R = 65_536
 
 
+@pytest.mark.parametrize("case", [
+    "parallel-pull", "legacy-pull", "directory-publication", "archive-packing",
+    "directory-snapshot", "archive-snapshot",
+])
+@pytest.mark.parametrize("shape", ["chunk-boundary", "shared"])
+def test_validation_profiling_exact_stream_passes(case, shape):
+    """The bounded profiler measures real passes, never seeks as reads or unbuilt callbacks."""
+    from regshape.tests.benchmark_validation_progress import sample
+
+    measured = sample(case, shape)
+    expected, observed = measured["source_expectations"], measured["observed"]
+    unique = expected["unique_content_bytes"]
+    documents, inline = expected["document_bytes"], expected["inline_bytes"]
+    if case in ("parallel-pull", "legacy-pull"):
+        assert observed["acquisition"]["network_receive_bytes"] == unique - inline
+        assert observed["acquisition"]["receive_write_bytes"] == unique - inline
+        assert observed["acquisition"]["hash_bytes"] == unique - inline
+    if case == "parallel-pull":
+        assert observed["graph-discovery"]["content_read_bytes"] == documents + inline
+        assert observed["graph-discovery"]["hash_bytes"] == documents + 2 * inline
+    if case in ("parallel-pull", "legacy-pull", "directory-snapshot", "archive-snapshot"):
+        verification = observed["graph-verification"]
+        assert verification["content_read_bytes"] == unique
+        assert verification["hash_bytes"] == unique + inline
+        assert verification["unique_objects"] == 5
+        assert verification["descriptor_occurrences"] == 7
+        assert verification["reused_references"] == 2
+    if case in ("directory-publication", "parallel-pull", "legacy-pull"):
+        publication = observed["directory-publication"]
+        assert publication.get("content_read_bytes", 0) == 0
+        assert publication.get("hash_bytes", 0) == 0
+    if case == "archive-packing":
+        assert observed[case]["content_read_bytes"] == unique
+        assert observed[case]["hash_bytes"] == unique
+        assert sum(counts.get("compressed_write_bytes", 0) for counts in observed.values()) > 0
+    if case == "directory-snapshot":
+        assert observed["snapshot-copy"]["content_read_bytes"] == unique
+        assert observed["snapshot-copy"]["content_write_bytes"] == unique
+    if case == "archive-snapshot":
+        assert observed["archive-inflate"]["compressed_read_bytes"] == expected["compressed_input_bytes"]
+        assert observed["archive-inflate"]["spool_write_bytes"] == expected["expanded_tar_bytes"]
+        assert observed["archive-copy"]["spool_read_bytes"] == unique + expected["wrapper_bytes"]
+        preflight = observed["archive-preflight"]
+        assert preflight["spool_read_bytes"] == expected["expanded_tar_bytes"] - (
+            unique + expected["wrapper_bytes"]
+        )
+        assert preflight["seek_forward_bytes"] == unique + expected["wrapper_bytes"]
+        assert preflight.get("hash_bytes", 0) == 0
+    assert measured["cleanup_verified"]
+    assert all(value >= 0 for value in measured["kernel_storage_io_bytes"].values())
+    assert measured["validation_callback_count"] is None
+    assert measured["external_progress_callbacks"] == measured["rendered_frames"] == 0
+
+
+def test_validation_profiling_fixture_determinism(tmp_path):
+    """Byte-identical fixture/archive generation is independent of path and clock."""
+    from regshape.tests.benchmark_validation_progress import build_fixture
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    left, right = build_fixture(first, "shared"), build_fixture(second, "shared")
+    assert left == right
+    assert (first / "fixture.tar.gz").read_bytes() == (second / "fixture.tar.gz").read_bytes()
+    assert len(left["objects"][address(b"")]) == 0
+    assert left["source_expectations"]["unique_content_bytes"] < 1_060_000
+
+
+def test_validation_profiling_restores_probes_after_failure(monkeypatch, tmp_path):
+    """A primary storage failure escapes; probes, fixture directories and spools are removed."""
+    import hashlib
+    import tempfile
+    from regshape.libs.artifacts import archive
+    from regshape.tests.benchmark_validation_progress import sample
+
+    original_hash, original_read = hashlib.new, SafeDirectory.read_file
+    original_inflate = archive._inflate
+
+    def failed_inflate(*args):
+        """Raise a deterministic storage failure after snapshot ownership is established."""
+        raise OSError("profiling test failure")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(archive, "_inflate", failed_inflate)
+    with pytest.raises(OSError, match="profiling test failure"):
+        sample("archive-snapshot", "chunk-boundary")
+    assert hashlib.new is original_hash
+    assert SafeDirectory.read_file is original_read
+    assert archive._inflate is failed_inflate
+    monkeypatch.setattr(archive, "_inflate", original_inflate)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_validation_profiling_unavailable_kernel_counters_fail(monkeypatch, tmp_path):
+    """Missing kernel access fails explicitly and cleans prepared storage, never inventing zero I/O."""
+    import tempfile
+    from regshape.tests import benchmark_validation_progress as profiling
+
+    def denied():
+        """Represent a kernel resource-counter permission failure."""
+        raise PermissionError("kernel counters unavailable")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(profiling, "physical_io", denied)
+    with pytest.raises(PermissionError, match="kernel counters unavailable"):
+        profiling.sample("directory-publication", "chunk-boundary")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("case", ["parallel-pull", "legacy-pull"])
+def test_validation_profiling_never_inherits_proxy_or_netrc(monkeypatch, case):
+    """Both real transport paths ignore hostile host proxy/netrc settings and restore session setup."""
+    from requests.sessions import Session
+    from regshape.tests.benchmark_validation_progress import sample
+
+    original_init = Session.__init__
+
+    def forbidden(*args, **kwargs):
+        """Fail if Requests tries to consult the host proxy or netrc environment."""
+        raise AssertionError("Offline profiling consulted host request settings")
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr("requests.sessions.get_netrc_auth", forbidden)
+    monkeypatch.setattr("requests.sessions.get_environ_proxies", forbidden)
+    result = sample(case, "chunk-boundary")
+    expected = result["source_expectations"]
+    assert result["observed"]["acquisition"]["network_receive_bytes"] == (
+        expected["unique_content_bytes"] - expected["inline_bytes"]
+    )
+    assert Session.__init__ is original_init
+
+
+def test_validation_profiling_parent_cleans_timed_out_worker(monkeypatch, tmp_path):
+    """A killed worker's nested fixtures/spools are removed by its parent after reaping."""
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    from regshape.tests.benchmark_validation_progress import _run_sample
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    previous = signal.getsignal(signal.SIGTERM)
+    command = [
+        sys.executable, "-c",
+        "import pathlib,tempfile,time; "
+        "root=pathlib.Path(tempfile.mkdtemp()); "
+        "(root/'snapshot').mkdir(); "
+        "(root/'snapshot'/'archive.tar').write_bytes(b'spool'); "
+        "print('fixture-created',flush=True); time.sleep(60)",
+    ]
+    with pytest.raises(subprocess.TimeoutExpired) as failure:
+        _run_sample(command, timeout=1)
+    assert b"fixture-created" in failure.value.output
+    assert list(tmp_path.iterdir()) == []
+    assert signal.getsignal(signal.SIGTERM) is previous
+
+
 @pytest.mark.parametrize("ranges", [False, True])
 @pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
 def test_physical_objects_and_ranges_share_one_cap(tmp_path, ranges, output_format):
