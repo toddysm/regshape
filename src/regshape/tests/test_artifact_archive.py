@@ -41,6 +41,7 @@ from regshape.libs.artifacts.storage import (
     require_safe_filesystem,
 )
 from regshape.libs.layout import validate_layout
+from regshape.libs.validation import ValidationScope, ValidationState
 from regshape.tests.artifact_fixtures import (
     Registry,
     address,
@@ -108,6 +109,33 @@ def _source(tmp_path: Path, raw: bytes, *, compressed: bool = False) -> Path:
     path = tmp_path / "input.data"
     path.write_bytes(raw if compressed else gzip.compress(raw, mtime=0))
     return path
+
+
+@pytest.mark.parametrize("unreferenced", [False, True])
+def test_snapshot_factory_forwards_one_validation_scope_through_archive_checks(
+    tmp_path: Path, unreferenced: bool,
+) -> None:
+    """Factory archive selection preserves one recorder past graph return and exact membership."""
+    files = _files()
+    if unreferenced:
+        files["blobs/" + address(b"extra").replace(":", "/")] = b"extra"
+    source = _source(tmp_path, _tar(files))
+    events = []
+    if unreferenced:
+        with pytest.raises(ArtifactError, match="Unreferenced"), snapshot_layout(
+            source, validation_callback=events.append,
+        ):
+            pytest.fail("Extra archive content accepted")
+    else:
+        with snapshot_layout(source, validation_callback=events.append):
+            assert not any(e.scope is ValidationScope.VALIDATION
+                           and e.state is ValidationState.PASSED for e in events)
+    assert len({e.validation_id for e in events}) == 1
+    assert any(e.scope is ValidationScope.PASS and e.state is ValidationState.PASSED for e in events)
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is (
+        ValidationState.FAILED if unreferenced else ValidationState.PASSED
+    )
 
 
 def _header(name: str = "oci-layout", *, size: int = 0, kind: bytes = b"0") -> bytes:

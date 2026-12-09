@@ -13,6 +13,7 @@ import re
 import struct
 import tempfile
 import zlib
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -27,6 +28,11 @@ from regshape.libs.artifacts.models import (
 )
 from regshape.libs.artifacts.storage import CHUNK_SIZE, ContentStore, SafeDirectory
 from regshape.libs.errors import ArtifactError
+from regshape.libs.validation import (
+    ValidationPhase,
+    ValidationProgressCallback,
+    _ValidationProgress,
+)
 
 _BLOCK = 512
 _ZERO = bytes(_BLOCK)
@@ -362,10 +368,21 @@ class ArchiveSnapshot:
     path is reopened or hard-linked. Peak temporary data is expanded tar T plus
     copied content U and bounded metadata; the spool is deleted before enter
     returns. SafeDirectory's namespace trust/platform requirements apply.
+    Graph observations share one scope through exact-membership checks and
+    context cleanup; archive preparation byte instrumentation is separate.
     """
 
-    def __init__(self, path: str | Path, *, limits: ArtifactLimits | None = None) -> None:
-        """Create a single-use context without effects; reject invalid policy types immediately."""
+    def __init__(
+        self, path: str | Path, *, limits: ArtifactLimits | None = None,
+        validation_callback: ValidationProgressCallback | None = None,
+    ) -> None:
+        """Create a single-use context without effects; reject invalid policy/observer.
+
+        :param validation_callback: Optional caller-thread graph/lifecycle observer.
+            Overall success requires exact membership and successful context exit.
+        """
+        self._validation = _ValidationProgress(validation_callback)
+        self._stack = ExitStack()
         self.path = Path(path).absolute()
         self.limits = limits if limits is not None else ArtifactLimits()
         if not isinstance(self.limits, ArtifactLimits):
@@ -384,13 +401,18 @@ class ArchiveSnapshot:
             raise ArtifactError("ArchiveSnapshot contexts are single-use")
         self._entered = True
         try:
+            self._stack.enter_context(self._validation)
             with SafeDirectory.open(self.path.parent) as source_parent:
                 with source_parent.read_file(self.path.name) as source:
                     before = os.fstat(source.fileno())
                     if before.st_size > self.limits.max_archive_input_bytes:
                         raise ArtifactError("Archive exceeds max_archive_input_bytes")
-                    self.parent = SafeDirectory.open(Path(tempfile.gettempdir()).resolve())
-                    self.namespace = SafeDirectory.private_namespace(self.parent)
+                    self.parent = self._stack.enter_context(
+                        SafeDirectory.open(Path(tempfile.gettempdir()).resolve()),
+                    )
+                    self.namespace = self._stack.enter_context(
+                        SafeDirectory.private_namespace(self.parent),
+                    )
                     self.directory = self.namespace.temporary()
                     self.store = ContentStore(self.directory, writable=True)
                     with self.namespace.create_file("archive.tar") as spool:
@@ -408,7 +430,15 @@ class ArchiveSnapshot:
                     members = _preflight(spool, total, self.limits)
                     _copy_members(spool, members, self.store)
                 self.wrapper_bytes, roots = layout_roots(self.directory, self.limits)
-                self.graph = verify_graph(roots, self.store, self.limits)
+                acceptance_pass = self._validation.start_pass(
+                    ValidationPhase.HASHING, is_acceptance_pass=True,
+                )
+                self.graph = verify_graph(
+                    roots, self.store, self.limits,
+                    _validation=self._validation, _pass_id=acceptance_pass,
+                )
+                self._validation.set_phase(ValidationPhase.CHECKING_GRAPH)
+                self._validation.finish_pass()
                 expected = {"oci-layout", "index.json"} | {
                     "blobs/" + item.digest.replace(":", "/") for item in self.graph.objects
                 }
@@ -424,17 +454,15 @@ class ArchiveSnapshot:
         self, exc_type: type[BaseException] | None, exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]:
-        """Remove only owned private entries; cleanup never masks the active consumer exception."""
-        primary = exc
+        """Finish scope only after cleanup; preserve consumer and late membership errors."""
         try:
-            if self.namespace is not None:
-                self.namespace.__exit__(exc_type, exc, traceback)
+            self._validation.set_phase(ValidationPhase.CLEANING_UP, primary_error=exc)
         except BaseException as error:
-            primary = error
+            self._stack.__exit__(type(error), error, error.__traceback__)
             raise
-        finally:
-            if self.parent is not None:
-                self.parent.close(primary)
+        self._stack.__exit__(exc_type, exc, traceback)
+        if exc is None:
+            self._validation.finish()
         return False
 
 

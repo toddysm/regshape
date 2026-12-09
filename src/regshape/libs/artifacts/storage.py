@@ -13,6 +13,7 @@ import errno
 import hashlib
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import BinaryIO, Literal, cast, final
@@ -608,11 +609,18 @@ class ContentStore:
         algorithm, encoded = digest_parts(digest)
         self.algorithms[algorithm].write_bytes(encoded, content)
 
-    def verify(self, digest: str, size: int, *, cap: int | None = None) -> bytes | None:
+    def verify(
+        self, digest: str, size: int, *, cap: int | None = None,
+        _count_callback: Callable[[int], None] | None = None,
+    ) -> bytes | None:
         """Hash a bounded stream and optionally retain capped document bytes.
 
         Enforce size before accepting each chunk and check the opened file's
         identity and mutation metadata after reading. Empty blobs are valid.
+
+        :param _count_callback: Private synchronous absolute-byte hook, called
+            after each hash update, not proof of digest/identity/parse acceptance.
+            Hook exceptions propagate after handle cleanup.
         """
         algorithm, encoded = digest_parts(digest)
         with self.directory.open_child("blobs") as blobs, blobs.open_child(algorithm) as directory:  # noqa: SIM117 - show handle lifetime
@@ -630,6 +638,8 @@ class ContentStore:
                     if count > size:
                         raise ArtifactError("Stored object grew beyond descriptor size")
                     hasher.update(chunk)
+                    if _count_callback is not None:
+                        _count_callback(count)
                     if payload is not None:
                         payload.extend(chunk)
                 after = os.fstat(source.fileno())
@@ -645,11 +655,18 @@ class ContentStore:
                     raise ArtifactError("Stored object digest or size mismatch")
                 return bytes(payload) if payload is not None else None
 
-    def copy_from(self, source: "ContentStore", digest: str, size: int) -> None:
+    def copy_from(
+        self, source: "ContentStore", digest: str, size: int, *,
+        _count_callback: Callable[[int], None] | None = None,
+    ) -> None:
         """Copy one mutable source into private storage with bounded reads, never hard links.
 
         The graph verifies the copied bytes. A renamed or modified source file
         during copying is rejected even when its initial stat appeared valid.
+
+        :param _count_callback: Private synchronous absolute-byte hook after
+            complete writes only; full bytes do not prove source stability.
+            Hook exceptions propagate after owned handle cleanup.
         """
         algorithm, encoded = digest_parts(digest)
         with source.directory.open_child("blobs") as blobs, blobs.open_child(algorithm) as directory:  # noqa: SIM117 - show handle lifetime
@@ -665,6 +682,8 @@ class ContentStore:
                             raise ArtifactError("Source grew beyond descriptor size")
                         if outgoing.write(chunk) != len(chunk):
                             raise OSError("Short snapshot write")
+                        if _count_callback is not None:
+                            _count_callback(count)
                     after = os.fstat(incoming.fileno())
                     entry = os.stat(encoded, dir_fd=directory.fd, follow_symlinks=False)
                     if (

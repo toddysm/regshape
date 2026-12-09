@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+from unittest.mock import patch
 
 import pytest
 
@@ -25,11 +26,42 @@ from regshape.libs.models.mediatype import (
     OCI_IMAGE_LAYER_TAR_GZIP,
     OCI_IMAGE_MANIFEST,
 )
-
+from regshape.libs.validation import ValidationPhase, ValidationScope, ValidationState
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def test_recursive_validation_observes_empty_layout_and_cleanup(tmp_path):
+    """An empty graph still checks wrapper metadata and passes only after snapshot cleanup."""
+    from regshape.libs.artifacts import ArtifactError
+
+    if os.name == "nt":
+        pytest.skip("Strict recursive validation deliberately requires POSIX")
+    layout = tmp_path / "layout"
+    init_layout(layout)
+    events = []
+    validate_layout(layout, recursive=True, validation_callback=events.append)
+    assert not any(e.scope is ValidationScope.OBJECT for e in events)
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is ValidationState.PASSED
+    assert events[-1].bytes_completed == events[-1].objects_verified == 0
+    assert events[-1].phase is ValidationPhase.CLEANING_UP
+    (layout / "oci-layout").write_bytes(b"{}")
+    events.clear()
+    with pytest.raises(ArtifactError):
+        validate_layout(layout, recursive=True, validation_callback=events.append)
+    assert events[-1].state is ValidationState.FAILED
+
+
+def test_shallow_validation_rejects_validation_observer_before_effects(tmp_path):
+    """Shallow behavior remains unchanged and cannot silently ignore the recursive-only sink."""
+    with patch("regshape.libs.layout.operations._lp") as lookup, pytest.raises(
+        ValueError, match="validation_callback requires recursive=True",
+    ):
+        validate_layout(tmp_path, validation_callback=lambda event: None)
+    lookup.assert_not_called()
+
 
 def _sha256(content: bytes) -> str:
     return "sha256:" + hashlib.sha256(content).hexdigest()

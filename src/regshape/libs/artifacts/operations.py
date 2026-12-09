@@ -11,6 +11,7 @@ import re
 import stat
 import tempfile
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import TracebackType
@@ -20,8 +21,6 @@ from uuid import uuid4
 
 from regshape.libs._http import report_secondary_failure
 from regshape.libs._pull_report import PullReport, blob_group, verified_download
-from regshape.libs.decorators.request_report import current_report_scope
-from regshape.libs.transport.observation import AssetBinding
 from regshape.libs.artifacts.archive import ArchiveSnapshot, write_archive
 from regshape.libs.artifacts.graph import (
     ACCEPT,
@@ -54,6 +53,7 @@ from regshape.libs.artifacts.storage import (
 from regshape.libs.blobs import DownloadOptions, DownloadStatus
 from regshape.libs.blobs.download import resolve_download_options
 from regshape.libs.blobs.operations import _get_blob_with_context
+from regshape.libs.decorators.request_report import current_report_scope
 from regshape.libs.errors import ArtifactError
 from regshape.libs.manifests import download_manifest
 from regshape.libs.manifests.download import _validate_inputs
@@ -61,6 +61,12 @@ from regshape.libs.models.descriptor import Descriptor
 from regshape.libs.progress import ManifestKind, ManifestProgress, TransferProgress
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.download import DownloadTransport
+from regshape.libs.transport.observation import AssetBinding
+from regshape.libs.validation import (
+    ValidationPhase,
+    ValidationProgressCallback,
+    _ValidationProgress,
+)
 
 _TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 
@@ -289,6 +295,7 @@ def pull_artifact(
     phase_callback: ArtifactPhaseCallback | None = None,
     download_options: DownloadOptions | None = None,
     download_status_callback: Callable[[DownloadStatus], None] | None = None,
+    validation_callback: ValidationProgressCallback | None = None,
 ) -> ArtifactPullResult:
     """Pull every platform/subject/config/layer into a new OCI directory or gzip-tar.
 
@@ -324,22 +331,35 @@ def pull_artifact(
     :param download_status_callback: Optional caller-thread blob status/metrics
         observer, plus one final operation summary. Requires pooled transport;
         the raised domain/observer exception remains the failure authority.
+    :param validation_callback: Optional synchronous local-work observer, separate
+        from receipt/phase callbacks. Discovery is non-acceptance; the final
+        parallel or interleaved serial graph pass accepts objects. Graph scope
+        success does not establish packaging/publication success. Observer
+        exceptions propagate unchanged after required cleanup.
     Opt-in request reporting spans preparation through publication/transport
     teardown and retains every graph occurrence, including local embedded assets.
     """
     policy = resolve_download_options(
         client, download_options, requires_pooled=download_status_callback is not None,
     )
-    for callback in (progress_callback, phase_callback, download_status_callback):
+    for callback in (progress_callback, phase_callback, download_status_callback, validation_callback):
         if callback is not None and not callable(callback):
             raise TypeError("Artifact observers must be callable")
     _pull_inputs(client.config.registry, repo, reference, output_path, output_format, limits)
     with PullReport("artifact pull", client, repo, reference, str(output_path)) as report:
         if policy.transport == "legacy":
+            if validation_callback is not None:
+                from regshape.libs.blobs.batch import _guard_observer
+
+                failures: set[tuple[int, int]] = set()
+                progress_callback = _guard_observer(progress_callback, failures)
+                phase_callback = _guard_observer(phase_callback, failures)
+                validation_callback = _guard_observer(validation_callback, failures)
             return _pull_artifact(
                 client, repo, reference, output_path, output_format=output_format,
                 limits=limits, progress_callback=progress_callback, phase_callback=phase_callback,
                 blob_options=policy, report=report,
+                validation_callback=validation_callback,
             )
         from regshape.libs.blobs.batch import _coordinated, _guard_observer
 
@@ -353,6 +373,7 @@ def pull_artifact(
                 progress_callback=_guard_observer(progress_callback, failures),
                 phase_callback=_guard_observer(phase_callback, failures),
                 blob_options=None, report=report,
+                validation_callback=_guard_observer(validation_callback, failures),
             )
 
 
@@ -362,6 +383,7 @@ def _pull_artifact(
     progress_callback: ArtifactProgressCallback | None,
     phase_callback: ArtifactPhaseCallback | None, blob_options: DownloadOptions | None,
     report: PullReport,
+    validation_callback: ValidationProgressCallback | None = None,
 ) -> ArtifactPullResult:
     """Acquire and publish a graph under the already selected borrowed transport.
 
@@ -377,6 +399,9 @@ def _pull_artifact(
     hook runs only during discovery, never during the second local verification.
     Explicit manifest inheritance surrounds only internal receiver calls, not
     outer publication callbacks that may resolve a mutable selector again.
+
+    :param validation_callback: Borrow the caller-thread sink for one graph
+        validation lifetime; no IDs or progress-only hooks when absent.
     """
     observers = _Observers(progress_callback)
     if phase_callback is not None and not callable(phase_callback):
@@ -385,8 +410,9 @@ def _pull_artifact(
     output, output_format, policy = _pull_inputs(
         registry, repo, reference, output_path, output_format, limits,
     )
+    validation = _ValidationProgress(validation_callback)
     try:
-        with SafeDirectory.open(output.parent) as parent:
+        with validation, SafeDirectory.open(output.parent) as parent:
             _require_new_destination(parent, output)
             with SafeDirectory.private_namespace(parent) as namespace, namespace.temporary() as staging:
                 store = ContentStore(staging, writable=True)
@@ -451,10 +477,16 @@ def _pull_artifact(
                     # Defer acquisition wiring to break the public SDK blob/artifact import cycle.
                     from regshape.libs.artifacts.download import receive_graph_blobs
 
+                    discovery_pass = validation.start_pass(
+                        ValidationPhase.HASHING, is_acceptance_pass=False,
+                    )
                     plan = plan_graph(
                         (root,), store, policy, acquire=acquire, observe=observers.observe,
                         describe=report.document, verified=observers.verified,
+                        _validation=validation, _pass_id=discovery_pass,
                     )
+                    validation.set_phase(ValidationPhase.CHECKING_GRAPH)
+                    validation.finish_pass()
 
                     def blob_progress(event: TransferProgress) -> None:
                         """Route interleaved caller-thread events to each digest's first row."""
@@ -473,8 +505,13 @@ def _pull_artifact(
                         if phase == "verifying":
                             observers.observe(edge, sources[edge.digest], phase)
 
+                    acceptance_pass = validation.start_pass(
+                        ValidationPhase.HASHING, is_acceptance_pass=True,
+                        total_bytes=plan.bytes_reserved, total_objects=len(plan.objects),
+                    )
                     verified = verify_graph(
                         (root,), store, policy, observe=verify_progress, verified=observers.verified,
+                        _validation=validation, _pass_id=acceptance_pass,
                     )
                     for item in verified.objects:
                         observers.rows[item.digest].emit("stored")
@@ -482,11 +519,18 @@ def _pull_artifact(
                         replace(item, source=sources[item.digest]) for item in verified.objects
                     ))
                 else:
+                    acceptance_pass = validation.start_pass(
+                        ValidationPhase.HASHING, is_acceptance_pass=True,
+                    )
                     graph = verify_graph(
                         (root,), store, policy, acquire=acquire,
                         observe=observers.observe, embedded_missing=True, describe=report.document,
                         verified=observers.verified,
+                        _validation=validation, _pass_id=acceptance_pass,
                     )
+                validation.set_phase(ValidationPhase.CHECKING_GRAPH)
+                validation.finish_pass()
+                validation.finish()
                 root_descriptor = Descriptor(
                     root.media_type, root.digest, root.size,
                     artifact_type=parsed_root.artifact_type,
@@ -526,6 +570,8 @@ def _pull_artifact(
                 )
             return result
     except BaseException as primary:
+        if validation.callback_failed:
+            observers.failed = True
         observers.failure(primary)
         raise
 
@@ -540,10 +586,23 @@ class DirectorySnapshot:
     Private namespace creation has the same exclusive-control, ownership/ACL
     and native-backend requirements as pull_artifact; the mutable source itself
     need not be trusted.
+
+    Optional validation observations share one lifetime through context exit.
+    Copy/hash passes interleave without rereading content for progress. A passed
+    object or graph does not establish consumer/cleanup success.
     """
 
-    def __init__(self, path: str | Path, *, limits: ArtifactLimits | None = None) -> None:
-        """Retain input/policy without effects; preparation happens on context entry."""
+    def __init__(
+        self, path: str | Path, *, limits: ArtifactLimits | None = None,
+        validation_callback: ValidationProgressCallback | None = None,
+    ) -> None:
+        """Retain input/policy without effects; reject a non-callable observer.
+
+        :param validation_callback: Optional caller-thread copy/hash and lifecycle
+            sink. Overall success follows successful context exit, not entry.
+        """
+        self._validation = _ValidationProgress(validation_callback)
+        self._stack = ExitStack()
         self.path = path
         self.limits = limits if limits is not None else ArtifactLimits()
         if not isinstance(self.limits, ArtifactLimits):
@@ -556,23 +615,73 @@ class DirectorySnapshot:
         self.wrapper_bytes: bytes
 
     def __enter__(self) -> "DirectorySnapshot":
-        """Build a bounded verified copy before any consumer can perform registry writes."""
-        require_safe_filesystem()
+        """Copy/hash reachable objects, retaining scope outcome until cleanup.
+
+        Source handles close before return. Consumer errors and late source
+        checks can fail the scope after individual objects have passed.
+        """
         try:
+            self._stack.enter_context(self._validation)
+            require_safe_filesystem()
             with SafeDirectory.open(self.path) as source:
                 self.wrapper_bytes, roots = layout_roots(source, self.limits)
-                self.parent = SafeDirectory.open(Path(tempfile.gettempdir()).resolve())
-                self.namespace = SafeDirectory.private_namespace(self.parent)
+                self.parent = self._stack.enter_context(
+                    SafeDirectory.open(Path(tempfile.gettempdir()).resolve()),
+                )
+                self.namespace = self._stack.enter_context(
+                    SafeDirectory.private_namespace(self.parent),
+                )
                 self.directory = self.namespace.temporary()
                 self.store = ContentStore(self.directory, writable=True)
                 source_store = ContentStore(source)
+                copying_pass = self._validation.start_pass(
+                    ValidationPhase.COPYING, is_acceptance_pass=False,
+                )
+                acceptance_pass = self._validation.start_pass(
+                    ValidationPhase.HASHING, is_acceptance_pass=True,
+                )
 
                 def acquire(edge: Edge, remaining: int) -> tuple[str, str]:
-                    """Copy a reserved source object; the graph hashes its private copy."""
-                    self.store.copy_from(source_store, edge.digest, edge.size)
+                    """Resume copy work for one reserved source, then resume graph hashing."""
+                    if copying_pass is None:
+                        self.store.copy_from(source_store, edge.digest, edge.size)
+                    else:
+                        self._validation.resume_pass(copying_pass)
+                        self._validation.start_object(
+                            edge.digest,
+                            kind=("index" if edge.media_type in INDEX_TYPES else "manifest")
+                            if edge.document else "blob",
+                            role="config" if edge.role == "config" else (
+                                "layer" if edge.role == "layer" else None
+                            ),
+                            total_bytes=edge.size, pass_id=copying_pass,
+                        )
+
+                        def copied(count: int) -> None:
+                            """Count only complete writes into this object's private copy."""
+                            self._validation.advance(
+                                count, digest=edge.digest, pass_id=copying_pass,
+                            )
+
+                        self.store.copy_from(
+                            source_store, edge.digest, edge.size, _count_callback=copied,
+                        )
+                        self._validation.finish_object(edge.digest, pass_id=copying_pass)
+                        if acceptance_pass is not None:
+                            self._validation.resume_pass(acceptance_pass)
                     return "local", ""
 
-                self.graph = verify_graph(roots, self.store, self.limits, acquire=acquire)
+                self.graph = verify_graph(
+                    roots, self.store, self.limits, acquire=acquire,
+                    _validation=self._validation, _pass_id=acceptance_pass,
+                )
+                if copying_pass is not None:
+                    self._validation.resume_pass(copying_pass)
+                    self._validation.finish_pass()
+                if acceptance_pass is not None:
+                    self._validation.resume_pass(acceptance_pass)
+                self._validation.set_phase(ValidationPhase.CHECKING_GRAPH)
+                self._validation.finish_pass()
                 if source.exists(INCOMPLETE):
                     raise ArtifactError("Source became incomplete during snapshot")
                 source.verify()
@@ -587,22 +696,21 @@ class DirectorySnapshot:
         self, exc_type: type[BaseException] | None, exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]:
-        """Remove only owned snapshot entries, preserving a consumer's primary failure."""
-        primary = exc
+        """Clean owned entries before overall success; preserve consumer/cleanup errors."""
         try:
-            if self.namespace is not None:
-                self.namespace.__exit__(exc_type, exc, traceback)
+            self._validation.set_phase(ValidationPhase.CLEANING_UP, primary_error=exc)
         except BaseException as error:
-            primary = error
+            self._stack.__exit__(type(error), error, error.__traceback__)
             raise
-        finally:
-            if self.parent is not None:
-                self.parent.close(primary)
+        self._stack.__exit__(exc_type, exc, traceback)
+        if exc is None:
+            self._validation.finish()
         return False
 
 
 def snapshot_layout(
     path: str | Path, *, limits: ArtifactLimits | None = None,
+    validation_callback: ValidationProgressCallback | None = None,
 ) -> DirectorySnapshot | ArchiveSnapshot:
     """Select a safe directory/archive snapshot without trusting a filename extension.
 
@@ -610,13 +718,18 @@ def snapshot_layout(
     and must outlive all consumers. Selection is advisory: each context performs
     no-follow type/identity checks again when opening, so replacement cannot
     redirect reads through a symlink. Nonregular/nondirectory sources fail.
+
+    :param validation_callback: Optional synchronous observer forwarded to the
+        selected snapshot's single lifetime. Reject non-callables before opens.
     """
+    if validation_callback is not None and not callable(validation_callback):
+        raise TypeError("Validation progress callback must be callable")
     source = Path(path).absolute()
     with SafeDirectory.open(source.parent) as parent:
         identity = os.stat(source.name, dir_fd=parent.fd, follow_symlinks=False)
         parent.verify()
     if stat.S_ISDIR(identity.st_mode):
-        return DirectorySnapshot(source, limits=limits)
+        return DirectorySnapshot(source, limits=limits, validation_callback=validation_callback)
     if stat.S_ISREG(identity.st_mode):
-        return ArchiveSnapshot(source, limits=limits)
+        return ArchiveSnapshot(source, limits=limits, validation_callback=validation_callback)
     raise ArtifactError("Layout source must be a regular archive file or directory")

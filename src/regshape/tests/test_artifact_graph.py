@@ -30,6 +30,7 @@ from regshape.libs.artifacts.graph import (
 from regshape.libs.artifacts.storage import ContentStore, SafeDirectory
 from regshape.libs.errors import BlobError, ManifestError
 from regshape.libs.layout import validate_layout
+from regshape.libs.validation import ValidationScope, ValidationState
 from regshape.tests.artifact_fixtures import (
     Registry,
     address,
@@ -259,18 +260,29 @@ def test_bad_embedded_data_never_falls_back_to_network(tmp_path: Path, bad_data:
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("validation", [False, True])
 @pytest.mark.parametrize("mutation", [{"size": 6}, {"mediaType": "different/type"}, {"data": "%%%%"}])
-def test_every_duplicate_edge_is_checked(tmp_path: Path, mutation: dict) -> None:
-    """Deduplication does not hide a second size/type/inline-data contradiction."""
+def test_every_duplicate_edge_is_checked(tmp_path: Path, mutation: dict, validation: bool) -> None:
+    """Work deduplication never hides repeated size/type/inline contradictions with progress enabled."""
     config = b"shared"
     root = document(config=edge(config), layers=[edge(config, **mutation)])
     if mutation == {"size": 6}:
         root = document(config=edge(config), layers=[edge(config, size=7)])
     registry = Registry(root, {address(config): config})
+    events = []
     with pytest.raises(ArtifactError):
-        pull_artifact(registry, "repo", "moving", tmp_path / "out")
+        pull_artifact(
+            registry, "repo", "moving", tmp_path / "out",
+            validation_callback=events.append if validation else None,
+        )
     assert len(registry.calls) == 2
     assert not list(tmp_path.iterdir())
+    if validation:
+        assert events[-1].scope is ValidationScope.VALIDATION
+        assert events[-1].state is ValidationState.FAILED
+        passed = [e for e in events if e.scope is ValidationScope.OBJECT
+                  and e.state is ValidationState.PASSED]
+        assert len(passed) == len({e.digest for e in passed}) == 2
 
 
 @pytest.mark.parametrize("root", [
