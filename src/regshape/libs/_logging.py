@@ -1,7 +1,8 @@
-"""Route library diagnostics through an optional task-local, invoking-thread bridge.
+"""Route library diagnostics and preserve primary errors on secondary failures.
 
 Ordinary calls retain Python logging behavior. Worker messages contain rendered
 text and JSON metadata, never a live exception, traceback or mutable LogRecord.
+The module uses only the standard library, including the shared failure helper.
 """
 
 import json
@@ -64,3 +65,29 @@ def emit_log(
                 method,
             )
         )
+
+
+def report_secondary_failure(
+    primary: BaseException,
+    secondary: BaseException,
+    context: str,
+    *,
+    logger: logging.Logger | None = None,
+) -> None:
+    """Report only a secondary failure's type, preserving the primary exception.
+
+    :param context: Static diagnostic label, not exception or caller input text.
+    :param logger: Existing diagnostic channel, or this module's logger.
+    :raises BaseException: The original primary if diagnostic delivery fails.
+    """
+    try:
+        emit_log(
+            logger if logger is not None else logging.getLogger(__name__),
+            logging.ERROR,
+            "%s failed (%s); preserving the original error",
+            context,
+            type(secondary).__name__,
+            method="error",
+        )
+    except BaseException:  # noqa: BLE001 - diagnostics must not replace the primary
+        raise primary

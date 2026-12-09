@@ -91,6 +91,21 @@ for the distinction between absent credentials and a broken configured helper.
   The contributor-only [validation profiling baseline](validation-profiling.md)
   documents bounded offline pass/I/O measurements, not delivered validation
   progress callbacks or a performance acceptance result.
+- **Typed validation observations:** `ValidationProgress`,
+  `ValidationProgressCallback`, `ValidationScope`, `ValidationState` and
+  `ValidationPhase` in [`regshape.libs.validation`](../../src/regshape/libs/validation.py)
+  provide immutable in-process metadata without importing transport or command-line
+  modules. Counts are absolute per pass; `is_acceptance_pass` identifies the
+  SDK-designated object-acceptance pass, never its success. Copying and packing
+  are not acceptance passes, and packing starts its own verified-object count.
+  Interleaved activities retain independent cumulative counts and object
+  deduplication when their unfinished pass is resumed; terminal passes never reopen.
+  The three enums are closed within a compatible release line; expanding or
+  reinterpreting their members is breaking. There is no wire-serialization
+  contract or schema version. This is the observation foundation only:
+  operation callback parameters and CLI rendering in the
+  [approved validation-progress design](../../specs/validation-progress.md#pm-2-api-contracts-and-compatibility)
+  remain separate integration work.
 - **Blob results:** `upload_blob_stream_result`, `upload_blob_chunked_result`
   and `mount_blob_result` in `regshape.libs.blobs` return library-owned
   [upload/mount result metadata](transfer-progress.md#upload-and-mount-results);

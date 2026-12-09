@@ -647,6 +647,7 @@ class TestLogFileIntegration:
 
 @pytest.mark.parametrize("module", [
     "regshape.libs", "regshape.libs.decorators", "regshape.libs.decorators.request_report",
+    "regshape.libs.validation",
 ])
 def test_library_import_does_not_load_cli_framework(module: str) -> None:
     """Fresh SDK imports must not transitively load Click or CLI modules."""

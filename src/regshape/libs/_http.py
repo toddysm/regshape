@@ -12,7 +12,7 @@ from typing import Literal
 
 import requests
 
-from regshape.libs._logging import emit_log
+from regshape.libs._logging import report_secondary_failure as _report_secondary_failure
 from regshape.libs.errors import safe_error_message
 
 logger = logging.getLogger(__name__)
@@ -100,15 +100,7 @@ def report_secondary_failure(
     Only exception types are logged. If logging itself fails, re-raise the
     primary and let Python retain secondary context without replacing its cause.
     """
-    try:
-        emit_log(logger, logging.ERROR,
-            "%s failed (%s); preserving the original error",
-            context,
-            type(secondary).__name__,
-            method="error",
-        )
-    except BaseException:  # noqa: BLE001 - preserve the active primary error and its cause
-        raise primary
+    _report_secondary_failure(primary, secondary, context, logger=logger)
 
 
 def close_response(
