@@ -587,7 +587,8 @@ class DirectorySnapshot:
     and native-backend requirements as pull_artifact; the mutable source itself
     need not be trusted.
 
-    Optional validation observations share one lifetime through context exit.
+    Optional validation observations share one lifetime on the context-entry
+    thread through context exit; construction may occur on a different thread.
     Copy/hash passes interleave without rereading content for progress. A passed
     object or graph does not establish consumer/cleanup success.
     """
@@ -598,10 +599,13 @@ class DirectorySnapshot:
     ) -> None:
         """Retain input/policy without effects; reject a non-callable observer.
 
-        :param validation_callback: Optional caller-thread copy/hash and lifecycle
+        :param validation_callback: Optional entry-thread copy/hash and lifecycle
             sink. Overall success follows successful context exit, not entry.
         """
-        self._validation = _ValidationProgress(validation_callback)
+        if validation_callback is not None and not callable(validation_callback):
+            raise TypeError("Validation progress callback must be callable")
+        self._validation_callback = validation_callback
+        self._validation: _ValidationProgress
         self._stack = ExitStack()
         self.path = path
         self.limits = limits if limits is not None else ArtifactLimits()
@@ -615,11 +619,12 @@ class DirectorySnapshot:
         self.wrapper_bytes: bytes
 
     def __enter__(self) -> "DirectorySnapshot":
-        """Copy/hash reachable objects, retaining scope outcome until cleanup.
+        """Bind recording to this thread and copy/hash reachable objects.
 
-        Source handles close before return. Consumer errors and late source
-        checks can fail the scope after individual objects have passed.
+        Source handles close before return; scope outcome waits for cleanup.
+        Consumer errors and late checks can fail after objects have passed.
         """
+        self._validation = _ValidationProgress(self._validation_callback)
         try:
             self._stack.enter_context(self._validation)
             require_safe_filesystem()

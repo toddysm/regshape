@@ -370,6 +370,7 @@ class ArchiveSnapshot:
     returns. SafeDirectory's namespace trust/platform requirements apply.
     Graph observations share one scope through exact-membership checks and
     context cleanup; archive preparation byte instrumentation is separate.
+    Entry binds observations to its thread; construction may occur elsewhere.
     """
 
     def __init__(
@@ -378,10 +379,13 @@ class ArchiveSnapshot:
     ) -> None:
         """Create a single-use context without effects; reject invalid policy/observer.
 
-        :param validation_callback: Optional caller-thread graph/lifecycle observer.
+        :param validation_callback: Optional entry-thread graph/lifecycle observer.
             Overall success requires exact membership and successful context exit.
         """
-        self._validation = _ValidationProgress(validation_callback)
+        if validation_callback is not None and not callable(validation_callback):
+            raise TypeError("Validation progress callback must be callable")
+        self._validation_callback = validation_callback
+        self._validation: _ValidationProgress
         self._stack = ExitStack()
         self.path = Path(path).absolute()
         self.limits = limits if limits is not None else ArtifactLimits()
@@ -396,10 +400,11 @@ class ArchiveSnapshot:
         self._entered = False
 
     def __enter__(self) -> "ArchiveSnapshot":
-        """Open a regular no-follow source, validate framing/profile, and verify its exact closure."""
+        """Bind recording to this thread, open a no-follow source and verify its exact closure."""
         if self._entered:
             raise ArtifactError("ArchiveSnapshot contexts are single-use")
         self._entered = True
+        self._validation = _ValidationProgress(self._validation_callback)
         try:
             self._stack.enter_context(self._validation)
             with SafeDirectory.open(self.path.parent) as source_parent:

@@ -224,6 +224,8 @@ applicable integrity and metadata checks.
 Directory snapshots interleave resumable non-acceptance copy and acceptance hash
 passes under one `validation_id`. Snapshot pass success is not overall success:
 the validation scope passes only after successful context exit and cleanup.
+Snapshot observers run on the thread entering and exiting the context, which may
+differ from the construction thread. Construction still rejects non-callables.
 Consumer, source-mutation, late graph/membership and cleanup errors prevent scope
 success. Archive snapshots currently forward graph and scope observations;
 archive preparation/copy and output packing byte observations are separate work.

@@ -15,6 +15,7 @@ import pytest
 import requests
 
 from regshape.libs.artifacts import (
+    ArchiveSnapshot,
     ArtifactError,
     ArtifactLimits,
     DirectorySnapshot,
@@ -664,7 +665,7 @@ def test_storage_counts_only_successful_hash_updates_and_complete_writes(
     assert counts == []
 
 
-@pytest.mark.parametrize("operation", ["pull", "snapshot", "factory", "validate"])
+@pytest.mark.parametrize("operation", ["pull", "snapshot", "archive-snapshot", "factory", "validate"])
 def test_invalid_validation_callback_rejected_before_effects(tmp_path: Path, operation: str) -> None:
     """Every additive entry point rejects non-callables before safe opens or registry calls."""
     registry = Registry(document(children=[]))
@@ -673,6 +674,8 @@ def test_invalid_validation_callback_rejected_before_effects(tmp_path: Path, ope
             pull_artifact(registry, "repo", "moving", tmp_path / "out", validation_callback=42)
         elif operation == "snapshot":
             DirectorySnapshot(tmp_path, validation_callback=42)
+        elif operation == "archive-snapshot":
+            ArchiveSnapshot(tmp_path, validation_callback=42)
         elif operation == "factory":
             snapshot_layout(tmp_path, validation_callback=42)
         else:
