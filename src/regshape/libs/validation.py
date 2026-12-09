@@ -213,6 +213,7 @@ class _PassProgress:
 
     Only the selected pass emits snapshots. Terminal passes cannot be selected
     again; the initial preparation identity is not an explicitly started pass.
+    Pending emissions track coalesced work until a later snapshot delivers it.
     """
 
     pass_id: str
@@ -229,6 +230,7 @@ class _PassProgress:
     terminal: bool = False
     verification: bool = False
     partial_emitted: bool = False
+    emission_pending: bool = False
     last_emitted: float = 0.0
 
 
@@ -327,9 +329,11 @@ class _ValidationProgress:
 
         A failed or interrupted callback is disabled before unwinding and never
         reentered. Terminal validation state is recorded before calling it.
+        Coalesced work remains pending until a snapshot is successfully delivered.
         """
         now = monotonic()
         if routine and self._pass.partial_emitted and now - self._pass.last_emitted < 0.1:
+            self._pass.emission_pending = True
             return
         event = self._snapshot(scope, state)
         if scope is ValidationScope.VALIDATION and state in _TERMINAL:
@@ -346,6 +350,7 @@ class _ValidationProgress:
                 self.callback_failed = True
         self._pass.last_emitted = now
         self._pass.partial_emitted = routine
+        self._pass.emission_pending = False
 
     def start_pass(
         self,
@@ -418,8 +423,8 @@ class _ValidationProgress:
         Changing byte units requires a new pass, not this method. Graph checks
         and cleanup may retain the last verification pass's counters. Cleanup is
         also allowed while unwinding decompression; expanded-byte context is
-        flushed before leaving decompression, then cleared so it cannot mask
-        an operation error or disappear behind coalescing.
+        flushed only for unreported coalesced work, then cleared so it cannot
+        mask an operation error or disappear behind coalescing.
 
         :param primary_error: Existing cleanup primary, or the active exception
             when omitted. Applies only to CLEANING_UP. A failing cleanup observer
@@ -451,7 +456,10 @@ class _ValidationProgress:
             primary_error if primary_error is not None else exc_info()[1]
         ) if phase is ValidationPhase.CLEANING_UP else None
         try:
-            if self._pass.expanded_bytes_completed is not None and not self._pass.terminal:
+            if (
+                self._pass.expanded_bytes_completed is not None
+                and self._pass.emission_pending and not self._pass.terminal
+            ):
                 self._emit(scope, ValidationState.ADVANCED)
             self._pass.expanded_bytes_completed = None
             self._pass.phase = phase

@@ -1374,8 +1374,10 @@ def test_archive_primary_error_survives_cleanup_failure(
     source = _source(tmp_path, _tar(_files()))
     monkeypatch.setattr(archive.tempfile, "gettempdir", lambda: str(tmp_path))
 
-    def fail(source: BinaryIO, target: BinaryIO, limits: ArtifactLimits) -> int:
-        """Create a real partial spool then cancel the decoder."""
+    def fail(
+        source: BinaryIO, target: BinaryIO, limits: ArtifactLimits, *, _validation=None,
+    ) -> int:
+        """Accept the optional recorder, create a partial spool, then cancel decoding."""
         target.write(b"partial")
         monkeypatch.setattr(SafeDirectory, "cleanup", cleanup)
         raise primary

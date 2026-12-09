@@ -261,8 +261,8 @@ def test_validation_profiling_restores_probes_after_failure(monkeypatch, tmp_pat
     original_hash, original_read = hashlib.new, SafeDirectory.read_file
     original_inflate = archive._inflate
 
-    def failed_inflate(*args):
-        """Raise a deterministic storage failure after snapshot ownership is established."""
+    def failed_inflate(*args, **kwargs):
+        """Accept instrumented decoder arguments and fail after snapshot ownership is established."""
         raise OSError("profiling test failure")
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))

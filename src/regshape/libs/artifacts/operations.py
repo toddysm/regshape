@@ -336,9 +336,8 @@ def pull_artifact(
         parallel or interleaved serial graph pass accepts objects. Graph scope
         success does not establish packaging/publication success. Archive output
         reports packing integrity in a fresh non-acceptance validation scope.
-        Observer
-        exceptions propagate unchanged after required cleanup. Only the failed
-        callable is disabled; a distinct healthy receipt observer still receives
+        Observer exceptions propagate unchanged after required cleanup. Only the
+        failed callable is disabled; a distinct healthy receipt observer still receives
         its existing failure/cancellation notification.
     Opt-in request reporting spans preparation through publication/transport
     teardown and retains every graph occurrence, including local embedded assets.

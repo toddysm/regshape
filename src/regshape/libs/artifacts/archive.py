@@ -472,10 +472,7 @@ class ArchiveSnapshot:
                         ValidationPhase.DECOMPRESSING, is_acceptance_pass=False,
                     )
                     with self.namespace.create_file("archive.tar") as spool:
-                        total = (
-                            _inflate(source, spool, self.limits) if recording is None else
-                            _inflate(source, spool, self.limits, _validation=recording)
-                        )
+                        total = _inflate(source, spool, self.limits, _validation=recording)
                     after = os.fstat(source.fileno())
                     entry = os.stat(self.path.name, dir_fd=source_parent.fd, follow_symlinks=False)
                     if (
