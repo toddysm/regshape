@@ -252,7 +252,7 @@ class _ValidationProgress:
         self.callback_failed = False
         self._terminal = False
         self._notifying = False
-        self._cleanup_failure: tuple[BaseException, BaseException] | None = None
+        self._cleanup_failure: BaseException | None = None
         if callback is None:
             return
         self._thread = get_ident()
@@ -282,13 +282,14 @@ class _ValidationProgress:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]:
-        """Report deferred cleanup-observer failure after cleanup, then notify eligible failure."""
+        """Report cleanup-observer failure as secondary only to an actually exiting error."""
         if self._cleanup_failure is not None:
-            primary, secondary = self._cleanup_failure
+            secondary = self._cleanup_failure
             self._cleanup_failure = None
+            if exc is None:
+                raise secondary
             report_secondary_failure(
-                exc if exc is not None else primary, secondary,
-                "Validation cleanup observer", logger=logger,
+                exc, secondary, "Validation cleanup observer", logger=logger,
             )
         if exc is not None:
             self.fail(exc)
@@ -422,7 +423,8 @@ class _ValidationProgress:
         :param primary_error: Existing cleanup primary, or the active exception
             when omitted. Applies only to CLEANING_UP. A failing cleanup observer
             is disabled immediately and reported at recorder context exit, after
-            the owner's remaining cleanup; a sole callback failure still propagates.
+            the owner's remaining cleanup. It is secondary only if an operation
+            error actually exits the context; otherwise it is rethrown unchanged.
         """
         if not self._ready():
             return
@@ -454,7 +456,7 @@ class _ValidationProgress:
         except BaseException as secondary:
             if primary is None:
                 raise
-            self._cleanup_failure = (primary, secondary)
+            self._cleanup_failure = secondary
 
     def set_totals(self, total_bytes: int | None, total_objects: int | None) -> None:
         """Publish newly trusted totals without scanning; known totals cannot change.

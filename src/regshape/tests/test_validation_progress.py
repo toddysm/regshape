@@ -441,6 +441,35 @@ def test_explicit_cleanup_primary_is_reported_after_owner_cleanup(caplog: pytest
     assert "Validation cleanup observer failed (ValueError)" in caplog.text
 
 
+@pytest.mark.parametrize("explicit_primary", [False, True])
+def test_handled_caller_exception_does_not_swallow_sole_cleanup_failure(explicit_primary: bool) -> None:
+    """A handled caller error is not an escaping operation primary; the observer error must escape."""
+    observer_error = OSError("cleanup observer")
+    cleanup = []
+    events = []
+
+    def observe(snapshot: ValidationProgress) -> None:
+        """Fail only at cleanup after otherwise successful verification."""
+        events.append(snapshot)
+        if snapshot.phase is Phase.CLEANING_UP:
+            raise observer_error
+
+    try:
+        raise LookupError("unrelated caller handler")
+    except LookupError as handled:
+        with pytest.raises(OSError) as caught, _ValidationProgress(observe) as recorder:
+            recorder.start_pass(Phase.HASHING, is_acceptance_pass=True)
+            recorder.finish_pass()
+            recorder.set_phase(
+                Phase.CLEANING_UP, primary_error=handled if explicit_primary else None,
+            )
+            cleanup.append("owner cleanup ran")
+            recorder.finish()
+    assert caught.value is observer_error and cleanup == ["owner cleanup ran"]
+    assert recorder.callback_failed
+    assert not any(e.scope is Scope.VALIDATION and e.state is State.PASSED for e in events)
+
+
 def test_first_partial_and_forced_boundaries_bypass_100ms_coalescing() -> None:
     """First partial is immediate; later routine updates wait 100 ms without losing exact work."""
     events = []
