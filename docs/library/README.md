@@ -98,6 +98,8 @@ for the distinction between absent credentials and a broken configured helper.
   modules. Counts are absolute per pass; `is_acceptance_pass` identifies the
   SDK-designated object-acceptance pass, never its success. Copying and packing
   are not acceptance passes, and packing starts its own verified-object count.
+  Interleaved activities retain independent cumulative counts and object
+  deduplication when their unfinished pass is resumed; terminal passes never reopen.
   The three enums are closed within a compatible release line; expanding or
   reinterpreting their members is breaking. There is no wire-serialization
   contract or schema version. This is the observation foundation only:

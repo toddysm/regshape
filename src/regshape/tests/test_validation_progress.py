@@ -129,12 +129,14 @@ def test_no_callback_allocates_no_progress_records_ids_clocks_or_thread_hooks() 
     with (
         patch.object(validation, "ValidationProgress", side_effect=AssertionError("record")),
         patch.object(validation, "_ObjectProgress", side_effect=AssertionError("object")),
+        patch.object(validation, "_PassProgress", side_effect=AssertionError("pass")),
         patch.object(validation, "uuid4", side_effect=AssertionError("identity")),
         patch.object(validation, "monotonic", side_effect=AssertionError("clock")),
         patch.object(validation, "get_ident", side_effect=AssertionError("thread hook")),
     ):
         with _ValidationProgress(None) as recorder:
             assert recorder.start_pass(Phase.HASHING, is_acceptance_pass=True) is None
+            recorder.resume_pass("not-recorded")
             assert not recorder.start_object(DIGEST)
             recorder.advance(4, digest=DIGEST)
             recorder.set_phase(Phase.CLEANING_UP)
@@ -143,8 +145,8 @@ def test_no_callback_allocates_no_progress_records_ids_clocks_or_thread_hooks() 
             recorder.finish_pass()
             recorder.finish()
             recorder.fail(KeyboardInterrupt())
-        assert "_objects" not in vars(recorder)
-        assert "_purposes" not in vars(recorder)
+        assert "_pass" not in vars(recorder)
+        assert "_passes" not in vars(recorder)
 
 
 def test_callback_validation_precedes_invocation_side_effects() -> None:
@@ -246,6 +248,134 @@ def test_copy_and_decompression_use_separate_units_not_verified_counts() -> None
     assert all(e.objects_verified == 0 and e.total_objects is None for e in events)
     assert (events[-1].bytes_completed, events[-1].expanded_bytes_completed) == (3, 11)
     assert all(e.expanded_bytes_completed is None for e in events if e.phase is not Phase.DECOMPRESSING)
+
+
+def test_interleaved_copy_hash_passes_retain_counts_purpose_and_deduplication() -> None:
+    """Copy A/hash A/copy B/hash B resumes each pass without resetting or summing its work."""
+    events = []
+    with _ValidationProgress(events.append) as recorder:
+        recorder.start_pass(
+            Phase.COPYING, is_acceptance_pass=False, pass_id="copy", total_bytes=8,
+        )
+        recorder.start_object(DIGEST, kind="blob", role="config", total_bytes=3)
+        recorder.advance(3, digest=DIGEST)
+        recorder.finish_object(DIGEST)
+        recorder.start_pass(
+            Phase.HASHING, is_acceptance_pass=True, pass_id="hash",
+            total_bytes=8, total_objects=2,
+        )
+        recorder.start_object(DIGEST, kind="blob", role="config", total_bytes=3)
+        recorder.advance(3, digest=DIGEST)
+        recorder.finish_object(DIGEST)
+        recorder.resume_pass("copy")
+        assert (events[-1].bytes_completed, events[-1].objects_verified) == (3, 0)
+        assert not events[-1].is_acceptance_pass
+        assert not recorder.start_object(DIGEST, role="layer")
+        recorder.start_object(OTHER, total_bytes=5)
+        recorder.advance(5, digest=OTHER)
+        recorder.finish_object(OTHER)
+        recorder.finish_pass()
+        with pytest.raises(ValueError, match="unfinished"):
+            recorder.finish()
+        recorder.resume_pass("hash")
+        assert (events[-1].bytes_completed, events[-1].objects_verified) == (3, 1)
+        assert events[-1].is_acceptance_pass and events[-1].role == "config"
+        assert not recorder.start_object(DIGEST, role="layer")
+        recorder.start_object(OTHER, total_bytes=5)
+        recorder.advance(5, digest=OTHER)
+        recorder.finish_object(OTHER)
+        recorder.finish_pass()
+        for identity in ("copy", "hash", "unknown"):
+            with pytest.raises(ValueError, match="unfinished"):
+                recorder.resume_pass(identity)
+        recorder.finish()
+    for identity, acceptance, verified in [("copy", False, 0), ("hash", True, 2)]:
+        snapshots = [e for e in events if e.pass_id == identity]
+        assert len([e for e in snapshots if e.scope is Scope.PASS and e.state is State.STARTED]) == 1
+        assert all(e.is_acceptance_pass is acceptance for e in snapshots)
+        assert [e.bytes_completed for e in snapshots] == sorted(e.bytes_completed for e in snapshots)
+        assert (snapshots[-1].bytes_completed, snapshots[-1].objects_verified) == (8, verified)
+    assert (events[-1].pass_id, events[-1].bytes_completed, events[-1].objects_verified) == ("hash", 8, 2)
+
+
+def test_resuming_partial_object_preserves_its_absolute_bytes_and_bounds() -> None:
+    """An unfinished object's counters survive suspension without accepting delayed unselected hooks."""
+    events = []
+    with _ValidationProgress(events.append) as recorder:
+        recorder.start_pass(Phase.COPYING, is_acceptance_pass=False, pass_id="copy")
+        recorder.start_object(DIGEST, total_bytes=4)
+        recorder.advance(2, digest=DIGEST)
+        recorder.start_pass(Phase.HASHING, is_acceptance_pass=True, pass_id="hash")
+        count = len(events)
+        recorder.advance(4, digest=DIGEST, pass_id="copy")
+        assert len(events) == count
+        recorder.finish_pass()
+        recorder.resume_pass("copy")
+        assert (events[-1].bytes_completed, events[-1].object_bytes_completed) == (2, 2)
+        assert events[-1].object_total_bytes == 4
+        with pytest.raises(ValueError):
+            recorder.start_pass(Phase.COPYING, is_acceptance_pass=False, pass_id="copy")
+        with pytest.raises(ValueError):
+            recorder.start_pass(Phase.HASHING, is_acceptance_pass=True, pass_id="copy")
+        recorder.advance(4, digest=DIGEST)
+        recorder.finish_object(DIGEST)
+        recorder.finish_pass()
+        recorder.finish()
+    assert (events[-1].bytes_completed, events[-1].objects_verified) == (4, 0)
+
+
+@pytest.mark.parametrize("phase", [Phase.CHECKING_GRAPH, Phase.CLEANING_UP])
+@pytest.mark.parametrize("acceptance,total_objects", [(False, 0), (False, 1), (True, None)])
+def test_non_verification_pass_start_rejects_verification_inputs(
+    phase: Phase, acceptance: bool, total_objects: int | None,
+) -> None:
+    """New non-verification passes cannot claim totals or acceptance through either entry point."""
+    events = []
+    with _ValidationProgress(events.append) as recorder:
+        count = len(events)
+        with pytest.raises(ValueError, match="Non-verification"):
+            recorder.start_pass(
+                phase, is_acceptance_pass=acceptance, total_objects=total_objects,
+            )
+        assert len(events) == count
+        recorder.start_pass(phase, is_acceptance_pass=False)
+        with pytest.raises(ValueError, match="Non-verification"):
+            recorder.set_totals(None, 1)
+        recorder.finish_pass()
+        recorder.finish()
+    assert (events[-1].objects_verified, events[-1].total_objects) == (0, None)
+
+
+def test_cleanup_after_finished_decompression_clears_expanded_context() -> None:
+    """A completed decompression pass allows cleanup and overall success without invalid fields."""
+    events = []
+    with _ValidationProgress(events.append) as recorder:
+        recorder.start_pass(Phase.DECOMPRESSING, is_acceptance_pass=False)
+        recorder.advance(3, expanded_bytes_completed=10)
+        recorder.finish_pass()
+        recorder.set_phase(Phase.CLEANING_UP)
+        recorder.finish()
+    assert events[-1].state is State.PASSED and events[-1].phase is Phase.CLEANING_UP
+    assert (events[-1].bytes_completed, events[-1].expanded_bytes_completed) == (3, None)
+    passed = [e for e in events if e.scope is Scope.PASS and e.state is State.PASSED]
+    assert passed[0].expanded_bytes_completed == 10
+
+
+@pytest.mark.parametrize("primary", [OSError("decompression failed"), KeyboardInterrupt()])
+def test_cleanup_during_failed_decompression_preserves_primary(primary: BaseException) -> None:
+    """A finally-owned cleanup boundary cannot replace an interrupted decompression's primary error."""
+    events = []
+    with pytest.raises(type(primary)) as caught, _ValidationProgress(events.append) as recorder:
+        recorder.start_pass(Phase.DECOMPRESSING, is_acceptance_pass=False)
+        recorder.advance(3, expanded_bytes_completed=10)
+        try:
+            raise primary
+        finally:
+            recorder.set_phase(Phase.CLEANING_UP)
+    assert caught.value is primary
+    assert events[-1].state is (State.CANCELLED if isinstance(primary, KeyboardInterrupt) else State.FAILED)
+    assert events[-1].phase is Phase.CLEANING_UP and events[-1].expanded_bytes_completed is None
+    assert not any(e.state is State.PASSED for e in events)
 
 
 def test_first_partial_and_forced_boundaries_bypass_100ms_coalescing() -> None:
@@ -427,7 +557,8 @@ def test_failure_notification_errors_are_secondary_and_redacted(
     with (
         patch.object(validation.logger, "error", side_effect=RuntimeError("diagnostic"))
         if logging_fails else caplog.at_level("ERROR"),
-        pytest.raises(type(primary)) as caught,recorder
+        pytest.raises(type(primary)) as caught,
+        recorder,
     ):
         raise primary
     assert caught.value is primary and recorder.callback_failed
@@ -511,8 +642,6 @@ def test_unfinished_and_ended_lifetimes_reject_new_work() -> None:
         with pytest.raises(ValueError):
             recorder.advance(1)
         recorder.start_pass(Phase.HASHING, is_acceptance_pass=True)
-        with pytest.raises(ValueError):
-            recorder.start_pass(Phase.HASHING, is_acceptance_pass=True)
         recorder.start_object(DIGEST, total_bytes=1)
         recorder.advance(1, digest=DIGEST)
         assert events[-1].state is State.ADVANCED and events[-1].objects_verified == 0
@@ -574,17 +703,26 @@ class ForbidDependencies(importlib.abc.MetaPathFinder):
                 raise AssertionError(fullname)
         elif root not in sys.stdlib_module_names and root not in sys.builtin_module_names:
             spec = importlib.machinery.PathFinder.find_spec(fullname, path)
-            if spec is None or spec.origin is None:
+            if spec is None:
+                return None
+            if spec.origin is None:
                 raise AssertionError(fullname)
             origin = Path(spec.origin).resolve()
             if not origin.is_relative_to(stdlib) or 'site-packages' in origin.parts:
                 raise AssertionError(fullname)
 
 sys.meta_path.insert(0, ForbidDependencies())
+try:
+    import regshape.libs.artifacts
+except AssertionError:
+    pass
+else:
+    raise AssertionError('domain dependency guard is not active')
 from regshape.libs.validation import ValidationProgress, ValidationProgressCallback
 assert 'requests' not in sys.modules and 'click' not in sys.modules
 """
-    subprocess.run(
+    result = subprocess.run(
         [sys.executable, "-S", "-c", script],
-        env=env, check=True, capture_output=True, text=True, timeout=30,
+        env=env, check=False, capture_output=True, text=True, timeout=30,
     )
+    assert result.returncode == 0, result.stderr

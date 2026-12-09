@@ -11,7 +11,7 @@ import re
 from asyncio import CancelledError as AsyncCancelledError
 from collections.abc import Callable
 from concurrent.futures import CancelledError
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from threading import get_ident
 from time import monotonic
@@ -70,6 +70,7 @@ _NON_VERIFICATION = frozenset({
     ValidationPhase.PREPARING, ValidationPhase.DECOMPRESSING,
     ValidationPhase.CHECKING_ARCHIVE, ValidationPhase.COPYING,
 })
+_VERIFICATION = frozenset({ValidationPhase.HASHING, ValidationPhase.PACKING})
 _TERMINAL = frozenset({
     ValidationState.PASSED, ValidationState.FAILED, ValidationState.CANCELLED,
 })
@@ -205,12 +206,38 @@ class _ObjectProgress:
     passed: bool = False
 
 
+@dataclass
+class _PassProgress:
+    """Retain one pass's purpose, counters and deduplication while another pass runs.
+
+    Only the selected pass emits snapshots. Terminal passes cannot be selected
+    again; the initial preparation identity is not an explicitly started pass.
+    """
+
+    pass_id: str
+    is_acceptance_pass: bool
+    phase: ValidationPhase
+    bytes_completed: int = 0
+    total_bytes: int | None = None
+    objects_verified: int = 0
+    total_objects: int | None = None
+    expanded_bytes_completed: int | None = None
+    digest: str | None = None
+    objects: dict[str, _ObjectProgress] = field(default_factory=dict)
+    started: bool = False
+    terminal: bool = False
+    verification: bool = False
+    partial_emitted: bool = False
+    last_emitted: float = 0.0
+
+
 @final
 class _ValidationProgress:
     """Record owner-established outcomes synchronously on the invoking thread.
 
-    One active pass owns absolute counters and per-digest deduplication. Starting
-    another pass resets both; stale hooks naming a different pass are ignored.
+    One selected pass owns each snapshot's counters and per-digest deduplication.
+    Distinct passes start at zero; unfinished passes can be explicitly resumed
+    without losing their state. Hooks naming an unselected pass are ignored.
     Callers still perform every edge check when start_object returns False.
     No callback means no IDs, object records, clocks or progress-only scans.
     Successful completion is explicit, after required checks and cleanup.
@@ -228,22 +255,18 @@ class _ValidationProgress:
             return
         self._thread = get_ident()
         self.validation_id = uuid4().hex
-        self.pass_id = uuid4().hex
-        self.is_acceptance_pass = False
-        self._purposes = {self.pass_id: False}
-        self.phase = ValidationPhase.PREPARING
-        self.bytes_completed = 0
-        self.total_bytes: int | None = None
-        self.objects_verified = 0
-        self.total_objects: int | None = None
-        self.expanded_bytes_completed: int | None = None
-        self.digest: str | None = None
-        self._objects: dict[str, _ObjectProgress] = {}
-        self._pass_started = False
-        self._pass_terminal = False
-        self._verification = False
-        self._partial_emitted = False
-        self._last_emitted = 0.0
+        self._pass = _PassProgress(uuid4().hex, False, ValidationPhase.PREPARING)
+        self._passes = {self._pass.pass_id: self._pass}
+
+    @property
+    def bytes_completed(self) -> int:
+        """Absolute bytes of the selected pass, never summed across activities."""
+        return self._pass.bytes_completed
+
+    @property
+    def objects_verified(self) -> int:
+        """Distinct objects verified by the selected pass only."""
+        return self._pass.objects_verified
 
     def __enter__(self) -> "_ValidationProgress":
         """Emit validation start, before any operation-owned work is attempted."""
@@ -270,22 +293,23 @@ class _ValidationProgress:
             raise RuntimeError("Validation recording belongs to the invoking thread")
         if self._notifying:
             raise RuntimeError("Validation observers must not reenter their recorder")
-        return pass_id is None or pass_id == self.pass_id
+        return pass_id is None or pass_id == self._pass.pass_id
 
     def _snapshot(self, scope: ValidationScope, state: ValidationState) -> ValidationProgress:
         """Build a payload-free snapshot using only the active/last pass and object."""
-        obj = self._objects.get(self.digest) if self.digest is not None else None
+        current = self._pass
+        obj = current.objects.get(current.digest) if current.digest is not None else None
         return ValidationProgress(
-            validation_id=self.validation_id, pass_id=self.pass_id,
-            is_acceptance_pass=self.is_acceptance_pass, scope=scope, state=state,
-            phase=self.phase, digest=self.digest,
+            validation_id=self.validation_id, pass_id=current.pass_id,
+            is_acceptance_pass=current.is_acceptance_pass, scope=scope, state=state,
+            phase=current.phase, digest=current.digest,
             kind=obj.kind if obj is not None else "unknown",
             role=obj.role if obj is not None else None,
-            bytes_completed=self.bytes_completed, total_bytes=self.total_bytes,
+            bytes_completed=current.bytes_completed, total_bytes=current.total_bytes,
             object_bytes_completed=obj.bytes_completed if obj is not None else None,
             object_total_bytes=obj.total_bytes if obj is not None else None,
-            objects_verified=self.objects_verified, total_objects=self.total_objects,
-            expanded_bytes_completed=self.expanded_bytes_completed,
+            objects_verified=current.objects_verified, total_objects=current.total_objects,
+            expanded_bytes_completed=current.expanded_bytes_completed,
         )
 
     def _emit(self, scope: ValidationScope, state: ValidationState, *, routine: bool = False) -> None:
@@ -295,7 +319,7 @@ class _ValidationProgress:
         reentered. Terminal validation state is recorded before calling it.
         """
         now = monotonic()
-        if routine and self._partial_emitted and now - self._last_emitted < 0.1:
+        if routine and self._pass.partial_emitted and now - self._pass.last_emitted < 0.1:
             return
         event = self._snapshot(scope, state)
         if scope is ValidationScope.VALIDATION and state in _TERMINAL:
@@ -310,8 +334,8 @@ class _ValidationProgress:
             self._notifying = False
             if not delivered:
                 self.callback_failed = True
-        self._last_emitted = now
-        self._partial_emitted = routine
+        self._pass.last_emitted = now
+        self._pass.partial_emitted = routine
 
     def start_pass(
         self,
@@ -322,13 +346,14 @@ class _ValidationProgress:
         total_bytes: int | None = None,
         total_objects: int | None = None,
     ) -> str | None:
-        """Start a distinct pass after the preceding pass ends, resetting all counts.
+        """Start a distinct pass at zero, retaining other unfinished passes for resume.
 
         :param pass_id: Optional opaque owner identity; reuse is rejected, including
             any change of purpose. Omit to generate an independent identity.
         :returns: The active ID, or None when recording is disabled/terminal.
         :raises TypeError: For invalid types, notably a non-boolean purpose.
-        :raises ValueError: For invalid totals, reused IDs or an unfinished pass.
+        :raises ValueError: For invalid totals, purpose or reused IDs. Existing
+            unfinished IDs must be selected through resume_pass, not restarted.
         """
         if not self._ready():
             return None
@@ -338,54 +363,69 @@ class _ValidationProgress:
             ValidationScope.PASS, ValidationState.STARTED, phase,
             total_bytes=total_bytes, total_objects=total_objects,
         )
-        if identity in self._purposes:
-            if self._purposes[identity] != is_acceptance_pass:
+        verification = phase in _VERIFICATION
+        if not verification and (total_objects is not None or is_acceptance_pass):
+            raise ValueError("Non-verification passes have unknown object totals and no acceptance purpose")
+        if identity in self._passes:
+            if self._passes[identity].is_acceptance_pass != is_acceptance_pass:
                 raise ValueError("Validation pass purpose cannot change under one identity")
             raise ValueError("Validation pass identity has already been used")
-        if self._pass_started and not self._pass_terminal:
-            raise ValueError("The active validation pass has not ended")
-        self.pass_id = identity
-        self.is_acceptance_pass = is_acceptance_pass
-        self._purposes[identity] = is_acceptance_pass
-        self.phase = phase
-        self.bytes_completed = 0
-        self.total_bytes = total_bytes
-        self.objects_verified = 0
-        self.total_objects = total_objects
-        self.expanded_bytes_completed = 0 if phase is ValidationPhase.DECOMPRESSING else None
-        self.digest = None
-        self._objects.clear()
-        self._pass_started = True
-        self._pass_terminal = False
-        self._verification = phase in (ValidationPhase.HASHING, ValidationPhase.PACKING)
+        self._pass = _PassProgress(
+            identity, is_acceptance_pass, phase,
+            total_bytes=total_bytes, total_objects=total_objects,
+            expanded_bytes_completed=0 if phase is ValidationPhase.DECOMPRESSING else None,
+            started=True, verification=verification,
+        )
+        self._passes[identity] = self._pass
         self._emit(ValidationScope.PASS, ValidationState.STARTED)
         return identity
 
+    def resume_pass(self, pass_id: str) -> None:
+        """Select an unfinished pass and force its retained counts/purpose snapshot.
+
+        Suspended object state and deduplication remain pass-local. Hooks do not
+        implicitly switch passes, and terminal or unknown IDs cannot be resumed.
+        """
+        if not self._ready():
+            return
+        _identity(pass_id)
+        current = self._passes.get(pass_id)
+        if current is None or not current.started or current.terminal:
+            raise ValueError("Only an unfinished validation pass can be resumed")
+        self._pass = current
+        self._emit(ValidationScope.PASS, ValidationState.ADVANCED)
+
     def _active_pass(self) -> None:
         """Reject work outside an explicitly started, nonterminal pass."""
-        if not self._pass_started or self._pass_terminal:
+        if not self._pass.started or self._pass.terminal:
             raise ValueError("Validation work requires an active pass")
 
     def set_phase(self, phase: ValidationPhase) -> None:
         """Force an activity boundary without changing the pass's purpose or counts.
 
         Changing byte units requires a new pass, not this method. Graph checks
-        and cleanup may retain the last verification pass's counters.
+        and cleanup may retain the last verification pass's counters. Cleanup is
+        also allowed while unwinding decompression; expanded-byte context is
+        cleared outside decompression so it cannot mask an operation error.
         """
         if not self._ready():
             return
         if not isinstance(phase, ValidationPhase):
             raise TypeError("Validation requires a typed phase")
-        if phase is self.phase:
+        if phase is self._pass.phase:
             return
         if phase not in (ValidationPhase.CHECKING_GRAPH, ValidationPhase.CLEANING_UP):
             raise ValueError("A different byte activity requires a new validation pass")
-        if self.expanded_bytes_completed is not None:
+        if (
+            self._pass.expanded_bytes_completed is not None
+            and not self._pass.terminal and phase is not ValidationPhase.CLEANING_UP
+        ):
             raise ValueError("End decompression and start a distinct activity pass")
-        self.phase = phase
+        self._pass.expanded_bytes_completed = None
+        self._pass.phase = phase
         scope = (
             ValidationScope.PASS
-            if self._pass_started and not self._pass_terminal
+            if self._pass.started and not self._pass.terminal
             else ValidationScope.VALIDATION
         )
         self._emit(scope, ValidationState.ADVANCED)
@@ -399,21 +439,22 @@ class _ValidationProgress:
         if not self._ready():
             return
         self._active_pass()
-        if not self._verification and total_objects is not None:
+        current = self._pass
+        if not current.verification and total_objects is not None:
             raise ValueError("Non-verification passes have unknown object totals")
         ValidationProgress(
-            self.validation_id, self.pass_id, self.is_acceptance_pass,
-            ValidationScope.PASS, ValidationState.ADVANCED, self.phase,
-            bytes_completed=self.bytes_completed, total_bytes=total_bytes,
-            objects_verified=self.objects_verified, total_objects=total_objects,
+            self.validation_id, current.pass_id, current.is_acceptance_pass,
+            ValidationScope.PASS, ValidationState.ADVANCED, current.phase,
+            bytes_completed=current.bytes_completed, total_bytes=total_bytes,
+            objects_verified=current.objects_verified, total_objects=total_objects,
         )
         if (
-            self.total_bytes is not None and total_bytes != self.total_bytes
-            or self.total_objects is not None and total_objects != self.total_objects
+            current.total_bytes is not None and total_bytes != current.total_bytes
+            or current.total_objects is not None and total_objects != current.total_objects
         ):
             raise ValueError("Trusted validation totals cannot change within a pass")
-        self.total_bytes = total_bytes
-        self.total_objects = total_objects
+        current.total_bytes = total_bytes
+        current.total_objects = total_objects
         self._emit(ValidationScope.PASS, ValidationState.ADVANCED)
 
     def start_object(
@@ -433,18 +474,19 @@ class _ValidationProgress:
         if not self._ready(pass_id):
             return False
         self._active_pass()
+        current = self._pass
         ValidationProgress(
-            self.validation_id, self.pass_id, self.is_acceptance_pass,
-            ValidationScope.OBJECT, ValidationState.STARTED, self.phase,
+            self.validation_id, current.pass_id, current.is_acceptance_pass,
+            ValidationScope.OBJECT, ValidationState.STARTED, current.phase,
             digest=digest, kind=kind, role=role,
             object_bytes_completed=0, object_total_bytes=total_bytes,
         )
-        if digest in self._objects:
+        if digest in current.objects:
             return False
-        if self.digest is not None and not self._objects[self.digest].passed:
+        if current.digest is not None and not current.objects[current.digest].passed:
             raise ValueError("The active validation object has not ended")
-        self.digest = digest
-        self._objects[digest] = _ObjectProgress(kind, role, total_bytes)
+        current.digest = digest
+        current.objects[digest] = _ObjectProgress(kind, role, total_bytes)
         self._emit(ValidationScope.OBJECT, ValidationState.STARTED)
         return True
 
@@ -467,43 +509,44 @@ class _ValidationProgress:
         if not self._ready(pass_id):
             return
         self._active_pass()
+        current = self._pass
         _count(bytes_completed, "bytes_completed")
         _count(expanded_bytes_completed, "expanded_bytes_completed", optional=True)
-        if expanded_bytes_completed is not None and self.phase is not ValidationPhase.DECOMPRESSING:
+        if expanded_bytes_completed is not None and current.phase is not ValidationPhase.DECOMPRESSING:
             raise ValueError("Expanded bytes belong only to decompression")
         if (
-            expanded_bytes_completed is not None and self.expanded_bytes_completed is not None
-            and expanded_bytes_completed < self.expanded_bytes_completed
+            expanded_bytes_completed is not None and current.expanded_bytes_completed is not None
+            and expanded_bytes_completed < current.expanded_bytes_completed
         ):
             raise ValueError("Expanded validation bytes cannot move backwards")
         obj = None
-        previous = self.bytes_completed
+        previous = current.bytes_completed
         if digest is not None:
-            if digest != self.digest or digest not in self._objects:
+            if digest != current.digest or digest not in current.objects:
                 raise ValueError("Validation bytes require the active object")
-            obj = self._objects[digest]
+            obj = current.objects[digest]
             if obj.passed:
                 raise ValueError("The validation object has already ended")
             previous = obj.bytes_completed
             if obj.total_bytes is not None and bytes_completed > obj.total_bytes:
                 raise ValueError("Object bytes cannot exceed their trusted total")
-        elif self.digest is not None and not self._objects[self.digest].passed:
+        elif current.digest is not None and not current.objects[current.digest].passed:
             raise ValueError("Active object work must identify its digest")
         if bytes_completed < previous:
             raise ValueError("Validation bytes cannot move backwards")
-        aggregate = self.bytes_completed + bytes_completed - previous
-        if self.total_bytes is not None and aggregate > self.total_bytes:
+        aggregate = current.bytes_completed + bytes_completed - previous
+        if current.total_bytes is not None and aggregate > current.total_bytes:
             raise ValueError("Validation bytes cannot exceed their trusted total")
-        if aggregate == self.bytes_completed and (
+        if aggregate == current.bytes_completed and (
             expanded_bytes_completed is None
-            or expanded_bytes_completed == self.expanded_bytes_completed
+            or expanded_bytes_completed == current.expanded_bytes_completed
         ):
             return
-        self.bytes_completed = aggregate
+        current.bytes_completed = aggregate
         if obj is not None:
             obj.bytes_completed = bytes_completed
         if expanded_bytes_completed is not None:
-            self.expanded_bytes_completed = expanded_bytes_completed
+            current.expanded_bytes_completed = expanded_bytes_completed
         self._emit(
             ValidationScope.OBJECT if obj is not None else ValidationScope.PASS,
             ValidationState.ADVANCED, routine=True,
@@ -514,17 +557,18 @@ class _ValidationProgress:
         if not self._ready(pass_id):
             return
         self._active_pass()
-        if digest not in self._objects:
+        current = self._pass
+        if digest not in current.objects:
             raise ValueError("Validation object has not started")
-        obj = self._objects[digest]
+        obj = current.objects[digest]
         if obj.passed:
             return
-        if digest != self.digest:
+        if digest != current.digest:
             raise ValueError("Only the active validation object can end")
-        if self._verification:
-            if self.total_objects is not None and self.objects_verified >= self.total_objects:
+        if current.verification:
+            if current.total_objects is not None and current.objects_verified >= current.total_objects:
                 raise ValueError("Verified objects cannot exceed their trusted total")
-            self.objects_verified += 1
+            current.objects_verified += 1
         obj.passed = True
         self._emit(ValidationScope.OBJECT, ValidationState.PASSED)
 
@@ -533,9 +577,9 @@ class _ValidationProgress:
         if not self._ready():
             return
         self._active_pass()
-        if self.digest is not None and not self._objects[self.digest].passed:
+        if self._pass.digest is not None and not self._pass.objects[self._pass.digest].passed:
             raise ValueError("The active validation object has not ended")
-        self._pass_terminal = True
+        self._pass.terminal = True
         self._emit(ValidationScope.PASS, ValidationState.PASSED)
 
     def finish(self) -> None:
@@ -546,8 +590,8 @@ class _ValidationProgress:
         """
         if not self._ready():
             return
-        if self._pass_started and not self._pass_terminal:
-            raise ValueError("The active validation pass has not ended")
+        if any(current.started and not current.terminal for current in self._passes.values()):
+            raise ValueError("An unfinished validation pass has not ended")
         self._emit(ValidationScope.VALIDATION, ValidationState.PASSED)
 
     def fail(self, primary: BaseException) -> None:
