@@ -11,11 +11,12 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from regshape.libs.artifacts.models import ArtifactLimits, digest_parts
 from regshape.libs.artifacts.storage import INCOMPLETE, ContentStore, SafeDirectory
 from regshape.libs.errors import ArtifactError
+from regshape.libs.validation import _ValidationProgress
 
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -293,6 +294,8 @@ def verify_graph(
     embedded_missing: bool = False,
     describe: Describe | None = None,
     verified: Callable[[Edge], None] | None = None,
+    _validation: _ValidationProgress | None = None,
+    _pass_id: str | None = None,
 ) -> VerifiedGraph:
     """Iteratively verify the full closure, with unique reservations and per-edge checks.
 
@@ -304,11 +307,17 @@ def verify_graph(
     it can retain all descriptor occurrences without observing local reverification.
     ``verified`` receives hash proof before later storage, progress or parsing
     can fail; inline data is verified independently of stored-file verification.
+
+    :param _validation: Private recorder borrowing the owner's active hash pass.
+        Object acceptance follows own size/digest/identity and parse checks;
+        later edges can still fail the graph. The owner ends pass/scope lifetimes.
+    :param _pass_id: Owner's opaque pass identity, also bound to count hooks.
     """
     graph = _walk_graph(
         roots, store, limits, acquire=acquire, observe=observe,
         embedded_missing=embedded_missing, defer_blobs=False, describe=describe,
         verified=verified,
+        _validation=_validation, _pass_id=_pass_id,
     )
     return VerifiedGraph(graph.roots, graph.objects, graph.reused_references, graph.bytes_reserved)
 
@@ -317,6 +326,8 @@ def plan_graph(
     roots: tuple[Edge, ...], store: ContentStore, limits: ArtifactLimits, *,
     acquire: Acquire, observe: Observe | None = None, describe: Describe | None = None,
     verified: Callable[[Edge], None] | None = None,
+    _validation: _ValidationProgress | None = None,
+    _pass_id: str | None = None,
 ) -> GraphPlan:
     """Discover documents and reserve the complete closure before network blob receipt.
 
@@ -324,6 +335,9 @@ def plan_graph(
     :param observe: Observer for verified documents/embedded objects only.
     :param describe: Caller-thread unique document/descriptor metadata observer.
     :param verified: Caller-thread hash-proof observer, before later parsing or progress.
+    :param _validation: Private recorder for the owner's non-acceptance discovery
+        hash pass; deferred network blobs emit no local work.
+    :param _pass_id: Opaque discovery identity bound to byte hooks.
     :returns: An unverified plan; never suitable for publication without verify_graph.
     :raises ArtifactError: For the same structural, per-edge and budget violations
         as local verification. Acquisition and observer errors propagate unchanged.
@@ -331,6 +345,7 @@ def plan_graph(
     return _walk_graph(
         roots, store, limits, acquire=acquire, observe=observe,
         embedded_missing=True, defer_blobs=True, describe=describe, verified=verified,
+        _validation=_validation, _pass_id=_pass_id,
     )
 
 
@@ -339,6 +354,7 @@ def _walk_graph(
     acquire: Acquire | None, observe: Observe | None,
     embedded_missing: bool, defer_blobs: bool, describe: Describe | None,
     verified: Callable[[Edge], None] | None,
+    _validation: _ValidationProgress | None, _pass_id: str | None,
 ) -> GraphPlan:
     """Share iterative parsing, reservations, cycles, reuse heights and inline checks.
 
@@ -346,6 +362,8 @@ def _walk_graph(
         verification or success observations; all documents still verify.
     :param verified: Retain successful inline/file hash proof before later graph work,
         including inline proof on reused descriptors before metadata consistency checks.
+    :param _validation: Borrow the active pass; no records/hooks when disabled.
+    :param _pass_id: Bind hooks to this pass across interleaved copying.
     :returns: Traversal records, not a claim that deferred content exists.
     """
     objects: dict[str, GraphObject] = {}
@@ -403,8 +421,26 @@ def _walk_graph(
             source, header = acquire(edge, limits.max_total_bytes - total)
         if observe is not None and not deferred:
             observe(edge, source, "verifying")
+        kind: Literal["index", "manifest", "blob"] = "index" if edge.document and edge.media_type in INDEX_TYPES else (
+            "manifest" if edge.document else "blob"
+        )
+        count_callback = None
+        if not deferred and _validation is not None and _validation.callback is not None:
+            _validation.start_object(
+                edge.digest, kind=kind,
+                role="config" if edge.role == "config" else (
+                    "layer" if edge.role == "layer" else None
+                ),
+                total_bytes=edge.size, pass_id=_pass_id,
+            )
+
+            def count_callback(count: int, *, digest: str = edge.digest) -> None:
+                """Record only bytes hashed for this object in the owner's pass."""
+                _validation.advance(count, digest=digest, pass_id=_pass_id)
+
         raw = None if deferred else store.verify(
             edge.digest, edge.size, cap=limits.max_manifest_bytes if edge.document else None,
+            _count_callback=count_callback,
         )
         if not deferred and inline is None and verified is not None:
             verified(edge)
@@ -418,14 +454,13 @@ def _walk_graph(
         edges += len(children)
         if edges > limits.max_edges:
             raise ArtifactError("Graph exceeds max_edges")
-        kind = "index" if media_type in INDEX_TYPES and edge.document else (
-            "manifest" if edge.document else "blob"
-        )
         objects[edge.digest] = GraphObject(
             edge.digest, edge.size, media_type, kind, edge.role, source,
             tuple(child.digest for child in children),
         )
         total += edge.size
+        if not deferred and _validation is not None:
+            _validation.finish_object(edge.digest, pass_id=_pass_id)
         if observe is not None and not deferred:
             observe(edge, source, "stored")
         visiting.add(edge.digest)

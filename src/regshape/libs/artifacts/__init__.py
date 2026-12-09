@@ -1,4 +1,8 @@
-"""Complete OCI directory/gzip-tar pulls and verified source snapshots, independent of the CLI."""
+"""Complete OCI pulls and verified snapshots, independent of the CLI.
+
+Pulls and snapshots accept optional local-work observations whose typed contracts
+live in :mod:`regshape.libs.validation`, separate from artifact receipt progress.
+"""
 
 from regshape.libs.artifacts.archive import ArchiveSnapshot
 from regshape.libs.artifacts.models import (

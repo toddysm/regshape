@@ -33,6 +33,7 @@ pull_artifact(
     phase_callback: ArtifactPhaseCallback | None = None,
     download_options: DownloadOptions | None = None,
     download_status_callback: Callable[[DownloadStatus], None] | None = None,
+    validation_callback: ValidationProgressCallback | None = None,
 ) -> ArtifactPullResult
 
 preflight_artifact_pull(
@@ -41,9 +42,17 @@ preflight_artifact_pull(
     limits: ArtifactLimits | None = None,
 ) -> None
 
-snapshot_layout(path: str | Path, *, limits: ArtifactLimits | None = None)
-    -> DirectorySnapshot | ArchiveSnapshot
+snapshot_layout(
+    path: str | Path, *, limits: ArtifactLimits | None = None,
+    validation_callback: ValidationProgressCallback | None = None,
+) -> DirectorySnapshot | ArchiveSnapshot
 ```
+
+Import `ValidationProgressCallback`, `ValidationProgress`, `ValidationScope`,
+`ValidationState` and `ValidationPhase` from `regshape.libs.validation`.
+`DirectorySnapshot` and `ArchiveSnapshot` also accept the optional keyword-only
+`validation_callback`. This is a separate channel from receipt progress and
+packaging/publication phases; their existing records and callbacks are unchanged.
 
 The client is borrowed and already configured. Repository/reference and registry
 authority validation happens before network or filesystem writes. The output
@@ -187,6 +196,67 @@ Payloads stream in at most 64 KiB pieces. Metadata is separately capped before
 buffering/parsing, including whitespace in `oci-layout`.
 
 ### Observations and result
+
+#### Local validation observations
+
+`validation_callback` receives immutable, payload-free observations synchronously
+on the invoking thread. Absolute counts describe one pass, not network receipt
+or a sum across passes. Copy counts advance after complete writes; hash counts
+advance after hash updates. These hooks add no content reads or preliminary scans.
+Omitting the observer avoids progress-only identities, clocks and object records.
+
+`is_acceptance_pass` explicitly identifies the designated object-acceptance graph
+pass. Parallel pulls first report discovery hashing with this flag `False`, then
+the final stored graph hash with `True`. Sequential and legacy pulls use one
+interleaved acceptance pass without an added final scan. Both activities can be
+`ValidationPhase.HASHING`; neither phase, opaque `pass_id`, event ordering nor
+download scheduling is a substitute for the purpose flag.
+
+Repeated content is counted once per pass while every repeated descriptor and
+embedded-data compatibility check still runs. Kind and first config/layer role
+remain attached to the digest. A full byte count is not object acceptance:
+size, digest, stable identity and applicable document parsing must succeed first.
+Later references can still fail after individual objects have passed.
+Parallel final totals come from its complete acquisition plan. Local traversal
+and serial totals may remain `None`; empty objects/layouts still execute their
+applicable integrity and metadata checks.
+
+Directory snapshots interleave resumable non-acceptance copy and acceptance hash
+passes under one `validation_id`. Snapshot pass success is not overall success:
+the validation scope passes only after successful context exit and cleanup.
+Snapshot observers run on the thread entering and exiting the context, which may
+differ from the construction thread. Construction still rejects non-callables.
+Consumer, source-mutation, late graph/membership and cleanup errors prevent scope
+success. Archive snapshots currently forward graph and scope observations;
+archive preparation/copy and output packing byte observations are separate work.
+Pull graph validation succeeds before packaging/publication and does not prove
+either succeeded. Only the returned result establishes complete publication.
+
+Callback failures propagate unchanged after required cleanup and disable the
+failed callable before unwind. Distinct healthy receipt callbacks still receive
+their existing failure/cancellation notification; sharing the failed callable
+across channels never reenters it. A failure-notification error is secondary to
+an existing operation error. Closed enum and
+[typed observation contracts](../../src/regshape/libs/validation.py) apply.
+
+For recursive local validation, use the same callback on
+`validate_layout(path, recursive=True, validation_callback=observe)`.
+Shallow validation rejects a supplied callback with `ValueError` before effects.
+
+```python
+from regshape.libs.layout import validate_layout
+from regshape.libs.validation import ValidationScope, ValidationState
+
+def observe(event):
+    if event.scope is ValidationScope.OBJECT and event.is_acceptance_pass:
+        # Full bytes can precede acceptance or a later failure.
+        accepted = event.state is ValidationState.PASSED
+        print(event.digest, event.object_bytes_completed, accepted)
+
+validate_layout("/safe/source/layout", recursive=True, validation_callback=observe)
+```
+
+#### Receipt observations
 
 Observers receive frozen `ArtifactProgress` records synchronously. An unresolved
 root has one stable `transfer_id` before its digest/type is known. Every unique
@@ -359,8 +429,8 @@ with snapshot_layout("/safe/source/layout-or-archive", limits=ArtifactLimits()) 
         snapshot.store.verify(item.digest, item.size)
 ```
 
-`snapshot_layout(path, *, limits=None)` selects a directory or regular archive
-without relying on its extension. `ArchiveSnapshot(path, *, limits=None)` is a
+`snapshot_layout(path, *, limits=None, validation_callback=None)` selects a directory or regular archive
+without relying on its extension. `ArchiveSnapshot(path, *, limits=None, validation_callback=None)` is a
 single-use context; `DirectorySnapshot` remains available for known directory
 inputs. Source symlinks, special files and unsafe ancestors are rejected through
 no-follow handles; archive reads check opened-file identity/size/mutation metadata.

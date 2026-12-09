@@ -10,11 +10,11 @@ import os
 import threading
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.libs.artifacts import (
     ArtifactError,
@@ -24,8 +24,10 @@ from regshape.libs.artifacts import (
 )
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.artifacts.storage import ContentStore, SafeDirectory
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions
 from regshape.libs.transport import RegistryClient
+from regshape.libs.validation import ValidationPhase, ValidationScope, ValidationState
 from regshape.tests.artifact_fixtures import (
     Registry,
     StreamResponse,
@@ -46,6 +48,139 @@ pytestmark = pytest.mark.skipif(
     reason="Artifact native publication requires POSIX",
 )
 R = 65_536
+
+
+@pytest.mark.parametrize("mode", ["parallel", "sequential", "legacy"])
+def test_pull_validation_pass_purpose_and_exact_work(tmp_path, mode):
+    """Identical hash phases/opaque IDs explicitly distinguish discovery from acceptance."""
+    from regshape.tests.benchmark_validation_progress import Meter
+
+    content = b"x" * (3 * R + 7)
+    inline = edge(b"", data="")
+    root = document(config=edge(content), layers=[edge(content), inline, inline])
+    objects = {address(raw): raw for raw in (root, content, b"")}
+    options = {
+        "parallel": DownloadOptions(concurrency=3),
+        "sequential": DownloadOptions.sequential(),
+        "legacy": DownloadOptions.legacy(),
+    }[mode]
+    events, threads, measurements, receipt_sequences = [], [], [], []
+
+    def observe(event):
+        """Record typed work on the invoking thread, without interpreting pass names."""
+        threads.append(threading.get_ident())
+        events.append(event)
+
+    for enabled in (False, True):
+        registry = Registry(root, objects)
+        meter = Meter(objects)
+        receipts = []
+        with patch.object(RegistryClient, "get", side_effect=registry.get), meter.observe(), patch(
+            "regshape.libs.validation.uuid4",
+            side_effect=[SimpleNamespace(hex=name) for name in ("red", "blue", "green", "gold")],
+        ):
+            result = pull_artifact(
+                _client(), "repo", "moving", tmp_path / str(enabled),
+                download_options=options, validation_callback=observe if enabled else None,
+                progress_callback=receipts.append,
+            )
+        receipt_sequences.append([
+            (e.digest, e.kind, e.phase, e.role, e.bytes_completed, e.total_bytes, e.source)
+            for e in receipts
+        ])
+        measurements.append({
+            phase: {key: counts[key] for key in (
+                "read_calls", "write_calls", "content_read_bytes", "hash_bytes",
+            )}
+            for phase, counts in meter.counts.items()
+        })
+        assert result.bytes_stored == sum(map(len, objects.values()))
+    assert measurements[0] == measurements[1]
+    assert receipt_sequences[0] == receipt_sequences[1]
+    assert set(threads) == {threading.get_ident()}
+    starts = [e for e in events if e.scope is ValidationScope.PASS and e.state is ValidationState.STARTED]
+    assert [e.phase for e in starts] == [ValidationPhase.HASHING] * (2 if mode == "parallel" else 1)
+    assert [e.is_acceptance_pass for e in starts] == ([False, True] if mode == "parallel" else [True])
+    assert starts[0].pass_id == "green"
+    for start in starts:
+        same_pass = [e for e in events if e.pass_id == start.pass_id]
+        assert {e.is_acceptance_pass for e in same_pass} == {start.is_acceptance_pass}
+    accepted = [e for e in events if e.scope is ValidationScope.OBJECT
+                and e.is_acceptance_pass and e.state is ValidationState.PASSED]
+    assert len(accepted) == len(objects)
+    assert {e.digest for e in accepted} == objects.keys()
+    assert accepted[-1].bytes_completed == result.bytes_stored
+    assert accepted[-1].objects_verified == len(objects)
+    if mode == "parallel":
+        assert starts[-1].total_bytes == result.bytes_stored
+        assert starts[-1].total_objects == len(objects)
+    else:
+        assert all(e.total_bytes is None and e.total_objects is None for e in events)
+    content_events = [e for e in events if e.scope is ValidationScope.OBJECT
+                      and e.is_acceptance_pass and e.digest == address(content)]
+    assert any(0 < e.object_bytes_completed < len(content) for e in content_events)
+    assert content_events[-1].object_bytes_completed == len(content)
+    assert {e.role for e in content_events} == {"config"}
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is ValidationState.PASSED
+    assert {e.digest for e in receipts if e.phase == "stored"} == objects.keys()
+
+
+@pytest.mark.parametrize("mode", ["parallel", "sequential", "legacy"])
+@pytest.mark.parametrize("surface", ["receipt", "validation"])
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("error_type", [OSError, KeyboardInterrupt])
+def test_validation_callback_failure_is_primary_and_stops_publication(
+    tmp_path, mode, surface, shared, error_type,
+):
+    """Disable only the failing sink; healthy sibling sinks still receive failure/cancellation."""
+    registry, _, _ = nested_registry()
+    primary = error_type("validation observer")
+    failed = False
+    reentered = False
+    receipts, validation_events = [], []
+
+    def observe(event):
+        """Fail on receipt or real local bytes, detecting even secondary recursive notifications."""
+        nonlocal failed, reentered
+        if failed:
+            reentered = True
+            raise AssertionError("Failed observer reentered")
+        if (
+            surface == "validation"
+            and getattr(event, "scope", None) is ValidationScope.OBJECT
+            and event.state is ValidationState.ADVANCED
+        ) or (
+            surface == "receipt" and getattr(event, "phase", None) == "received"
+        ):
+            failed = True
+            raise primary
+
+    options = {
+        "parallel": DownloadOptions(concurrency=3),
+        "sequential": DownloadOptions.sequential(),
+        "legacy": DownloadOptions.legacy(),
+    }[mode]
+    with patch.object(RegistryClient, "get", side_effect=registry.get), pytest.raises(error_type) as caught:
+        pull_artifact(
+            _client(), "repo", "moving", tmp_path / "out", download_options=options,
+            progress_callback=observe if shared or surface == "receipt" else receipts.append,
+            validation_callback=observe if shared or surface == "validation" else validation_events.append,
+        )
+    assert failed and caught.value is primary
+    assert not reentered
+    if not shared:
+        if surface == "validation":
+            assert receipts[-1].phase == ("cancelled" if error_type is KeyboardInterrupt else "failed")
+            assert receipts[-2].phase == "verifying"
+            assert receipts[-1].transfer_id == receipts[-2].transfer_id
+        else:
+            assert validation_events[-1].scope is ValidationScope.VALIDATION
+            assert validation_events[-1].state is (
+                ValidationState.CANCELLED if error_type is KeyboardInterrupt else ValidationState.FAILED
+            )
+    assert not list(tmp_path.iterdir())
+    assert all(response.close_calls == 1 for response in registry.responses)
 
 
 @pytest.mark.parametrize("case", [
@@ -558,7 +693,7 @@ def test_final_verifier_rejects_post_receive_corruption(
     objects = {address(raw): raw for raw in payloads}
     registry = Registry(root, objects)
     original = ContentStore.promote
-    events, promoted = [], []
+    events, promoted, validation_events = [], [], []
 
     def promote(store, filename, digest):
         """Corrupt only a promoted blob in this controlled fault-injection namespace."""
@@ -584,6 +719,7 @@ def test_final_verifier_rejects_post_receive_corruption(
             tmp_path / "out",
             download_options=DownloadOptions(concurrency=concurrency),
             progress_callback=events.append,
+            validation_callback=validation_events.append,
         )
     assert len(promoted) == (len(payloads) if concurrency > 1 else 1)
     phases = [event.phase for event in events if event.digest == promoted[0]]
@@ -594,6 +730,12 @@ def test_final_verifier_rejects_post_receive_corruption(
         for event in events
     )
     assert not list(tmp_path.iterdir())
+    assert validation_events[-1].state is ValidationState.FAILED
+    assert any(e.digest == promoted[0] and e.scope is ValidationScope.OBJECT
+               and e.object_bytes_completed == len(objects[promoted[0]])
+               for e in validation_events)
+    assert not any(e.digest == promoted[0] and e.scope is ValidationScope.OBJECT
+                   and e.state is ValidationState.PASSED for e in validation_events)
 
 
 @pytest.mark.parametrize("affected,fail", [(2, False), (1, True)])

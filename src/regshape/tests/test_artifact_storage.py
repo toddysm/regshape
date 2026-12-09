@@ -7,6 +7,7 @@ guard test runs everywhere and proves rejection before filesystem/network writes
 import dataclasses
 import gzip
 import os
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,14 +15,17 @@ import pytest
 import requests
 
 from regshape.libs.artifacts import (
+    ArchiveSnapshot,
     ArtifactError,
     ArtifactLimits,
     DirectorySnapshot,
     pull_artifact,
+    snapshot_layout,
 )
 from regshape.libs.artifacts.storage import (
     CHUNK_SIZE,
     INCOMPLETE,
+    ContentStore,
     SafeDirectory,
     SafeFile,
     require_safe_filesystem,
@@ -30,6 +34,7 @@ from regshape.libs.blobs import get_blob
 from regshape.libs.blobs.operations import _bounded_blob_redirect
 from regshape.libs.errors import BlobError
 from regshape.libs.layout import validate_layout
+from regshape.libs.validation import ValidationPhase, ValidationScope, ValidationState
 from regshape.tests.artifact_fixtures import (
     Registry,
     StreamResponse,
@@ -429,6 +434,254 @@ def test_snapshot_source_replacement_during_copy(tmp_path: Path) -> None:
         ArtifactError, match="changed",
     ), DirectorySnapshot(source):
         pytest.fail("Replaced source accepted")
+
+
+def test_snapshot_validation_counts_real_work_without_extra_io(tmp_path: Path) -> None:
+    """Interleaved copy/hash counts deduplicate objects, retain first roles and add no reads."""
+    from regshape.tests.benchmark_validation_progress import Meter
+
+    content = b"x" * (3 * CHUNK_SIZE + 17)
+    root = document(config=edge(content), layers=[edge(content), edge(b""), edge(b"")])
+    objects = {address(raw): raw for raw in (root, content, b"")}
+    source = tmp_path / "source"
+    write_layout(source, root, objects, root_type="application/vnd.oci.image.manifest.v1+json")
+    events, measurements = [], []
+    for callback in (None, events.append):
+        meter = Meter(objects)
+        with meter.observe(), snapshot_layout(source, validation_callback=callback) as snapshot:
+            assert len(snapshot.graph.objects) == 3
+            assert not any(
+                event.scope is ValidationScope.VALIDATION and event.state is ValidationState.PASSED
+                for event in events
+            )
+        measurements.append({
+            phase: {key: counts[key] for key in (
+                "read_calls", "write_calls", "content_read_bytes", "content_write_bytes", "hash_bytes",
+            )}
+            for phase, counts in meter.counts.items()
+        })
+    assert measurements[0] == measurements[1]
+    unique_bytes = sum(map(len, objects.values()))
+    assert measurements[1]["snapshot-copy"]["content_read_bytes"] == unique_bytes
+    assert measurements[1]["graph-verification"]["content_read_bytes"] == unique_bytes
+    assert measurements[1]["graph-verification"]["hash_bytes"] == unique_bytes
+    for phase, acceptance in ((ValidationPhase.COPYING, False), (ValidationPhase.HASHING, True)):
+        object_events = [e for e in events if e.scope is ValidationScope.OBJECT and e.phase is phase]
+        assert {e.is_acceptance_pass for e in object_events} == {acceptance}
+        passed = [e for e in object_events if e.state is ValidationState.PASSED]
+        assert len(passed) == len(objects)
+        assert {e.digest for e in passed} == objects.keys()
+        assert passed[-1].bytes_completed == unique_bytes
+        assert passed[-1].objects_verified == (len(objects) if acceptance else 0)
+        assert all(e.total_bytes is None and e.total_objects is None for e in object_events)
+        content_events = [e for e in object_events if e.digest == address(content)]
+        assert {e.role for e in content_events} == {"config"}
+        assert any(0 < e.object_bytes_completed < len(content) for e in content_events)
+        assert content_events[-1].object_bytes_completed == len(content)
+        empty = next(e for e in passed if e.digest == address(b""))
+        assert empty.object_bytes_completed == empty.object_total_bytes == 0
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is ValidationState.PASSED
+    assert events[-1].phase is ValidationPhase.CLEANING_UP
+    assert events[-1].is_acceptance_pass
+    assert len({e.validation_id for e in events}) == 1
+
+
+@pytest.mark.parametrize("failure", ["parse", "reference", "copy-mutation", "hash-mutation", "late"])
+def test_snapshot_validation_does_not_accept_failed_work(tmp_path: Path, failure: str) -> None:
+    """Full bytes never excuse invalid documents, repeated edges, mutation or late checks."""
+    content = b"content"
+    root = document(config=edge(content), layers=[
+        edge(content, size=len(content) + 1) if failure == "reference" else edge(content),
+    ])
+    if failure == "parse":
+        root = b"{"
+    source = tmp_path / "source"
+    write_layout(source, root, {address(content): content},
+                 root_type="application/vnd.oci.image.manifest.v1+json")
+    events = []
+    changed = False
+
+    def observe(event) -> None:
+        """Mutate only a controlled source/private fixture at an actual completion boundary."""
+        nonlocal changed
+        events.append(event)
+        if changed:
+            return
+        if failure == "late" and event.scope is ValidationScope.PASS and event.state is ValidationState.PASSED:
+            (source / INCOMPLETE).write_bytes(b"late")
+            changed = True
+        elif (
+            failure in ("copy-mutation", "hash-mutation")
+            and event.scope is ValidationScope.OBJECT
+            and event.digest == address(content)
+            and event.state is ValidationState.ADVANCED
+            and event.phase is (
+                ValidationPhase.COPYING if failure == "copy-mutation" else ValidationPhase.HASHING
+            )
+        ):
+            target = source / "blobs" / event.digest.replace(":", "/")
+            if failure == "hash-mutation":
+                # The hash owns a private handle, not the original source.
+                target = next(tmp_path.glob(
+                    "scratch/.regshape-private-*/.regshape-staging-*/blobs/*/" + target.name,
+                ))
+            target.write_bytes(b"changed")
+            changed = True
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    with patch("tempfile.gettempdir", return_value=str(scratch)), pytest.raises(
+        ArtifactError,
+    ), DirectorySnapshot(source, validation_callback=observe):
+        pytest.fail("Invalid snapshot accepted")
+    assert events[-1].state is ValidationState.FAILED
+    assert not any(
+        e.scope is ValidationScope.VALIDATION and e.state is ValidationState.PASSED for e in events
+    )
+    if failure == "parse":
+        assert not any(e.scope is ValidationScope.OBJECT and e.is_acceptance_pass
+                       and e.state is ValidationState.PASSED for e in events)
+    if failure in ("copy-mutation", "hash-mutation"):
+        assert changed
+        assert not any(e.digest == address(content) and e.is_acceptance_pass
+                       and e.state is ValidationState.PASSED for e in events)
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize("failure", ["consumer", "cleanup", "observer", "cancel", "secondary"])
+def test_snapshot_scope_waits_for_cleanup_and_preserves_errors(
+    tmp_path: Path, failure: str, caplog,
+) -> None:
+    """Consumer/cleanup/callback errors retain identity and cannot follow early scope success."""
+    root = document(children=[])
+    source = tmp_path / "source"
+    write_layout(source, root, {})
+    events = []
+    primary = KeyboardInterrupt() if failure == "cancel" else OSError("snapshot primary")
+    secondary = RuntimeError("cleanup notification")
+    failed = False
+
+    def observe(event) -> None:
+        """Inject a sole or secondary cleanup observer error, never reentering a failed sink."""
+        nonlocal failed
+        assert not failed
+        events.append(event)
+        if failure in ("observer", "secondary") and event.phase is ValidationPhase.CLEANING_UP:
+            failed = True
+            raise secondary if failure == "secondary" else primary
+
+    cleanup = SafeDirectory.cleanup
+
+    def clean(directory: SafeDirectory) -> None:
+        """Clean real owned entries before simulating a sole cleanup failure."""
+        cleanup(directory)
+        if directory.namespace is directory:
+            raise primary
+
+    snapshot = DirectorySnapshot(source, validation_callback=observe)
+    with (
+        patch.object(SafeDirectory, "cleanup", clean) if failure == "cleanup" else nullcontext(),
+        pytest.raises(type(primary)) as caught,
+        snapshot,
+    ):
+        assert events[-1].state is ValidationState.PASSED
+        assert events[-1].scope is ValidationScope.PASS
+        if failure in ("consumer", "cancel", "secondary"):
+            raise primary
+    assert caught.value is primary
+    assert not any(
+        e.scope is ValidationScope.VALIDATION and e.state is ValidationState.PASSED for e in events
+    )
+    if failure == "cancel":
+        assert events[-1].state is ValidationState.CANCELLED
+    elif failure not in ("observer", "secondary"):
+        assert events[-1].state is ValidationState.FAILED
+    if failure == "secondary":
+        assert "Validation cleanup observer" in caplog.text
+    assert snapshot.namespace.closed and snapshot.parent.closed
+
+
+def test_disabled_snapshot_validation_allocates_no_progress_state(tmp_path: Path) -> None:
+    """Omitted observers need no validation identities, clocks or progress-only scans."""
+    root = document(children=[])
+    source = tmp_path / "source"
+    write_layout(source, root, {})
+    with patch("regshape.libs.validation.uuid4", side_effect=AssertionError("identity")), patch(
+        "regshape.libs.validation.monotonic", side_effect=AssertionError("clock"),
+    ), DirectorySnapshot(source):
+        pass
+
+
+@pytest.mark.parametrize("operation", ["hash", "copy"])
+def test_storage_counts_only_successful_hash_updates_and_complete_writes(
+    tmp_path: Path, operation: str,
+) -> None:
+    """Failed hash updates and short writes cannot advance the private count-only hooks."""
+    content = b"payload"
+    root = document(config=edge(content))
+    source_path = tmp_path / "source"
+    write_layout(source_path, root, {address(content): content})
+    counts = []
+    primary = OSError("hash update")
+    digest = address(content)
+    create = SafeDirectory.create_file
+    with (
+        ExitStack() as patches,
+        SafeDirectory.open(source_path) as source,
+        SafeDirectory.open(tmp_path) as parent,
+        SafeDirectory.private_namespace(parent) as namespace,
+        namespace.temporary() as temporary,
+    ):
+        store = ContentStore(source)
+        if operation == "hash":
+            def failed_update(chunk: bytes) -> None:
+                """Reject a real hash chunk before accepting it."""
+                raise primary
+
+            class FailedHash:
+                """Expose only update: later digest work must not run after its failure."""
+
+                update = staticmethod(failed_update)
+
+            with patch(
+                "regshape.libs.artifacts.storage.hashlib.new", return_value=FailedHash(),
+            ), pytest.raises(OSError) as caught:
+                store.verify(digest, len(content), _count_callback=counts.append)
+            assert caught.value is primary
+        else:
+            target = ContentStore(temporary, writable=True)
+
+            def short_write(directory: SafeDirectory, name: str) -> SafeFile:
+                """Return a real owned file whose simulated sink accepts only a partial chunk."""
+                result = create(directory, name)
+                patches.enter_context(patch.object(result.file, "write", return_value=len(content) - 1))
+                return result
+
+            with patch.object(SafeDirectory, "create_file", short_write), pytest.raises(
+                OSError, match="Short snapshot write",
+            ):
+                target.copy_from(store, digest, len(content), _count_callback=counts.append)
+    assert counts == []
+
+
+@pytest.mark.parametrize("operation", ["pull", "snapshot", "archive-snapshot", "factory", "validate"])
+def test_invalid_validation_callback_rejected_before_effects(tmp_path: Path, operation: str) -> None:
+    """Every additive entry point rejects non-callables before safe opens or registry calls."""
+    registry = Registry(document(children=[]))
+    with patch.object(SafeDirectory, "open") as opened, pytest.raises(TypeError, match="callable"):
+        if operation == "pull":
+            pull_artifact(registry, "repo", "moving", tmp_path / "out", validation_callback=42)
+        elif operation == "snapshot":
+            DirectorySnapshot(tmp_path, validation_callback=42)
+        elif operation == "archive-snapshot":
+            ArchiveSnapshot(tmp_path, validation_callback=42)
+        elif operation == "factory":
+            snapshot_layout(tmp_path, validation_callback=42)
+        else:
+            validate_layout(tmp_path, recursive=True, validation_callback=42)
+    opened.assert_not_called()
+    assert not registry.calls and not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("actual,expected", [(b"abcdef", 5), (b"abc", 5)])

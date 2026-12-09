@@ -89,8 +89,8 @@ for the distinction between absent credentials and a broken configured helper.
   [`read_index`](layout-inspection.md#read_index) remains an unchanged,
   non-deprecated entry-point-only reader.
   The contributor-only [validation profiling baseline](validation-profiling.md)
-  documents bounded offline pass/I/O measurements, not delivered validation
-  progress callbacks or a performance acceptance result.
+  documents bounded offline pass/I/O measurements, not a performance acceptance
+  result.
 - **Typed validation observations:** `ValidationProgress`,
   `ValidationProgressCallback`, `ValidationScope`, `ValidationState` and
   `ValidationPhase` in [`regshape.libs.validation`](../../src/regshape/libs/validation.py)
@@ -102,8 +102,12 @@ for the distinction between absent credentials and a broken configured helper.
   deduplication when their unfinished pass is resumed; terminal passes never reopen.
   The three enums are closed within a compatible release line; expanding or
   reinterpreting their members is breaking. There is no wire-serialization
-  contract or schema version. This is the observation foundation only:
-  operation callback parameters and CLI rendering in the
+  contract or schema version. `pull_artifact`, `snapshot_layout`,
+  `DirectorySnapshot`, `ArchiveSnapshot` and recursive `validate_layout` accept
+  an optional keyword-only `validation_callback`; see
+  [local validation observations](../../specs/operations/artifacts.md#local-validation-observations)
+  for actual byte counters, pass purpose and cleanup lifetimes. Archive
+  preparation/packing byte observations and CLI rendering in the
   [approved validation-progress design](../../specs/validation-progress.md#pm-2-api-contracts-and-compatibility)
   remain separate integration work.
 - **Blob results:** `upload_blob_stream_result`, `upload_blob_chunked_result`

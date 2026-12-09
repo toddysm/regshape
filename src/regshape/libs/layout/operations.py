@@ -69,6 +69,7 @@ from regshape.libs.progress import (
 )
 from regshape.libs.refs import parse_image_ref
 from regshape.libs.transport import RegistryClient
+from regshape.libs.validation import ValidationProgressCallback
 
 if TYPE_CHECKING:
     from regshape.libs._push_report import PushReport
@@ -425,6 +426,7 @@ def read_blob(layout_path: Union[str, Path], digest: str) -> bytes:
 def validate_layout(
     layout_path: Union[str, Path], *, recursive: bool = False,
     limits: ArtifactLimits | None = None,
+    validation_callback: ValidationProgressCallback | None = None,
 ) -> None:
     """Validate the structural and content integrity of an OCI Image Layout.
 
@@ -439,6 +441,10 @@ def validate_layout(
         strict JSON, size/digest checks and a private directory/archive snapshot.
     :param limits: Strict-mode policy; supplying limits without recursive=True
         raises ValueError rather than silently ignoring them.
+    :param validation_callback: Optional synchronous recursive-validation observer.
+        Supplying it without recursive=True raises ValueError before filesystem
+        effects. Overall success follows snapshot cleanup; observer errors
+        propagate unchanged.
     :raises ArtifactError: For strict graph, metadata or resource-budget failures.
     :raises LayoutError: Describing the first structural or integrity violation
         found.
@@ -447,11 +453,15 @@ def validate_layout(
         policy = limits if limits is not None else ArtifactLimits()
         if not isinstance(policy, ArtifactLimits):
             raise ValueError("limits must be ArtifactLimits")
-        with snapshot_layout(layout_path, limits=policy):
+        with snapshot_layout(
+            layout_path, limits=policy, validation_callback=validation_callback,
+        ):
             pass
         return
     if limits is not None:
         raise ValueError("limits require recursive=True")
+    if validation_callback is not None:
+        raise ValueError("validation_callback requires recursive=True")
     layout = _lp(layout_path)
     if not layout.is_dir():
         raise LayoutError("Layout validation requires a directory")

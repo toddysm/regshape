@@ -15,7 +15,9 @@ import struct
 import tarfile
 import zlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import get_ident
 from typing import BinaryIO
 from unittest.mock import patch
 
@@ -41,6 +43,11 @@ from regshape.libs.artifacts.storage import (
     require_safe_filesystem,
 )
 from regshape.libs.layout import validate_layout
+from regshape.libs.validation import (
+    ValidationProgress,
+    ValidationScope,
+    ValidationState,
+)
 from regshape.tests.artifact_fixtures import (
     Registry,
     address,
@@ -108,6 +115,85 @@ def _source(tmp_path: Path, raw: bytes, *, compressed: bool = False) -> Path:
     path = tmp_path / "input.data"
     path.write_bytes(raw if compressed else gzip.compress(raw, mtime=0))
     return path
+
+
+@pytest.mark.parametrize("unreferenced", [False, True])
+def test_snapshot_factory_forwards_one_validation_scope_through_archive_checks(
+    tmp_path: Path, unreferenced: bool,
+) -> None:
+    """Factory archive selection preserves one recorder past graph return and exact membership."""
+    files = _files()
+    if unreferenced:
+        files["blobs/" + address(b"extra").replace(":", "/")] = b"extra"
+    source = _source(tmp_path, _tar(files))
+    events = []
+    if unreferenced:
+        with pytest.raises(ArtifactError, match="Unreferenced"), snapshot_layout(
+            source, validation_callback=events.append,
+        ):
+            pytest.fail("Extra archive content accepted")
+    else:
+        with snapshot_layout(source, validation_callback=events.append):
+            assert not any(e.scope is ValidationScope.VALIDATION
+                           and e.state is ValidationState.PASSED for e in events)
+    assert len({e.validation_id for e in events}) == 1
+    assert any(e.scope is ValidationScope.PASS and e.state is ValidationState.PASSED for e in events)
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is (
+        ValidationState.FAILED if unreferenced else ValidationState.PASSED
+    )
+
+
+@pytest.mark.parametrize("archive_source", [False, True])
+@pytest.mark.parametrize("factory", [False, True])
+@pytest.mark.parametrize("observed", [False, True])
+def test_snapshot_validation_binds_to_context_entry_thread(
+    tmp_path: Path, archive_source: bool, factory: bool, observed: bool,
+) -> None:
+    """Construction elsewhere must not change worker-owned entry, callbacks or cleanup."""
+    files = _files()
+    if archive_source:
+        source = _source(tmp_path, _tar(files))
+    else:
+        source = tmp_path / "layout"
+        for name, content in files.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+    events: list[ValidationProgress] = []
+    callback_threads: list[int] = []
+
+    def observe(event: ValidationProgress) -> None:
+        """Record the actual emitting thread, including cleanup and terminal events."""
+        callback_threads.append(get_ident())
+        events.append(event)
+
+    constructor = snapshot_layout if factory else (
+        ArchiveSnapshot if archive_source else DirectorySnapshot
+    )
+    snapshot = constructor(source, validation_callback=observe if observed else None)
+    assert not events
+    constructing_thread = get_ident()
+
+    def consume() -> int:
+        """Own the whole context on a worker and verify cleanup before returning."""
+        with snapshot as active:
+            assert len(active.graph.objects) == 2
+            assert not any(e.scope is ValidationScope.VALIDATION
+                           and e.state is ValidationState.PASSED for e in events)
+        assert snapshot.namespace.closed and snapshot.parent.closed
+        return get_ident()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        worker_thread = executor.submit(consume).result(timeout=30)
+    assert worker_thread != constructing_thread
+    if observed:
+        assert set(callback_threads) == {worker_thread}
+        assert len({e.validation_id for e in events}) == 1
+        assert events[-1].scope is ValidationScope.VALIDATION
+        assert events[-1].state is ValidationState.PASSED
+    else:
+        assert not events
 
 
 def _header(name: str = "oci-layout", *, size: int = 0, kind: bytes = b"0") -> bytes:
