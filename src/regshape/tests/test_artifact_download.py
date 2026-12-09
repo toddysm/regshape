@@ -141,6 +141,22 @@ def test_validation_profiling_restores_probes_after_failure(monkeypatch, tmp_pat
     assert list(tmp_path.iterdir()) == []
 
 
+def test_validation_profiling_unavailable_kernel_counters_fail(monkeypatch, tmp_path):
+    """Missing kernel access fails explicitly and cleans prepared storage, never inventing zero I/O."""
+    import tempfile
+    from regshape.tests import benchmark_validation_progress as profiling
+
+    def denied():
+        """Represent a kernel resource-counter permission failure."""
+        raise PermissionError("kernel counters unavailable")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(profiling, "physical_io", denied)
+    with pytest.raises(PermissionError, match="kernel counters unavailable"):
+        profiling.sample("directory-publication", "chunk-boundary")
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("ranges", [False, True])
 @pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
 def test_physical_objects_and_ranges_share_one_cap(tmp_path, ranges, output_format):
