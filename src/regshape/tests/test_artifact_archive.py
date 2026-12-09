@@ -11,11 +11,13 @@ import gzip
 import io
 import json
 import os
+import random
 import struct
 import tarfile
 import zlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 from pathlib import Path
 from threading import get_ident
 from typing import BinaryIO
@@ -30,6 +32,7 @@ from regshape.libs.artifacts import (
     ArtifactError,
     ArtifactFormat,
     ArtifactLimits,
+    ArtifactPhase,
     DirectorySnapshot,
     archive,
     pull_artifact,
@@ -40,10 +43,12 @@ from regshape.libs.artifacts.native import NativeFilesystem
 from regshape.libs.artifacts.storage import (
     CHUNK_SIZE,
     SafeDirectory,
+    SafeFile,
     require_safe_filesystem,
 )
 from regshape.libs.layout import validate_layout
 from regshape.libs.validation import (
+    ValidationPhase,
     ValidationProgress,
     ValidationScope,
     ValidationState,
@@ -72,9 +77,10 @@ def supported_archive(request: pytest.FixtureRequest) -> None:
         pytest.skip("Safe artifact operations deliberately unsupported on this platform")
 
 
-def _files(*, sha512: bool = False) -> dict[str, bytes]:
-    """Return a complete single-manifest closure with noncanonical byte and wrapper metadata."""
-    blob = b"\xffopaque config\x00"
+def _files(
+    *, sha512: bool = False, blob: bytes = b"\xffopaque config\x00",
+) -> dict[str, bytes]:
+    """Build a shared config/layer closure with supplied content and noncanonical metadata."""
     digest = address(blob, "sha512" if sha512 else "sha256")
     root = document(config=edge(blob, digest=digest), layers=[edge(blob, digest=digest)])
     root_digest = address(root, "sha512" if sha512 else "sha256")
@@ -115,6 +121,200 @@ def _source(tmp_path: Path, raw: bytes, *, compressed: bool = False) -> Path:
     path = tmp_path / "input.data"
     path.write_bytes(raw if compressed else gzip.compress(raw, mtime=0))
     return path
+
+
+@pytest.mark.parametrize("sha512", [False, True])
+@pytest.mark.parametrize("empty", [False, True])
+def test_archive_validation_exact_pass_work_without_added_io(
+    tmp_path: Path, sha512: bool, empty: bool,
+) -> None:
+    """Observe independent compressed/expanded/preflight/copy/hash units without extra reads."""
+    from regshape.tests.benchmark_validation_progress import Meter
+
+    blob = b"" if empty else random.Random(310).randbytes(3 * CHUNK_SIZE + 7)
+    files = _files(sha512=sha512, blob=blob)
+    raw = _tar(files, directories=True)
+    source = _source(tmp_path, raw)
+    objects = {
+        address(content, "sha512" if sha512 else "sha256"): content
+        for name, content in files.items() if name.startswith("blobs/")
+    }
+    measurements = []
+    events: list[ValidationProgress] = []
+    for observed in (False, True):
+        meter = Meter(objects)
+        with meter.observe(), patch(
+            "regshape.libs.validation.monotonic", side_effect=count(),
+        ), ArchiveSnapshot(
+            source, validation_callback=events.append if observed else None,
+        ) as snapshot:
+            assert len(snapshot.graph.objects) == 2
+            assert not any(e.scope is ValidationScope.VALIDATION
+                           and e.state is ValidationState.PASSED for e in events)
+        measurements.append({
+            phase: {key: value for key, value in counts.items()
+                    if key.endswith("_bytes") or key in ("read_calls", "write_calls")}
+            for phase, counts in meter.counts.items()
+        })
+    assert measurements[0] == measurements[1]
+    assert len({e.validation_id for e in events}) == 1
+    passes = [e for e in events if e.scope is ValidationScope.PASS
+              and e.state is ValidationState.PASSED]
+    assert [e.phase for e in passes] == [
+        ValidationPhase.DECOMPRESSING, ValidationPhase.CHECKING_ARCHIVE,
+        ValidationPhase.COPYING, ValidationPhase.CHECKING_GRAPH,
+    ]
+    assert len({e.pass_id for e in passes}) == 4
+    assert [e.is_acceptance_pass for e in passes] == [False, False, False, True]
+    expanded, checked, copied, hashed = passes
+    assert expanded.bytes_completed == source.stat().st_size
+    assert expanded.expanded_bytes_completed == len(raw)
+    assert expanded.total_bytes is None
+    assert checked.bytes_completed == len(raw) - sum(map(len, files.values()))
+    assert checked.total_bytes is None
+    assert copied.bytes_completed == copied.total_bytes == sum(map(len, files.values()))
+    assert hashed.bytes_completed == sum(map(len, objects.values()))
+    assert hashed.objects_verified == len(objects)
+    for event in (expanded, checked, copied):
+        assert event.objects_verified == 0 and event.total_objects is None
+    assert all(e.expanded_bytes_completed is None
+               for e in events if e.phase is not ValidationPhase.DECOMPRESSING)
+    if not empty:
+        assert any(e.phase is ValidationPhase.DECOMPRESSING
+                   and 0 < e.expanded_bytes_completed < len(raw) for e in events)
+        for phase in (ValidationPhase.COPYING, ValidationPhase.HASHING):
+            assert any(e.phase is phase and e.digest == address(
+                blob, "sha512" if sha512 else "sha256",
+            ) and e.object_bytes_completed is not None
+                       and 0 < e.object_bytes_completed < len(blob) for e in events)
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is ValidationState.PASSED
+
+
+@pytest.mark.parametrize("fault", [
+    "profile", "crc", "trailing", "padding", "extension", "extra", "input-budget", "expanded-budget",
+])
+def test_archive_observations_preserve_late_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str,
+) -> None:
+    """Full counters or passed graph objects never hide framing, membership or budget failures."""
+    monkeypatch.setattr(archive.tempfile, "gettempdir", lambda: str(tmp_path))
+    files = _files()
+    if fault == "extra":
+        files["blobs/" + address(b"extra").replace(":", "/")] = b"extra"
+    raw = _tar(files)
+    if fault == "profile":
+        raw = _changed_header(raw[:512], 257, b"notustar") + raw[512:]
+    elif fault == "padding":
+        offset = 512 + len(MARKER)
+        raw = raw[:offset] + b"x" + raw[offset + 1:]
+    elif fault == "extension":
+        raw = _extension(_pax("uid", "0")) + raw
+    compressed = gzip.compress(raw, mtime=0)
+    if fault == "crc":
+        compressed = compressed[:-8] + bytes([compressed[-8] ^ 1]) + compressed[-7:]
+    elif fault == "trailing":
+        compressed += b"x"
+    limits = ArtifactLimits(
+        **({"max_archive_input_bytes": len(compressed) - 1} if fault == "input-budget" else
+           {"max_archive_bytes": len(raw) - 1} if fault == "expanded-budget" else {}),
+    )
+    source = _source(tmp_path, compressed, compressed=True)
+    events: list[ValidationProgress] = []
+    failures = []
+    for observed in (False, True):
+        with pytest.raises(ArtifactError) as caught, ArchiveSnapshot(
+            source, limits=limits, validation_callback=events.append if observed else None,
+        ):
+            pytest.fail("Malformed archive accepted")
+        failures.append(str(caught.value))
+        assert sorted(tmp_path.iterdir()) == [source]
+    assert failures[0] == failures[1]
+    assert not any(e.scope is ValidationScope.VALIDATION
+                   and e.state is ValidationState.PASSED for e in events)
+    assert events[-1].state is ValidationState.FAILED
+    if fault in ("crc", "trailing"):
+        expanded = [e for e in events if e.phase is ValidationPhase.DECOMPRESSING][-1]
+        assert expanded.bytes_completed == len(compressed)
+        assert expanded.expanded_bytes_completed == len(raw)
+    if fault == "extra":
+        assert any(e.is_acceptance_pass and e.scope is ValidationScope.PASS
+                   and e.state is ValidationState.PASSED for e in events)
+
+
+@pytest.mark.parametrize("phase", [
+    ValidationPhase.DECOMPRESSING, ValidationPhase.CHECKING_ARCHIVE,
+    ValidationPhase.COPYING, ValidationPhase.HASHING,
+])
+@pytest.mark.parametrize("error_type", [OSError, KeyboardInterrupt, zlib.error])
+def test_archive_preparation_observer_failure_cleans_without_reentry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: ValidationPhase,
+    error_type: type[BaseException],
+) -> None:
+    """An observer's exact error survives cleanup and disables later callbacks."""
+    source = _source(tmp_path, _tar(_files()))
+    monkeypatch.setattr(archive.tempfile, "gettempdir", lambda: str(tmp_path))
+    primary = error_type("archive observer")
+    failed = False
+
+    def observe(event: ValidationProgress) -> None:
+        """Fail after actual work, not pass start, and reject any later notification."""
+        nonlocal failed
+        assert not failed
+        work = (
+            event.expanded_bytes_completed if phase is ValidationPhase.DECOMPRESSING
+            else event.bytes_completed
+        )
+        if event.phase is phase and work:
+            failed = True
+            raise primary
+
+    with patch(
+        "regshape.libs.validation.monotonic", side_effect=count(),
+    ), pytest.raises(error_type) as caught, ArchiveSnapshot(source, validation_callback=observe):
+        pytest.fail("Observer failure ignored")
+    assert caught.value is primary and failed
+    assert sorted(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("failure", ["consumer", "cleanup", "spool-close"])
+def test_archive_scope_waits_for_close_and_context_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    """Actual close/cleanup or context-consumer errors preclude overall validation success."""
+    source = _source(tmp_path, _tar(_files()))
+    monkeypatch.setattr(archive.tempfile, "gettempdir", lambda: str(tmp_path))
+    primary = OSError("snapshot exit")
+    events: list[ValidationProgress] = []
+    close = SafeFile.__exit__
+    cleanup = SafeDirectory.cleanup
+
+    def fail_cleanup(directory: SafeDirectory) -> None:
+        """Reclaim the complete namespace before reporting its exit failure once."""
+        cleanup(directory)
+        if directory.namespace is directory:
+            monkeypatch.setattr(SafeDirectory, "cleanup", cleanup)
+            raise primary
+
+    def fail_spool_close(handle, exc_type, exc, traceback):
+        """Inject the first successful archive-spool close failure without leaking its descriptor."""
+        close(handle, exc_type, exc, traceback)
+        monkeypatch.setattr(SafeFile, "__exit__", close)
+        raise primary
+
+    if failure == "spool-close":
+        monkeypatch.setattr(SafeFile, "__exit__", fail_spool_close)
+    with pytest.raises(OSError) as caught, ArchiveSnapshot(source, validation_callback=events.append):
+        if failure == "consumer":
+            raise primary
+        if failure == "cleanup":
+            monkeypatch.setattr(SafeDirectory, "cleanup", fail_cleanup)
+    assert caught.value is primary
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is ValidationState.FAILED
+    assert not any(e.scope is ValidationScope.VALIDATION
+                   and e.state is ValidationState.PASSED for e in events)
+    assert sorted(tmp_path.iterdir()) == [source]
 
 
 @pytest.mark.parametrize("unreferenced", [False, True])
@@ -233,16 +433,167 @@ def _custom_gzip(raw: bytes, optional: bytes, flags: int) -> bytes:
     return fixed + optional + basic[10:]
 
 
-def _pull(tmp_path: Path, *, limits: ArtifactLimits | None = None) -> Path:
-    """Pull a real synthetic registry through the public archive output API."""
+def _pull(
+    tmp_path: Path, *, limits: ArtifactLimits | None = None,
+    validation_callback: Callable[[ValidationProgress], None] | None = None,
+) -> Path:
+    """Pull a synthetic registry archive with optional packing/graph observations."""
     output = tmp_path / "output.gz"
     registry, _, _ = nested_registry()
     result = pull_artifact(
         registry, "repo", "moving", output,
         output_format=ArtifactFormat.OCI_TAR_GZIP, limits=limits,
+        validation_callback=validation_callback,
     )
     assert result.output_format == ArtifactFormat.OCI_TAR_GZIP
     return output
+
+
+def test_archive_packing_uses_fresh_scope_and_identical_io(tmp_path: Path) -> None:
+    """Packing revisits each object exactly once under a fresh non-acceptance scope."""
+    from regshape.tests.benchmark_validation_progress import Meter
+
+    _, _, objects = nested_registry()
+    events: list[ValidationProgress] = []
+    receipts = []
+    measurements, outputs = [], []
+    for observed in (False, True):
+        destination = tmp_path / str(observed)
+        destination.mkdir()
+        registry, _, _ = nested_registry()
+        meter = Meter(objects)
+        received = []
+        with meter.observe():
+            result = pull_artifact(
+                registry, "repo", "moving", destination / "output.gz",
+                output_format=ArtifactFormat.OCI_TAR_GZIP,
+                validation_callback=events.append if observed else None,
+                progress_callback=received.append,
+            )
+        measurements.append({
+            phase: {key: value for key, value in counts.items()
+                    if key.endswith("_bytes") or key in ("read_calls", "write_calls")}
+            for phase, counts in meter.counts.items()
+        })
+        receipts.append([
+            (e.digest, e.phase, e.bytes_completed, e.total_bytes) for e in received
+        ])
+        outputs.append(Path(result.output_path).read_bytes())
+    assert measurements[0] == measurements[1]
+    assert receipts[0] == receipts[1] and outputs[0] == outputs[1]
+    starts = [e for e in events if e.scope is ValidationScope.PASS
+              and e.state is ValidationState.STARTED]
+    assert len(starts) == 2
+    hashed, packing = starts
+    assert hashed.phase is ValidationPhase.HASHING and hashed.is_acceptance_pass
+    assert packing.phase is ValidationPhase.PACKING and not packing.is_acceptance_pass
+    assert hashed.validation_id != packing.validation_id and hashed.pass_id != packing.pass_id
+    assert packing.bytes_completed == packing.objects_verified == 0
+    assert packing.total_bytes == sum(map(len, objects.values()))
+    assert packing.total_objects == len(objects)
+    graph_end = next(i for i, e in enumerate(events) if e.validation_id == hashed.validation_id
+                     and e.scope is ValidationScope.VALIDATION and e.state is ValidationState.PASSED)
+    assert all(e.validation_id == packing.validation_id for e in events[graph_end + 1:])
+    packed = [e for e in events if e.phase is ValidationPhase.PACKING
+              and e.scope is ValidationScope.OBJECT and e.state is ValidationState.PASSED]
+    assert {e.digest for e in packed} == objects.keys() and len(packed) == len(objects)
+    assert [e.objects_verified for e in packed] == list(range(1, len(objects) + 1))
+    assert all(e.object_bytes_completed == len(objects[e.digest]) for e in packed)
+    assert events[-1].scope is ValidationScope.VALIDATION
+    assert events[-1].state is ValidationState.PASSED
+    assert events[-1].bytes_completed == packing.total_bytes
+    assert events[-1].objects_verified == packing.total_objects
+
+
+@pytest.mark.parametrize("fault", [
+    "digest", "finish", "output-close", "object-close", "callback", "callback-cancel", "publish",
+])
+def test_archive_packing_failure_never_borrows_graph_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str,
+) -> None:
+    """Packing preserves primary failures and cannot pass before output close or publish early."""
+    events: list[ValidationProgress] = []
+    primary = KeyboardInterrupt("packing observer") if fault == "callback-cancel" else OSError("packing fault")
+    initialize = archive._GzipWriter.__init__
+    finish = archive._GzipWriter.finish
+    close = SafeFile.__exit__
+    output_streams = []
+    failed = False
+
+    def observe(event: ValidationProgress) -> None:
+        """Record healthy events but permanently reject callbacks after an injected sink failure."""
+        nonlocal failed
+        assert not failed
+        events.append(event)
+        if fault in ("callback", "callback-cancel") and event.phase is ValidationPhase.PACKING \
+                and event.bytes_completed:
+            failed = True
+            raise primary
+
+    def initialize_packing(writer, target, limits):
+        """Track the actual output stream and optionally corrupt a verified private object."""
+        output_streams.append(target)
+        if fault == "digest":
+            path = next(tmp_path.glob(".regshape-private-*/.regshape-staging-*/blobs/sha256/*"))
+            path.write_bytes(b"x" * path.stat().st_size)
+        initialize(writer, target, limits)
+
+    def fail_finish(writer):
+        """Fail after every content counter is full and the gzip trailer has been written."""
+        finish(writer)
+        raise primary
+
+    def fail_close(handle, exc_type, exc, traceback):
+        """Close the actual stream, then fail its required close boundary exactly once."""
+        close(handle, exc_type, exc, traceback)
+        selected = output_streams and (
+            handle.file is output_streams[0] if fault == "output-close"
+            else handle.file.mode == "rb"
+        )
+        if selected and exc is None:
+            monkeypatch.setattr(SafeFile, "__exit__", close)
+            raise primary
+
+    def publishing(phase: ArtifactPhase) -> None:
+        """Publication is announced only after a distinct, closed packing scope passed."""
+        if phase is ArtifactPhase.PUBLISHING:
+            assert output_streams[0].closed
+            assert events[-1].scope is ValidationScope.VALIDATION
+            assert events[-1].phase is ValidationPhase.PACKING
+            assert events[-1].state is ValidationState.PASSED
+            if fault == "publish":
+                raise primary
+            pytest.fail("Failed packing reached publication")
+
+    monkeypatch.setattr(archive._GzipWriter, "__init__", initialize_packing)
+    if fault == "finish":
+        monkeypatch.setattr(archive._GzipWriter, "finish", fail_finish)
+    if fault in ("output-close", "object-close"):
+        monkeypatch.setattr(SafeFile, "__exit__", fail_close)
+    registry, _, objects = nested_registry()
+    expected_error = ArtifactError if fault == "digest" else type(primary)
+    with pytest.raises(expected_error) as caught:
+        pull_artifact(
+            registry, "repo", "moving", tmp_path / "output.gz",
+            output_format=ArtifactFormat.OCI_TAR_GZIP,
+            validation_callback=observe, phase_callback=publishing,
+        )
+    if fault != "digest":
+        assert caught.value is primary
+    assert not list(tmp_path.iterdir())
+    graph_scope = events[0].validation_id
+    assert any(e.validation_id == graph_scope and e.scope is ValidationScope.VALIDATION
+               and e.state is ValidationState.PASSED for e in events)
+    packing_events = [e for e in events if e.validation_id != graph_scope]
+    assert packing_events and all(not e.is_acceptance_pass for e in packing_events)
+    if fault not in ("callback", "callback-cancel", "publish"):
+        assert packing_events[-1].state is ValidationState.FAILED
+    if fault != "publish":
+        assert not any(e.scope in (ValidationScope.PASS, ValidationScope.VALIDATION)
+                       and e.state is ValidationState.PASSED for e in packing_events)
+    if fault in ("finish", "output-close"):
+        assert packing_events[-1].bytes_completed == sum(map(len, objects.values()))
+        assert packing_events[-1].objects_verified == len(objects)
 
 
 def test_archive_directory_raw_closure_parity(tmp_path: Path) -> None:
@@ -651,7 +1002,10 @@ def test_archive_source_must_be_safe_regular_file(tmp_path: Path, kind: str) -> 
         pytest.fail("Nonregular archive entered")
 
 
-def test_archive_mutation_and_compressed_read_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("observed", [False, True])
+def test_archive_mutation_and_compressed_read_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observed: bool,
+) -> None:
     """The real-read cap remains binding after stat, and source mutation is detected even within budget."""
     source = _source(tmp_path, _tar(_files()))
     before = source.stat().st_size
@@ -664,10 +1018,15 @@ def test_archive_mutation_and_compressed_read_budget(tmp_path: Path, monkeypatch
         original(incoming)
 
     monkeypatch.setattr(archive._Input, "header", grow)
+    events: list[ValidationProgress] = []
     with pytest.raises(ArtifactError, match="max_archive_input_bytes"), ArchiveSnapshot(
         source, limits=ArtifactLimits(max_archive_input_bytes=before),
+        validation_callback=events.append if observed else None,
     ):
         pytest.fail("Growing source entered")
+    if observed:
+        assert events[-1].state is ValidationState.FAILED
+        assert events[-1].bytes_completed == before + 1
 
 
 def _patch_link(monkeypatch: pytest.MonkeyPatch, replacement: Callable[..., None]) -> None:
@@ -741,8 +1100,9 @@ def test_archive_cancel_at_publication_boundary(
         assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("observed", [False, True])
 def test_archive_postpublication_unlink_failure_retains_complete_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observed: bool,
 ) -> None:
     """A later staging-unlink failure propagates without rolling back an already complete final link."""
     original = SafeDirectory.unlink
@@ -757,9 +1117,14 @@ def test_archive_postpublication_unlink_failure_retains_complete_output(
         original(directory, name)
 
     monkeypatch.setattr(SafeDirectory, "unlink", fail_once)
+    events: list[ValidationProgress] = []
     with pytest.raises(OSError, match="unlink diagnostic"):
-        _pull(tmp_path)
+        _pull(tmp_path, validation_callback=events.append if observed else None)
     assert failed and not list(tmp_path.glob(".regshape-*"))
+    if observed:
+        assert events[-1].scope is ValidationScope.VALIDATION
+        assert events[-1].phase is ValidationPhase.PACKING
+        assert events[-1].state is ValidationState.PASSED
     with ArchiveSnapshot(tmp_path / "output.gz"):
         pass
 
@@ -973,21 +1338,32 @@ def test_archive_packer_rehashes_private_objects(tmp_path: Path, monkeypatch: py
     assert modified and not list(tmp_path.iterdir())
 
 
-def test_archive_source_timestamp_mutation_detected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("observed", [False, True])
+def test_archive_source_timestamp_mutation_detected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observed: bool,
+) -> None:
     """A source that changes after decoding but before identity checks cannot enter the snapshot."""
     source = _source(tmp_path, _tar(_files()))
     original = archive._inflate
 
-    def touch(incoming: BinaryIO, target: BinaryIO, limits: ArtifactLimits) -> int:
-        """Alter actual filesystem mutation metadata without changing valid compressed bytes."""
-        result = original(incoming, target, limits)
+    def touch(
+        incoming: BinaryIO, target: BinaryIO, limits: ArtifactLimits,
+        *, _validation=None,
+    ) -> int:
+        """Mutate actual source metadata after observed decoding, without changing its bytes."""
+        result = original(incoming, target, limits, _validation=_validation)
         timestamp = source.stat().st_mtime_ns + 1000000000
         os.utime(source, ns=(timestamp, timestamp))
         return result
 
     monkeypatch.setattr(archive, "_inflate", touch)
-    with pytest.raises(ArtifactError, match="source changed"), ArchiveSnapshot(source):
+    events: list[ValidationProgress] = []
+    with pytest.raises(ArtifactError, match="source changed"), ArchiveSnapshot(
+        source, validation_callback=events.append if observed else None,
+    ):
         pytest.fail("Changed source entered")
+    if observed:
+        assert events[-1].state is ValidationState.FAILED
 
 
 def test_archive_primary_error_survives_cleanup_failure(
@@ -998,8 +1374,10 @@ def test_archive_primary_error_survives_cleanup_failure(
     source = _source(tmp_path, _tar(_files()))
     monkeypatch.setattr(archive.tempfile, "gettempdir", lambda: str(tmp_path))
 
-    def fail(source: BinaryIO, target: BinaryIO, limits: ArtifactLimits) -> int:
-        """Create a real partial spool then cancel the decoder."""
+    def fail(
+        source: BinaryIO, target: BinaryIO, limits: ArtifactLimits, *, _validation=None,
+    ) -> int:
+        """Accept the optional recorder, create a partial spool, then cancel decoding."""
         target.write(b"partial")
         monkeypatch.setattr(SafeDirectory, "cleanup", cleanup)
         raise primary

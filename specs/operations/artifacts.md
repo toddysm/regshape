@@ -227,10 +227,22 @@ the validation scope passes only after successful context exit and cleanup.
 Snapshot observers run on the thread entering and exiting the context, which may
 differ from the construction thread. Construction still rejects non-callables.
 Consumer, source-mutation, late graph/membership and cleanup errors prevent scope
-success. Archive snapshots currently forward graph and scope observations;
-archive preparation/copy and output packing byte observations are separate work.
+success. Archive snapshots expose separate non-acceptance decompression,
+archive-checking and copy passes before the acceptance graph hash. Decompression
+counts actual compressed reads in `bytes_completed` and successful expanded tar
+writes in `expanded_bytes_completed`; the expanded total stays unknown. Archive
+checking counts headers, extensions and padding actually read, never payload
+ranges skipped by seeking. Copy totals include all regular preflighted members,
+including the layout marker and wrapper, independently of reachable graph totals.
 Pull graph validation succeeds before packaging/publication and does not prove
-either succeeded. Only the returned result establishes complete publication.
+either succeeded. Archive output starts a fresh `validation_id` and
+non-acceptance `packing` pass on the same callback, with fresh object counts
+and totals from the verified graph. Packing bytes count object content
+rehash/write work, not framing or compressed output. Packing object events are
+available to SDK consumers but belong in the activity summary, not reopened
+accepted object rows. The packing scope passes only after stream close and all
+integrity checks, before publication. Only the returned result establishes
+complete publication.
 
 Callback failures propagate unchanged after required cleanup and disable the
 failed callable before unwind. Distinct healthy receipt callbacks still receive

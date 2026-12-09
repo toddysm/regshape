@@ -334,9 +334,10 @@ def pull_artifact(
     :param validation_callback: Optional synchronous local-work observer, separate
         from receipt/phase callbacks. Discovery is non-acceptance; the final
         parallel or interleaved serial graph pass accepts objects. Graph scope
-        success does not establish packaging/publication success. Observer
-        exceptions propagate unchanged after required cleanup. Only the failed
-        callable is disabled; a distinct healthy receipt observer still receives
+        success does not establish packaging/publication success. Archive output
+        reports packing integrity in a fresh non-acceptance validation scope.
+        Observer exceptions propagate unchanged after required cleanup. Only the
+        failed callable is disabled; a distinct healthy receipt observer still receives
         its existing failure/cancellation notification.
     Opt-in request reporting spans preparation through publication/transport
     teardown and retains every graph occurrence, including local embedded assets.
@@ -402,8 +403,8 @@ def _pull_artifact(
     Explicit manifest inheritance surrounds only internal receiver calls, not
     outer publication callbacks that may resolve a mutable selector again.
 
-    :param validation_callback: Borrow the caller-thread sink for one graph
-        validation lifetime; no IDs or progress-only hooks when absent.
+    :param validation_callback: Borrow the caller-thread sink for graph validation
+        and a distinct archive-packing lifetime; no progress records when absent.
     """
     observers = _Observers(progress_callback)
     if phase_callback is not None and not callable(phase_callback):
@@ -555,7 +556,7 @@ def _pull_artifact(
                         phase_callback(ArtifactPhase.PACKAGING)
                     write_archive(
                         store, graph, wrapper, parent, output.name, policy,
-                        phase_callback=phase_callback,
+                        phase_callback=phase_callback, validation_callback=validation_callback,
                     )
                 result = ArtifactPullResult(
                     source=f"{registry}/{repo}{'@' if ':' in reference else ':'}{reference}",

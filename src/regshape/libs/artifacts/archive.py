@@ -49,13 +49,27 @@ def _write(target: BinaryIO, data: bytes) -> None:
         raise OSError("Short archive write")
 
 
+def _read(
+    source: BinaryIO, size: int, validation: _ValidationProgress | None,
+) -> bytes:
+    """Count actual preflight reads, never the payload ranges skipped by seeking."""
+    data = source.read(size)
+    if validation is not None:
+        validation.advance(validation.bytes_completed + len(data))
+    return data
+
+
 class _Input:
     """Borrow a source stream and charge every compressed byte, including lookahead."""
 
-    def __init__(self, source: BinaryIO, limits: ArtifactLimits) -> None:
-        """Initialize independent compressed-input and header counters without reading."""
+    def __init__(
+        self, source: BinaryIO, limits: ArtifactLimits,
+        *, _validation: _ValidationProgress | None = None,
+    ) -> None:
+        """Initialize bounded input counters and borrow an optional decompression recorder."""
         self.source = source
         self.limits = limits
+        self._validation = _validation
         self.count = 0
         self.header_count = 0
         self.header_crc = 0
@@ -64,6 +78,8 @@ class _Input:
         """Read at most one chunk/cap+1, rejecting budget overflow before returning bytes."""
         data = self.source.read(min(size, CHUNK_SIZE, self.limits.max_archive_input_bytes - self.count + 1))
         self.count += len(data)
+        if self._validation is not None:
+            self._validation.advance(self.count)
         if self.count > self.limits.max_archive_input_bytes:
             raise ArtifactError("Archive exceeds max_archive_input_bytes")
         return data
@@ -105,34 +121,41 @@ class _Input:
                 raise ArtifactError("Gzip header CRC mismatch")
 
 
-def _inflate(source: BinaryIO, target: BinaryIO, limits: ArtifactLimits) -> int:
+def _inflate(
+    source: BinaryIO, target: BinaryIO, limits: ArtifactLimits,
+    *, _validation: _ValidationProgress | None = None,
+) -> int:
     """Spool exactly one raw-deflate member, validating CRC/size and rejecting all trailing bytes.
 
     Output allocation is chunk-bounded even for bombs. The returned size includes
     every expanded tar byte, not merely member data. Caller owns both streams.
+    The optional recorder counts actual compressed reads independently of
+    successful expanded writes; neither budgets nor gzip sizes become totals.
     """
-    incoming = _Input(source, limits)
+    incoming = _Input(source, limits, _validation=_validation)
     incoming.header()
     decoder = zlib.decompressobj(-zlib.MAX_WBITS)
     pending = b""
     count = crc = 0
-    try:
-        while not decoder.eof:
+    while not decoder.eof:
+        if not pending:
+            pending = incoming.read(CHUNK_SIZE)
             if not pending:
-                pending = incoming.read(CHUNK_SIZE)
-                if not pending:
-                    raise ArtifactError("Truncated gzip deflate stream")
+                raise ArtifactError("Truncated gzip deflate stream")
+        try:
             data = decoder.decompress(
                 pending, min(CHUNK_SIZE, limits.max_archive_bytes - count + 1),
             )
-            pending = decoder.unconsumed_tail
-            count += len(data)
-            if count > limits.max_archive_bytes:
-                raise ArtifactError("Archive exceeds max_archive_bytes")
-            crc = zlib.crc32(data, crc)
-            _write(target, data)
-    except zlib.error as error:
-        raise ArtifactError("Invalid gzip deflate stream") from error
+        except zlib.error as error:
+            raise ArtifactError("Invalid gzip deflate stream") from error
+        pending = decoder.unconsumed_tail
+        count += len(data)
+        if count > limits.max_archive_bytes:
+            raise ArtifactError("Archive exceeds max_archive_bytes")
+        crc = zlib.crc32(data, crc)
+        _write(target, data)
+        if _validation is not None:
+            _validation.advance(incoming.count, expanded_bytes_completed=count)
     trailer = decoder.unused_data
     if len(trailer) < 8:
         trailer += incoming.exact(8 - len(trailer))
@@ -237,20 +260,26 @@ class _Member:
     directory: bool = False
 
 
-def _zero_padding(source: BinaryIO, count: int) -> None:
-    """Consume only bounded zero padding, rejecting truncation and nonzero data."""
+def _zero_padding(
+    source: BinaryIO, count: int, *, _validation: _ValidationProgress | None = None,
+) -> None:
+    """Check bounded zero padding, optionally recording actual reads before validation."""
     while count:
-        data = source.read(min(count, CHUNK_SIZE))
+        data = _read(source, min(count, CHUNK_SIZE), _validation)
         if not data or data.strip(b"\0"):
             raise ArtifactError("Invalid or truncated tar padding")
         count -= len(data)
 
 
-def _preflight(source: BinaryIO, total: int, limits: ArtifactLimits) -> tuple[_Member, ...]:
+def _preflight(
+    source: BinaryIO, total: int, limits: ArtifactLimits,
+    *, _validation: _ValidationProgress | None = None,
+) -> tuple[_Member, ...]:
     """Scan raw headers and offsets before copying or allocating any uncapped extension.
 
     Counts include all raw extension/directory headers. Member data is skipped by
     seeking only after stream-bound checks; padding/end markers are read exactly.
+    Optional observations charge only physical reads, not skipped member sizes.
     """
     source.seek(0)
     members: list[_Member] = []
@@ -258,7 +287,7 @@ def _preflight(source: BinaryIO, total: int, limits: ArtifactLimits) -> tuple[_M
     pending: dict[str, bytes] | None = None
     entries = metadata = content_bytes = objects = 0
     while True:
-        raw = source.read(_BLOCK)
+        raw = _read(source, _BLOCK, _validation)
         if len(raw) != _BLOCK:
             raise ArtifactError("Truncated tar header/end markers")
         if raw == _ZERO:
@@ -267,7 +296,7 @@ def _preflight(source: BinaryIO, total: int, limits: ArtifactLimits) -> tuple[_M
             remaining = total - source.tell()
             if remaining < _BLOCK or remaining % _BLOCK:
                 raise ArtifactError("Invalid tar end markers/alignment")
-            _zero_padding(source, remaining)
+            _zero_padding(source, remaining, _validation=_validation)
             return tuple(members)
         entries += 1
         if entries > limits.max_archive_entries:
@@ -329,24 +358,34 @@ def _preflight(source: BinaryIO, total: int, limits: ArtifactLimits) -> tuple[_M
         if size + padding > total - source.tell():
             raise ArtifactError("Tar member exceeds spool bounds")
         if kind == b"x":
-            pending = _pax(source.read(size))
+            pending = _pax(_read(source, size, _validation))
         else:
             source.seek(size, os.SEEK_CUR)
-        _zero_padding(source, padding)
+        _zero_padding(source, padding, _validation=_validation)
 
 
 def _copy_members(
     source: BinaryIO, members: tuple[_Member, ...], store: ContentStore,
+    *, _validation: _ValidationProgress | None = None,
 ) -> None:
-    """Copy only preflighted regular data into exclusively created private files, never extractall."""
+    """Copy preflighted members into exclusive files, observing only complete writes.
+
+    Copy bytes include marker/wrapper data; object events identify digest files
+    without accepting their integrity. File close must succeed before object end.
+    """
+    copied = 0
     for member in members:
         if member.directory:
             continue
         if member.name in ("oci-layout", "index.json"):
             directory, name = store.directory, member.name
+            digest = None
         else:
             _, algorithm, name = member.name.split("/")
             directory = store.algorithms[algorithm]
+            digest = algorithm + ":" + name
+        if _validation is not None and digest is not None:
+            _validation.start_object(digest, total_bytes=member.size)
         source.seek(member.offset)
         with directory.create_file(name) as target:
             remaining = member.size
@@ -356,6 +395,14 @@ def _copy_members(
                     raise ArtifactError("Truncated private archive spool")
                 _write(target, data)
                 remaining -= len(data)
+                if _validation is not None:
+                    copied += len(data)
+                    if digest is None:
+                        _validation.advance(copied)
+                    else:
+                        _validation.advance(member.size - remaining, digest=digest)
+        if _validation is not None and digest is not None:
+            _validation.finish_object(digest)
 
 
 @final
@@ -368,8 +415,8 @@ class ArchiveSnapshot:
     path is reopened or hard-linked. Peak temporary data is expanded tar T plus
     copied content U and bounded metadata; the spool is deleted before enter
     returns. SafeDirectory's namespace trust/platform requirements apply.
-    Graph observations share one scope through exact-membership checks and
-    context cleanup; archive preparation byte instrumentation is separate.
+    Decompression, preflight, copying and graph hashing have independent passes
+    under one scope through exact-membership checks and context cleanup.
     Entry binds observations to its thread; construction may occur elsewhere.
     """
 
@@ -379,7 +426,7 @@ class ArchiveSnapshot:
     ) -> None:
         """Create a single-use context without effects; reject invalid policy/observer.
 
-        :param validation_callback: Optional entry-thread graph/lifecycle observer.
+        :param validation_callback: Optional entry-thread preparation/copy/hash observer.
             Overall success requires exact membership and successful context exit.
         """
         if validation_callback is not None and not callable(validation_callback):
@@ -405,6 +452,7 @@ class ArchiveSnapshot:
             raise ArtifactError("ArchiveSnapshot contexts are single-use")
         self._entered = True
         self._validation = _ValidationProgress(self._validation_callback)
+        recording = self._validation if self._validation_callback is not None else None
         try:
             self._stack.enter_context(self._validation)
             with SafeDirectory.open(self.path.parent) as source_parent:
@@ -420,8 +468,11 @@ class ArchiveSnapshot:
                     )
                     self.directory = self.namespace.temporary()
                     self.store = ContentStore(self.directory, writable=True)
+                    self._validation.start_pass(
+                        ValidationPhase.DECOMPRESSING, is_acceptance_pass=False,
+                    )
                     with self.namespace.create_file("archive.tar") as spool:
-                        total = _inflate(source, spool, self.limits)
+                        total = _inflate(source, spool, self.limits, _validation=recording)
                     after = os.fstat(source.fileno())
                     entry = os.stat(self.path.name, dir_fd=source_parent.fd, follow_symlinks=False)
                     if (
@@ -431,9 +482,19 @@ class ArchiveSnapshot:
                     ):
                         raise ArtifactError("Archive source changed while reading")
                     source_parent.verify()
+                self._validation.finish_pass()
+                self._validation.start_pass(
+                    ValidationPhase.CHECKING_ARCHIVE, is_acceptance_pass=False,
+                )
                 with self.namespace.read_file("archive.tar") as spool:
-                    members = _preflight(spool, total, self.limits)
-                    _copy_members(spool, members, self.store)
+                    members = _preflight(spool, total, self.limits, _validation=recording)
+                    self._validation.finish_pass()
+                    self._validation.start_pass(
+                        ValidationPhase.COPYING, is_acceptance_pass=False,
+                        total_bytes=sum(item.size for item in members) if recording is not None else None,
+                    )
+                    _copy_members(spool, members, self.store, _validation=recording)
+                self._validation.finish_pass()
                 self.wrapper_bytes, roots = layout_roots(self.directory, self.limits)
                 acceptance_pass = self._validation.start_pass(
                     ValidationPhase.HASHING, is_acceptance_pass=True,
@@ -557,6 +618,7 @@ def write_archive(
     store: ContentStore, graph: VerifiedGraph, wrapper: bytes,
     parent: SafeDirectory, name: str, limits: ArtifactLimits,
     *, phase_callback: ArtifactPhaseCallback | None = None,
+    validation_callback: ValidationProgressCallback | None = None,
 ) -> None:
     """Pack an already verified private closure and exclusively publish one complete regular file.
 
@@ -567,6 +629,36 @@ def write_archive(
     later cleanup/diagnostic failures retain the complete output.
     The optional observer announces publication only after the packed file closes;
     its exception propagates before publication without claiming transfer bytes.
+    Validation uses a fresh non-acceptance packing scope on the supplied callback,
+    with graph-known object totals. It passes only after output close and before
+    publication; its success does not establish publication success.
+    """
+    validation = _ValidationProgress(validation_callback)
+    with validation:
+        validation.start_pass(
+            ValidationPhase.PACKING, is_acceptance_pass=False,
+            total_bytes=graph.bytes_stored, total_objects=len(graph.objects),
+        )
+        _pack_archive(
+            store, graph, wrapper, limits,
+            _validation=validation if validation_callback is not None else None,
+        )
+        validation.finish_pass()
+        validation.finish()
+    if phase_callback is not None:
+        phase_callback(ArtifactPhase.PUBLISHING)
+    store.directory.publish_file("output.tar.gz", parent, name)
+
+
+def _pack_archive(
+    store: ContentStore, graph: VerifiedGraph, wrapper: bytes, limits: ArtifactLimits,
+    *, _validation: _ValidationProgress | None = None,
+) -> None:
+    """Write and close the bounded private archive, rehashing each object during packing.
+
+    The optional recorder borrows the active packing pass. Bytes advance only
+    after hash and writer acceptance, and object success follows source close.
+    Publication and whole-pass outcomes belong to write_archive.
     """
     directory = store.directory
     members = [("oci-layout", len(_MARKER)), ("index.json", len(wrapper))]
@@ -596,6 +688,17 @@ def write_archive(
             else:
                 item = objects[path]
                 algorithm, encoded = digest_parts(item.digest)
+                if _validation is not None:
+                    _validation.start_object(
+                        item.digest,
+                        kind="index" if item.kind == "index" else (
+                            "manifest" if item.kind == "manifest" else "blob"
+                        ),
+                        role="config" if item.role == "config" else (
+                            "layer" if item.role == "layer" else None
+                        ),
+                        total_bytes=size,
+                    )
                 with store.algorithms[algorithm].read_file(encoded) as source:
                     before = os.fstat(source.fileno())
                     if before.st_size != size:
@@ -608,6 +711,8 @@ def write_archive(
                             raise ArtifactError("Archive object grew while packing")
                         hasher.update(chunk)
                         writer.write(chunk)
+                        if _validation is not None:
+                            _validation.advance(count, digest=item.digest)
                     after = os.fstat(source.fileno())
                     if (
                         count != size or f"{algorithm}:{hasher.hexdigest()}" != item.digest
@@ -615,9 +720,8 @@ def write_archive(
                         != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
                     ):
                         raise ArtifactError("Archive object digest/size changed while packing")
+                if _validation is not None:
+                    _validation.finish_object(item.digest)
             writer.write(bytes(-size % _BLOCK))
         writer.write(2 * _ZERO)
         writer.finish()
-    if phase_callback is not None:
-        phase_callback(ArtifactPhase.PUBLISHING)
-    directory.publish_file("output.tar.gz", parent, name)

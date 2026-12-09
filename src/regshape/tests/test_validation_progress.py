@@ -346,6 +346,38 @@ def test_non_verification_pass_start_rejects_verification_inputs(
     assert (events[-1].objects_verified, events[-1].total_objects) == (0, None)
 
 
+@pytest.mark.parametrize("work", ["emitted", "coalesced", "forced"])
+def test_decompression_cleanup_flushes_only_unreported_work(work: str) -> None:
+    """Cleanup flushes coalesced counters once, never duplicating an already delivered snapshot."""
+    events = []
+    primary = OSError("decompression failed")
+    with (
+        patch("regshape.libs.validation.monotonic", return_value=0),
+        pytest.raises(OSError) as caught,
+        _ValidationProgress(events.append) as recorder,
+    ):
+        recorder.start_pass(Phase.DECOMPRESSING, is_acceptance_pass=False)
+        recorder.advance(10, expanded_bytes_completed=40)
+        if work != "emitted":
+            recorder.advance(20, expanded_bytes_completed=80)
+        if work == "forced":
+            recorder.set_totals(None, None)
+        try:
+            raise primary
+        finally:
+            recorder.set_phase(Phase.CLEANING_UP)
+    assert caught.value is primary
+    counts = [
+        (e.bytes_completed, e.expanded_bytes_completed)
+        for e in events if e.scope is Scope.PASS and e.state is State.ADVANCED
+        and e.phase is Phase.DECOMPRESSING
+    ]
+    assert counts == ([(10, 40)] if work == "emitted" else [(10, 40), (20, 80)])
+    assert events[-1].state is State.FAILED
+    assert events[-1].phase is Phase.CLEANING_UP
+    assert events[-1].expanded_bytes_completed is None
+
+
 def test_cleanup_after_finished_decompression_clears_expanded_context() -> None:
     """A completed decompression pass allows cleanup and overall success without invalid fields."""
     events = []
