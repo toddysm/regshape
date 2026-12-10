@@ -415,6 +415,31 @@ def test_validation_summary_keeps_pass_units_unknown_empty_and_parent_outcomes_s
         assert "Validation passed" in terminal.rows[0]
 
 
+@pytest.mark.parametrize("width", [15, 18, 22])
+def test_validation_compact_received_rows_reserve_full_status(width: int) -> None:
+    """Large receipt counters yield space to full compact statuses without moving columns."""
+    terminal, size = Terminal(encoding="ascii"), 12345678
+    terminal.resize(width)
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=4),
+        ProgressDisplay(stream=terminal, validation=True, columns=lambda: width) as display,
+    ):
+        display.observe(ArtifactProgress("opaque", "blob", "received", DIGEST, None, size, size,
+                                         source="network"))
+        start = _validation(ValidationState.STARTED, pass_id="acceptance", size=size, total=size)
+        display.observe_validation(start)
+        validation_row = terminal.rows[0]
+        assert validation_row.endswith("Validate")
+        display.observe_validation(replace(start, state=ValidationState.PASSED,
+                                          bytes_completed=size, object_bytes_completed=size,
+                                          objects_verified=1))
+        completed_row = terminal.rows[0]
+        assert completed_row.endswith("Done")
+        assert completed_row.rsplit("  ", 1)[0] == validation_row.rsplit("  ", 1)[0]
+        assert all(len(row) < width for row in terminal.rows)
+        assert len(display._indices) == 1
+
+
 @pytest.mark.parametrize("width", [1, 2, 8, 18, 22, 23, 40, 80, 160])
 @pytest.mark.parametrize("height", [1, 4])
 def test_validation_compact_rows_and_single_line_are_explicitly_bounded(width: int, height: int) -> None:

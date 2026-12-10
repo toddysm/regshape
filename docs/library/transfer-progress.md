@@ -226,7 +226,9 @@ fallback. Download bar/status are bright cyan, local work yellow and accepted
 completion green; failure is red and cancellation yellow. Nonempty `NO_COLOR`
 removes styling. Object/digest styling and column positions stay unchanged;
 scoped object rows omit rate/estimate suffixes. At widths below 23 columns,
-local statuses shorten to `Validate`, `Done` and `Copying`.
+local statuses shorten to `Validate`, `Done` and `Copying`. Scoped compact rows
+reserve eight status cells so byte counters yield space before `Validate` is
+truncated; default-mode rows retain their existing seven-cell reservation.
 
 The viewport reserves a summary line, prioritizes working rows over waiting
 receipts, rotates only oversubscribed work, and reports waiting/hidden-work counts

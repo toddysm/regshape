@@ -1027,6 +1027,7 @@ class ProgressDisplay:
 
         Narrow terminals drop the digest and spare byte padding, then the bar,
         then totals/object names. Compact statuses omit attempt/source details.
+        Validation mode reserves eight compact status cells for ``Validate``.
         Extremely narrow fields are explicitly elided, never allowed to shift
         another row's status. Rates/estimates remain optional outside validation mode.
         """
@@ -1073,7 +1074,7 @@ class ProgressDisplay:
             label = f"{event.label[0]}{self._indices[event.key]}"
             ordinal_width, status_width = self._ordinal_width, 11
             if width < 23:
-                status_width = 7
+                status_width = 8 if self.validation else 7
                 state = {
                     "Downloading": "Pulling", "Downloaded": "Stored",
                     "Preparing": "Prepare", "Verifying": "Verify",
