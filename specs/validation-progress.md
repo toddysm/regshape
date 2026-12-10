@@ -25,6 +25,14 @@
   and removes the repeated aggregate line during per-object validation entirely;
   summary-only preparation/packing retains its changing activity line.
   This changes presentation only; performance/usability acceptance remains pending.
+- Ordering correction: the owner approved
+  [#327](https://github.com/toddysm/regshape/issues/327) after observing
+  completion-order jumps in a large parallel pull. Selected rows retain numeric
+  order within each kind. Finished receipts enter history only after earlier
+  observed receipts of that kind finish; held completions remain truthful and
+  fill spare viewport space. This may delay scrolling, never network work.
+  Already committed history is not replayed or edited; local acceptance remains
+  a separate SDK-driven lifecycle.
 - Publication scope: the owner requested a ready-for-review design pull
   request on 2026-12-08. Publish this document, navigation and the Planned
   inventory row using normal hosted checks. Experience approval and design
@@ -286,9 +294,12 @@ viewport without a persistent footer. Per-object local work likewise has no
 aggregate header/footer, including after each accepted object. Concurrent local
 object work retains its own row. Summary-only preparation, discovery
 and packing remain visible without active object work.
-Finished receipt rows scroll into terminal history once; waiting receipts are
-not replayed to fill spare live slots, but keep their identity in invocation
-state. When selected for validation, they reappear
+Finished receipt rows scroll into terminal history once in numeric order within
+each kind. Later finished receipts wait for earlier observed receipts and fill
+spare live slots with their receipt status; they never block download scheduling.
+Receipts already in history are not replayed, but keep their identity in invocation
+state. Selected frames are numerically ordered within each kind.
+When selected for validation, receipts reappear
 with their original ordinal; the renderer never scrolls back to edit old
 terminal history. If more working rows exist than fit, a bounded rotating
 selection prevents starvation.

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -161,6 +162,65 @@ def test_command_validation_preserves_receipt_history_and_identity(
     assert all(key[0] == "artifact" for key in console.displays[0]._indices)
     assert len(registry.calls) == len(objects)
     assert "\x1b" not in console.out.text and console.out.text.startswith("Downloaded complete artifact.")
+
+
+@_NATIVE
+def test_parallel_pull_keeps_downloading_while_earlier_receipt_holds_history(
+    runner: CliRunner, tmp_path: Path,
+) -> None:
+    """Later real receives finish before a blocked first read, but history stays numerically ordered."""
+    config = b'{"opaque":"slow config"}'
+    layers = [f"layer-{index}".encode() for index in range(8)]
+    root = document(config=edge(config), layers=[edge(raw) for raw in layers])
+    objects = {address(raw): raw for raw in (root, config, *layers)}
+    console, registry = ArtifactConsole(shared=False, width=220), ObjectRegistry(root, objects)
+    slow_started, release = threading.Event(), threading.Event()
+    finished: set[str] = set()
+    observe, respond = ProgressDisplay.observe, registry.respond
+
+    def receive(method: str, url: str, **kwargs: Any) -> StreamResponse:
+        """Block just the config's actual urllib3 read, not scheduler or progress callbacks."""
+        response = respond(method, url, **kwargs)
+        if "/blobs/" in url and url.endswith(address(config)):
+            read = response.raw.read
+
+            def read_chunk(*args: Any, **options: Any) -> bytes:
+                """Require two later sources to finish before releasing the early download."""
+                slow_started.set()
+                assert release.wait(10), "Later downloads were blocked by receipt presentation"
+                return read(*args, **options)
+
+            response.raw.read = read_chunk
+        elif "/blobs/" in url:
+            assert slow_started.wait(10), "Early source never reached its real network read"
+        return response
+
+    def observed(display: ProgressDisplay, event: ArtifactProgress) -> None:
+        """Forward facts and release the slow network read only after later receipts finish."""
+        observe(display, event)
+        if event.kind == "blob" and event.digest != address(config) and (
+            ("artifact", event.transfer_id) in display._waiting
+        ):
+            finished.add(event.transfer_id)
+            if len(finished) >= 2 and not release.is_set():
+                assert slow_started.is_set()
+                start = console.terminal.row - len(display._rendered_lines) + 1
+                assert not any(row.startswith("Blob ") for row in console.terminal.rows[:start])
+                release.set()
+
+    registry.respond = receive
+    with patch.object(ProgressDisplay, "observe", observed):
+        try:
+            result, _ = _invoke(runner, console, registry, tmp_path / "out", ["--concurrency", "3"])
+        finally:
+            release.set()
+    assert result.exit_code == 0, result.exception
+    assert len(finished) == len(layers)
+    receipts = [row for row in _rows(console, status="Downloaded") if row.startswith("Blob ")]
+    assert [int(row.split()[1]) for row in receipts] == list(range(1, len(layers) + 2))
+    assert len(_rows(console, status="Completed")) == len(objects)
+    assert len(registry.calls) == len(objects)
+    assert all(response.close_calls == 1 for response in registry.responses)
 
 
 @_NATIVE

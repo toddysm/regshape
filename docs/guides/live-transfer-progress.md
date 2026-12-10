@@ -342,9 +342,14 @@ Very narrow rows use `IN`/`MN`/`BN` (kind plus ordinal, such as `I1`,
 ends in `~`. Progress reserves the final terminal column to avoid wrapping.
 Resizing clears the previous live block without erasing earlier diagnostics.
 
-For `artifact pull` with local validation, finished downloads scroll into terminal
-history as later layers begin beneath them. Four active rows can reflect four
-concurrent downloads; they are not permanent slots for the whole operation.
+For `artifact pull` with local validation, selected rows appear in numeric order
+within each object kind. Downloads still run concurrently: a small Blob 55 can
+finish before a large Blob 54. Blob 55 then shows `Downloaded` when viewport
+space permits, but waits for Blob 54 before entering terminal history.
+Finished receipts scroll once in numeric order; later downloads keep starting
+even while an earlier slow blob delays scrolling. Four downloading rows can
+reflect four concurrent downloads, not four permanent display slots. A short
+viewport prioritizes working rows and rotates them when they do not all fit.
 Local validation reuses each object's identity/ordinal in a new live row and
 scrolls it into history on completion. There is no aggregate header/footer during
 per-object work and no summary repeated after each validated object.
