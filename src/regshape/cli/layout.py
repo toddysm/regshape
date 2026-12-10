@@ -709,12 +709,12 @@ class _LayoutValidationFailure(Exception):
 
 
 def _validation_output(func: Callable[..., None]) -> Callable[..., None]:
-    """Guard recursive stderr through telemetry/cancellation cleanup; leave shallow mode alone."""
+    """Pass the recursive stderr guard through the result boundary and telemetry cleanup."""
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> None:
         """Borrow a failure-tracked stderr only when recursive validation was requested."""
-        with ProgressOutput() if kwargs["recursive"] else nullcontext():
-            return func(*args, **kwargs)
+        with (ProgressOutput() if kwargs["recursive"] else nullcontext()) as output:
+            return func(*args, **kwargs, progress_output=output)
     return wrapper
 
 
@@ -745,6 +745,7 @@ def validate(
     max_manifest_bytes: int | None, max_objects: int | None, max_depth: int | None,
     max_total_bytes: int | None, max_archive_bytes: int | None,
     max_archive_input_bytes: int | None,
+    progress_output: ProgressOutput | None,
 ) -> None:
     """Validate the structural and content integrity of an OCI Image Layout.
 
@@ -753,7 +754,9 @@ def validate(
     snapshot. Limits and gzip-tar input require --recursive. --no-progress
     affects only the display and is harmless in shallow mode. Observer/output
     failures propagate unchanged; a failed notification cannot replace the
-    operation error. Healthy-sink expected validation errors retain exit 1.
+    operation error, including failures first encountered during display teardown.
+    Healthy-sink expected validation errors retain exit 1. The invocation guard
+    tracks aliased stdout failures before telemetry or Click can reuse that sink.
     """
     values = {
         "max_manifest_bytes": max_manifest_bytes, "max_objects": max_objects,
@@ -769,6 +772,8 @@ def validate(
             ProgressDisplay(disabled=no_progress, total_blobs=None, validation=True)
             if recursive else nullcontext()
         ) as progress:
+            if progress_output is not None:
+                progress_output.display = progress
             observer_error: BaseException | None = None
 
             try:
@@ -793,9 +798,16 @@ def validate(
                     raise
                 raise _LayoutValidationFailure(str(error)) from error
     except _LayoutValidationFailure as exc:
+        if progress is not None and progress.sink_failed and exc.__cause__ is not None:
+            raise exc.__cause__
         emit_error(layout_path, str(exc))
 
-    click.echo(f"Layout at {layout_path} is valid.")
+    try:
+        click.echo(f"Layout at {layout_path} is valid.")
+    except BaseException:
+        if progress_output is not None:
+            progress_output.result_failed()
+        raise
 
 
 # ===========================================================================

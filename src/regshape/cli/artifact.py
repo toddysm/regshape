@@ -257,6 +257,8 @@ def pull(
             progress.finish_preparation()
         return result
     except _ArtifactCommandFailure as error:
+        if progress.sink_failed and error.__cause__ is not None:
+            raise error.__cause__
         emit_error(image_ref, str(error))
         raise AssertionError("emit_error must exit") from error
 

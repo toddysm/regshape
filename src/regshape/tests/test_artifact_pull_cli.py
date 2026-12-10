@@ -186,16 +186,34 @@ def test_validation_sink_failure_preserves_primary_and_never_redraws(
 
 
 @_NATIVE
-def test_validation_error_survives_failed_notification(runner: CliRunner, tmp_path: Path) -> None:
-    """Pull preserves an operation error when its validation failure notification also fails."""
+@pytest.mark.parametrize("fault", ["notification", "teardown"])
+def test_validation_error_survives_failed_notification(
+    runner: CliRunner, tmp_path: Path, fault: str,
+) -> None:
+    """Pull preserves an operation error when its notification or display teardown fails."""
     root, objects = _graph("simple", "sha256")
     console, registry = ArtifactConsole(), ObjectRegistry(root, objects)
     primary = ArtifactError("synthetic validation operation failure")
-    console.err.failure = OSError("synthetic failure notification sink")
-    console.err.failure_when = lambda text: "FAILED" in text
+    secondary = OSError("synthetic secondary validation sink")
+    if fault == "notification":
+        console.err.failure = secondary
+        console.err.failure_when = lambda text: "FAILED" in text
     failed_writes: list[int] = []
     console.err.before_failure = lambda: failed_writes.append(len(console.err.writes))
-    with patch.object(ContentStore, "verify", side_effect=primary):
+    close = ProgressDisplay.__exit__
+
+    def close_display(display: ProgressDisplay, *args: Any) -> Any:
+        """Fail teardown only after the operation's failure notification completed."""
+        if fault == "teardown":
+            assert not display.sink_failed
+            assert display._validation_event.state is ValidationState.FAILED
+            console.err.failure = secondary
+        return close(display, *args)
+
+    with (
+        patch.object(ContentStore, "verify", side_effect=primary),
+        patch.object(ProgressDisplay, "__exit__", close_display),
+    ):
         result, _ = _invoke(runner, console, registry, tmp_path / "out")
     assert result.exit_code == 1 and result.exception is primary
     assert console.displays[0].sink_failed
