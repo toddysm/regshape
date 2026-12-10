@@ -272,7 +272,9 @@ def _pull_with_progress(
 
     Client creation follows preflight. Only the operation boundary catches
     filesystem/domain errors; scenario, final-display and result sinks remain
-    outside it. Transport exception messages can contain signed redirect queries,
+    outside it. A failed observer also disables operation-error formatting, so a
+    secondary notification failure cannot replace the original operation error.
+    Transport exception messages can contain signed redirect queries,
     so their command diagnostic includes only the exception type.
 
     :param download_warnings: Safe status sink kept active even when redraws are suppressed.
@@ -291,7 +293,7 @@ def _pull_with_progress(
             download_status_callback=None if policy.transport == "legacy" else download_warnings.observe,
         )
     except (ArtifactError, AuthError, BlobError, ManifestError, OSError) as error:
-        if observers.error is error:
+        if observers.error is not None:
             raise
         message = (
             f"Transport failed ({type(error).__name__})"

@@ -39,7 +39,7 @@ from regshape.libs.artifacts import (
 )
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.artifacts.native import NativeFilesystem
-from regshape.libs.artifacts.storage import SafeDirectory, SafeFile
+from regshape.libs.artifacts.storage import ContentStore, SafeDirectory, SafeFile
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions, DownloadStats, DownloadStatus
 from regshape.libs.errors import ArtifactError
@@ -182,6 +182,26 @@ def test_validation_sink_failure_preserves_primary_and_never_redraws(
     assert failed_writes == [len(console.err.writes)]
     assert console.displays[0].sink_failed
     assert console.out.text == "" and not list(tmp_path.iterdir())
+    assert all(response.close_calls == 1 for response in registry.responses)
+
+
+@_NATIVE
+def test_validation_error_survives_failed_notification(runner: CliRunner, tmp_path: Path) -> None:
+    """Pull preserves an operation error when its validation failure notification also fails."""
+    root, objects = _graph("simple", "sha256")
+    console, registry = ArtifactConsole(), ObjectRegistry(root, objects)
+    primary = ArtifactError("synthetic validation operation failure")
+    console.err.failure = OSError("synthetic failure notification sink")
+    console.err.failure_when = lambda text: "FAILED" in text
+    failed_writes: list[int] = []
+    console.err.before_failure = lambda: failed_writes.append(len(console.err.writes))
+    with patch.object(ContentStore, "verify", side_effect=primary):
+        result, _ = _invoke(runner, console, registry, tmp_path / "out")
+    assert result.exit_code == 1 and result.exception is primary
+    assert console.displays[0].sink_failed
+    assert failed_writes == [len(console.err.writes)]
+    assert "Error [" not in console.err.text and console.out.text == ""
+    assert not list(tmp_path.iterdir())
     assert all(response.close_calls == 1 for response in registry.responses)
 
 

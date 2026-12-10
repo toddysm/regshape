@@ -752,7 +752,8 @@ def validate(
     explicit subjects and every config/layer from a safe directory/archive
     snapshot. Limits and gzip-tar input require --recursive. --no-progress
     affects only the display and is harmless in shallow mode. Observer/output
-    failures propagate unchanged; expected validation errors retain exit 1.
+    failures propagate unchanged; a failed notification cannot replace the
+    operation error. Healthy-sink expected validation errors retain exit 1.
     """
     values = {
         "max_manifest_bytes": max_manifest_bytes, "max_objects": max_objects,
@@ -788,7 +789,7 @@ def validate(
                 else:
                     validate_layout(layout_path)
             except (ArtifactError, LayoutError, OSError) as error:
-                if observer_error is error:
+                if observer_error is not None:
                     raise
                 raise _LayoutValidationFailure(str(error)) from error
     except _LayoutValidationFailure as exc:

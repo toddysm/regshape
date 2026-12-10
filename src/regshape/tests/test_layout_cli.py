@@ -736,7 +736,8 @@ def test_shallow_validation_never_constructs_progress_or_forwards_callback(tmp_p
     display.assert_not_called()
     operation.assert_called_once_with(str(source))
     result = _runner().invoke(regshape, ["layout", "validate", "--path", str(source), "--json"])
-    assert result.exit_code == 2 and "No such option: --json" in result.stderr
+    assert result.exit_code == 2
+    assert "No such option" in result.stderr and "--json" in result.stderr
 
 
 @pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="Native safe snapshots required")
@@ -758,6 +759,28 @@ def test_recursive_validation_sink_failure_is_not_reformatted_or_redrawn(
         assert isinstance(result.exception, SystemExit)
     else:
         assert result.exception is primary
+    assert console.displays[0].sink_failed
+    assert failed_writes == [len(console.err.writes)]
+    assert "Error [" not in console.err.text and console.out.text == ""
+    assert source.exists()
+
+
+@pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="Native safe snapshots required")
+@pytest.mark.parametrize("error_type", [ArtifactError, LayoutError, OSError])
+def test_recursive_validation_error_survives_failed_notification(
+    tmp_path: Path, error_type: type[Exception],
+) -> None:
+    """A secondary notification sink failure cannot replace the original operation error."""
+    source = _validation_source(tmp_path, False)
+    console = ArtifactConsole(shared=False)
+    primary = error_type("synthetic validation operation failure")
+    console.err.failure = OSError("synthetic failure notification sink")
+    console.err.failure_when = lambda text: "FAILED" in text
+    failed_writes: list[int] = []
+    console.err.before_failure = lambda: failed_writes.append(len(console.err.writes))
+    with patch.object(ContentStore, "verify", side_effect=primary):
+        result = _invoke_validation(source, console, ["--recursive"])
+    assert result.exit_code == 1 and result.exception is primary
     assert console.displays[0].sink_failed
     assert failed_writes == [len(console.err.writes)]
     assert "Error [" not in console.err.text and console.out.text == ""
