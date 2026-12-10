@@ -190,6 +190,57 @@ uniformly, preserving cleanup across resizes. See the
 Uploads and standalone manifests retain their existing layouts and completion
 rules. No worker/part event is promoted to a new terminal row.
 
+#### Opt-in local validation rendering
+
+`ProgressDisplay(validation=True)` adds `observe_validation(event)` for typed
+[`ValidationProgress` observations](../../src/regshape/libs/validation.py).
+This is renderer support only: artifact/layout command integration is a separate
+work item. Default-mode callers retain the behavior above.
+
+Artifact observations bind validation digests to their existing opaque row
+identities and ordinals, including roots whose kind/digest was initially unknown.
+Unknown-kind ordinal reservations are tracked incrementally, without scanning
+retired object history for each new classified row.
+Receipt retirement retains compact receipt facts, not a rate clock. Only
+object observations marked `is_acceptance_pass=True` replace the trailing status
+with `Validating`, then `Completed` after explicit SDK acceptance. The byte
+column keeps received bytes while the same 20-cell bar resets/advances from
+local work. Full bytes, receive-time `Verifying`, preliminary hashing and
+copy completion never imply acceptance. Completed rows cannot reopen.
+For network blobs, same-attempt `received` followed by `verifying` establishes
+completed receipt awaiting the designated local pass: the row becomes
+`Downloaded` and contributes to the waiting count. Genuine receive-time
+`Verifying` before receipt completion and document verification retain their
+existing meaning; full byte counts alone never establish receipt completion.
+
+Standalone object copying uses `Copying` even with a false acceptance marker.
+Its later acceptance hash reuses the same scope/digest identity and ordinal;
+the byte column then describes the current local activity. Other unmarked
+work, including packing, affects only the summary. Summary counters describe
+one pass: compressed input, expanded output, copying and hashing are not added
+to a shared denominator. A passed pass is distinct from overall validation
+success after cleanup. Replayed snapshots cannot move pass bytes, verified-object
+counts or known expanded-output bytes backward, even when input bytes are
+unchanged. Cleanup can still clear decompression-only context.
+
+Scoped bars use square fill with `-` empty cells, retaining ASCII `=`/`-`
+fallback. Download bar/status are bright cyan, local work yellow and accepted
+completion green; failure is red and cancellation yellow. Nonempty `NO_COLOR`
+removes styling. Object/digest styling and column positions stay unchanged;
+scoped object rows omit rate/estimate suffixes. At widths below 23 columns,
+local statuses shorten to `Validate`, `Done` and `Copying`. Scoped compact rows
+reserve eight status cells so byte counters yield space before `Validate` is
+truncated; default-mode rows retain their existing seven-cell reservation.
+
+The viewport reserves a summary line, prioritizes working rows over waiting
+receipts, rotates only oversubscribed work, and reports waiting/hidden-work counts
+(`W`/`H` in compact layouts). A one-line viewport combines activity and counts;
+exceptionally narrow output uses explicit `~` elision rather than wrapping.
+Working rows keep insertion order when they all fit. Compact summaries retain
+activity and advancing byte counts until available width requires elision.
+Existing noninteractive, structured-output, telemetry and diagnostic policies
+also apply to this mode. The renderer never reads content or decides integrity.
+
 The [download status callback](downloads.md#status-and-statistics)
 is separate from byte progress. CLI consumers collect `etag_changed` without a
 live warning, then emit one safe warning after command cleanup/result output,
