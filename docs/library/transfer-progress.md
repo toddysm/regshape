@@ -219,7 +219,9 @@ the byte column then describes the current local activity. Other unmarked
 work, including packing, affects only the summary. Summary counters describe
 one pass: compressed input, expanded output, copying and hashing are not added
 to a shared denominator. A passed pass is distinct from overall validation
-success after cleanup.
+success after cleanup. Replayed snapshots cannot move pass bytes, verified-object
+counts or known expanded-output bytes backward, even when input bytes are
+unchanged. Cleanup can still clear decompression-only context.
 
 Scoped bars use square fill with `-` empty cells, retaining ASCII `=`/`-`
 fallback. Download bar/status are bright cyan, local work yellow and accepted

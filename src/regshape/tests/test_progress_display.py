@@ -415,6 +415,40 @@ def test_validation_summary_keeps_pass_units_unknown_empty_and_parent_outcomes_s
         assert "Validation passed" in terminal.rows[0]
 
 
+@pytest.mark.parametrize("counter", ["objects", "expanded"])
+def test_validation_replayed_snapshots_cannot_regress_independent_counters(counter: str) -> None:
+    """Equal input bytes still allow advancing, but never replayed, object/output progress."""
+    terminal, now = Terminal(encoding="ascii"), [0.0]
+    terminal.resize(240)
+    with ProgressDisplay(
+        stream=terminal, validation=True, columns=lambda: 240, clock=lambda: now[0],
+    ) as display:
+        if counter == "objects":
+            current = _validation(count=32, scope=ValidationScope.PASS, verified=1, objects=2)
+            stale = replace(current, objects_verified=0)
+            advanced = replace(current, objects_verified=2)
+            expected = "2/2 objects verified"
+        else:
+            current = _validation(count=32, scope=ValidationScope.PASS, acceptance=False,
+                                  phase=ValidationPhase.DECOMPRESSING, objects=None, expanded=8192)
+            stale = replace(current, expanded_bytes_completed=4096)
+            advanced = replace(current, expanded_bytes_completed=16384)
+            expected = "16.0 KiB expanded"
+        display.observe_validation(current)
+        frame = terminal.rows[:]
+        now[0] += 1
+        display.observe_validation(stale)
+        assert terminal.rows == frame
+        now[0] += 1
+        display.observe_validation(advanced)
+        assert expected in terminal.rows[0]
+        display.observe_validation(replace(
+            advanced, scope=ValidationScope.VALIDATION, phase=ValidationPhase.CLEANING_UP,
+            expanded_bytes_completed=None,
+        ))
+        assert "cleaning up" in terminal.rows[0]
+
+
 @pytest.mark.parametrize("width", [15, 18, 22])
 def test_validation_compact_received_rows_reserve_full_status(width: int) -> None:
     """Large receipt counters yield space to full compact statuses without moving columns."""

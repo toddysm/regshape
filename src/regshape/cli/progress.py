@@ -619,7 +619,7 @@ class ProgressDisplay:
         can drive local-only rows; all other work stays in the per-pass summary.
         Receipt correlation is invocation-local; standalone keys include the
         validation scope. Repeated terminal and older absolute snapshots do not
-        reopen rows or regress counters.
+        reopen rows or regress byte, verified-object or known expanded counters.
 
         :raises RuntimeError: If validation mode was not enabled.
         :raises TypeError: If the observation is not ValidationProgress.
@@ -638,7 +638,17 @@ class ProgressDisplay:
                 event.scope == ValidationScope.OBJECT
                 and object_identity in self._closed_objects
             )
-            or (previous is not None and event.bytes_completed < previous.bytes_completed)
+            or (
+                previous is not None and (
+                    event.bytes_completed < previous.bytes_completed
+                    or event.objects_verified < previous.objects_verified
+                    or (
+                        event.expanded_bytes_completed is not None
+                        and previous.expanded_bytes_completed is not None
+                        and event.expanded_bytes_completed < previous.expanded_bytes_completed
+                    )
+                )
+            )
         ):
             return
         self._validation_passes[identity] = event
