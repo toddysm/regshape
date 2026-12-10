@@ -199,12 +199,19 @@ work item. Default-mode callers retain the behavior above.
 
 Artifact observations bind validation digests to their existing opaque row
 identities and ordinals, including roots whose kind/digest was initially unknown.
+Unknown-kind ordinal reservations are tracked incrementally, without scanning
+retired object history for each new classified row.
 Receipt retirement retains compact receipt facts, not a rate clock. Only
 object observations marked `is_acceptance_pass=True` replace the trailing status
 with `Validating`, then `Completed` after explicit SDK acceptance. The byte
 column keeps received bytes while the same 20-cell bar resets/advances from
 local work. Full bytes, receive-time `Verifying`, preliminary hashing and
 copy completion never imply acceptance. Completed rows cannot reopen.
+For network blobs, same-attempt `received` followed by `verifying` establishes
+completed receipt awaiting the designated local pass: the row becomes
+`Downloaded` and contributes to the waiting count. Genuine receive-time
+`Verifying` before receipt completion and document verification retain their
+existing meaning; full byte counts alone never establish receipt completion.
 
 Standalone object copying uses `Copying` even with a false acceptance marker.
 Its later acceptance hash reuses the same scope/digest identity and ordinal;
@@ -222,9 +229,11 @@ scoped object rows omit rate/estimate suffixes. At widths below 23 columns,
 local statuses shorten to `Validate`, `Done` and `Copying`.
 
 The viewport reserves a summary line, prioritizes working rows over waiting
-receipts, rotates oversubscribed work, and reports waiting/hidden-work counts
+receipts, rotates only oversubscribed work, and reports waiting/hidden-work counts
 (`W`/`H` in compact layouts). A one-line viewport combines activity and counts;
 exceptionally narrow output uses explicit `~` elision rather than wrapping.
+Working rows keep insertion order when they all fit. Compact summaries retain
+activity and advancing byte counts until available width requires elision.
 Existing noninteractive, structured-output, telemetry and diagnostic policies
 also apply to this mode. The renderer never reads content or decides integrity.
 

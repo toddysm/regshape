@@ -442,6 +442,7 @@ class ProgressDisplay:
             self._cells = (self._cells[0], "-")
         self._retained: dict[_RowKey, _Row] = {}
         self._waiting: dict[_RowKey, _Row] = {}
+        self._unresolved_ordinals: set[int] = set()
         self._receipt_keys: dict[str, _RowKey] = {}
         self._validation_event: ValidationProgress | None = None
         self._validation_passes: dict[tuple[str, str], ValidationProgress] = {}
@@ -751,12 +752,22 @@ class ProgressDisplay:
         Range aggregation belongs to the coordinator; adding absolute snapshots
         would double count. Only the typed local adapter may reactivate a
         retired receipt/copy; stale receipts cannot overwrite local work.
+        Blob verifying after same-attempt received means receipt is complete,
+        not a still-running receive check. Typed acceptance remains separate.
+        Scoped unknown-kind ordinal reservations are updated incrementally.
         """
         scoped = self.validation and event.key[0] in ("artifact", "validation")
         if scoped:
             retained = self._retained.get(event.key)
             if not local and retained is not None and retained.work_completed is not None:
                 return
+            if (
+                not local and event.key[0] == "artifact" and event.kind == "blob"
+                and event.source == "network" and event.phase == TransferPhase.VERIFYING
+                and retained is not None and retained.phase == _ManifestStage.RECEIVED
+                and retained.attempt == event.attempt
+            ):
+                event = replace(event, phase=_ArtifactStage.STORED)
             if local and self._finished.get(event.key) in _AWAITING_VALIDATION:
                 self._finished.pop(event.key)
         if event.key in self._finished:
@@ -779,10 +790,8 @@ class ProgressDisplay:
                         default=0,
                     ) + 1
                 else:
-                    reserved = {
-                        self._indices[key] for key, row in (
-                            self._retained if scoped else self._active
-                        ).items()
+                    reserved = self._unresolved_ordinals if scoped else {
+                        self._indices[key] for key, row in self._active.items()
                         if key[0] in ("artifact", "validation") and row.kind == "unknown"
                     }
                     while index in reserved:
@@ -820,6 +829,10 @@ class ProgressDisplay:
         if scoped:
             self._waiting.pop(event.key, None)
             self._retained[event.key] = event
+            if event.kind == "unknown":
+                self._unresolved_ordinals.add(self._indices[event.key])
+            else:
+                self._unresolved_ordinals.discard(self._indices[event.key])
             if event.key[0] == "artifact" and event.digest is not None:
                 self._receipt_keys[event.digest] = event.key
         self._event = event
@@ -1137,7 +1150,7 @@ class ProgressDisplay:
         return text
 
     def _validation_summary(self, *, hidden: int, waiting: int) -> str:
-        """Format one pass's exact units, never summing copy, expansion or hash work."""
+        """Format one pass's units, retaining activity/bytes before width-based elision."""
         event = self._validation_event
         counts = (
             f" | {waiting} waiting | {hidden} working hidden"
@@ -1170,7 +1183,10 @@ class ProgressDisplay:
                 ValidationState.FAILED: " FAILED",
                 ValidationState.CANCELLED: " Cancelled",
             }.get(event.state, "")
-        title = "Validation" + state + counts + " | " + activity
+        title = (
+            f"Validation{state} W{waiting} H{hidden} | {activity}"
+            if self.columns() < 61 else "Validation" + state + counts + " | " + activity
+        )
         unit = (
             "compressed input read" if event.phase == ValidationPhase.DECOMPRESSING else
             "copied" if event.phase == ValidationPhase.COPYING else "read"
@@ -1202,7 +1218,8 @@ class ProgressDisplay:
         """Prioritize and fairly rotate actual work within the measured viewport.
 
         Received/copy-retired rows may fill spare space, but never hide working
-        objects. One physical line combines current activity and summary counts.
+        objects. Only oversubscribed work rotates; fitting rows retain insertion
+        order. One physical line combines current activity and summary counts.
         """
         rows = list(self._active.values())
         working = [row for row in rows if row.phase in (
@@ -1212,17 +1229,18 @@ class ProgressDisplay:
         waiting = len(self._waiting)
         height = self._terminal_rows()
         capacity = max(1, height - 1)
-        if working:
+        if len(working) > capacity:
             start = self._viewport_offset % len(working)
             working = working[start:] + working[:start]
             self._viewport_offset = (start + capacity) % len(working)
+        else:
+            self._viewport_offset = 0
         selected = working[:capacity]
         hidden = max(0, len(working) - len(selected))
         working_keys = {row.key for row in working}
         selected += [row for row in rows if row.key not in working_keys][:max(0, capacity - len(selected))]
         selected += list(islice(self._waiting.values(), max(0, capacity - len(selected))))
         summary = self._validation_summary(hidden=hidden, waiting=waiting)
-        width = max(0, self.columns() - 1)
         if height == 1:
             activity: _Row | None = None
             if selected and (working or self._validation_event is None):
@@ -1234,8 +1252,6 @@ class ProgressDisplay:
                 summary += f" | {_bytes(row.work_completed if row.work_completed is not None else row.bytes_completed)}"
             self._write_frame([summary], events=[activity], literal=True)
         else:
-            if width < 60:
-                summary = f"{summary.split(' | ', 1)[0]} W{waiting} H{hidden}"
             self._write_frame(
                 [self._text(row) for row in selected] + [summary],
                 events=[*selected, None], literal=True,

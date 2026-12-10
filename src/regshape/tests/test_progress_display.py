@@ -9,7 +9,7 @@ import os
 import re
 import stat
 import threading
-from collections.abc import Iterator
+from collections.abc import ItemsView, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, Literal
@@ -22,7 +22,7 @@ from click.testing import CliRunner
 
 from regshape.cli.downloads import DownloadWarnings
 from regshape.cli.main import regshape
-from regshape.cli.progress import ProgressDisplay
+from regshape.cli.progress import ProgressDisplay, _Row, _RowKey
 from regshape.libs.artifacts.models import ArtifactProgress
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blob, get_blobs
@@ -483,6 +483,142 @@ def test_validation_prioritizes_work_rotates_and_reflows_over_120_waiting_object
         assert len(visible) <= 3 and all(len(row) < 22 for row in visible)
         assert visible[-1].startswith("Validation W113 H")
         assert len(display._indices) == 121
+
+
+def test_validation_ordinals_do_not_rescan_retired_history() -> None:
+    """Classifying objects does bounded bookkeeping; an unresolved retired root still reserves its ordinal."""
+    class InspectedRows(dict[_RowKey, _Row]):
+        """Count retained-history visits without relying on wall-clock performance."""
+
+        inspections = 0
+
+        def items(self) -> ItemsView[_RowKey, _Row]:
+            """Record every entry visited by a full-history items scan."""
+            self.inspections += len(self)
+            return super().items()
+
+    with ProgressDisplay(disabled=True, validation=True) as display:
+        retained = InspectedRows()
+        display._retained = retained
+        display.observe(ArtifactProgress("root", "unknown", "stored", DIGEST, None, 100, 100))
+        for index in range(512):
+            display.observe(ArtifactProgress(
+                f"object-{index}", "index", "stored", f"sha256:{index:064x}", None, 100, 100,
+            ))
+        assert display._indices[("artifact", "object-0")] == 2
+        assert display._indices[("artifact", "object-511")] == 513
+        display.observe_validation(_validation(ValidationState.STARTED, kind="index"))
+        display.observe(ArtifactProgress(
+            "manifest", "manifest", "stored", "sha256:" + "f" * 64, None, 100, 100,
+        ))
+        assert display._indices[("artifact", "root")] == 1
+        assert display._indices[("artifact", "manifest")] == 1
+        assert retained.inspections <= 2 * len(retained)
+
+
+@pytest.mark.parametrize("validation", [False, True])
+def test_validation_deferred_blob_receipts_wait_without_hiding_active_work(validation: bool) -> None:
+    """Only blob received-then-verifying denotes deferred receipt; full counts alone do not."""
+    terminal, now = Terminal(encoding="ascii"), [0.0]
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=5),
+        ProgressDisplay(stream=terminal, validation=validation, columns=lambda: 160,
+                        clock=lambda: now[0]) as display,
+    ):
+        for index in range(120):
+            event = ArtifactProgress(
+                f"receipt-{index}", "blob", "verifying", f"sha256:{index:064x}", "layer", 100, 100,
+            )
+            display.observe(event)
+            if index == 0:
+                assert terminal.rows[0].endswith("Verifying")
+            display.observe(replace(event, phase="received"))
+            display.observe(event)
+        if not validation:
+            assert len(display._active) == 120
+            assert not display._waiting
+            assert terminal.rows[0].endswith("Verifying")
+            return
+        assert not display._active
+        assert len(display._waiting) == 120
+        for kind in ("blob", "manifest"):
+            genuine = ArtifactProgress(kind, kind, "verifying", DIGEST, None, 100, 100)
+            if kind == "manifest":
+                display.observe(replace(genuine, phase="received"))
+            display.observe(genuine)
+            assert display._active[("artifact", kind)].phase == TransferPhase.VERIFYING
+        current = ArtifactProgress(
+            "current", "blob", "transferring", "sha256:" + "f" * 64, "config", 20, 100,
+        )
+        display.observe(current)
+        for _ in range(4):
+            now[0] += 1
+            display.observe(replace(current, bytes_completed=current.bytes_completed + int(now[0])))
+            assert any(row.startswith("Blob 122 (config)") and row.endswith("Downloading")
+                       for row in terminal.rows)
+            assert "120 waiting" in terminal.rows[-1] and "0 working hidden" in terminal.rows[-1]
+        display.observe_validation(_validation(
+            ValidationState.STARTED, digest=f"sha256:{0:064x}",
+        ))
+        assert len(display._waiting) == 119
+        assert any(row.startswith("Blob 1 (layer)") and row.endswith("Validating") for row in terminal.rows)
+
+
+@pytest.mark.parametrize("phase", [
+    ValidationPhase.DECOMPRESSING, ValidationPhase.HASHING, ValidationPhase.PACKING,
+])
+@pytest.mark.parametrize("height", [1, 4])
+def test_validation_narrow_summary_retains_activity_and_advancing_bytes(
+    phase: ValidationPhase, height: int,
+) -> None:
+    """Summary-only local passes remain distinguishable and visibly advance at fifty columns."""
+    terminal, now = Terminal(encoding="ascii"), [0.0]
+    terminal.resize(50)
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=height),
+        ProgressDisplay(stream=terminal, validation=True, columns=lambda: terminal.width,
+                        clock=lambda: now[0]) as display,
+    ):
+        event = _validation(
+            ValidationState.STARTED, count=12, phase=phase, scope=ValidationScope.PASS,
+            acceptance=False, total=None, objects=None,
+        )
+        display.observe_validation(event)
+        row = terminal.rows[-1]
+        activity = {
+            ValidationPhase.DECOMPRESSING: "decompressing",
+            ValidationPhase.HASHING: "hashing",
+            ValidationPhase.PACKING: "packing archive",
+        }[phase]
+        assert activity in row and "12 B" in row
+        now[0] += 1
+        display.observe_validation(replace(event, bytes_completed=24))
+        assert "24 B" in terminal.rows[-1] and terminal.rows[-1] != row
+        assert all(len(line) < 50 for line in terminal.rows)
+        assert len(terminal.rows) <= height
+
+
+def test_validation_fitting_work_keeps_insertion_order_after_rotation_and_resize() -> None:
+    """Rotation is limited to oversubscribed work; fitting rows have a stable visible order."""
+    terminal, now, height = Terminal(encoding="ascii"), [0.0], [6]
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", side_effect=lambda: height[0]),
+        ProgressDisplay(stream=terminal, validation=True, columns=lambda: terminal.width,
+                        clock=lambda: now[0]) as display,
+    ):
+        for index in range(3):
+            display.observe_validation(_validation(
+                ValidationState.STARTED, digest=f"sha256:{index:064x}", total=300, objects=3,
+            ))
+        expected = [f"Blob {index} " for index in range(1, 4)]
+        for size in (6, 3, 6):
+            height[0] = size
+            for _ in range(3):
+                now[0] += 1
+                display._draw(force=True)
+                if size == 6:
+                    rows = [row for row in terminal.rows if row.endswith("Validating")]
+                    assert [row[:7] for row in rows] == expected
 
 
 @pytest.mark.parametrize("reason", ["disabled", "structured", "nonterminal", "telemetry"])
