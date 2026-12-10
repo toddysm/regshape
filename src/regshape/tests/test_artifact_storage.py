@@ -711,23 +711,23 @@ def test_blob_trusted_size_checked_before_writes(tmp_path: Path, actual: bytes, 
 
 @pytest.mark.parametrize("observer", ["none", "no-op", "rendered"])
 def test_large_blob_is_streamed_with_bounded_heap(tmp_path: Path, observer: str) -> None:
-    """Content and observer modes stay below the existing three-mebibyte traced heap budget."""
+    """Content and the full observer lifetime stay below the existing three-mebibyte heap budget."""
     import tracemalloc
     from regshape.tests.benchmark_validation_progress import observer_scope
 
     config = b"a" * (12 * 1024 * 1024)
     root = document(config=edge(config))
     registry = Registry(root, {address(config): config})
-    with observer_scope(observer, counted=True) as (callback, receipt, _, _):
-        tracemalloc.start()
-        try:
+    tracemalloc.start()
+    try:
+        with observer_scope(observer, counted=True) as (callback, receipt, _, _):
             result = pull_artifact(
                 registry, "repo", "moving", tmp_path / "out",
                 validation_callback=callback, progress_callback=receipt,
             )
-            _, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
     assert result.bytes_stored == len(config) + len(root)
     assert peak < 3 * 1024 * 1024
 

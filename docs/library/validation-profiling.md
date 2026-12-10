@@ -214,6 +214,10 @@ is a draw that actually writes output, not a coalesced draw attempt.
 Rendered receipt callbacks are included for pull paths only. No rendered
 5% guarantee is asserted.
 
+The separate 12 MiB streaming regression retains its 3 MiB traced-heap limit.
+Tracing covers observer construction, the operation, teardown and final draw
+before the peak is read, so rendered shutdown cannot escape that limit.
+
 Observed byte/read/write/seek/graph counts must match across all three modes;
 a mismatch reports `extra-work`. Validation callback counts need not match:
 the production 100 ms coalescer can emit different counts as rendering and
