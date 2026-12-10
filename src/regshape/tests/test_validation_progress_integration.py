@@ -7,10 +7,14 @@ Only bounded synthetic content, native temporary storage and loopback are used.
 
 from __future__ import annotations
 
+import json
 import os
 import threading
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
+from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -26,6 +30,7 @@ from regshape.libs.validation import (
     ValidationScope,
     ValidationState,
 )
+from regshape.tests import benchmark_validation_progress as profiling
 from regshape.tests.artifact_fixtures import Registry, address, document, edge
 from regshape.tests.benchmark_validation_progress import (
     PAIRED_CASES,
@@ -45,9 +50,16 @@ NATIVE = pytest.mark.skipif(os.name == "nt", reason="Native artifact storage req
 @NATIVE
 @pytest.mark.parametrize("case", PAIRED_CASES)
 @pytest.mark.parametrize("shape", ["chunk-boundary", "shared"])
-def test_observer_modes_preserve_real_work(case: str, shape: str) -> None:
-    """Disabled/no-op/rendered paths have identical content, hash, graph and read-call counts."""
-    measurements = [sample(case, shape, observer=mode) for mode in ("none", "no-op", "rendered")]
+def test_observer_modes_preserve_real_work(
+    case: str, shape: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Work stays identical even when observer modes cross different coalescing intervals."""
+    measurements = []
+    for mode in ("none", "no-op", "rendered"):
+        clock = count(step=1.0) if mode == "rendered" else count(step=0.0)
+        with monkeypatch.context() as timing:
+            timing.setattr("regshape.libs.validation.monotonic", clock.__next__)
+            measurements.append(sample(case, shape, observer=mode))
     assert all(value["cleanup_verified"] for value in measurements)
     assert all(work_signature(value) == work_signature(measurements[0]) for value in measurements)
     disabled, noop, rendered = measurements
@@ -56,7 +68,8 @@ def test_observer_modes_preserve_real_work(case: str, shape: str) -> None:
         assert not noop["validation_observer_applicable"]
         assert noop["validation_callback_count"] == rendered["validation_callback_count"] == 0
     else:
-        assert noop["validation_callback_count"] == rendered["validation_callback_count"] > 0
+        assert noop["validation_callback_count"] > 0
+        assert rendered["validation_callback_count"] > 0
         assert noop["rendered_frames"] == 0
         assert rendered["rendered_frames"] > 0
         assert rendered["rendered_characters"] > 0
@@ -96,6 +109,97 @@ def test_timing_samples_exclude_tracing_and_io_probes() -> None:
     assert measured["peak_python_traced_bytes"] is None
     assert measured["validation_callback_count"] is None
     assert measured["wall_seconds"] > 0 and measured["process_cpu_seconds"] > 0
+
+
+@NATIVE
+def test_rendered_metrics_include_observer_teardown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Final display time, traced allocations, output counts and I/O share the same boundary."""
+    original = ProgressDisplay.__exit__
+    clocks = [0.0, 0.0]
+    finished = False
+    io_calls = 0
+
+    def finish(display: ProgressDisplay, *args):
+        """Charge controlled teardown-only time and memory before the actual final draw."""
+        nonlocal finished
+        assert tracemalloc.is_tracing()
+        allocation = bytearray(2 * 1024 * 1024)
+        clocks[0] += 3.0
+        clocks[1] += 2.0
+        result = original(display, *args)
+        display.stream.write("final diagnostic")
+        assert len(allocation) == 2 * 1024 * 1024
+        finished = True
+        return result
+
+    def disk_io() -> dict[str, int]:
+        """Require post-operation I/O collection to occur after display finalization."""
+        nonlocal io_calls
+        io_calls += 1
+        if io_calls == 2:
+            assert finished
+        return {"read_bytes": 0, "write_bytes": int(finished)}
+
+    monkeypatch.setattr(ProgressDisplay, "__exit__", finish)
+    monkeypatch.setattr(profiling, "physical_io", disk_io)
+    monkeypatch.setattr(profiling, "time", SimpleNamespace(
+        perf_counter=lambda: clocks[0], process_time=lambda: clocks[1],
+        perf_counter_ns=lambda: int(clocks[0] * 1e9),
+        process_time_ns=lambda: int(clocks[1] * 1e9),
+    ))
+    result = sample("directory-snapshot", "chunk-boundary", observer="rendered")
+    assert result["wall_seconds"] == 3.0 and result["process_cpu_seconds"] == 2.0
+    assert result["peak_python_traced_bytes"] >= 2 * 1024 * 1024
+    assert result["rendered_frames"] > 0 and result["rendered_characters"] > 0
+    assert result["kernel_storage_io_bytes"]["write_bytes"] == 1
+
+
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize("changed", [False, True])
+def test_reports_capture_identity_before_workers_outside_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paired: bool, changed: bool,
+) -> None:
+    """Both CLI modes retain pre-run provenance and invalidate changed-source data from any cwd."""
+    monkeypatch.chdir(tmp_path)
+    snapshots = []
+    fingerprint = {"driver": "initial"}
+
+    def hashes() -> dict[str, str]:
+        """Return synthetic source digests and record whether a worker already changed them."""
+        snapshots.append(dict(fingerprint))
+        return dict(fingerprint)
+
+    def worker(command: list[str]) -> str:
+        """Return bounded synthetic timings while simulating source edits after capture."""
+        assert snapshots, "Sampling began without source provenance"
+        if changed:
+            fingerprint["driver"] = "changed"
+        return json.dumps([{"wall_seconds": 1.0}] if "--timing" in command else {"observed": {}})
+
+    output = tmp_path / "report.json"
+    args = ["profiling", "--output", str(output), "--samples", "7" if paired else "1"]
+    if paired:
+        args.append("--paired")
+    monkeypatch.setattr(profiling, "SHAPES", {"chunk-boundary": 65_537})
+    monkeypatch.setattr(profiling, "CASES", ("directory-publication",))
+    monkeypatch.setattr(profiling, "PAIRED_CASES", ("directory-publication",))
+    monkeypatch.setattr(profiling, "source_identity", hashes)
+    monkeypatch.setattr(profiling, "_run_sample", worker)
+    monkeypatch.setattr("sys.argv", args)
+    if changed:
+        with pytest.raises(SystemExit) as caught:
+            profiling.main()
+        assert caught.value.code == 1
+    else:
+        profiling.main()
+    result = json.loads(output.read_text())
+    assert result["source_sha256"] == {"driver": "initial"}
+    assert result["final_candidate"]["source_sha256"] == fingerprint
+    assert result["source_consistent"] is not changed
+    assert len(result["candidate_revision"]) == 40
+    assert snapshots[0] == {"driver": "initial"} and len(snapshots) == 2
+    if paired:
+        assert result["gates"][0]["status"] == ("source-changed" if changed else "passed")
 
 
 @NATIVE

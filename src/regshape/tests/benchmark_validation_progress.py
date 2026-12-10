@@ -518,6 +518,9 @@ def peak_rss_bytes() -> int:
 def sample(case: str, shape: str, *, observer: str = "none", probes: bool = True) -> dict:
     """Measure one bounded path; all setup is outside probes and all owned storage is cleaned.
 
+    Observer construction is outside the measurement; teardown/final draws
+    finish inside the timing, tracing and I/O boundary on success or failure.
+
     :param observer: Disabled, true no-op, or separately measured production rendering.
     :param probes: Enable stream/hash/tracing probes; false isolates wall/CPU timing.
     :raises ValueError: For an unknown path/mode or unsupported platform, before fixture effects.
@@ -550,7 +553,10 @@ def sample(case: str, shape: str, *, observer: str = "none", probes: bool = True
                 for digest, raw in fixture["objects"].items():
                     store.put(digest, raw)
             wrapper = (root / "layout" / "index.json").read_bytes()
-            with observer_scope(observer, counted=probes) as (callback, receipt, counts, sink):
+            with ExitStack() as observing:
+                callback, receipt, counts, sink = observing.enter_context(
+                    observer_scope(observer, counted=probes),
+                )
                 io_before = physical_io()
                 if probes:
                     tracemalloc.start()
@@ -561,6 +567,7 @@ def sample(case: str, shape: str, *, observer: str = "none", probes: bool = True
                         if probes:
                             measurement.enter_context(meter.observe())
                             measurement.enter_context(meter.phase(case))
+                        measurement.enter_context(observing.pop_all())
                         if client is not None:
                             result = operations.pull_artifact(
                                 client, "repo", "moving", root / "out",
@@ -631,6 +638,26 @@ def source_identity() -> dict:
     paths.extend([source / "libs" / "validation.py", source / "cli" / "progress.py"])
     return {str(path.relative_to(source)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in paths}
+
+
+def candidate_identity() -> dict:
+    """Snapshot revision, tracked dirtiness and source hashes from this installed checkout.
+
+    Git discovery is relative to the driver, never the caller's working
+    directory. Capture before launching workers so unavailable provenance
+    fails before sampling, then compare again before returning the report.
+    """
+    directory = Path(__file__).resolve().parent
+    return {
+        "candidate_revision": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=directory, text=True,
+        ).strip(),
+        "tracked_worktree_dirty": bool(subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=directory, text=True,
+        )),
+        "source_sha256": source_identity(),
+    }
 
 
 def _run_sample(command: list[str], *, timeout: float = 120) -> str:
@@ -708,10 +735,13 @@ def paired_report(repetitions: int) -> dict:
 
     Each timing worker executes at most twenty bounded operations, with setup
     excluded from every timed interval. Resource probes are separate fresh
-    processes. A failed operation aborts explicitly rather than becoming data.
+    processes. Capture provenance before sampling and retain the final identity
+    separately; a changed checkout invalidates every gate without discarding data.
+    A failed operation aborts explicitly rather than becoming data.
     """
     if not 1 <= repetitions <= 20:
         raise ValueError("Repetitions must be between 1 and 20")
+    candidate = candidate_identity()
     timing, resources, gates = [], [], []
     for shape in SHAPES:
         for case in PAIRED_CASES:
@@ -754,12 +784,15 @@ def paired_report(repetitions: int) -> dict:
                 "identical_observed_work": identical_work,
                 "observer_applicable": case != "directory-publication",
             })
+    final_candidate = candidate_identity()
+    consistent = candidate == final_candidate
+    if not consistent:
+        for gate in gates:
+            gate["status"] = "source-changed"
     return {
         "schema_version": 2, "purpose": "W7 paired overhead and separate rendered resource evidence",
-        "candidate_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-        "tracked_worktree_dirty": bool(subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=no"], text=True)),
-        "source_sha256": source_identity(),
+        **candidate,
+        "final_candidate": final_candidate, "source_consistent": consistent,
         "protocol": PROTOCOL,
         "environment": {
             "platform": sys.platform, "os_release": platform.release(),
@@ -820,6 +853,7 @@ def main() -> None:
         if any(result["status"] != "passed" for result in report["gates"]):
             raise SystemExit(1)
         return
+    candidate = candidate_identity()
     samples = []
     for shape in SHAPES:
         for case in CASES:
@@ -829,13 +863,11 @@ def main() -> None:
                 value = json.loads(_run_sample(command))
                 samples.append({**value, "sample": number + 1,
                                 "command": ["python", *command[1:]]})
+    final_candidate = candidate_identity()
     report = {
         "schema_version": 1, "purpose": "W1 baseline, not a performance acceptance result",
-        "candidate_revision": subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True).strip(),
-        "tracked_worktree_dirty": bool(subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=no"], text=True)),
-        "source_sha256": source_identity(),
+        **candidate,
+        "final_candidate": final_candidate, "source_consistent": candidate == final_candidate,
         "environment": {
             "platform": sys.platform, "os_release": platform.release(),
             "machine": platform.machine(), "python": platform.python_version(),
@@ -855,6 +887,8 @@ def main() -> None:
     with args.output.open("x", encoding="utf-8") as output:
         json.dump(report, output, indent=2)
         output.write("\n")
+    if not report["source_consistent"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

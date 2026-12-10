@@ -183,7 +183,8 @@ bounded operations by default (one through twenty may be selected), averaging
 their operation wall times into **one** paired sample. Setup, filesystem
 identification, source preparation, probe installation and final fixture
 removal are outside each timed interval. Operation-owned cleanup remains inside
-the operation. Wall/process CPU times exclude stream monkeypatches and Python
+the operation, as does observer teardown (including the final display draw).
+Wall/process CPU times exclude stream monkeypatches and Python
 allocation tracing; the no-op callback does not count or retain events.
 These are whole-path timings, not isolated hash-loop costs or cold-cache results.
 The host may be shared; no exclusive CPU or storage reservation is claimed.
@@ -202,14 +203,19 @@ disabled, no-op and rendered callbacks separately, including actual callback
 and frame counts, stream/hash/graph work, traced Python peaks, resident
 high-water, kernel I/O, wall and process CPU distributions. These resource
 timings **include** probes and are not the no-op acceptance numerator or
-denominator. Rendering uses the production display at 120 columns/eight rows
+denominator. Observer finalization completes before wall/CPU/heap and kernel I/O
+readings, so final-frame counts and resource costs cover the same lifetime.
+Rendering uses the production display at 120 columns/eight rows
 with a counting terminal that retains no transcript/event history. A frame
 is a draw that actually writes output, not a coalesced draw attempt.
 Rendered receipt callbacks are included for pull paths only. No rendered
 5% guarantee is asserted.
 
 Observed byte/read/write/seek/graph counts must match across all three modes;
-a mismatch reports `extra-work`. Isolated directory publication has no
+a mismatch reports `extra-work`. Validation callback counts need not match:
+the production 100 ms coalescer can emit different counts as rendering and
+scheduling change, but each applicable observer must receive callbacks.
+Isolated directory publication has no
 validation callback API, so its applicability flag is false and observed
 callback counts are zero, not missing instrumentation. It is still measured
 and gated; callbacks are not invented at that boundary.
@@ -218,11 +224,19 @@ uninstrumented timing samples use `null`/`not-counted-timing` rather than
 inventing callback counts.
 
 The report is exclusively created and retained even when a gate is not met;
-the driver exits 1 for any over-budget, inconclusive or extra-work result.
+the driver exits 1 for any over-budget, inconclusive, extra-work or
+`source-changed` result.
 Operation/setup failures propagate explicitly. Existing 120-second worker
 timeouts and parent-owned cleanup still apply. The report binds the exact
-candidate and driver/library/renderer source hashes, platform, filesystem,
-timer, raw samples and cache conditions.
+candidate and driver/library/renderer source hashes **before** workers run,
+plus platform, filesystem, timer, raw samples and cache conditions. Git
+discovery is anchored to the driver checkout, so invocation from another
+directory is supported. Both paired and baseline reports retain the ending
+identity as `final_candidate` and compare it with the starting identity via
+`source_consistent`. A mismatch invalidates all paired gates as `source-changed`
+and exits 1 without discarding the report; a baseline mismatch also exits 1.
+These snapshots detect endpoint changes, not edits reverted between snapshots;
+keep the measured checkout unchanged throughout the run.
 
 Integration tests compare actual observer-mode I/O on all seven paths and both
 fixtures. A real paused hash additionally checks an unchanged five-row terminal,
