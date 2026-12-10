@@ -399,7 +399,8 @@ class ProgressDisplay:
     Artifact pulls and blob downloads share padded, color-independent columns;
     uploads and standalone manifest commands retain their existing layouts.
     ``validation=True`` opts artifact/local rows into SDK-driven acceptance,
-    separate local bar work, phase colors and a rotating, summary-bounded view.
+    separate local bar work, phase colors and a rotating view. Receipt work
+    has no summary; local aggregate context appears above the object rows.
     It does not enable validation or change command success.
     """
 
@@ -1176,19 +1177,14 @@ class ProgressDisplay:
             text = text[:start] + click.style(text[start:end], fg=color) + text[end:]
         return text
 
-    def _validation_summary(self, *, hidden: int, waiting: int) -> str:
+    def _validation_summary(
+        self, event: ValidationProgress, *, hidden: int, waiting: int,
+    ) -> str:
         """Format one pass's units, retaining activity/bytes before width-based elision."""
-        event = self._validation_event
         counts = (
             f" | {waiting} waiting | {hidden} working hidden"
             if self.columns() >= 140 else f" | W{waiting} H{hidden}"
         )
-        if event is None:
-            activity = (
-                " - " + self._text(self._event).rsplit("  ", 1)[-1].lower()
-                if self._event is not None else ""
-            )
-            return "Receipt" + activity + counts
         activity = {
             ValidationPhase.PREPARING: "preparing",
             ValidationPhase.DECOMPRESSING: "decompressing",
@@ -1246,7 +1242,8 @@ class ProgressDisplay:
 
         Received/copy-retired rows may fill spare space, but never hide working
         objects. Only oversubscribed work rotates; fitting rows retain insertion
-        order. One physical line combines current activity and summary counts.
+        order. Receipt work uses the full height without a summary. Local-only
+        frames put aggregate context first, combining it with work at height one.
         """
         rows = list(self._active.values())
         working = [row for row in rows if row.phase in (
@@ -1255,7 +1252,10 @@ class ProgressDisplay:
         )]
         waiting = len(self._waiting)
         height = self._terminal_rows()
-        capacity = max(1, height - 1)
+        event = self._validation_event
+        if any(row.work_completed is None and row.phase not in _TERMINAL for row in rows):
+            event = None
+        capacity = max(1, height - (event is not None))
         if len(working) > capacity:
             start = self._viewport_offset % len(working)
             working = working[start:] + working[:start]
@@ -1267,10 +1267,15 @@ class ProgressDisplay:
         working_keys = {row.key for row in working}
         selected += [row for row in rows if row.key not in working_keys][:max(0, capacity - len(selected))]
         selected += list(islice(self._waiting.values(), max(0, capacity - len(selected))))
-        summary = self._validation_summary(hidden=hidden, waiting=waiting)
+        if event is None:
+            self._write_frame(
+                [self._text(row) for row in selected], events=selected, literal=True,
+            )
+            return
+        summary = self._validation_summary(event, hidden=hidden, waiting=waiting)
         if height == 1:
             activity: _Row | None = None
-            if selected and (working or self._validation_event is None):
+            if selected and working:
                 row = selected[0]
                 activity = row
                 text = self._text(row)
@@ -1280,8 +1285,8 @@ class ProgressDisplay:
             self._write_frame([summary], events=[activity], literal=True)
         else:
             self._write_frame(
-                [self._text(row) for row in selected] + [summary],
-                events=[*selected, None], literal=True,
+                [summary] + [self._text(row) for row in selected],
+                events=[None, *selected], literal=True,
             )
 
     def _draw(self, *, force: bool) -> None:

@@ -17,6 +17,10 @@
   `Downloading` -> `Downloaded` -> `Validating` -> `Completed`.
   This supersedes persistent combined receipt/validation labels, phase-specific
   fill characters and `Verified` as the final row status. Phase colors remain.
+- Usability correction: on 2026-12-10, the owner approved
+  [#323](https://github.com/toddysm/regshape/issues/323): remove the persistent
+  receipt summary/footer and put local aggregate context above active rows.
+  This changes presentation only; performance/usability acceptance remains pending.
 - Publication scope: the owner requested a ready-for-review design pull
   request on 2026-12-08. Publish this document, navigation and the Planned
   inventory row using normal hosted checks. Experience approval and design
@@ -272,12 +276,18 @@ having a green bar with command success.
 
 #### Viewport, completion and accessibility
 
-The display reserves an aggregate/activity summary and prioritizes rows doing
-work over rows awaiting validation. Received objects fold into a count but keep
+Receipt frames reserve no aggregate/activity line: object rows use the full
+viewport without a persistent footer. While receipt work is active, hide local
+aggregate context (including previous-pass observations); concurrent local
+object work retains its own row. Local-only frames place an aggregate/activity
+header above object rows, never below them. Summary-only preparation, discovery
+and packing remain visible without active receipt work.
+The display prioritizes rows doing work over rows awaiting validation.
+Received objects fold into a count but keep
 their identity in invocation state. When selected for validation, they reappear
 with their original ordinal; the renderer never scrolls back to edit old
 terminal history. If more working rows exist than fit, a bounded rotating
-selection prevents starvation and a summary names how many are hidden.
+selection prevents starvation; the local header names how many are hidden.
 
 Resizing reflows the current block using existing compact column layouts.
 Drop optional digest detail, then the bar/total/object detail as existing width

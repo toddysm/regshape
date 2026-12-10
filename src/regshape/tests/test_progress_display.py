@@ -222,17 +222,17 @@ def test_validation_same_row_snapshots_keep_columns_and_receipt_bytes(
             ValidationState.STARTED, digest=digest, kind="index", size=size, total=size,
         )
         display.observe_validation(start)
-        assert terminal.rows[0][44:66] == "[" + "-" * 20 + "]"
-        assert terminal.rows[0][68:91].strip() == "10.7 KiB / 10.7 KiB"
+        assert terminal.rows[1][44:66] == "[" + "-" * 20 + "]"
+        assert terminal.rows[1][68:91].strip() == "10.7 KiB / 10.7 KiB"
         now[0] = 1
         display.observe_validation(replace(start, state=ValidationState.ADVANCED,
                                           bytes_completed=9400, object_bytes_completed=9400))
-        snapshots.append(terminal.rows[0])
+        snapshots.append(terminal.rows[1])
         now[0] = 2
         full = replace(start, state=ValidationState.ADVANCED,
                        bytes_completed=size, object_bytes_completed=size)
         display.observe_validation(full)
-        assert terminal.rows[0].endswith("Validating")
+        assert terminal.rows[1].endswith("Validating")
         display.observe_validation(replace(full, state=ValidationState.PASSED, objects_verified=1))
         snapshots.append(terminal.rows[0])
         for row, cells, status in zip(
@@ -289,7 +289,7 @@ def test_validation_full_bytes_or_empty_content_never_establish_success(
     with ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160) as display:
         event = _validation(ValidationState.STARTED, size=size, total=size)
         display.observe_validation(event)
-        assert terminal.rows[0][44:66] == "[" + "-" * 20 + "]"
+        assert terminal.rows[1][44:66] == "[" + "-" * 20 + "]"
         display.observe_validation(replace(event, state=state, bytes_completed=size, object_bytes_completed=size))
         assert terminal.rows[0].endswith(status)
         assert terminal.rows[0][44:66] == "[" + ("=" if size else "-") * 20 + "]"
@@ -312,17 +312,17 @@ def test_validation_local_copy_then_hash_reuses_row_and_scope_identity() -> None
             now[0] += 1
             display.observe_validation(replace(copy, state=ValidationState.ADVANCED,
                                               bytes_completed=count, object_bytes_completed=count))
-            assert terminal.rows[0].startswith("Blob 1 ")
-            assert terminal.rows[0].endswith("Copying")
-            assert f"{count} B / 100 B" in terminal.rows[0]
+            assert terminal.rows[1].startswith("Blob 1 ")
+            assert terminal.rows[1].endswith("Copying")
+            assert f"{count} B / 100 B" in terminal.rows[1]
         display.observe_validation(replace(copy, state=ValidationState.PASSED,
                                           bytes_completed=100, object_bytes_completed=100))
         assert not display._active and "Completed" not in terminal.getvalue()
         start = _validation(ValidationState.STARTED, pass_id="a", role="layer")
         display.observe_validation(start)
-        assert terminal.rows[0].startswith("Blob 1 (layer)")
-        assert terminal.rows[0][44:66] == "[" + "-" * 20 + "]"
-        assert "0 B / 100 B" in terminal.rows[0] and terminal.rows[0].endswith("Validating")
+        assert terminal.rows[1].startswith("Blob 1 (layer)")
+        assert terminal.rows[1][44:66] == "[" + "-" * 20 + "]"
+        assert "0 B / 100 B" in terminal.rows[1] and terminal.rows[1].endswith("Validating")
         display.observe_validation(replace(start, state=ValidationState.PASSED,
                                           bytes_completed=100, object_bytes_completed=100, objects_verified=1))
         display.observe_validation(replace(start, validation_id="another", pass_id="same-digest"))
@@ -363,17 +363,23 @@ def test_validation_mixed_kind_sizes_keep_shared_columns_through_acceptance(
             digest = f"sha256:{index + 1:012x}" + "a" * 52
             receipt = ArtifactProgress(str(index), kind, "stored", digest, role, size, size)
             display.observe(receipt)
-            fields = next(row for row in terminal.rows if digest[:19] in row)[:93]
+            fields = next(
+                row for row in terminal.rows if row.startswith(kind.title()) and digest[:19] in row
+            )[:93]
             started = _validation(
                 ValidationState.STARTED, digest=digest, size=size, total=size, pass_id=str(index),
             )
             display.observe_validation(started)
-            row = next(row for row in terminal.rows if digest[:19] in row)
+            row = next(
+                row for row in terminal.rows if row.startswith(kind.title()) and digest[:19] in row
+            )
             assert row[:44] == fields[:44] and row[66:93] == fields[66:93]
             assert row[44:66] == "[" + "-" * 20 + "]" and row[93:] == "Validating"
             display.observe_validation(replace(started, state=ValidationState.PASSED,
                                               bytes_completed=size, object_bytes_completed=size))
-            row = next(row for row in terminal.rows if digest[:19] in row)
+            row = next(
+                row for row in terminal.rows if row.startswith(kind.title()) and digest[:19] in row
+            )
             assert row[:44] == fields[:44] and row[66:93] == fields[66:93]
             assert row[44:66] == "[" + "=" * 20 + "]" and row[93:] == "Completed"
         rows = [row for row in terminal.rows if row.endswith("Completed")]
@@ -463,7 +469,7 @@ def test_validation_compact_received_rows_reserve_full_status(width: int) -> Non
                                          source="network"))
         start = _validation(ValidationState.STARTED, pass_id="acceptance", size=size, total=size)
         display.observe_validation(start)
-        validation_row = terminal.rows[0]
+        validation_row = terminal.rows[1]
         assert validation_row.endswith("Validate")
         display.observe_validation(replace(start, state=ValidationState.PASSED,
                                           bytes_completed=size, object_bytes_completed=size,
@@ -504,6 +510,99 @@ def test_validation_compact_rows_and_single_line_are_explicitly_bounded(width: i
             assert any(row.endswith("~") for row in terminal.rows if row)
 
 
+@pytest.mark.parametrize("height", [1, 3])
+@pytest.mark.parametrize("no_color", [False, True])
+def test_validation_receipt_frames_use_full_height_without_summary(
+    height: int, no_color: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Receipt-only frames spend every available line on work, with no anchored summary."""
+    monkeypatch.setenv("NO_COLOR", "1" if no_color else "")
+    terminal, now = Terminal(encoding="ascii"), [0.0]
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=height),
+        ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160,
+                        clock=lambda: now[0]) as display,
+    ):
+        for index in range(5):
+            display.observe(ArtifactProgress(
+                str(index), "blob", "transferring", f"sha256:{index:064x}", "layer", 20, 100,
+            ))
+        seen = set()
+        for _ in range(5):
+            now[0] += 1
+            display._draw(force=True)
+            rows = [row for row in terminal.rows if row]
+            assert len(rows) == height
+            assert all(row.startswith("Blob") and row.endswith("Downloading") for row in rows)
+            seen.update(row.split("  ", 1)[0].strip() for row in rows)
+        assert seen == {f"Blob {index} (layer)" for index in range(1, 6)}
+        assert "Receipt" not in terminal.getvalue() and "Validation" not in terminal.getvalue()
+        assert ("\x1b[96mDownloading\x1b[0m" in terminal.getvalue()) is not no_color
+
+
+@pytest.mark.parametrize("no_color", [False, True])
+def test_validation_context_moves_above_rows_and_clears_on_receipt_resume(
+    no_color: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Local context heads the live block, survives resize/diagnostics and never trails downloads."""
+    monkeypatch.setenv("NO_COLOR", "1" if no_color else "")
+    terminal, now, height = Terminal(encoding="ascii"), [0.0], [4]
+    terminal.write("prior diagnostic\n")
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", side_effect=lambda: height[0]),
+        ProgressDisplay(stream=terminal, validation=True, columns=lambda: terminal.width,
+                        clock=lambda: now[0]) as display,
+    ):
+        receipt = ArtifactProgress("first", "blob", "stored", DIGEST, "layer", 100, 100)
+        display.observe(receipt)
+        event = _validation(ValidationState.STARTED, count=25)
+        display.observe_validation(event)
+        assert terminal.rows[1].startswith("Validation")
+        assert "25 B / 100 B read" in terminal.rows[1]
+        assert terminal.rows[2].startswith("Blob 1 (layer)") and terminal.rows[2].endswith("Validating")
+        terminal.resize(22, active_rows=len(display._rendered_lines))
+        height[0] = 2
+        display._draw(force=True)
+        display.write_diagnostic("worker warning\n")
+        assert terminal.rows[:2] == ["prior diagnostic", "worker warning"]
+        rows = [row for row in terminal.rows[2:] if row]
+        assert len(rows) == 2 and all(len(row) < 22 for row in rows)
+        assert rows[0].startswith("Validation") and rows[1].endswith("Validate")
+        late = ArtifactProgress("late", "blob", "transferring", "sha256:" + "f" * 64,
+                                "layer", 10, 100)
+        display.observe(late)
+        rows = [row for row in terminal.rows[2:] if row]
+        assert len(rows) == 2 and all(not row.startswith("Validation") for row in rows)
+        assert any(row.endswith("Pulling") for row in rows)
+        display.observe(replace(late, phase="stored", bytes_completed=100))
+        rows = [row for row in terminal.rows[2:] if row]
+        assert rows[0].startswith("Validation") and rows[1].endswith("Validate")
+        assert display._indices[("artifact", "first")] == 1
+        assert display._indices[("artifact", "late")] == 2
+
+
+@pytest.mark.parametrize("phase", [
+    ValidationPhase.DECOMPRESSING, ValidationPhase.HASHING, ValidationPhase.PACKING,
+])
+def test_validation_summary_only_pass_yields_to_receipt_frames(phase: ValidationPhase) -> None:
+    """Local-only passes retain their units, but neither live nor passed context anchors receipt rows."""
+    terminal = Terminal(encoding="ascii")
+    with ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160) as display:
+        event = _validation(
+            ValidationState.STARTED, count=12, phase=phase, scope=ValidationScope.PASS,
+            acceptance=False, total=None, objects=None,
+        )
+        display.observe_validation(event)
+        assert terminal.rows[0].startswith("Validation") and "12 B" in terminal.rows[0]
+        receipt = ArtifactProgress("next", "blob", "transferring", DIGEST, "layer", 20, 100)
+        display.observe(receipt)
+        assert len([row for row in terminal.rows if row]) == 1
+        assert terminal.rows[0].startswith("Blob 1 (layer)") and terminal.rows[0].endswith("Downloading")
+        display.observe_validation(replace(event, state=ValidationState.PASSED))
+        assert len([row for row in terminal.rows if row]) == 1
+        assert terminal.rows[0].endswith("Downloading")
+
+
 def test_validation_prioritizes_work_rotates_and_reflows_over_120_waiting_objects() -> None:
     """Waiting receipts keep compact identity; every oversubscribed worker gets bounded screen time."""
     terminal, now, height = Terminal(encoding="ascii"), [0.0], [5]
@@ -528,12 +627,13 @@ def test_validation_prioritizes_work_rotates_and_reflows_over_120_waiting_object
             display._draw(force=True)
             rows = [row for row in terminal.rows if row]
             assert len(rows) <= height[0]
-            assert rows[-1].startswith("Validation")
-            assert "113 waiting" in rows[-1] and "3 working hidden" in rows[-1]
+            assert rows[0].startswith("Validation")
+            assert "113 waiting" in rows[0] and "3 working hidden" in rows[0]
             seen.update(row.split("  ", 1)[0].strip() for row in rows if row.endswith("Validating"))
         assert seen == {f"Blob {index} (layer)" for index in range(1, 8)}
-        display.observe(ArtifactProgress("late", "blob", "transferring", "sha256:" + "f" * 64,
-                                         "config", 20, 100))
+        late = ArtifactProgress("late", "blob", "transferring", "sha256:" + "f" * 64,
+                                "config", 20, 100)
+        display.observe(late)
         display._draw(force=True)
         assert any(row.endswith(("Downloading", "Validating")) for row in terminal.rows)
         terminal.resize(22, active_rows=len(display._rendered_lines))
@@ -541,7 +641,11 @@ def test_validation_prioritizes_work_rotates_and_reflows_over_120_waiting_object
         display._draw(force=True)
         visible = [row for row in terminal.rows if row]
         assert len(visible) <= 3 and all(len(row) < 22 for row in visible)
-        assert visible[-1].startswith("Validation W113 H")
+        assert not any(row.startswith("Validation") for row in visible)
+        display.observe(replace(late, phase="stored", bytes_completed=100))
+        visible = [row for row in terminal.rows if row]
+        assert visible[0].startswith("Validation W114 H")
+        assert len(visible) <= 3 and all(len(row) < 22 for row in visible)
         assert len(display._indices) == 121
 
 
@@ -616,7 +720,7 @@ def test_validation_deferred_blob_receipts_wait_without_hiding_active_work(valid
             display.observe(replace(current, bytes_completed=current.bytes_completed + int(now[0])))
             assert any(row.startswith("Blob 122 (config)") and row.endswith("Downloading")
                        for row in terminal.rows)
-            assert "120 waiting" in terminal.rows[-1] and "0 working hidden" in terminal.rows[-1]
+            assert not any(row.startswith(("Receipt", "Validation")) for row in terminal.rows)
         display.observe_validation(_validation(
             ValidationState.STARTED, digest=f"sha256:{0:064x}",
         ))
@@ -1336,7 +1440,7 @@ def test_validation_diagnostics_cannot_interleave_a_live_frame(first_writer: str
     write = terminal.write
 
     def pause_frame(text: str) -> int:
-        """Pause one frame after its first row, before its summary/footprint is complete."""
+        """Pause one frame during its first row, before its recorded footprint is complete."""
         if "warning" in text and frame_started.is_set() and not release_frame.is_set():
             interleaved_diagnostics.append(text)
         count = write(text)

@@ -373,7 +373,7 @@ def test_validation_frames_coordinate_partial_diagnostics_and_receipt_substates(
         receipt = _observation(kind="blob", digest=address(b"layer"), role="layer", total=100)
         display.observe(receipt)
         assert terminal.rows[0].endswith("Preparing")
-        assert "Receipt - preparing" in terminal.rows[-1]
+        assert len([row for row in terminal.rows if row]) == 1
         receipt = replace(receipt, phase="transferring", bytes_completed=75)
         display.observe(receipt)
         retry = replace(receipt, phase="preparing", attempt=2, bytes_completed=0)

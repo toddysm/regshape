@@ -342,6 +342,14 @@ Very narrow rows use `IN`/`MN`/`BN` (kind plus ordinal, such as `I1`,
 ends in `~`. Progress reserves the final terminal column to avoid wrapping.
 Resizing clears the previous live block without erasing earlier diagnostics.
 
+For `artifact pull` with local validation, downloading has no persistent summary
+underneath the layer rows. When receipt work is no longer active, local
+validation/preparation context appears **above** its object rows, not as a footer.
+Concurrent local object work still has its own row while other objects download.
+This mode uses `-` empty cells, omits rate/estimate suffixes and colors bars/statuses
+by phase; `blob get` retains the neutral bars/statuses illustrated above.
+See the [local validation renderer contract](../library/transfer-progress.md#opt-in-local-validation-rendering).
+
 ## Read a progress row
 
 Each blob has **one persistent row**, not a line for every state. Byte updates,

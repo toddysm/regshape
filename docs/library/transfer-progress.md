@@ -194,8 +194,8 @@ rules. No worker/part event is promoted to a new terminal row.
 
 `ProgressDisplay(validation=True)` adds `observe_validation(event)` for typed
 [`ValidationProgress` observations](../../src/regshape/libs/validation.py).
-This is renderer support only: artifact/layout command integration is a separate
-work item. Default-mode callers retain the behavior above.
+`artifact pull` and recursive `layout validate` enable this mode.
+Default-mode callers retain the behavior above.
 
 Artifact observations bind validation digests to their existing opaque row
 identities and ordinals, including roots whose kind/digest was initially unknown.
@@ -232,9 +232,15 @@ local statuses shorten to `Validate`, `Done` and `Copying`. Scoped compact rows
 reserve eight status cells so byte counters yield space before `Validate` is
 truncated; default-mode rows retain their existing seven-cell reservation.
 
-The viewport reserves a summary line, prioritizes working rows over waiting
-receipts, rotates only oversubscribed work, and reports waiting/hidden-work counts
-(`W`/`H` in compact layouts). A one-line viewport combines activity and counts;
+Receipt frames use the full viewport for object rows, without a persistent
+summary or reserved footer. While any receipt row is active, local aggregate
+context is hidden, including a previous pass's last observation; mixed local
+object work remains visible in its own row. Local-only frames put the current
+aggregate/activity summary **above** the object rows and report waiting/hidden-work
+counts (`W`/`H` in compact layouts). Summary-only discovery, decompression and
+packing remain visible when receipt work is not active. The viewport prioritizes
+working rows over waiting receipts and rotates only oversubscribed work.
+A one-line local viewport combines activity and counts;
 exceptionally narrow output uses explicit `~` elision rather than wrapping.
 Working rows keep insertion order when they all fit. Compact summaries retain
 activity and advancing byte counts until available width requires elision.
