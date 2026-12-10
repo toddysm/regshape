@@ -154,6 +154,7 @@ def test_rendered_metrics_include_observer_teardown(monkeypatch: pytest.MonkeyPa
     assert result["kernel_storage_io_bytes"]["write_bytes"] == 1
 
 
+@NATIVE
 @pytest.mark.parametrize("paired", [False, True])
 @pytest.mark.parametrize("changed", [False, True])
 def test_reports_capture_identity_before_workers_outside_checkout(
