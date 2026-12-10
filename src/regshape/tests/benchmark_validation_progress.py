@@ -67,7 +67,7 @@ SHAPES = {"chunk-boundary": 65_537, "shared": 1_048_593}
 PROTOCOL = {
     "status": "measured-only-with-paired-option",
     "minimum_pairs_per_fixture_path": 7,
-    "pair_order": ["no-callback,no-op", "no-op,no-callback"],
+    "pair_order": ["none,no-op", "no-op,none"],
     "median_no_op_overhead_limit_percent": 5,
     "formula": "100 * (median(no_op_seconds) / median(no_callback_seconds) - 1)",
     "progress_only_content_reads_scans": 0,
@@ -108,9 +108,13 @@ def observer_scope(mode: str, *, counted: bool):
     Timing no-op callbacks do no additional work. Resource samples count actual
     invocations separately, and rendered frames count draws that write output.
     No callback or content/event history is installed for disabled observations.
+
+    :raises ValueError: For an unsupported mode, naming the value and allowed modes.
     """
     if mode not in OBSERVERS:
-        raise ValueError("Unknown validation observer")
+        raise ValueError(
+            f"Unknown validation observer {mode!r}; expected one of: {', '.join(OBSERVERS)}",
+        )
     counts = {"validation": 0, "receipt": 0}
     sink = _Terminal()
     with ExitStack() as stack:
@@ -737,6 +741,7 @@ def paired_report(repetitions: int) -> dict:
     excluded from every timed interval. Resource probes are separate fresh
     processes. Capture provenance before sampling and retain the final identity
     separately; a changed checkout invalidates every gate without discarding data.
+    Timing groups retain the integer repetition count and separate raw samples.
     A failed operation aborts explicitly rather than becoming data.
     """
     if not 1 <= repetitions <= 20:
@@ -760,7 +765,8 @@ def paired_report(repetitions: int) -> dict:
                     timing.append({
                         "case": case, "shape": shape, "pair": number + 1,
                         "order": list(order), "observer": mode,
-                        "command": ["python", *command[1:]], "repetitions": raw,
+                        "command": ["python", *command[1:]], "repetitions": repetitions,
+                        "repetition_samples": raw,
                     })
                 pairs.append(pair)
             probes = []

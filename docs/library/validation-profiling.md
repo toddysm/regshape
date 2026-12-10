@@ -180,7 +180,10 @@ The original six paths and byte-identical fixtures remain, with pooled serial
 pull added alongside parallel and legacy pulls. For each shape/path, seven
 fresh-process pairs alternate disabled/no-op order. Each worker performs five
 bounded operations by default (one through twenty may be selected), averaging
-their operation wall times into **one** paired sample. Setup, filesystem
+their operation wall times into **one** paired sample. Protocol order metadata
+uses the actual observer labels `none,no-op` and `no-op,none`; each timing group
+stores the integer count in `repetitions` and the full raw list in
+`repetition_samples`. Setup, filesystem
 identification, source preparation, probe installation and final fixture
 removal are outside each timed interval. Operation-owned cleanup remains inside
 the operation, as does observer teardown (including the final display draw).

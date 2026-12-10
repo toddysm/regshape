@@ -111,6 +111,14 @@ def test_timing_samples_exclude_tracing_and_io_probes() -> None:
     assert measured["wall_seconds"] > 0 and measured["process_cpu_seconds"] > 0
 
 
+def test_unknown_observer_diagnostic_lists_value_and_supported_modes() -> None:
+    """Direct helper failures identify the rejected mode and actionable alternatives."""
+    with pytest.raises(ValueError, match="typo") as caught:
+        with profiling.observer_scope("typo", counted=False):
+            pytest.fail("An unsupported observer entered its resource scope")
+    assert all(mode in str(caught.value) for mode in profiling.OBSERVERS)
+
+
 @NATIVE
 def test_rendered_metrics_include_observer_teardown(monkeypatch: pytest.MonkeyPatch) -> None:
     """Final display time, traced allocations, output counts and I/O share the same boundary."""
@@ -175,7 +183,10 @@ def test_reports_capture_identity_before_workers_outside_checkout(
         assert snapshots, "Sampling began without source provenance"
         if changed:
             fingerprint["driver"] = "changed"
-        return json.dumps([{"wall_seconds": 1.0}] if "--timing" in command else {"observed": {}})
+        if "--timing" in command:
+            repetitions = int(command[command.index("--repetitions") + 1])
+            return json.dumps([{"wall_seconds": 1.0} for _ in range(repetitions)])
+        return json.dumps({"observed": {}})
 
     output = tmp_path / "report.json"
     args = ["profiling", "--output", str(output), "--samples", "7" if paired else "1"]
@@ -201,6 +212,9 @@ def test_reports_capture_identity_before_workers_outside_checkout(
     assert snapshots[0] == {"driver": "initial"} and len(snapshots) == 2
     if paired:
         assert result["gates"][0]["status"] == ("source-changed" if changed else "passed")
+        for group in result["timing_samples"]:
+            assert group["repetitions"] == len(group["repetition_samples"]) == 5
+            assert ",".join(group["order"]) in result["protocol"]["pair_order"]
 
 
 @NATIVE
