@@ -25,7 +25,6 @@ import pytest
 import requests
 from click.testing import CliRunner, Result
 
-from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
 from regshape.libs.artifacts import (
@@ -40,10 +39,12 @@ from regshape.libs.artifacts import (
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.artifacts.native import NativeFilesystem
 from regshape.libs.artifacts.storage import SafeDirectory, SafeFile
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions, DownloadStats, DownloadStatus
 from regshape.libs.errors import ArtifactError
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.transport.download import _DownloadAdapter
+from regshape.libs.validation import ValidationPhase, ValidationScope, ValidationState
 from regshape.tests.artifact_fixtures import (
     StreamResponse,
     address,
@@ -71,6 +72,7 @@ from regshape.tests.test_manifest_cli_progress import (
 from regshape.tests.test_manifest_cli_progress import (
     reset_telemetry as reset_telemetry,  # noqa: PLC0414 - isolate shared telemetry
 )
+from regshape.tests.test_progress_display import _validation
 
 _NATIVE = pytest.mark.skipif(
     sys.platform not in ("linux", "darwin"),
@@ -195,6 +197,138 @@ def _observation(
 ) -> ArtifactProgress:
     """Build validated observations for deterministic renderer-only tests."""
     return ArtifactProgress(identity, kind, phase, digest, role, count, total, attempt, source)
+
+
+@pytest.mark.parametrize("source", ["network", "embedded", "local"])
+@pytest.mark.parametrize("kind", ["index", "manifest", "blob"])
+def test_validation_frames_bind_retired_receipts_and_ignore_discovery_packing_and_stale_events(
+    source: str, kind: str,
+) -> None:
+    """Only marked SDK object facts accept; opaque IDs, receipt states and identical phases do not."""
+    terminal, now = Frames(), [0.0]
+    terminal.width = 220
+    digest = address(b"opaque-root")
+    with ProgressDisplay(
+        stream=terminal, validation=True, columns=lambda: terminal.width, clock=lambda: now[0],
+    ) as display:
+        receipt = _observation(identity="root\x1b[2J\n", source=source)
+        display.observe(receipt)
+        ordinal = display._indices[("artifact", receipt.transfer_id)]
+        for state, count in (("transferring", 25), ("received", 100), ("verifying", 100), ("stored", 100)):
+            now[0] += 1
+            receipt = replace(receipt, kind=kind, digest=digest, phase=state,
+                              bytes_completed=count, total_bytes=100,
+                              role="config" if kind == "blob" else None)
+            display.observe(receipt)
+            assert not any(row.endswith(("Validating", "Completed")) for row in terminal.rows)
+        expected = "Downloaded" if source == "network" else f"Stored ({source})"
+        assert any(row.endswith(expected) for row in terminal.rows)
+        receipt_row = next(row for row in terminal.rows if row.startswith(kind.title()))
+        preliminary = _validation(
+            ValidationState.PASSED, count=100, digest=digest, acceptance=False,
+            pass_id="final-looking\x1b[2J\n", verified=1,
+        )
+        display.observe_validation(preliminary)
+        assert next(row for row in terminal.rows if row.startswith(kind.title())) == receipt_row
+        assert "root\x1b[2J\n" not in terminal.getvalue()
+        assert "final-looking" not in terminal.getvalue()
+        accepted = _validation(
+            ValidationState.STARTED, digest=digest, pass_id="unrelated-copy-label",
+        )
+        display.observe_validation(accepted)
+        row = next(row for row in terminal.rows if row.startswith(kind.title()))
+        assert row.endswith("Validating") and "[--------------------]" in row
+        assert "100 B / 100 B" in row
+        display.observe(replace(receipt, phase="verifying", bytes_completed=20))
+        assert next(row for row in terminal.rows if row.startswith(kind.title())) == row
+        now[0] += 1
+        advanced = replace(accepted, state=ValidationState.ADVANCED,
+                           bytes_completed=80, object_bytes_completed=80)
+        display.observe_validation(advanced)
+        before_stale = terminal.getvalue()
+        display.observe_validation(replace(advanced, bytes_completed=40, object_bytes_completed=40))
+        assert terminal.getvalue() == before_stale
+        passed = replace(advanced, state=ValidationState.PASSED, bytes_completed=100,
+                         object_bytes_completed=100, objects_verified=1)
+        display.observe_validation(passed)
+        completed_row = next(row for row in terminal.rows if row.startswith(kind.title()))
+        assert completed_row.endswith("Completed")
+        for repeated in (passed, accepted, preliminary):
+            display.observe_validation(repeated)
+        packing = replace(
+            preliminary, validation_id="packing-scope", pass_id="not-a-name-heuristic",
+            phase=ValidationPhase.PACKING, state=ValidationState.STARTED,
+            bytes_completed=0, object_bytes_completed=0, objects_verified=0,
+        )
+        display.observe_validation(packing)
+        assert "packing archive" in terminal.rows[-1] and digest[:19] in terminal.rows[-1]
+        rows = [row for row in terminal.rows if row.startswith(kind.title())]
+        assert rows == [completed_row]
+        assert display._indices[("artifact", receipt.transfer_id)] == ordinal
+        assert len(display._indices) == 1 and not display._active
+        assert "/s" not in completed_row
+
+
+def test_validation_frames_coordinate_partial_diagnostics_and_receipt_substates() -> None:
+    """A partial diagnostic delays repaint, not facts; retry/skip semantics survive local activation."""
+    terminal, now = Frames(), [0.0]
+    with ProgressDisplay(
+        stream=terminal, validation=True, columns=lambda: 160, clock=lambda: now[0],
+    ) as display:
+        receipt = _observation(kind="blob", digest=address(b"layer"), role="layer", total=100)
+        display.observe(receipt)
+        assert terminal.rows[0].endswith("Preparing")
+        assert "Receipt - preparing" in terminal.rows[-1]
+        receipt = replace(receipt, phase="transferring", bytes_completed=75)
+        display.observe(receipt)
+        retry = replace(receipt, phase="preparing", attempt=2, bytes_completed=0)
+        display.observe(retry)
+        display.observe(receipt)
+        assert "0 B / 100 B" in terminal.rows[0]
+        display.observe(replace(retry, phase="skipped"))
+        assert terminal.rows[0].endswith("Already present; skipped")
+        start = _validation(ValidationState.STARTED, digest=receipt.digest or "")
+        display.write_diagnostic("diagnostic in progress")
+        display.observe_validation(start)
+        display.observe_validation(replace(start, state=ValidationState.PASSED,
+                                          bytes_completed=100, object_bytes_completed=100))
+        assert terminal.rows[-1] == "diagnostic in progress"
+        display.write_diagnostic(" finished\n")
+        rows = [row for row in terminal.rows if row]
+        assert rows[0] == "diagnostic in progress finished"
+        assert len([row for row in rows if row.endswith("Completed")]) == 1
+        assert not display._active
+        final = replace(start, scope=ValidationScope.VALIDATION, state=ValidationState.FAILED,
+                        bytes_completed=100, object_bytes_completed=100)
+        display.observe_validation(final)
+        assert "Validation FAILED" in terminal.rows[-1]
+        assert any(row.endswith("Completed") for row in terminal.rows)
+
+
+def test_validation_frames_discover_kind_and_role_after_receipt_retirement() -> None:
+    """Retired unresolved roots reserve ordinals; SDK role discovery enriches, rather than replaces, rows."""
+    terminal = Frames()
+    root, other, blob = address(b"root"), address(b"other"), address(b"blob")
+    with ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160) as display:
+        display.observe(_observation(
+            identity="unknown", phase="stored", digest=root, count=2, total=2, source="embedded",
+        ))
+        display.observe(_observation(
+            identity="index", kind="index", phase="stored", digest=other, count=100, total=100,
+        ))
+        assert any(row.startswith("Index 2 ") for row in terminal.rows)
+        display.observe_validation(_validation(
+            ValidationState.PASSED, count=2, size=2, total=2, digest=root, kind="index",
+        ))
+        assert any(row.startswith("Index 1 ") and row.endswith("Completed") for row in terminal.rows)
+        display.observe(_observation(
+            identity="blob", kind="blob", phase="stored", digest=blob, count=100, total=100,
+        ))
+        display.observe_validation(_validation(
+            ValidationState.STARTED, digest=blob, role="layer", aggregate=2, total=102,
+        ))
+        assert any(row.startswith("Blob 1 (layer)") and row.endswith("Validating") for row in terminal.rows)
+        assert len(display._indices) == 3
 
 
 @_NATIVE
