@@ -144,6 +144,7 @@ jobs:
           src/regshape/tests/test_manifest_download.py
           src/regshape/tests/test_manifest_progress.py
           src/regshape/tests/test_validation_progress.py
+          src/regshape/tests/test_validation_progress_integration.py
           src/regshape/tests/test_transport_client.py
           src/regshape/tests/test_client_middleware_integration.py
           src/regshape/tests/test_auth_challenge_origin.py
@@ -181,6 +182,7 @@ jobs:
           src/regshape/tests/test_telemetry_log_file.py
           src/regshape/tests/test_version.py
           src/regshape/tests/test_validation_progress.py
+          src/regshape/tests/test_validation_progress_integration.py
           src/regshape/tests/test_version_cli.py
           src/regshape/tests/test_telemetry_cli.py
           src/regshape/tests/test_download_validation.py
@@ -236,6 +238,7 @@ jobs:
           src/regshape/tests/test_download_coordinator.py
           src/regshape/tests/test_download_workers.py
           src/regshape/tests/test_validation_progress.py
+          src/regshape/tests/test_validation_progress_integration.py
           src/regshape/tests/test_artifact_storage.py
           src/regshape/tests/test_layout_operations.py
           src/regshape/tests/test_artifact_download.py

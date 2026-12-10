@@ -4,7 +4,9 @@
 
 Work item [#307](https://github.com/toddysm/regshape/issues/307) establishes the
 bounded baseline for the [approved validation-progress design](../../specs/validation-progress.md).
-It does not implement validation observations or certify their overhead.
+That historical baseline does not certify callback overhead. Work item
+[#313](https://github.com/toddysm/regshape/issues/313) extends the same driver
+with current-head paired timing and separate observed/rendered measurements.
 The [driver](../../src/regshape/tests/benchmark_validation_progress.py) exercises
 production library paths without modifying their integrity or publication rules.
 No existing benchmark inputs, fixtures, thresholds or resource approvals change.
@@ -131,7 +133,7 @@ large performance job.
 
 ## Callback comparison protocol (W7 gate, not a W1 result)
 
-Validation callbacks are not implemented at this baseline. Their count is
+In the retained W1 baseline, validation callbacks were not implemented. Their count is
 `null` with an explicit `not-implemented` status, not a fabricated measured
 zero. No external receipt callback or renderer is installed; those counts
 are zero. Existing internal progress-dispatch attempts are still counted.
@@ -160,9 +162,76 @@ six paths, or obtain approval for a different bounded fixture set:
    overhead blocks W7/close-out until corrected or explicitly amended by the
    owner. Do not relax the threshold or select only fast fixtures.
 
-The report's `future_callback_protocol` records this contract as unmeasured.
+The historical report's `future_callback_protocol` records this contract as unmeasured.
 W1 does not claim Linux certification from a local macOS run, validation
 callback performance, operator acceptance or overall feature completion.
+
+## Current-head integration and paired measurements (W7)
+
+Run the integration cases and the seven-pair protocol separately:
+
+```sh
+python -m pytest -q src/regshape/tests/test_validation_progress_integration.py
+python -m regshape.tests.benchmark_validation_progress \
+  --paired --samples 7 --repetitions 5 --output /tmp/validation-paired.json
+```
+
+The original six paths and byte-identical fixtures remain, with pooled serial
+pull added alongside parallel and legacy pulls. For each shape/path, seven
+fresh-process pairs alternate disabled/no-op order. Each worker performs five
+bounded operations by default (one through twenty may be selected), averaging
+their operation wall times into **one** paired sample. Setup, filesystem
+identification, source preparation, probe installation and final fixture
+removal are outside each timed interval. Operation-owned cleanup remains inside
+the operation. Wall/process CPU times exclude stream monkeypatches and Python
+allocation tracing; the no-op callback does not count or retain events.
+These are whole-path timings, not isolated hash-loop costs or cold-cache results.
+The host may be shared; no exclusive CPU or storage reservation is claimed.
+
+The exact median-ratio gate remains **at most 5%**. To avoid accepting noisy
+small-fixture results, the driver also resamples the seven complete pairs
+2,000 times using a fixed seed and retains a 95% bootstrap interval. A point
+estimate above budget is `over-budget`; a within-budget estimate whose upper
+bound exceeds 5% is `inconclusive`. Only an upper bound within budget passes.
+Floating-point boundary comparisons allow only 1e-12 percentage points of
+representational tolerance, not an expanded budget. Every pair and repetition
+is retained; no fast-sample selection or silent retry is used.
+
+Three additional fresh-process resource samples per observer mode measure
+disabled, no-op and rendered callbacks separately, including actual callback
+and frame counts, stream/hash/graph work, traced Python peaks, resident
+high-water, kernel I/O, wall and process CPU distributions. These resource
+timings **include** probes and are not the no-op acceptance numerator or
+denominator. Rendering uses the production display at 120 columns/eight rows
+with a counting terminal that retains no transcript/event history. A frame
+is a draw that actually writes output, not a coalesced draw attempt.
+Rendered receipt callbacks are included for pull paths only. No rendered
+5% guarantee is asserted.
+
+Observed byte/read/write/seek/graph counts must match across all three modes;
+a mismatch reports `extra-work`. Isolated directory publication has no
+validation callback API, so its applicability flag is false and observed
+callback counts are zero, not missing instrumentation. It is still measured
+and gated; callbacks are not invented at that boundary.
+Normal baseline runs now report measured disabled counts of zero, while
+uninstrumented timing samples use `null`/`not-counted-timing` rather than
+inventing callback counts.
+
+The report is exclusively created and retained even when a gate is not met;
+the driver exits 1 for any over-budget, inconclusive or extra-work result.
+Operation/setup failures propagate explicitly. Existing 120-second worker
+timeouts and parent-owned cleanup still apply. The report binds the exact
+candidate and driver/library/renderer source hashes, platform, filesystem,
+timer, raw samples and cache conditions.
+
+Integration tests compare actual observer-mode I/O on all seven paths and both
+fixtures. A real paused hash additionally checks an unchanged five-row terminal,
+119 waiting receipts, partial bytes, absent output and no scope success;
+resumption and operation-side cancellation are checked in color and monochrome.
+This frozen-read test is **not** the uncoached owner exercise: all three owner
+answers, a deliberately long runnable hash, revision and capture remain
+required in both modes. Missing owner participation stays pending. Local macOS
+evidence does not certify Linux/Windows or replace required hosted checks.
 
 ## Retained macOS baseline
 

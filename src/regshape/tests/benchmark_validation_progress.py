@@ -3,7 +3,7 @@
 Run as a module with --output for fresh-process raw samples. Test-only wrappers
 count successful binary stream reads/writes and hashlib input, NOT physical
 device traffic. Timings include instrumentation; nested process-CPU spans overlap.
-No validation callback exists yet, so this driver cannot certify callback overhead.
+Paired timing excludes these probes; rendered/resource samples run separately.
 No existing benchmark fixture, threshold or approval is reused or modified.
 """
 
@@ -16,10 +16,12 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import random
 import signal
+import statistics
 import subprocess
 import sys
 import tarfile
@@ -27,11 +29,11 @@ import tempfile
 import threading
 import time
 import tracemalloc
-from importlib.metadata import version
 from collections import Counter, defaultdict
 from contextlib import ExitStack, contextmanager
 from functools import wraps
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
 from pathlib import Path
 from typing import BinaryIO
 from unittest.mock import patch
@@ -40,22 +42,30 @@ from requests.sessions import Session
 from urllib3.response import HTTPResponse
 
 from regshape.libs.artifacts import archive, download, operations
-from regshape.libs.artifacts.graph import GraphPlan, OCI_INDEX, OCI_MANIFEST, VerifiedGraph
+from regshape.libs.artifacts.graph import (
+    OCI_INDEX,
+    OCI_MANIFEST,
+    GraphPlan,
+    VerifiedGraph,
+)
 from regshape.libs.artifacts.models import ArtifactLimits
 from regshape.libs.artifacts.storage import ContentStore, SafeDirectory
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions
 from regshape.libs.manifests.download import _DownloadFile
 from regshape.libs.transport import RegistryClient, TransportConfig
+from regshape.libs.validation import ValidationProgress
 from regshape.tests.artifact_fixtures import address, document, edge, write_layout
 
 CASES = (
     "parallel-pull", "legacy-pull", "directory-publication", "archive-packing",
     "directory-snapshot", "archive-snapshot",
 )
+PAIRED_CASES = (*CASES, "sequential-pull")
+OBSERVERS = ("none", "no-op", "rendered")
 SHAPES = {"chunk-boundary": 65_537, "shared": 1_048_593}
 PROTOCOL = {
-    "status": "not-measured-instrumentation-not-implemented",
+    "status": "measured-only-with-paired-option",
     "minimum_pairs_per_fixture_path": 7,
     "pair_order": ["no-callback,no-op", "no-op,no-callback"],
     "median_no_op_overhead_limit_percent": 5,
@@ -64,6 +74,83 @@ PROTOCOL = {
     "rendering": "measure separately; no rendered 5% guarantee",
     "noise_policy": "inconclusive blocks W7; increase bounded repetitions only within approval",
 }
+
+
+class _Terminal(io.StringIO):
+    """Count rendered output without retaining text, frames or content-sized history."""
+
+    encoding = "utf-8"
+
+    def __init__(self) -> None:
+        """Start bounded scalar counters; this borrowed sink has no operating-system handle."""
+        super().__init__()
+        self.writes = self.characters = self.frames = 0
+
+    def isatty(self) -> bool:
+        """Enable production rendering explicitly for this synthetic terminal."""
+        return True
+
+    def write(self, text: str) -> int:
+        """Count accepted output, never buffer the rendered transcript."""
+        self.writes += 1
+        self.characters += len(text)
+        return len(text)
+
+
+def _noop(event: ValidationProgress) -> None:
+    """Accept an SDK observation without counting, retaining or rendering it."""
+
+
+@contextmanager
+def observer_scope(mode: str, *, counted: bool):
+    """Yield callback/display and scalar counts; import the CLI only in rendered mode.
+
+    Timing no-op callbacks do no additional work. Resource samples count actual
+    invocations separately, and rendered frames count draws that write output.
+    No callback or content/event history is installed for disabled observations.
+    """
+    if mode not in OBSERVERS:
+        raise ValueError("Unknown validation observer")
+    counts = {"validation": 0, "receipt": 0}
+    sink = _Terminal()
+    with ExitStack() as stack:
+        display = None
+        if mode == "rendered":
+            from regshape.cli.progress import ProgressDisplay
+
+            display = ProgressDisplay(
+                stream=sink, validation=True, columns=lambda: 120, total_blobs=None,
+            )
+            draw = display._draw
+
+            def drawing(*, force=False):
+                """Count actual frame writes, excluding coalesced draw attempts."""
+                before = sink.writes
+                result = draw(force=force)
+                sink.frames += int(sink.writes != before)
+                return result
+
+            stack.enter_context(patch.object(display, "_draw", drawing))
+            stack.enter_context(patch.object(display, "_terminal_rows", return_value=8))
+            stack.enter_context(display)
+
+        def validation(event):
+            """Count resource-only callback invocations and forward real SDK facts."""
+            if counted:
+                counts["validation"] += 1
+            if display is not None:
+                display.observe_validation(event)
+
+        def receipt(event):
+            """Forward receipt facts only for the separately measured rendered mode."""
+            counts["receipt"] += 1
+            if display is not None:
+                display.observe(event)
+
+        callback = None if mode == "none" else (
+            validation if counted or display is not None else _noop
+        )
+        yield callback, receipt if display is not None else None, counts, sink
 
 
 class _RusageV2(ctypes.Structure):
@@ -225,8 +312,8 @@ class Meter:
         self.local = threading.local()
         self.thread = threading.get_ident()
         self.lock = threading.Lock()
-        self.counts = defaultdict(Counter)
-        self.spans = []
+        self.counts: dict[str, Counter[str]] = defaultdict(Counter)
+        self.spans: list[dict[str, str | int | float]] = []
 
     def add(self, key: str, amount: int) -> None:
         """Increment the current phase atomically, including downloader worker activity."""
@@ -428,13 +515,18 @@ def peak_rss_bytes() -> int:
     return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
-def sample(case: str, shape: str) -> dict:
+def sample(case: str, shape: str, *, observer: str = "none", probes: bool = True) -> dict:
     """Measure one bounded path; all setup is outside probes and all owned storage is cleaned.
 
-    :raises ValueError: For an unknown path or unsupported platform, before fixture effects.
+    :param observer: Disabled, true no-op, or separately measured production rendering.
+    :param probes: Enable stream/hash/tracing probes; false isolates wall/CPU timing.
+    :raises ValueError: For an unknown path/mode or unsupported platform, before fixture effects.
     :raises AssertionError: If the real operation violates graph or cleanup expectations.
     """
-    if case not in CASES or shape not in SHAPES or sys.platform not in ("darwin", "linux"):
+    if (
+        case not in PAIRED_CASES or shape not in SHAPES or observer not in OBSERVERS
+        or sys.platform not in ("darwin", "linux")
+    ):
         raise ValueError("A fixed profiling path/shape and native Linux/macOS are required")
     with tempfile.TemporaryDirectory(prefix="regshape-w1-") as temporary:
         root = Path(temporary).resolve()
@@ -451,61 +543,83 @@ def sample(case: str, shape: str) -> dict:
             if case in ("archive-packing", "directory-publication"):
                 parent = resources.enter_context(SafeDirectory.open(root))
             if case == "directory-publication":
+                assert parent is not None
                 namespace = resources.enter_context(SafeDirectory.private_namespace(parent))
                 staging = namespace.temporary()
                 store = ContentStore(staging, writable=True)
                 for digest, raw in fixture["objects"].items():
                     store.put(digest, raw)
             wrapper = (root / "layout" / "index.json").read_bytes()
-            io_before = physical_io()
-            tracemalloc.start()
-            try:
-                with meter.observe(), meter.phase(case):
-                    if client is not None:
-                        result = operations.pull_artifact(
-                            client, "repo", "moving", root / "out",
-                            download_options=DownloadOptions(
-                                transport="legacy" if case == "legacy-pull" else "pooled",
-                                concurrency=1 if case == "legacy-pull" else 3,
-                                ranges_per_blob=1,
-                            ),
-                        )
-                        assert result.bytes_stored == fixture["source_expectations"]["unique_content_bytes"]
-                    elif case == "directory-publication":
-                        operations._publish(parent, staging, "out", wrapper)
-                    elif case == "archive-packing":
-                        archive.write_archive(snapshot.store, snapshot.graph, wrapper,
-                                              parent, "out", ArtifactLimits())
-                    else:
-                        with operations.snapshot_layout(
-                            root / ("layout" if case == "directory-snapshot" else "fixture.tar.gz")
-                        ) as verified:
-                            graph = verified.graph
-                        assert len(graph.objects) == fixture["source_expectations"]["unique_objects"]
-                        assert graph.reused_references == fixture["source_expectations"]["reused_references"]
-                _, peak_python = tracemalloc.get_traced_memory()
-            finally:
-                tracemalloc.stop()
-            io_after = physical_io()
+            with observer_scope(observer, counted=probes) as (callback, receipt, counts, sink):
+                io_before = physical_io()
+                if probes:
+                    tracemalloc.start()
+                wall, cpu = time.perf_counter(), time.process_time()
+                peak_python = None
+                try:
+                    with ExitStack() as measurement:
+                        if probes:
+                            measurement.enter_context(meter.observe())
+                            measurement.enter_context(meter.phase(case))
+                        if client is not None:
+                            result = operations.pull_artifact(
+                                client, "repo", "moving", root / "out",
+                                download_options=DownloadOptions(
+                                    transport="legacy" if case == "legacy-pull" else "pooled",
+                                    concurrency=1 if case != "parallel-pull" else 3,
+                                    ranges_per_blob=1,
+                                ),
+                                validation_callback=callback, progress_callback=receipt,
+                            )
+                            assert result.bytes_stored == fixture["source_expectations"]["unique_content_bytes"]
+                        elif case == "directory-publication":
+                            assert parent is not None and staging is not None
+                            operations._publish(parent, staging, "out", wrapper)
+                        elif case == "archive-packing":
+                            assert snapshot is not None and parent is not None
+                            archive.write_archive(
+                                snapshot.store, snapshot.graph, wrapper,
+                                parent, "out", ArtifactLimits(), validation_callback=callback,
+                            )
+                        else:
+                            with operations.snapshot_layout(
+                                root / ("layout" if case == "directory-snapshot" else "fixture.tar.gz"),
+                                validation_callback=callback,
+                            ) as verified:
+                                graph = verified.graph
+                            assert len(graph.objects) == fixture["source_expectations"]["unique_objects"]
+                            assert graph.reused_references == fixture["source_expectations"]["reused_references"]
+                    wall_seconds, cpu_seconds = time.perf_counter() - wall, time.process_time() - cpu
+                    if probes:
+                        _, peak_python = tracemalloc.get_traced_memory()
+                finally:
+                    if probes:
+                        tracemalloc.stop()
+                io_after = physical_io()
         assert {entry.name for entry in root.iterdir()} == (
             {"layout", "fixture.tar.gz", "out"} if case.endswith("-pull") or
             case in ("directory-publication", "archive-packing") else {"layout", "fixture.tar.gz"}
         ), "Owned snapshot/spool namespace leaked"
-        result = {
+        report = {
             "case": case, "shape": shape, "filesystem": fs,
             "source_expectations": fixture["source_expectations"],
             "observed": dict(sorted((name, dict(counts)) for name, counts in meter.counts.items())),
             "spans": meter.spans, "peak_python_traced_bytes": peak_python,
             "peak_process_rss_bytes": peak_rss_bytes(),
-            "validation_callback_count": None, "validation_callback_status": "not-implemented",
-            "external_progress_callbacks": 0, "rendered_frames": 0,
+            "observer": observer, "probes": probes,
+            "wall_seconds": wall_seconds, "process_cpu_seconds": cpu_seconds,
+            "validation_callback_count": counts["validation"] if probes else None,
+            "validation_callback_status": "counted" if probes else "not-counted-timing",
+            "validation_observer_applicable": case != "directory-publication",
+            "external_progress_callbacks": counts["receipt"], "rendered_frames": sink.frames,
+            "rendered_characters": sink.characters,
             "kernel_storage_io_bytes": {
                 name: io_after[name] - io_before[name] for name in io_before
             },
             "kernel_storage_io_scope": "process-wide operation delta; cache/writeback apply",
         }
     assert not root.exists(), "Fixture cleanup failed"
-    return {**result, "cleanup_verified": True}
+    return {**report, "cleanup_verified": True}
 
 
 def source_identity() -> dict:
@@ -514,6 +628,7 @@ def source_identity() -> dict:
     paths = [Path(__file__), Path(__file__).with_name("artifact_fixtures.py")]
     for package in ("artifacts", "blobs", "manifests", "transport"):
         paths.extend(sorted((source / "libs" / package).glob("*.py")))
+    paths.extend([source / "libs" / "validation.py", source / "cli" / "progress.py"])
     return {str(path.relative_to(source)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in paths}
 
@@ -540,8 +655,132 @@ def _run_sample(command: list[str], *, timeout: float = 120) -> str:
         signal.signal(signal.SIGTERM, previous)
 
 
+def work_signature(sample_result: dict) -> dict:
+    """Extract actual byte/call/pass counts, excluding observer cost and clock noise."""
+    return {
+        phase: {key: value for key, value in counters.items()
+                if key.endswith("_bytes") or key in (
+                    "read_calls", "write_calls", "seek_calls", "unique_objects",
+                    "descriptor_occurrences", "reused_references",
+                )}
+        for phase, counters in sample_result["observed"].items()
+    }
+
+
+def paired_gate(pairs: list[dict]) -> dict:
+    """Apply the fixed median gate and a paired-bootstrap uncertainty guard.
+
+    All seven pairs contribute. A point estimate over 5% fails; otherwise a
+    95% bootstrap upper bound above 5% is inconclusive, never a success.
+    Repetitions are averaged within a sample, not misrepresented as new pairs.
+    """
+    if len(pairs) < 7:
+        raise ValueError("At least seven complete pairs are required")
+    none = [pair["none"] for pair in pairs]
+    noop = [pair["no-op"] for pair in pairs]
+    if any(not math.isfinite(value) or value <= 0 for value in (*none, *noop)):
+        raise ValueError("Paired wall times must be finite and positive")
+    overhead = 100 * (statistics.median(noop) / statistics.median(none) - 1)
+    randomizer = random.Random(313)
+    estimates = []
+    for _ in range(2000):
+        indexes = randomizer.choices(range(len(pairs)), k=len(pairs))
+        estimates.append(100 * (
+            statistics.median(noop[index] for index in indexes)
+            / statistics.median(none[index] for index in indexes) - 1
+        ))
+    estimates.sort()
+    lower, upper = estimates[49], estimates[1949]
+    over_budget = overhead > 5 and not math.isclose(overhead, 5, rel_tol=0, abs_tol=1e-12)
+    conclusive = upper <= 5 or math.isclose(upper, 5, rel_tol=0, abs_tol=1e-12)
+    return {
+        "status": "over-budget" if over_budget else ("passed" if conclusive else "inconclusive"),
+        "pairs": len(pairs), "median_no_callback_seconds": statistics.median(none),
+        "median_no_op_seconds": statistics.median(noop),
+        "no_op_overhead_percent": overhead,
+        "bootstrap_95_percent_interval": [lower, upper],
+        "limit_percent": 5,
+    }
+
+
+def paired_report(repetitions: int) -> dict:
+    """Run fixed fixtures sequentially; retain every pair and separate rendered/I/O probes.
+
+    Each timing worker executes at most twenty bounded operations, with setup
+    excluded from every timed interval. Resource probes are separate fresh
+    processes. A failed operation aborts explicitly rather than becoming data.
+    """
+    if not 1 <= repetitions <= 20:
+        raise ValueError("Repetitions must be between 1 and 20")
+    timing, resources, gates = [], [], []
+    for shape in SHAPES:
+        for case in PAIRED_CASES:
+            pairs = []
+            for number in range(7):
+                order = ("none", "no-op") if number % 2 == 0 else ("no-op", "none")
+                pair = {}
+                for mode in order:
+                    command = [
+                        sys.executable, "-m", "regshape.tests.benchmark_validation_progress",
+                        "--worker", case, "--shape", shape, "--observer", mode,
+                        "--timing", "--repetitions", str(repetitions),
+                    ]
+                    raw = json.loads(_run_sample(command))
+                    pair[mode] = statistics.mean(value["wall_seconds"] for value in raw)
+                    timing.append({
+                        "case": case, "shape": shape, "pair": number + 1,
+                        "order": list(order), "observer": mode,
+                        "command": ["python", *command[1:]], "repetitions": raw,
+                    })
+                pairs.append(pair)
+            probes = []
+            for number in range(3):
+                for mode in OBSERVERS:
+                    command = [
+                        sys.executable, "-m", "regshape.tests.benchmark_validation_progress",
+                        "--worker", case, "--shape", shape, "--observer", mode,
+                    ]
+                    value = json.loads(_run_sample(command))
+                    probes.append(value)
+                    resources.append({
+                        **value, "sample": number + 1, "command": ["python", *command[1:]],
+                    })
+            identical_work = all(work_signature(value) == work_signature(probes[0]) for value in probes)
+            gate = paired_gate(pairs)
+            if not identical_work:
+                gate["status"] = "extra-work"
+            gates.append({
+                "case": case, "shape": shape, **gate,
+                "identical_observed_work": identical_work,
+                "observer_applicable": case != "directory-publication",
+            })
+    return {
+        "schema_version": 2, "purpose": "W7 paired overhead and separate rendered resource evidence",
+        "candidate_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "tracked_worktree_dirty": bool(subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no"], text=True)),
+        "source_sha256": source_identity(),
+        "protocol": PROTOCOL,
+        "environment": {
+            "platform": sys.platform, "os_release": platform.release(),
+            "machine": platform.machine(), "python": platform.python_version(),
+            "dependencies": {name: version(name) for name in ("requests", "urllib3", "click")},
+            "perf_counter_resolution_seconds": time.get_clock_info("perf_counter").resolution,
+            "cache": "freshly written fixtures; warm OS cache; no eviction or cold-cache claim",
+            "contention": "shared host; no exclusive CPU or storage reservation",
+            "timing": "whole operation wall/CPU, no Meter patches/tracemalloc; setup excluded",
+            "resources": "separate instrumented samples; RSS includes setup/imports",
+            "scope": "unchanged fixed <=~1.01 MiB unique fixtures; sequential bounded workers",
+            "uncertainty": "2000 paired-bootstrap resamples; 95% upper bound must also meet 5%",
+        },
+        "gates": gates, "timing_samples": timing, "resource_samples": resources,
+        "owner_exercise": {"status": "pending", "reason": "requires uncoached owner participation"},
+        "platform_limits": "local native platform only; no hosted or Windows success inferred",
+    }
+
+
 def main() -> None:
-    """Collect at most seven samples per fixed path/shape in fresh, timeout-bounded processes.
+    """Collect baseline or seven alternating pairs with separate resource/rendered samples.
 
     --worker is an internal fixed-case invocation. Reports are exclusively
     created; setup/errors abort rather than manufacture a successful result.
@@ -549,7 +788,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--samples", type=int, default=3, choices=range(1, 8))
-    parser.add_argument("--worker", choices=CASES)
+    parser.add_argument("--paired", action="store_true", help="Run W7 paired timing and separate resource probes")
+    parser.add_argument("--repetitions", type=int, default=5, choices=range(1, 21))
+    parser.add_argument("--observer", choices=OBSERVERS, default="none")
+    parser.add_argument("--timing", action="store_true")
+    parser.add_argument("--worker", choices=PAIRED_CASES)
     parser.add_argument("--shape", choices=SHAPES)
     args = parser.parse_args()
     if sys.platform not in ("darwin", "linux"):
@@ -557,12 +800,26 @@ def main() -> None:
     if args.worker:
         if args.shape is None:
             parser.error("--worker requires --shape")
-        print(json.dumps(sample(args.worker, args.shape)))
+        values = [sample(args.worker, args.shape, observer=args.observer, probes=not args.timing)
+                  for _ in range(args.repetitions if args.timing else 1)]
+        print(json.dumps(values if args.timing else values[0]))
         return
     if args.output is None or args.shape is not None:
         parser.error("--output required; --shape is internal to --worker")
+    if args.observer != "none" or args.timing:
+        parser.error("--observer/--timing are internal to --worker")
     if args.output.exists() or args.output.is_symlink():
         parser.error("--output must be a new file")
+    if args.paired and args.samples != 7:
+        parser.error("--paired requires --samples 7")
+    if args.paired:
+        report = paired_report(args.repetitions)
+        with args.output.open("x", encoding="utf-8") as output:
+            json.dump(report, output, indent=2)
+            output.write("\n")
+        if any(result["status"] != "passed" for result in report["gates"]):
+            raise SystemExit(1)
+        return
     samples = []
     for shape in SHAPES:
         for case in CASES:
