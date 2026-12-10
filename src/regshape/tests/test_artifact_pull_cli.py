@@ -46,7 +46,7 @@ from regshape.libs.blobs import DownloadOptions, DownloadStats, DownloadStatus
 from regshape.libs.errors import ArtifactError
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.transport.download import _DownloadAdapter
-from regshape.libs.validation import ValidationPhase, ValidationScope, ValidationState
+from regshape.libs.validation import ValidationPhase, ValidationProgress, ValidationScope, ValidationState
 from regshape.tests.artifact_fixtures import (
     StreamResponse,
     address,
@@ -133,10 +133,10 @@ def test_serial_cli_backends_retain_output_and_bypass_parallel_planning(runner, 
 @_NATIVE
 @pytest.mark.parametrize("options", [[], ["--sequential"], ["--legacy-transport"]])
 @pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
-def test_command_validation_preserves_receipt_history_and_identity(
+def test_command_validation_prints_one_lifecycle_row_per_identity(
     runner: CliRunner, tmp_path: Path, options: list[str], output_format: str,
 ) -> None:
-    """All backends preserve receipt history and reuse identity for exactly one later acceptance row."""
+    """All backends update one identity through receipt/acceptance and print exactly one final row."""
     _, root, objects = nested_registry()
     console, registry = ArtifactConsole(shared=False, width=220), ObjectRegistry(root, objects)
     console.out.interactive = False
@@ -154,10 +154,12 @@ def test_command_validation_preserves_receipt_history_and_identity(
                 and event.is_acceptance_pass and event.state is ValidationState.PASSED]
     assert {event.digest for event in accepted} == objects.keys()
     completed = _rows(console, status="Completed")
-    receipts = _rows(console, status="Downloaded")
-    assert len(completed) == len(objects) and receipts
-    assert len(_rows(console)) == len(completed) + len(receipts)
-    assert all(any(row[:44] == accepted_row[:44] for accepted_row in completed) for row in receipts)
+    assert len(completed) == len(objects)
+    assert _rows(console) == completed and not _rows(console, status="Downloaded")
+    for kind in ("Index", "Manifest", "Blob"):
+        ordinals = [int(row.split()[1]) for row in completed if row.startswith(kind)]
+        assert ordinals == sorted(ordinals)
+    assert any("Downloaded" in row for frame in console.terminal.frames for row in frame)
     assert any("Validating" in row for frame in console.terminal.frames for row in frame)
     assert all(key[0] == "artifact" for key in console.displays[0]._indices)
     assert len(registry.calls) == len(objects)
@@ -165,10 +167,10 @@ def test_command_validation_preserves_receipt_history_and_identity(
 
 
 @_NATIVE
-def test_parallel_pull_keeps_downloading_while_earlier_receipt_holds_history(
+def test_parallel_pull_accepts_later_blobs_while_earlier_receive_holds_history(
     runner: CliRunner, tmp_path: Path,
 ) -> None:
-    """Later real receives finish before a blocked first read, but history stays numerically ordered."""
+    """Later SDK acceptance reaches Completed before a blocked early read; history has one ordered row."""
     config = b'{"opaque":"slow config"}'
     layers = [f"layer-{index}".encode() for index in range(8)]
     root = document(config=edge(config), layers=[edge(raw) for raw in layers])
@@ -176,7 +178,7 @@ def test_parallel_pull_keeps_downloading_while_earlier_receipt_holds_history(
     console, registry = ArtifactConsole(shared=False, width=220), ObjectRegistry(root, objects)
     slow_started, release = threading.Event(), threading.Event()
     finished: set[str] = set()
-    observe, respond = ProgressDisplay.observe, registry.respond
+    observe, respond = ProgressDisplay.observe_validation, registry.respond
 
     def receive(method: str, url: str, **kwargs: Any) -> StreamResponse:
         """Block just the config's actual urllib3 read, not scheduler or progress callbacks."""
@@ -195,29 +197,37 @@ def test_parallel_pull_keeps_downloading_while_earlier_receipt_holds_history(
             assert slow_started.wait(10), "Early source never reached its real network read"
         return response
 
-    def observed(display: ProgressDisplay, event: ArtifactProgress) -> None:
-        """Forward facts and release the slow network read only after later receipts finish."""
+    def observed(display: ProgressDisplay, event: ValidationProgress) -> None:
+        """Release the slow read only after two later own-object checks actually pass."""
         observe(display, event)
-        if event.kind == "blob" and event.digest != address(config) and (
-            ("artifact", event.transfer_id) in display._waiting
+        if (
+            event.kind == "blob" and event.digest is not None and event.digest != address(config)
+            and event.scope is ValidationScope.OBJECT and event.is_acceptance_pass
+            and event.state is ValidationState.PASSED
         ):
-            finished.add(event.transfer_id)
+            finished.add(event.digest)
             if len(finished) >= 2 and not release.is_set():
                 assert slow_started.is_set()
                 start = console.terminal.row - len(display._rendered_lines) + 1
                 assert not any(row.startswith("Blob ") for row in console.terminal.rows[:start])
+                assert any(
+                    row.startswith("Blob 1 ") and row.endswith("Downloading")
+                    for row in console.terminal.rows[start:]
+                )
+                assert any(row.endswith("Completed") for row in console.terminal.rows[start:])
                 release.set()
 
     registry.respond = receive
-    with patch.object(ProgressDisplay, "observe", observed):
+    with patch.object(ProgressDisplay, "observe_validation", observed):
         try:
             result, _ = _invoke(runner, console, registry, tmp_path / "out", ["--concurrency", "3"])
         finally:
             release.set()
     assert result.exit_code == 0, result.exception
     assert len(finished) == len(layers)
-    receipts = [row for row in _rows(console, status="Downloaded") if row.startswith("Blob ")]
-    assert [int(row.split()[1]) for row in receipts] == list(range(1, len(layers) + 2))
+    completed = [row for row in _rows(console, status="Completed") if row.startswith("Blob ")]
+    assert [int(row.split()[1]) for row in completed] == list(range(1, len(layers) + 2))
+    assert _rows(console) == _rows(console, status="Completed")
     assert len(_rows(console, status="Completed")) == len(objects)
     assert len(registry.calls) == len(objects)
     assert all(response.close_calls == 1 for response in registry.responses)
@@ -604,7 +614,7 @@ def test_nested_shared_tiny_config_has_real_intermediate_and_one_final_row(
 def test_embedded_objects_are_stored_without_fictitious_network(
     runner: CliRunner, tmp_path: Path, embedded_role: str,
 ) -> None:
-    """Inline content has stored history and one accepted row; duplicate references do not inflate totals."""
+    """Inline content has one accepted row without network fiction or inflated reuse counts."""
     config, layer = b"{}", b"local inline layer"
     config_edge, layer_edge = edge(config), edge(layer)
     selected, raw = (config_edge, config) if embedded_role == "config" else (layer_edge, layer)
@@ -618,7 +628,7 @@ def test_embedded_objects_are_stored_without_fictitious_network(
     rows = [row for row in _rows(console, status="Completed") if short in row]
     assert len(rows) == 1 and rows[0].endswith("Completed")
     relevant = [row for frame in console.terminal.frames for row in frame if short in row]
-    assert any("Stored (embedded)" in row for row in relevant)
+    assert any(row.endswith("Validating") for row in relevant)
     assert not any("Downloading" in row or "/s" in row or "%" in row for row in relevant)
     assert len(registry.calls) == 2 and len(_rows(console, status="Completed")) == 3
     assert all(address(raw) not in path for _, path in registry.calls)

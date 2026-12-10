@@ -1,8 +1,8 @@
 """Receive a reserved artifact plan using the shared blob/range coordinator.
 
 Only isolated sink handles reach workers. The invoking thread routes progress,
-registers and promotes verified files; final graph verification and publication
-remain in artifact orchestration. This module owns no executor or transport.
+registers/promotes received files and validates each ready stored blob. Final
+graph checks and publication remain in orchestration. No executor is owned here.
 """
 
 from collections.abc import Callable
@@ -30,6 +30,7 @@ def receive_graph_blobs(
     identity: Callable[[Edge], str],
     progress_callback: ProgressCallback,
     observe: Observe,
+    validate: Callable[[Edge], None],
 ) -> None:
     """Receive each unique deferred blob after all graph limits have been reserved.
 
@@ -41,7 +42,9 @@ def receive_graph_blobs(
     :param identity: Reserve/retrieve the first artifact row's stable transfer ID.
     :param progress_callback: Caller-thread adapter routing by blob digest.
     :param observe: Caller-thread verifying observer after sink validation/promotion.
-        Stored success remains deferred to final graph verification by the caller.
+    :param validate: Caller-thread stored-object acceptance after promotion and
+        source cleanup, while other receives may still be running. Exceptions
+        abort/drain the coordinator; no publication occurs here.
     :raises RuntimeError: If no invocation coordinator is available.
 
     Worker, observer and storage failures propagate after draining active jobs;
@@ -77,7 +80,7 @@ def receive_graph_blobs(
     verified: set[str] = set()
 
     def progress(event: TransferProgress) -> None:
-        """Promote after source cleanup, leaving the row verifying until final graph validation."""
+        """Validate one promoted object without waiting for unrelated sources to finish."""
         if event.phase != TransferPhase.COMPLETED:
             progress_callback(event)
             return
@@ -88,6 +91,8 @@ def receive_graph_blobs(
         store.promote(filename, edge.digest)
         progress_callback(event)
         observe(edge, "network", "verifying")
+        validate(edge)
+        observe(edge, "network", "stored")
 
     with _coordinated(client, policy, progress_callback=progress) as (_, coordinator):
 

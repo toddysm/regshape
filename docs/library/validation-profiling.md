@@ -115,7 +115,7 @@ generic promises for every artifact. Raw counters remain authoritative.
 
 | Path | Expected content/transport work | Important distinction |
 | --- | --- | --- |
-| Parallel pull | Receive/write/hash U-E over loopback. Discovery reads D+E and hashes D+2E. Final graph reads U and hashes U+E. | Inline verification adds hash input without a content read. The initial root parsing read is separately counted as temporary metadata. |
+| Parallel pull | Receive/write/hash U-E over loopback. Discovery reads D+E and hashes D+2E. Incremental stored-blob acceptance reads/hashes U-D-E. Final graph reads D and hashes D+E. | Accepted private blobs undergo identity/mutation checks without another payload read. Inline verification adds hash input without a content read. The initial root parsing read is separately counted as temporary metadata. |
 | Legacy sequential pull | Receive/write/hash U-E. Interleaved graph reads U and hashes U+E. | No extra final U-byte verification pass is added. |
 | Directory publication | Wrapper/marker writes and native no-replace installation, no content read/hash. | Receives an already prepared store; this is publication, not graph verification. |
 | Archive packing | Read/hash U while streaming the checked archive and publish compressed output. | Uses a verified snapshot prepared outside the measured packing span; gzip CRC is separate from object hashes. |

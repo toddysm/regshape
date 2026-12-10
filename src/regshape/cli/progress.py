@@ -406,6 +406,9 @@ class ProgressDisplay:
     space permits, without delaying transfers. Accepted rows retire separately.
     Aggregate context is reserved for
     local phases without active object rows, never repeated after each object.
+    ``single_row=True`` requires validation mode and holds receipt rows live
+    until SDK acceptance. Only final rows enter ordered history; download-only
+    callers keep the existing receipt-history policy by default.
     It does not enable validation or change command success.
     """
 
@@ -414,16 +417,20 @@ class ProgressDisplay:
         stream: IO[str] | None = None, total_blobs: int | None = 1,
         show_counts: bool = False,
         validation: bool = False,
+        single_row: bool = False,
         clock: Callable[[], float] = time.monotonic,
         columns: Callable[[], int] | None = None,
     ) -> None:
         """Borrow output; validation mode retains receipt facts until local acceptance."""
+        if single_row and not validation:
+            raise ValueError("Single-row progress requires validation mode")
         self.stream = sys.stderr if stream is None else stream
         self.config = get_telemetry_config()
         self.enabled = not disabled and not structured and self.config.output_format != "json" and self.stream.isatty()
         self.total_blobs = total_blobs
         self.show_counts = show_counts
         self.validation = validation
+        self.single_row = single_row
         self.clock = clock
         self.columns = columns or self._terminal_columns
         self._event: _Row | None = None
@@ -542,6 +549,13 @@ class ProgressDisplay:
                             self._active[key] = replace(event, phase=_failure_phase(exc))
                     if self._event is not None:
                         self._event = self._active.get(self._event.key)
+                if self.single_row:
+                    for key, row in self._waiting.items():
+                        final = replace(row, phase=_failure_phase(exc)) if exc is not None else row
+                        group = self._receipt_groups[key]
+                        self._receipt_queues[group][key] = final
+                        self._finished[key] = final.phase
+                    self._waiting.clear()
                 self._hold_finished_receipts()
                 if self._active or self._receipt_queues:
                     self._draw(force=True)
@@ -764,9 +778,11 @@ class ProgressDisplay:
         A new phase completes the previous local phase; the caller completes the
         final one only after publication and required diagnostics return.
         """
-        if self._active:
+        if self._active or (self.single_row and self._receipt_queues):
             self._finish_diagnostic()
-            if any(row.phase not in _TERMINAL for row in self._active.values()):
+            if (self.single_row and self._waiting) or any(
+                row.phase not in _TERMINAL for row in self._active.values()
+            ):
                 raise RuntimeError("Artifact phase requires all object rows to be stored")
             self._draw(force=True)
             self._finish_transfer_row()
@@ -873,7 +889,7 @@ class ProgressDisplay:
             if event.key[0] == "artifact" and event.digest is not None:
                 self._receipt_keys[event.digest] = event.key
         self._event = event
-        if scoped and not local:
+        if scoped and (not local or self.single_row):
             self._queue_receipt(event)
             if event.phase in _TERMINAL:
                 self._hold_finished_receipts()
@@ -908,13 +924,17 @@ class ProgressDisplay:
         """Retain immutable terminal receipts until their per-kind predecessors finish.
 
         Remove them from live work immediately; neither callback delivery nor
-        subsequent local acceptance waits for terminal scrollback.
+        subsequent local acceptance waits for terminal scrollback. In single-row
+        mode awaiting receipts do not make a queue slot ready until acceptance.
         """
         for key, row in list(self._active.items()):
             group = self._receipt_groups.get(key)
-            if group is None or row.phase not in _TERMINAL or row.work_completed is not None:
+            if group is None or row.phase not in _TERMINAL or (
+                row.work_completed is not None and not self.single_row
+            ):
                 continue
-            self._receipt_queues[group][key] = row
+            pending = self.single_row and row.phase in _AWAITING_VALIDATION
+            self._receipt_queues[group][key] = None if pending else row
             if row.phase in _AWAITING_VALIDATION:
                 self._waiting[key] = row
             self._finished[key] = row.phase
@@ -1331,7 +1351,11 @@ class ProgressDisplay:
         )]
         waiting = len(self._waiting)
         height = self._terminal_rows()
-        if any(row.phase not in _TERMINAL for row in rows) or (
+        if (
+            self.single_row and (self._waiting or self._receipt_queues)
+            and event is not None
+            and event.state not in (ValidationState.FAILED, ValidationState.CANCELLED)
+        ) or any(row.phase not in _TERMINAL for row in rows) or (
             event is not None
             and event.scope == ValidationScope.OBJECT
             and event.state not in (ValidationState.FAILED, ValidationState.CANCELLED)
@@ -1363,7 +1387,12 @@ class ProgressDisplay:
             row for queue in self._receipt_queues.values()
             for row in queue.values() if row is not None and row.key not in self._active
         )
-        selected += list(islice(held, max(0, capacity - len(selected))))
+        spare = max(0, capacity - len(selected))
+        if self.single_row:
+            pending = list(islice(self._waiting.values(), spare))
+            selected += pending
+            spare -= len(pending)
+        selected += list(islice(held, spare))
         selected.sort(key=lambda row: (row.kind or "", self._indices[row.key]))
         if event is None:
             self._write_frame(

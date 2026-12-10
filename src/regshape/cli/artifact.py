@@ -246,7 +246,8 @@ def pull(
     registry, repo, reference = parsed_source
     try:
         with ProgressDisplay(
-            disabled=no_progress, structured=json_output, total_blobs=None, validation=True,
+            disabled=no_progress, structured=json_output, total_blobs=None,
+            validation=True, single_row=True,
         ) as progress:
             download_warnings.display = progress
             result = _pull_with_progress(

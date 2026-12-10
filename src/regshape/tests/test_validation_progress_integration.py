@@ -223,14 +223,14 @@ def test_reports_capture_identity_before_workers_outside_checkout(
 def test_real_paused_hash_freezes_short_viewport_without_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, monochrome: bool, cancel: bool,
 ) -> None:
-    """A real paused read adds no progress/health; resume or cancellation retains output truth."""
+    """A late incremental hash stays visible over prior accepted history, without invented progress."""
     if monochrome:
         monkeypatch.setenv("NO_COLOR", "1")
     else:
         monkeypatch.delenv("NO_COLOR", raising=False)
     small = [str(index).encode().ljust(8, b"x") for index in range(119)]
     content = b"z" * (3 * CHUNK_SIZE + 1)
-    root = document(config=edge(b""), layers=[edge(content), *(edge(raw) for raw in small)])
+    root = document(config=edge(b""), layers=[*(edge(raw) for raw in small), edge(content)])
     objects = {address(raw): raw for raw in (root, b"", *small, content)}
     registry = Registry(root, objects)
     paused, release = threading.Event(), threading.Event()
@@ -281,7 +281,7 @@ def test_real_paused_hash_freezes_short_viewport_without_success(
             )
 
     display = ProgressDisplay(
-        stream=terminal, validation=True, columns=lambda: 160, clock=lambda: now[0],
+        stream=terminal, validation=True, single_row=True, columns=lambda: 160, clock=lambda: now[0],
         total_blobs=None,
     )
     with (
@@ -309,7 +309,12 @@ def test_real_paused_hash_freezes_short_viewport_without_success(
                 for event in events
             )
             assert len(display._indices) == len(objects)
-            assert len(display._waiting) >= 119
+            accepted = [
+                event for event in events if event.scope is ValidationScope.OBJECT
+                and event.is_acceptance_pass and event.state is ValidationState.PASSED
+            ]
+            assert len(accepted) >= 119
+            assert len([row for row in terminal.rows if row.endswith("Completed")]) == len(accepted)
             assert ("\x1b[93m" in terminal.getvalue()) != monochrome
         finally:
             release.set()

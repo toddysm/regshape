@@ -197,6 +197,34 @@ rules. No worker/part event is promoted to a new terminal row.
 `artifact pull` and recursive `layout validate` enable this mode.
 Default-mode callers retain the behavior above.
 
+`artifact pull` additionally enables `single_row=True`: each object has one
+logical row through `Downloading` -> `Downloaded` -> `Validating` -> `Completed`.
+Receipt completion updates that live row, not terminal history. Incremental
+library acceptance starts as each stored blob is ready, while other network
+receives may continue. Discovered documents/embedded objects also have real
+own-object acceptance; no artificial delay is added to display fast states.
+The same row enters history only once, after acceptance, in numeric order
+within its kind. A later `Completed` row waits for earlier unfinished rows.
+For example, Blob 1 can be `Downloading` while Blob 2 is already `Completed`;
+when Blob 1 completes, rows 1 and 2 scroll in order. Only presentation waits,
+not the remaining downloads or validations. No second validation listing is
+printed. Failures/cancellation finalize unfinished rows truthfully.
+
+The Python library owns this behavior even without observers. Hashing and all
+observations remain serialized on the invoking thread; existing network workers
+may receive concurrently, subject to bounded scheduler/queue backpressure.
+No hashing pool or parallel-callback guarantee is added. The acceptance pass
+starts with unknown totals and publishes exact totals after graph discovery.
+Final graph checks still parse documents and validate every descriptor/limit.
+Previously hashed private blob files are reopened to check retained identity,
+size, modification and change metadata instead of rereading their payloads.
+A changed/replaced file fails; transport receipt is never such a proof.
+External layout validation continues to hash its private snapshot normally.
+Graph checks, packaging/publication and required cleanup can still fail after
+individual objects display `Completed`.
+
+The following receipt-history policy remains the default for callers that use
+`validation=True` without `single_row=True`, including recursive layout validation.
 Artifact observations bind validation digests to their existing opaque row
 identities and ordinals, including roots whose kind/digest was initially unknown.
 Unknown-kind ordinal reservations are tracked incrementally, without scanning
@@ -241,9 +269,9 @@ reserve eight status cells so byte counters yield space before `Validate` is
 truncated; default-mode rows retain their existing seven-cell reservation.
 
 Receipt and per-object local work use the full viewport, without a persistent
-summary, header or reserved footer. Completed receipt and accepted object rows
-scroll into history once; receipts already in history are not recycled into the live
-block. Their identities remain available for later acceptance. No aggregate
+summary, header or reserved footer. In single-row mode only final outcomes enter
+history; other validation-mode callers retain separate receipt retirement.
+Rows already in history are not recycled into the live block. No aggregate
 validation line is repeated after each accepted object. Summary-only discovery,
 decompression and packing retain a changing activity line when no object work
 is active; final validation/failure/cleanup outcomes remain visible.
