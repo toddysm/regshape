@@ -709,16 +709,22 @@ def test_blob_trusted_size_checked_before_writes(tmp_path: Path, actual: bytes, 
     assert registry.responses[0].close_calls == 1
 
 
-def test_large_blob_is_streamed_with_bounded_heap(tmp_path: Path) -> None:
-    """Payload size does not determine response or verification buffering allocations."""
+@pytest.mark.parametrize("observer", ["none", "no-op", "rendered"])
+def test_large_blob_is_streamed_with_bounded_heap(tmp_path: Path, observer: str) -> None:
+    """Content and the full observer lifetime stay below the existing three-mebibyte heap budget."""
     import tracemalloc
+    from regshape.tests.benchmark_validation_progress import observer_scope
 
     config = b"a" * (12 * 1024 * 1024)
     root = document(config=edge(config))
     registry = Registry(root, {address(config): config})
     tracemalloc.start()
     try:
-        result = pull_artifact(registry, "repo", "moving", tmp_path / "out")
+        with observer_scope(observer, counted=True) as (callback, receipt, _, _):
+            result = pull_artifact(
+                registry, "repo", "moving", tmp_path / "out",
+                validation_callback=callback, progress_callback=receipt,
+            )
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()

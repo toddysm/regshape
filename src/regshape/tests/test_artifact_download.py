@@ -189,7 +189,7 @@ def test_validation_callback_failure_is_primary_and_stops_publication(
 ])
 @pytest.mark.parametrize("shape", ["chunk-boundary", "shared"])
 def test_validation_profiling_exact_stream_passes(case, shape):
-    """The bounded profiler measures real passes, never seeks as reads or unbuilt callbacks."""
+    """The disabled profiler measures real passes and never counts seeks as reads."""
     from regshape.tests.benchmark_validation_progress import sample
 
     measured = sample(case, shape)
@@ -233,7 +233,7 @@ def test_validation_profiling_exact_stream_passes(case, shape):
         assert preflight.get("hash_bytes", 0) == 0
     assert measured["cleanup_verified"]
     assert all(value >= 0 for value in measured["kernel_storage_io_bytes"].values())
-    assert measured["validation_callback_count"] is None
+    assert measured["validation_callback_count"] == 0
     assert measured["external_progress_callbacks"] == measured["rendered_frames"] == 0
 
 
