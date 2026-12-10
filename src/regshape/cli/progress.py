@@ -399,8 +399,9 @@ class ProgressDisplay:
     Artifact pulls and blob downloads share padded, color-independent columns;
     uploads and standalone manifest commands retain their existing layouts.
     ``validation=True`` opts artifact/local rows into SDK-driven acceptance,
-    separate local bar work, phase colors and a rotating view. Receipt work
-    has no summary; local aggregate context appears above the object rows.
+    separate local bar work, phase colors and a rotating view. Finished receipt
+    and accepted rows scroll into history. Aggregate context is reserved for
+    local phases without active object rows, never repeated after each object.
     It does not enable validation or change command success.
     """
 
@@ -623,7 +624,9 @@ class ProgressDisplay:
         """Render typed local facts without treating a full count or copy as acceptance.
 
         Only marked object events drive Validating/Completed. Unmarked copying
-        can drive local-only rows; all other work stays in the per-pass summary.
+        can drive local-only rows; correlated discovery hashing advances the
+        existing Verifying bar without accepting the object. Uncorrelated work
+        remains summary-only when no object work is active.
         Receipt correlation is invocation-local; standalone keys include the
         validation scope. Repeated terminal and older absolute snapshots do not
         reopen rows or regress byte, verified-object or known expanded counters.
@@ -1154,7 +1157,7 @@ class ProgressDisplay:
             activity_color = (
                 "bright_green" if event.phase == _ValidationStage.COMPLETED else
                 "bright_red" if event.phase == TransferPhase.FAILED else
-                "bright_yellow" if event.phase in (
+                "bright_yellow" if event.work_completed is not None or event.phase in (
                     _ValidationStage.COPYING, _ValidationStage.COPIED,
                     _ValidationStage.VALIDATING, TransferPhase.CANCELLED,
                 ) else "bright_cyan"
@@ -1240,20 +1243,47 @@ class ProgressDisplay:
     def _draw_validation(self) -> None:
         """Prioritize and fairly rotate actual work within the measured viewport.
 
-        Received/copy-retired rows may fill spare space, but never hide working
-        objects. Only oversubscribed work rotates; fitting rows retain insertion
-        order. Receipt work uses the full height without a summary. Local-only
-        frames put aggregate context first, combining it with work at height one.
+        Only oversubscribed work rotates; fitting rows retain insertion order.
+        Receipt and local object rows use the full height without a summary.
+        Waiting objects keep their identities but are not replayed from history.
+        Aggregate-only local phases retain one changing activity line.
+        Correlated preliminary hashing advances only the live Verifying bar;
+        receipt/acceptance state is unchanged.
         """
-        rows = list(self._active.values())
+        event = self._validation_event
+        rows = [
+            replace(row, work_completed=event.object_bytes_completed,
+                    work_total=event.object_total_bytes)
+            if (
+                event is not None and event.scope == ValidationScope.OBJECT
+                and event.phase == ValidationPhase.HASHING and not event.is_acceptance_pass
+                and row.phase == TransferPhase.VERIFYING and row.digest == event.digest
+                and row.work_completed is None
+            ) else row
+            for row in self._active.values()
+        ]
         working = [row for row in rows if row.phase in (
             TransferPhase.TRANSFERRING, TransferPhase.VERIFYING,
             _ValidationStage.COPYING, _ValidationStage.VALIDATING,
         )]
         waiting = len(self._waiting)
         height = self._terminal_rows()
-        event = self._validation_event
-        if any(row.work_completed is None and row.phase not in _TERMINAL for row in rows):
+        if any(row.phase not in _TERMINAL for row in rows) or (
+            event is not None
+            and event.scope == ValidationScope.OBJECT
+            and event.state not in (ValidationState.FAILED, ValidationState.CANCELLED)
+            and (
+                event.is_acceptance_pass
+                or (
+                    event.phase == ValidationPhase.HASHING
+                    and event.digest in self._receipt_keys
+                )
+                or (
+                    event.phase == ValidationPhase.COPYING
+                    and event.digest not in self._receipt_keys
+                )
+            )
+        ):
             event = None
         capacity = max(1, height - (event is not None))
         if len(working) > capacity:
@@ -1266,28 +1296,13 @@ class ProgressDisplay:
         hidden = max(0, len(working) - len(selected))
         working_keys = {row.key for row in working}
         selected += [row for row in rows if row.key not in working_keys][:max(0, capacity - len(selected))]
-        selected += list(islice(self._waiting.values(), max(0, capacity - len(selected))))
         if event is None:
             self._write_frame(
                 [self._text(row) for row in selected], events=selected, literal=True,
             )
             return
         summary = self._validation_summary(event, hidden=hidden, waiting=waiting)
-        if height == 1:
-            activity: _Row | None = None
-            if selected and working:
-                row = selected[0]
-                activity = row
-                text = self._text(row)
-                state = text.rsplit("  ", 1)[-1]
-                summary = f"{state} {row.label[0]}{self._indices[row.key]} | W{waiting} H{hidden}"
-                summary += f" | {_bytes(row.work_completed if row.work_completed is not None else row.bytes_completed)}"
-            self._write_frame([summary], events=[activity], literal=True)
-        else:
-            self._write_frame(
-                [summary] + [self._text(row) for row in selected],
-                events=[None, *selected], literal=True,
-            )
+        self._write_frame([summary], literal=True)
 
     def _draw(self, *, force: bool) -> None:
         """Coalesce routine updates to ten per second while flushing state transitions."""
@@ -1304,7 +1319,7 @@ class ProgressDisplay:
         terminal = next((
             row for row in self._active.values()
             if row.phase in _TERMINAL and not (
-                self.validation and row.phase in _AWAITING_VALIDATION
+                self.validation and row.phase == _ValidationStage.COPIED
             )
         ), None)
         if terminal is not None:
@@ -1330,7 +1345,7 @@ class ProgressDisplay:
         """Record visible widths before styling; literal rows must already escape external labels."""
         columns = max(1, self.columns())
         self._clear_row(columns)
-        self._visible = True
+        self._visible = bool(rows)
         self._rendered_columns = columns
         self._rendered_lines = []
         for index, row in enumerate(rows):
@@ -1381,17 +1396,17 @@ class ProgressDisplay:
         self.stream.flush()
 
     def _finish_transfer_row(self) -> None:
-        """Commit terminal rows; opt-in receipts retire without scrolling until local acceptance."""
+        """Scroll finished receipts/accepted rows once; retain receipt facts for later acceptance."""
         if self.validation:
             self._event = next(
                 (row for row in self._active.values() if row.phase in _TERMINAL), self._event,
             )
         while self._event is not None and self._event.phase in _TERMINAL:
             event = self._event
-            if not (self.validation and event.phase in _AWAITING_VALIDATION):
-                self._end_row()
-            else:
+            if self.validation and event.phase in _AWAITING_VALIDATION:
                 self._waiting[event.key] = event
+            if not (self.validation and event.phase == _ValidationStage.COPIED):
+                self._end_row()
             self._finished[event.key] = event.phase
             if event.is_blob:
                 self._completed += event.phase == TransferPhase.COMPLETED

@@ -132,10 +132,10 @@ def test_serial_cli_backends_retain_output_and_bypass_parallel_planning(runner, 
 @_NATIVE
 @pytest.mark.parametrize("options", [[], ["--sequential"], ["--legacy-transport"]])
 @pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
-def test_command_validation_reuses_receipt_rows(
+def test_command_validation_preserves_receipt_history_and_identity(
     runner: CliRunner, tmp_path: Path, options: list[str], output_format: str,
 ) -> None:
-    """All pull backends forward acceptance without extra rows, requests or early result output."""
+    """All backends preserve receipt history and reuse identity for exactly one later acceptance row."""
     _, root, objects = nested_registry()
     console, registry = ArtifactConsole(shared=False, width=220), ObjectRegistry(root, objects)
     console.out.interactive = False
@@ -152,8 +152,11 @@ def test_command_validation_reuses_receipt_rows(
     accepted = [event for event in events if event.scope is ValidationScope.OBJECT
                 and event.is_acceptance_pass and event.state is ValidationState.PASSED]
     assert {event.digest for event in accepted} == objects.keys()
-    assert len(_rows(console)) == len(objects)
-    assert all(row.endswith("Completed") for row in _rows(console))
+    completed = _rows(console, status="Completed")
+    receipts = _rows(console, status="Downloaded")
+    assert len(completed) == len(objects) and receipts
+    assert len(_rows(console)) == len(completed) + len(receipts)
+    assert all(any(row[:44] == accepted_row[:44] for accepted_row in completed) for row in receipts)
     assert any("Validating" in row for frame in console.terminal.frames for row in frame)
     assert all(key[0] == "artifact" for key in console.displays[0]._indices)
     assert len(registry.calls) == len(objects)
@@ -274,9 +277,11 @@ def _invoke(
     return result, send
 
 
-def _rows(console: ArtifactConsole) -> list[str]:
-    """Select retained object rows, excluding diagnostics, local phases and the result summary."""
-    return [row for row in console.terminal.rows if row.startswith(("Index ", "Manifest ", "Blob "))]
+def _rows(console: ArtifactConsole, *, status: str | None = None) -> list[str]:
+    """Select object history/live rows, optionally filtering a lifecycle outcome, never deduplicating."""
+    return [row for row in console.terminal.rows
+            if row.startswith(("Index ", "Manifest ", "Blob "))
+            and (status is None or row.endswith(status))]
 
 
 def _origin(url: str | None) -> tuple[str, str | None, int | None]:
@@ -331,11 +336,12 @@ def test_validation_frames_bind_retired_receipts_and_ignore_discovery_packing_an
             ValidationState.STARTED, digest=digest, pass_id="unrelated-copy-label",
         )
         display.observe_validation(accepted)
-        row = next(row for row in terminal.rows if row.startswith(kind.title()))
+        row = next(row for row in reversed(terminal.rows) if row.startswith(kind.title()))
         assert row.endswith("Validating") and "[--------------------]" in row
         assert "100 B / 100 B" in row
         display.observe(replace(receipt, phase="verifying", bytes_completed=20))
-        assert next(row for row in terminal.rows if row.startswith(kind.title())) == row
+        assert next(row for row in reversed(terminal.rows) if row.startswith(kind.title())) == row
+        assert next(row for row in terminal.rows if row.startswith(kind.title())) == receipt_row
         now[0] += 1
         advanced = replace(accepted, state=ValidationState.ADVANCED,
                            bytes_completed=80, object_bytes_completed=80)
@@ -346,7 +352,7 @@ def test_validation_frames_bind_retired_receipts_and_ignore_discovery_packing_an
         passed = replace(advanced, state=ValidationState.PASSED, bytes_completed=100,
                          object_bytes_completed=100, objects_verified=1)
         display.observe_validation(passed)
-        completed_row = next(row for row in terminal.rows if row.startswith(kind.title()))
+        completed_row = next(row for row in reversed(terminal.rows) if row.startswith(kind.title()))
         assert completed_row.endswith("Completed")
         for repeated in (passed, accepted, preliminary):
             display.observe_validation(repeated)
@@ -358,7 +364,7 @@ def test_validation_frames_bind_retired_receipts_and_ignore_discovery_packing_an
         display.observe_validation(packing)
         assert "packing archive" in terminal.rows[-1] and digest[:19] in terminal.rows[-1]
         rows = [row for row in terminal.rows if row.startswith(kind.title())]
-        assert rows == [completed_row]
+        assert rows == [receipt_row, completed_row]
         assert display._indices[("artifact", receipt.transfer_id)] == ordinal
         assert len(display._indices) == 1 and not display._active
         assert "/s" not in completed_row
@@ -390,7 +396,8 @@ def test_validation_frames_coordinate_partial_diagnostics_and_receipt_substates(
         assert terminal.rows[-1] == "diagnostic in progress"
         display.write_diagnostic(" finished\n")
         rows = [row for row in terminal.rows if row]
-        assert rows[0] == "diagnostic in progress finished"
+        assert rows[0].endswith("Already present; skipped")
+        assert rows[1] == "diagnostic in progress finished"
         assert len([row for row in rows if row.endswith("Completed")]) == 1
         assert not display._active
         final = replace(start, scope=ValidationScope.VALIDATION, state=ValidationState.FAILED,
@@ -475,8 +482,7 @@ def test_four_roots_exact_results_and_push_roundtrip(
             f"Objects: {int(kind == 'index')} indexes, 1 manifests, 2 blobs\n"
             "Shared references reused: 0\n"
         )
-        assert len(_rows(console)) == len(objects)
-        assert all(row.endswith("Completed") for row in _rows(console))
+        assert len(_rows(console, status="Completed")) == len(objects)
         assert "Finalizing local artifact ... done" in console.err.text
         assert "Publishing artifact" not in console.err.text
         assert ("Packaging OCI archive ... done" in console.err.text) == (output_format == "oci-tar-gzip")
@@ -506,20 +512,21 @@ def test_four_roots_exact_results_and_push_roundtrip(
 def test_nested_shared_tiny_config_has_real_intermediate_and_one_final_row(
     runner: CliRunner, tmp_path: Path, output_format: str,
 ) -> None:
-    """Every unique object, even a one-read config, is visible without delays or duplicate role rows."""
+    """Every unique object, even a one-read config, has exactly one final acceptance row."""
     _, root, objects = nested_registry()
     registry, console = ObjectRegistry(root, objects), ArtifactConsole(width=200)
     result, _ = _invoke(runner, console, registry, tmp_path / "out", ["--format", output_format])
     assert result.exit_code == 0, result.exception
     frames = ["\n".join(frame) for frame in console.terminal.frames]
     assert any("Manifest 1" in frame and "Preparing" in frame and "0 B / ?" in frame for frame in frames)
-    assert len(_rows(console)) == len(objects) == 7
-    assert len([row for row in _rows(console) if row.startswith("Index ")]) == 3
-    assert len([row for row in _rows(console) if row.startswith("Manifest ")]) == 2
-    assert len([row for row in _rows(console) if "(config)" in row]) == 1
+    completed = _rows(console, status="Completed")
+    assert len(completed) == len(objects) == 7
+    assert len([row for row in completed if row.startswith("Index ")]) == 3
+    assert len([row for row in completed if row.startswith("Manifest ")]) == 2
+    assert len([row for row in completed if "(config)" in row]) == 1
     for digest, raw in objects.items():
         short = digest[:19] + "..."
-        matching = [row for row in _rows(console) if short in row]
+        matching = [row for row in completed if short in row]
         assert len(matching) == 1 and matching[0].endswith("Completed")
         assert f"{len(raw)} B / {len(raw)} B" in matching[0] or len(raw) >= 1024
         assert any(short in row and ("Verifying" in row or "Downloading" in row)
@@ -537,7 +544,7 @@ def test_nested_shared_tiny_config_has_real_intermediate_and_one_final_row(
 def test_embedded_objects_are_stored_without_fictitious_network(
     runner: CliRunner, tmp_path: Path, embedded_role: str,
 ) -> None:
-    """Inline content occupies one stored row; duplicate references do not make a request or inflate totals."""
+    """Inline content has stored history and one accepted row; duplicate references do not inflate totals."""
     config, layer = b"{}", b"local inline layer"
     config_edge, layer_edge = edge(config), edge(layer)
     selected, raw = (config_edge, config) if embedded_role == "config" else (layer_edge, layer)
@@ -548,12 +555,12 @@ def test_embedded_objects_are_stored_without_fictitious_network(
     result, _ = _invoke(runner, console, registry, tmp_path / "out")
     assert result.exit_code == 0, result.exception
     short = address(raw)[:19] + "..."
-    rows = [row for row in _rows(console) if short in row]
+    rows = [row for row in _rows(console, status="Completed") if short in row]
     assert len(rows) == 1 and rows[0].endswith("Completed")
     relevant = [row for frame in console.terminal.frames for row in frame if short in row]
     assert any("Stored (embedded)" in row for row in relevant)
     assert not any("Downloading" in row or "/s" in row or "%" in row for row in relevant)
-    assert len(registry.calls) == 2 and len(_rows(console)) == 3
+    assert len(registry.calls) == 2 and len(_rows(console, status="Completed")) == 3
     assert all(address(raw) not in path for _, path in registry.calls)
     second_console = ArtifactConsole()
     result, _ = _invoke(runner, second_console, registry, tmp_path / "json", ["--json"])
@@ -696,7 +703,7 @@ def test_all_object_kinds_respect_suppression(
             "Validating", "Downloaded", "Copying", "Finalizing local artifact",
         ))
     else:
-        assert _rows(console) and all(row.endswith("Completed") for row in _rows(console))
+        assert len(_rows(console, status="Completed")) == len(objects)
     if json_output:
         assert json.loads(console.out.text)["downloaded_objects"] == len(objects)
     assert len(registry.calls) == len(objects)
@@ -991,7 +998,7 @@ def test_multichunk_frames_for_every_kind_and_unknown_root(runner: CliRunner, tm
     ]
     assert any("128.0 KiB / ?" in row for row in root_receives)
     assert not any("%" in row or "remaining" in row for row in root_receives)
-    assert len(_rows(console)) == len(objects)
+    assert len(_rows(console, status="Completed")) == len(objects)
 
 
 @_NATIVE
@@ -1038,7 +1045,7 @@ def test_command_forwards_each_budget_to_the_real_operation(
     assert not list(tmp_path.iterdir())
     assert "Error [" in console.err.text
     if limit in ("--max-archive-bytes", "--max-archive-input-bytes"):
-        assert all(row.endswith("Completed") for row in _rows(console))
+        assert len(_rows(console, status="Completed")) == len(objects)
         assert "Packaging OCI archive ... failed" in console.err.text
         assert "Finalizing local artifact" not in console.err.text
 
@@ -1236,8 +1243,7 @@ def test_diagnostics_and_log_never_contain_progress_controls(
     if structured_telemetry:
         assert "\x1b" not in console.err.text and not _rows(console)
     else:
-        assert len(_rows(console)) == len(objects)
-        assert all(row.endswith("Completed") for row in _rows(console))
+        assert len(_rows(console, status="Completed")) == len(objects)
     assert handler.stream is console.err
 
 
@@ -1280,8 +1286,7 @@ def test_registry_external_token_realm_and_foreign_challenge_guard(
         assert "response origin" in console.err.text and not list(tmp_path.iterdir())
         assert console.out.text == ""
     else:
-        assert output.is_dir() and len(_rows(console)) == 2
-        assert all(row.endswith("Completed") for row in _rows(console))
+        assert output.is_dir() and len(_rows(console, status="Completed")) == 2
 
 
 @_NATIVE
@@ -1512,7 +1517,7 @@ def test_partial_summary_error_preserves_bytes_and_complete_artifact(
     assert result.exception is primary and result.exit_code == 1
     assert len(console.out.text) == 12 and "\x1b" not in console.out.text
     assert console.terminal.rows[-1].endswith(console.out.text.split("\n")[-1])
-    assert len(_rows(console)) == (0 if structured else len(objects))
+    assert len(_rows(console, status="Completed")) == (0 if structured else len(objects))
     with snapshot_layout(output) as snapshot:
         assert snapshot.graph.roots[0].digest == address(root)
 

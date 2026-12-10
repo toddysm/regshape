@@ -201,22 +201,26 @@ Artifact observations bind validation digests to their existing opaque row
 identities and ordinals, including roots whose kind/digest was initially unknown.
 Unknown-kind ordinal reservations are tracked incrementally, without scanning
 retired object history for each new classified row.
-Receipt retirement retains compact receipt facts, not a rate clock. Only
-object observations marked `is_acceptance_pass=True` replace the trailing status
-with `Validating`, then `Completed` after explicit SDK acceptance. The byte
-column keeps received bytes while the same 20-cell bar resets/advances from
-local work. Full bytes, receive-time `Verifying`, preliminary hashing and
+Receipt retirement scrolls the finished `Downloaded`/`Stored` row into terminal
+history and retains compact receipt facts, not a rate clock. Later object
+observations marked `is_acceptance_pass=True` reuse the identity and ordinal in
+a new live row: `Validating`, then `Completed` after explicit SDK acceptance.
+The byte column keeps received bytes while the same 20-cell bar resets/advances
+from local work. Full bytes, receive-time `Verifying`, preliminary hashing and
 copy completion never imply acceptance. Completed rows cannot reopen.
 For network blobs, same-attempt `received` followed by `verifying` establishes
 completed receipt awaiting the designated local pass: the row becomes
 `Downloaded` and contributes to the waiting count. Genuine receive-time
 `Verifying` before receipt completion and document verification retain their
 existing meaning; full byte counts alone never establish receipt completion.
+Correlated preliminary document hashing advances the existing `Verifying`
+row's local-work bar, including alongside concurrent downloads, without
+promoting it to `Validating` or `Completed` or hiding the other active rows.
 
 Standalone object copying uses `Copying` even with a false acceptance marker.
 Its later acceptance hash reuses the same scope/digest identity and ordinal;
 the byte column then describes the current local activity. Other unmarked
-work, including packing, affects only the summary. Summary counters describe
+work, including packing, remains summary-only. Summary counters describe
 one pass: compressed input, expanded output, copying and hashing are not added
 to a shared denominator. A passed pass is distinct from overall validation
 success after cleanup. Replayed snapshots cannot move pass bytes, verified-object
@@ -232,18 +236,19 @@ local statuses shorten to `Validate`, `Done` and `Copying`. Scoped compact rows
 reserve eight status cells so byte counters yield space before `Validate` is
 truncated; default-mode rows retain their existing seven-cell reservation.
 
-Receipt frames use the full viewport for object rows, without a persistent
-summary or reserved footer. While any receipt row is active, local aggregate
-context is hidden, including a previous pass's last observation; mixed local
-object work remains visible in its own row. Local-only frames put the current
-aggregate/activity summary **above** the object rows and report waiting/hidden-work
-counts (`W`/`H` in compact layouts). Summary-only discovery, decompression and
-packing remain visible when receipt work is not active. The viewport prioritizes
-working rows over waiting receipts and rotates only oversubscribed work.
-A one-line local viewport combines activity and counts;
-exceptionally narrow output uses explicit `~` elision rather than wrapping.
-Working rows keep insertion order when they all fit. Compact summaries retain
-activity and advancing byte counts until available width requires elision.
+Receipt and per-object local work use the full viewport, without a persistent
+summary, header or reserved footer. Completed receipt and accepted object rows
+scroll into history once; waiting receipt rows are not recycled into the live
+block. Their identities remain available for later acceptance. No aggregate
+validation line is repeated after each accepted object. Summary-only discovery,
+decompression and packing retain a changing activity line when no object work
+is active; final validation/failure/cleanup outcomes remain visible.
+Only oversubscribed working rows rotate; working rows keep insertion order when
+they all fit. A one-line viewport shows one object or the summary-only activity.
+Exceptionally narrow output uses explicit `~` elision rather than wrapping.
+Resizing and diagnostics clear/reflow only the live block, preserving history.
+Compact summaries retain activity and advancing byte counts until available
+width requires elision.
 Existing noninteractive, structured-output, telemetry and diagnostic policies
 also apply to this mode. The renderer never reads content or decides integrity.
 

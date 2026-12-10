@@ -342,18 +342,23 @@ Very narrow rows use `IN`/`MN`/`BN` (kind plus ordinal, such as `I1`,
 ends in `~`. Progress reserves the final terminal column to avoid wrapping.
 Resizing clears the previous live block without erasing earlier diagnostics.
 
-For `artifact pull` with local validation, downloading has no persistent summary
-underneath the layer rows. When receipt work is no longer active, local
-validation/preparation context appears **above** its object rows, not as a footer.
-Concurrent local object work still has its own row while other objects download.
+For `artifact pull` with local validation, finished downloads scroll into terminal
+history as later layers begin beneath them. Four active rows can reflect four
+concurrent downloads; they are not permanent slots for the whole operation.
+Local validation reuses each object's identity/ordinal in a new live row and
+scrolls it into history on completion. There is no aggregate header/footer during
+per-object work and no summary repeated after each validated object.
+Summary-only preparation/packing retains a changing activity line.
 This mode uses `-` empty cells, omits rate/estimate suffixes and colors bars/statuses
 by phase; `blob get` retains the neutral bars/statuses illustrated above.
 See the [local validation renderer contract](../library/transfer-progress.md#opt-in-local-validation-rendering).
 
 ## Read a progress row
 
-Each blob has **one persistent row**, not a line for every state. Byte updates,
+Each active blob has **one live row**, not a line for every byte update. Byte updates,
 retry, verification, commit, success, failure, and cancellation replace that row.
+For artifact pulls with local validation, its finished receipt stays in history
+and later acceptance has a separate live row with the same identity and ordinal.
 Shorter states erase old suffixes. Optional fields are removed on narrow
 terminals so the active row fits.
 
