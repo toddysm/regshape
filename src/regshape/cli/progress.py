@@ -155,7 +155,7 @@ class _Row:
 
     @property
     def column_layout(self) -> bool:
-        """Select artifact pulls and blob downloads without changing other command layouts."""
+        """Select artifact/local rows and blob downloads without changing upload layouts."""
         return self.key[0] in ("artifact", "validation") or (
             self.is_blob and self.direction == TransferDirection.DOWNLOAD
         )
@@ -385,7 +385,7 @@ class ProgressDisplay:
     bound to this terminal; other output destinations remain untouched.
     ``show_counts`` adds unique successful-transfer (``done``) and already-present
     counts when space permits; skipped blobs never contribute transferred bytes.
-    Active rows retain insertion order; verified terminal rows move to scrollback
+    By default active rows retain insertion order; terminal rows move to scrollback
     before the remaining active block. Redraw work is proportional to live rows,
     not completed history. Callers deliver serialized, object-level absolute byte
     counts (including range rollups), never per-part deltas.
@@ -996,7 +996,7 @@ class ProgressDisplay:
         return text
 
     def _download_fields(self, event: _Row) -> tuple[str, str, str]:
-        """Return safe object/digest/byte fields; totals are accepted bytes, never retry traffic."""
+        """Format safe object/digest/byte fields, retaining receipt bytes during local work."""
         label = f"{event.label} {self._indices[event.key]}"
         if event.is_blob and self.total_blobs is not None:
             label += f"/{self.total_blobs}"
@@ -1015,7 +1015,7 @@ class ProgressDisplay:
         Narrow terminals drop the digest and spare byte padding, then the bar,
         then totals/object names. Compact statuses omit attempt/source details.
         Extremely narrow fields are explicitly elided, never allowed to shift
-        another row's status. Rates/estimates remain optional suffixes.
+        another row's status. Rates/estimates remain optional outside validation mode.
         """
         label, digest, count = self._download_fields(event)
         object_width, digest_width, padded_bytes = self._field_widths
@@ -1333,7 +1333,7 @@ class ProgressDisplay:
         self.stream.flush()
 
     def _finish_transfer_row(self) -> None:
-        """Retire receipts without scrolling; only final local outcomes enter history."""
+        """Commit terminal rows; opt-in receipts retire without scrolling until local acceptance."""
         if self.validation:
             self._event = next(
                 (row for row in self._active.values() if row.phase in _TERMINAL), self._event,
