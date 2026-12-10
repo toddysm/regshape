@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from itertools import islice
+from threading import RLock
 from types import TracebackType
 from typing import IO, Literal, final
 
@@ -383,6 +384,9 @@ class ProgressDisplay:
     ``clock`` and ``columns`` are deterministic test seams, not CLI options.
     The synchronous context temporarily coordinates existing logging handlers
     bound to this terminal; other output destinations remain untouched.
+    Object observations remain caller-serialized; an invocation-local lock
+    keeps worker diagnostics from interleaving their frames or row retirement.
+    Logging-handler restoration runs outside that lock to avoid lock inversion.
     ``show_counts`` adds unique successful-transfer (``done``) and already-present
     counts when space permits; skipped blobs never contribute transferred bytes.
     By default active rows retain insertion order; terminal rows move to scrollback
@@ -460,6 +464,7 @@ class ProgressDisplay:
         self._log_streams: list[tuple[logging.StreamHandler, IO[str]]] = []
         self._old_last_resort: logging.Handler | None = None
         self._last_resort_proxy: logging.StreamHandler | None = None
+        self._output_lock = RLock()
 
     def __enter__(self) -> "ProgressDisplay":
         """Coordinate telemetry and existing stderr logging without replacing global stderr."""
@@ -506,39 +511,40 @@ class ProgressDisplay:
         """Restore output and preserve a primary error if rendering cleanup also fails."""
         cleanup_failure: BaseException | None = None
         try:
-            self._render_failed = False
-            self._finish_output_boundary()
-            self._finish_diagnostic()
-            if self._preparation is not None:
-                self.finish_preparation(
-                    success=exc is None,
-                    cancelled=isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)),
-                )
-            if exc is not None:
-                if self._validation_event is not None and self._validation_event.validation_id not in self._closed_validations:
-                    self._validation_event = replace(
-                        self._validation_event, scope=ValidationScope.VALIDATION,
-                        state=(
-                            ValidationState.CANCELLED if _failure_phase(exc) == TransferPhase.CANCELLED
-                            else ValidationState.FAILED
-                        ),
+            with self._output_lock:
+                self._render_failed = False
+                self._finish_output_boundary()
+                self._finish_diagnostic()
+                if self._preparation is not None:
+                    self.finish_preparation(
+                        success=exc is None,
+                        cancelled=isinstance(exc, (KeyboardInterrupt, SystemExit, GeneratorExit)),
                     )
-                for key, event in self._active.items():
-                    if event.phase not in _TERMINAL:
-                        self._active[key] = replace(event, phase=_failure_phase(exc))
-                if self._event is not None:
-                    self._event = self._active.get(self._event.key)
-            if self._active:
-                self._draw(force=True)
-                self._finish_transfer_row()
-            if self._active:
-                self._end_row()
-            elif self.validation and self._visible:
-                self._draw(force=True)
-                self._end_row()
-            self._active.clear()
-            self._starts.clear()
-            self._event = None
+                if exc is not None:
+                    if self._validation_event is not None and self._validation_event.validation_id not in self._closed_validations:
+                        self._validation_event = replace(
+                            self._validation_event, scope=ValidationScope.VALIDATION,
+                            state=(
+                                ValidationState.CANCELLED if _failure_phase(exc) == TransferPhase.CANCELLED
+                                else ValidationState.FAILED
+                            ),
+                        )
+                    for key, event in self._active.items():
+                        if event.phase not in _TERMINAL:
+                            self._active[key] = replace(event, phase=_failure_phase(exc))
+                    if self._event is not None:
+                        self._event = self._active.get(self._event.key)
+                if self._active:
+                    self._draw(force=True)
+                    self._finish_transfer_row()
+                if self._active:
+                    self._end_row()
+                elif self.validation and self._visible:
+                    self._draw(force=True)
+                    self._end_row()
+                self._active.clear()
+                self._starts.clear()
+                self._event = None
         except BaseException as cleanup_error:
             self.sink_failed = True
             cleanup_failure = cleanup_error
@@ -624,6 +630,11 @@ class ProgressDisplay:
         :raises RuntimeError: If validation mode was not enabled.
         :raises TypeError: If the observation is not ValidationProgress.
         """
+        with self._output_lock:
+            self._update_validation(event)
+
+    def _update_validation(self, event: ValidationProgress) -> None:
+        """Apply local facts and redraw while the caller owns the reentrant output lock."""
         if not self.validation:
             raise RuntimeError("Validation observations require validation mode")
         if not isinstance(event, ValidationProgress):
@@ -766,6 +777,11 @@ class ProgressDisplay:
         not a still-running receive check. Typed acceptance remains separate.
         Scoped unknown-kind ordinal reservations are updated incrementally.
         """
+        with self._output_lock:
+            self._update_row(event, local=local)
+
+    def _update_row(self, event: _Row, *, local: bool) -> None:
+        """Update and retire one row atomically with respect to worker diagnostic writes."""
         scoped = self.validation and event.key[0] in ("artifact", "validation")
         if scoped:
             retained = self._retained.get(event.key)
@@ -1396,17 +1412,18 @@ class ProgressDisplay:
 
     def write_diagnostic(self, text: str) -> None:
         """Write telemetry above the live block without retaining duplicate progress rows."""
-        self._finish_output_boundary()
-        if self.enabled and self._visible:
-            self._clear_row(max(1, self.columns()))
-        self.stream.write(text)
-        self._partial_diagnostic = not text.endswith("\n")
-        if not self._partial_diagnostic:
-            self._draw(force=True)
-            if not self._render_failed and (
-                self.validation or (self._event is not None and self._event.phase in _TERMINAL)
-            ):
-                self._finish_transfer_row()
+        with self._output_lock:
+            self._finish_output_boundary()
+            if self.enabled and self._visible:
+                self._clear_row(max(1, self.columns()))
+            self.stream.write(text)
+            self._partial_diagnostic = not text.endswith("\n")
+            if not self._partial_diagnostic:
+                self._draw(force=True)
+                if not self._render_failed and (
+                    self.validation or (self._event is not None and self._event.phase in _TERMINAL)
+                ):
+                    self._finish_transfer_row()
 
     def _finish_diagnostic(self) -> None:
         """Terminate an interrupted diagnostic before rendering a final row or another blob."""

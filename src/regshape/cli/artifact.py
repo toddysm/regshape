@@ -1,7 +1,7 @@
 """Complete artifact pulls with shared per-object progress and post-publication results.
 
 Preflight precedes telemetry log creation and credential lookup. Object
-receipt/storage, local packaging and publication have distinct lifetimes;
+receipt/storage, SDK validation, local packaging and publication have distinct lifetimes;
 stdout is emitted only after the display and telemetry finish successfully.
 """
 
@@ -22,8 +22,8 @@ from regshape.cli.downloads import (
 from regshape.cli.formatting import emit_error, emit_json, emit_text
 from regshape.cli.options import artifact_option
 from regshape.cli.progress import ProgressDisplay
-from regshape.cli.telemetry import telemetry_options
 from regshape.cli.request_report import request_reporting
+from regshape.cli.telemetry import telemetry_options
 from regshape.libs.artifacts import (
     ArtifactFormat,
     ArtifactLimits,
@@ -45,6 +45,7 @@ from regshape.libs.errors import (
 )
 from regshape.libs.refs import parse_artifact_ref
 from regshape.libs.transport import RegistryClient, TransportConfig
+from regshape.libs.validation import ValidationProgress
 
 _DEFAULTS = ArtifactLimits()
 
@@ -77,6 +78,14 @@ class _ArtifactObservers:
         """Forward local phases while distinguishing their sink from operation-owned I/O."""
         try:
             self.display.artifact_phase(event)
+        except BaseException as error:
+            self.error = error
+            raise
+
+    def validation(self, event: ValidationProgress) -> None:
+        """Forward SDK acceptance/work while preserving the original callback failure."""
+        try:
+            self.display.observe_validation(event)
         except BaseException as error:
             self.error = error
             raise
@@ -198,7 +207,7 @@ def artifact() -> None:
 @click.option("--max-archive-input-bytes", type=click.IntRange(min=1), default=_DEFAULTS.max_archive_input_bytes,
               show_default=True, help="Maximum compressed gzip bytes for archive output.")
 @click.option("--json", "json_output", is_flag=True, help="Print completed result JSON; disable progress.")
-@click.option("--no-progress", is_flag=True, help="Disable interactive transfer progress.")
+@click.option("--no-progress", is_flag=True, help="Disable interactive transfer and local validation progress.")
 @download_options
 @click.pass_context
 def pull(
@@ -236,7 +245,9 @@ def pull(
     """
     registry, repo, reference = parsed_source
     try:
-        with ProgressDisplay(disabled=no_progress, structured=json_output, total_blobs=None) as progress:
+        with ProgressDisplay(
+            disabled=no_progress, structured=json_output, total_blobs=None, validation=True,
+        ) as progress:
             download_warnings.display = progress
             result = _pull_with_progress(
                 ctx, registry, repo, reference, output, selected_format, limits, progress,
@@ -246,6 +257,8 @@ def pull(
             progress.finish_preparation()
         return result
     except _ArtifactCommandFailure as error:
+        if progress.sink_failed and error.__cause__ is not None:
+            raise error.__cause__
         emit_error(image_ref, str(error))
         raise AssertionError("emit_error must exit") from error
 
@@ -261,7 +274,9 @@ def _pull_with_progress(
 
     Client creation follows preflight. Only the operation boundary catches
     filesystem/domain errors; scenario, final-display and result sinks remain
-    outside it. Transport exception messages can contain signed redirect queries,
+    outside it. A failed observer also disables operation-error formatting, so a
+    secondary notification failure cannot replace the original operation error.
+    Transport exception messages can contain signed redirect queries,
     so their command diagnostic includes only the exception type.
 
     :param download_warnings: Safe status sink kept active even when redraws are suppressed.
@@ -275,11 +290,12 @@ def _pull_with_progress(
         result = pull_artifact(
             client, repo, reference, output, output_format=output_format, limits=limits,
             progress_callback=observers.observe, phase_callback=observers.phase,
+            validation_callback=observers.validation,
             download_options=policy,
             download_status_callback=None if policy.transport == "legacy" else download_warnings.observe,
         )
     except (ArtifactError, AuthError, BlobError, ManifestError, OSError) as error:
-        if observers.error is error:
+        if observers.error is not None:
             raise
         message = (
             f"Transport failed ({type(error).__name__})"

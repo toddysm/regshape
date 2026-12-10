@@ -16,6 +16,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -38,7 +39,7 @@ from regshape.libs.artifacts import (
 )
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.artifacts.native import NativeFilesystem
-from regshape.libs.artifacts.storage import SafeDirectory, SafeFile
+from regshape.libs.artifacts.storage import ContentStore, SafeDirectory, SafeFile
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions, DownloadStats, DownloadStatus
 from regshape.libs.errors import ArtifactError
@@ -126,6 +127,100 @@ def test_serial_cli_backends_retain_output_and_bypass_parallel_planning(runner, 
     assert json.loads(console.out.text)["blobs"] == 2
     planning.assert_not_called()
     assert pool.call_count == int(option == "--sequential")
+
+
+@_NATIVE
+@pytest.mark.parametrize("options", [[], ["--sequential"], ["--legacy-transport"]])
+@pytest.mark.parametrize("output_format", ["oci", "oci-tar-gzip"])
+def test_command_validation_reuses_receipt_rows(
+    runner: CliRunner, tmp_path: Path, options: list[str], output_format: str,
+) -> None:
+    """All pull backends forward acceptance without extra rows, requests or early result output."""
+    _, root, objects = nested_registry()
+    console, registry = ArtifactConsole(shared=False, width=220), ObjectRegistry(root, objects)
+    console.out.interactive = False
+    with patch.object(
+        ProgressDisplay, "observe_validation", autospec=True,
+        side_effect=ProgressDisplay.observe_validation,
+    ) as observe:
+        result, _ = _invoke(
+            runner, console, registry, tmp_path / "out", [*options, "--format", output_format],
+        )
+    assert result.exit_code == 0, result.exception
+    events = [call.args[1] for call in observe.call_args_list]
+    assert events and events[-1].state is ValidationState.PASSED
+    accepted = [event for event in events if event.scope is ValidationScope.OBJECT
+                and event.is_acceptance_pass and event.state is ValidationState.PASSED]
+    assert {event.digest for event in accepted} == objects.keys()
+    assert len(_rows(console)) == len(objects)
+    assert all(row.endswith("Completed") for row in _rows(console))
+    assert any("Validating" in row for frame in console.terminal.frames for row in frame)
+    assert all(key[0] == "artifact" for key in console.displays[0]._indices)
+    assert len(registry.calls) == len(objects)
+    assert "\x1b" not in console.out.text and console.out.text.startswith("Downloaded complete artifact.")
+
+
+@_NATIVE
+@pytest.mark.parametrize("error_type", [OSError, ArtifactError, KeyboardInterrupt])
+def test_validation_sink_failure_preserves_primary_and_never_redraws(
+    runner: CliRunner, tmp_path: Path, error_type: type[BaseException],
+) -> None:
+    """A local-validation sink failure is not an operation error or a safe cancellation notification."""
+    root, objects = _graph("simple", "sha256")
+    console, registry = ArtifactConsole(), ObjectRegistry(root, objects)
+    primary = error_type("synthetic validation sink failure")
+    console.err.failure = primary
+    console.err.failure_when = lambda text: "Validating" in text
+    failed_writes: list[int] = []
+    console.err.before_failure = lambda: failed_writes.append(len(console.err.writes))
+    result, _ = _invoke(runner, console, registry, tmp_path / "out")
+    assert result.exit_code == 1
+    if error_type is KeyboardInterrupt:
+        assert isinstance(result.exception, SystemExit)
+    else:
+        assert result.exception is primary
+    assert failed_writes == [len(console.err.writes)]
+    assert console.displays[0].sink_failed
+    assert console.out.text == "" and not list(tmp_path.iterdir())
+    assert all(response.close_calls == 1 for response in registry.responses)
+
+
+@_NATIVE
+@pytest.mark.parametrize("fault", ["notification", "teardown"])
+def test_validation_error_survives_failed_notification(
+    runner: CliRunner, tmp_path: Path, fault: str,
+) -> None:
+    """Pull preserves an operation error when its notification or display teardown fails."""
+    root, objects = _graph("simple", "sha256")
+    console, registry = ArtifactConsole(), ObjectRegistry(root, objects)
+    primary = ArtifactError("synthetic validation operation failure")
+    secondary = OSError("synthetic secondary validation sink")
+    if fault == "notification":
+        console.err.failure = secondary
+        console.err.failure_when = lambda text: "FAILED" in text
+    failed_writes: list[int] = []
+    console.err.before_failure = lambda: failed_writes.append(len(console.err.writes))
+    close = ProgressDisplay.__exit__
+
+    def close_display(display: ProgressDisplay, *args: Any) -> Any:
+        """Fail teardown only after the operation's failure notification completed."""
+        if fault == "teardown":
+            assert not display.sink_failed
+            assert display._validation_event.state is ValidationState.FAILED
+            console.err.failure = secondary
+        return close(display, *args)
+
+    with (
+        patch.object(ContentStore, "verify", side_effect=primary),
+        patch.object(ProgressDisplay, "__exit__", close_display),
+    ):
+        result, _ = _invoke(runner, console, registry, tmp_path / "out")
+    assert result.exit_code == 1 and result.exception is primary
+    assert console.displays[0].sink_failed
+    assert failed_writes == [len(console.err.writes)]
+    assert "Error [" not in console.err.text and console.out.text == ""
+    assert not list(tmp_path.iterdir())
+    assert all(response.close_calls == 1 for response in registry.responses)
 
 
 class ArtifactConsole(Console):
@@ -381,7 +476,7 @@ def test_four_roots_exact_results_and_push_roundtrip(
             "Shared references reused: 0\n"
         )
         assert len(_rows(console)) == len(objects)
-        assert all("Downloaded" in row for row in _rows(console))
+        assert all(row.endswith("Completed") for row in _rows(console))
         assert "Finalizing local artifact ... done" in console.err.text
         assert "Publishing artifact" not in console.err.text
         assert ("Packaging OCI archive ... done" in console.err.text) == (output_format == "oci-tar-gzip")
@@ -425,7 +520,7 @@ def test_nested_shared_tiny_config_has_real_intermediate_and_one_final_row(
     for digest, raw in objects.items():
         short = digest[:19] + "..."
         matching = [row for row in _rows(console) if short in row]
-        assert len(matching) == 1 and "Downloaded" in matching[0]
+        assert len(matching) == 1 and matching[0].endswith("Completed")
         assert f"{len(raw)} B / {len(raw)} B" in matching[0] or len(raw) >= 1024
         assert any(short in row and ("Verifying" in row or "Downloading" in row)
                    for frame in console.terminal.frames for row in frame)
@@ -454,8 +549,9 @@ def test_embedded_objects_are_stored_without_fictitious_network(
     assert result.exit_code == 0, result.exception
     short = address(raw)[:19] + "..."
     rows = [row for row in _rows(console) if short in row]
-    assert len(rows) == 1 and "Stored (embedded)" in rows[0]
+    assert len(rows) == 1 and rows[0].endswith("Completed")
     relevant = [row for frame in console.terminal.frames for row in frame if short in row]
+    assert any("Stored (embedded)" in row for row in relevant)
     assert not any("Downloading" in row or "/s" in row or "%" in row for row in relevant)
     assert len(registry.calls) == 2 and len(_rows(console)) == 3
     assert all(address(raw) not in path for _, path in registry.calls)
@@ -575,22 +671,34 @@ def test_artifact_rows_preserve_state_on_reflow(width: int) -> None:
 
 
 @_NATIVE
-@pytest.mark.parametrize("options,interactive", [
-    (["--json"], True), (["--no-progress"], True), ([], False),
-    (["--telemetry-format", "json"], True),
-])
+@pytest.mark.parametrize(
+    "json_output,disabled,structured,interactive", list(product([False, True], repeat=4)),
+)
 def test_all_object_kinds_respect_suppression(
-    runner: CliRunner, tmp_path: Path, options: list[str], interactive: bool,
+    runner: CliRunner, tmp_path: Path, json_output: bool, disabled: bool,
+    structured: bool, interactive: bool,
 ) -> None:
-    """Suppressed animation retains the report without progress controls or local phase text."""
+    """Every suppression combination retains results/reports without local or transfer progress."""
     root, objects = _graph("nested", "sha256")
     registry, console = ObjectRegistry(root, objects), ArtifactConsole(interactive=interactive)
+    options = [
+        *(["--json"] if json_output else []), *(["--no-progress"] if disabled else []),
+        *(["--telemetry-format", "json"] if structured else []),
+    ]
     result, _ = _invoke(runner, console, registry, tmp_path / "out", options)
     assert result.exit_code == 0, result.exception
     assert "request_report" in console.err.text if "--telemetry-format" in options else (
-        console.err.text.startswith("Pull request report\n")
+        "Pull request report\n" in console.err.text
     )
-    assert "\x1b" not in console.err.text
+    if json_output or disabled or structured or not interactive:
+        assert "\x1b" not in console.err.text
+        assert not any(label in console.err.text for label in (
+            "Validating", "Downloaded", "Copying", "Finalizing local artifact",
+        ))
+    else:
+        assert _rows(console) and all(row.endswith("Completed") for row in _rows(console))
+    if json_output:
+        assert json.loads(console.out.text)["downloaded_objects"] == len(objects)
     assert len(registry.calls) == len(objects)
     assert "\x1b" not in console.out.text
 
@@ -930,7 +1038,7 @@ def test_command_forwards_each_budget_to_the_real_operation(
     assert not list(tmp_path.iterdir())
     assert "Error [" in console.err.text
     if limit in ("--max-archive-bytes", "--max-archive-input-bytes"):
-        assert all("Downloaded" in row for row in _rows(console))
+        assert all(row.endswith("Completed") for row in _rows(console))
         assert "Packaging OCI archive ... failed" in console.err.text
         assert "Finalizing local artifact" not in console.err.text
 
@@ -1129,7 +1237,7 @@ def test_diagnostics_and_log_never_contain_progress_controls(
         assert "\x1b" not in console.err.text and not _rows(console)
     else:
         assert len(_rows(console)) == len(objects)
-        assert all("Downloaded" in row for row in _rows(console))
+        assert all(row.endswith("Completed") for row in _rows(console))
     assert handler.stream is console.err
 
 
@@ -1173,7 +1281,7 @@ def test_registry_external_token_realm_and_foreign_challenge_guard(
         assert console.out.text == ""
     else:
         assert output.is_dir() and len(_rows(console)) == 2
-        assert all("Downloaded" in row for row in _rows(console))
+        assert all(row.endswith("Completed") for row in _rows(console))
 
 
 @_NATIVE

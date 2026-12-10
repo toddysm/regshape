@@ -996,6 +996,7 @@ It requires the [native storage/trust prerequisites](../../docs/guides/artifact-
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Directory, or supported archive with `--recursive` |
 | `--recursive` | | flag | false | Verify the complete graph, not just the shallow structure |
+| `--no-progress` | | flag | false | Suppress interactive local progress; harmless in shallow mode |
 | `--max-manifest-bytes` | | positive integer | 16777216 | Per-document/wrapper cap |
 | `--max-objects` | | positive integer | 100000 | Unique content addresses |
 | `--max-depth` | | positive integer | 64 | Root depth zero |
@@ -1010,11 +1011,18 @@ remain available; see installed `--help`.
 
 #### Behaviour
 
-1. Call `validate_layout(layout_path, *, recursive=False, limits=None)` from
+1. Call `validate_layout(layout_path, *, recursive=False, limits=None, validation_callback=None)` from
    [layout operations](../../src/regshape/libs/layout/operations.py), using
-   recursive policy only when requested.
-2. If no error is raised, print a success message and exit 0.
-3. On `LayoutError`, `ArtifactError`, or filesystem failure, print the error and
+   recursive policy and the shared progress callback only when requested.
+2. Recursive validation renders local copy/hash/archive work on terminal
+   stderr, with `Validating`/`Completed` object states. `--no-progress`,
+   `--telemetry-format json` and nonterminal stderr suppress all live progress,
+   not validation or requested telemetry/logs. Redirected stdout alone does
+   not suppress terminal stderr. Shallow validation never constructs a display.
+3. If no error is raised, print the existing success message and exit 0 only
+   after snapshot and display cleanup. A passed object does not establish
+   whole-command success.
+4. On `LayoutError`, `ArtifactError`, or filesystem failure, print the error and
    exit 1. Recursive validation rejects incomplete markers, missing/corrupt
    objects, unsafe paths/archives, unsupported required documents, and exhausted
    budgets; it does not fetch missing content.
@@ -1045,6 +1053,7 @@ Error: blob sha256:deadbeef... referenced by index.json does not exist
 regshape layout validate --path ./my-image
 regshape layout validate --path ./downloaded-layout --recursive
 regshape layout validate --path ./downloaded.tar.gz --recursive --max-depth 64
+regshape layout validate --path ./downloaded.tar.gz --recursive --no-progress
 ```
 
 ---

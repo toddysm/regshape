@@ -10,6 +10,7 @@ import re
 import stat
 import threading
 from collections.abc import ItemsView, Iterator
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO, Literal
@@ -1322,6 +1323,61 @@ def test_interleaved_diagnostics_preserve_every_live_row() -> None:
     rows = [row for row in terminal.rows if row.startswith("Blob")]
     assert len(rows) == 2 and all("Uploaded" in row for row in rows)
     assert display.completed == 2 and not display._active
+
+
+@pytest.mark.parametrize("first_writer", ["observation", "diagnostic"])
+def test_validation_diagnostics_cannot_interleave_a_live_frame(first_writer: str) -> None:
+    """A worker warning cannot strand a preparation row during another writer's frame."""
+    terminal = Terminal()
+    receipt = ArtifactProgress("config", "blob", "preparing", DIGEST, "config", 0, 100)
+    frame_started, release_frame = threading.Event(), threading.Event()
+    diagnostic_started = threading.Event()
+    interleaved_diagnostics: list[str] = []
+    write = terminal.write
+
+    def pause_frame(text: str) -> int:
+        """Pause one frame after its first row, before its summary/footprint is complete."""
+        if "warning" in text and frame_started.is_set() and not release_frame.is_set():
+            interleaved_diagnostics.append(text)
+        count = write(text)
+        if "Preparing" in text and not frame_started.is_set():
+            frame_started.set()
+            assert release_frame.wait(10), "Test did not release the renderer"
+        return count
+
+    with ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160) as display:
+        if first_writer == "diagnostic":
+            display.observe(receipt)
+
+        def warn() -> None:
+            """Race a complete diagnostic against the deliberately paused frame."""
+            diagnostic_started.set()
+            display.write_diagnostic("worker warning\n")
+
+        with patch.object(terminal, "write", side_effect=pause_frame), ThreadPoolExecutor(2) as workers:
+            first = workers.submit(
+                display.observe, receipt,
+            ) if first_writer == "observation" else workers.submit(
+                display.write_diagnostic, "first warning\n",
+            )
+            try:
+                assert frame_started.wait(10), "Renderer did not reach the paused row"
+                second = workers.submit(warn)
+                assert diagnostic_started.wait(10), "Worker did not attempt its diagnostic"
+                wait([second], timeout=0.1)
+            finally:
+                release_frame.set()
+            first.result(timeout=10)
+            second.result(timeout=10)
+        assert not interleaved_diagnostics
+        display.observe(replace(receipt, phase="stored", bytes_completed=100))
+        display.observe_validation(_validation(
+            ValidationState.PASSED, count=100, verified=1, role="config",
+        ))
+    rows = [row for row in terminal.rows if row.startswith("Blob")]
+    assert len(rows) == 1 and rows[0].endswith("Completed")
+    assert terminal.rows.count("worker warning") == 1
+    assert terminal.rows.count("first warning") == int(first_writer == "diagnostic")
 
 
 @pytest.mark.parametrize("direction", list(TransferDirection))

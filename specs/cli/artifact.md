@@ -86,6 +86,14 @@ Command telemetry options are `--time-methods`, `--time-scenarios`,
 never supply or paste signed URLs/credentials as source references.
 `--json`, JSON telemetry, nonterminal stderr, and `--no-progress` suppress
 all animated rows. Progress/diagnostics use stderr, not stdout.
+Redirecting stdout alone leaves terminal stderr progress enabled. The same
+object row moves from receipt (`Downloading`/`Downloaded`) through local
+`Validating` to `Completed` only after SDK acceptance. The validation bar resets
+without changing received-byte counts; local work has no network rate.
+Packaging, publication and diagnostics remain later gates: completed object
+rows are not a completed artifact result. A failed/interrupted output sink is
+not redrawn, and a final `Cancelled` frame requires a usable sink and returned
+control, not forced process termination.
 
 There are no `--platform`, `--part`, or `--raw` flags on this command.
 Standalone manifest/blob commands retain their existing semantics;
