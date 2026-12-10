@@ -1,7 +1,8 @@
-"""Validate transfer-file/log separation and defer safe download warnings until cleanup.
+"""Validate file/log separation, guard progress sinks and defer safe download warnings.
 
 The collector never prints from a status callback. Commands place this scope
 outside telemetry, progress and result output; it owns neither workers nor sinks.
+Local validation reuses the stderr guard without collecting download statuses.
 """
 
 import io
@@ -33,6 +34,7 @@ if sys.platform == "win32":
 
 _DARWIN_PC_CASE_SENSITIVE = 11  # sys/unistd.h; not exposed in Python's pathconf_names.
 _R = TypeVar("_R")
+_P = TypeVar("_P", bound="ProgressOutput")
 
 
 def separate_log_output(output: str, *, source: bool = False) -> None:
@@ -359,27 +361,23 @@ def _raise_silent_exit(exc: BaseException | None) -> None:
         raise click.exceptions.Exit(exc.exit_code) from exc
 
 
-@final
-class DownloadWarnings:
-    """Coalesce changed-ETag observations by content address, independently of redraws.
+class ProgressOutput:
+    """Track invocation stderr failures across progress, diagnostics and Click cancellation.
 
-    Only validated digests are retained, not part events, ETags, URLs or diagnostic
-    messages. The set is bounded by the invocation's distinct blob inputs/graph
-    budget. Invocation-scoped stderr tracking outlives the borrowed display and
-    covers telemetry cleanup/error reporting even when progress is suppressed.
+    Enter before telemetry setup so renderer/logging stream identities agree.
+    Failed destinations are not retried; Click cancellation retains exit 1
+    without trying to print to a known failed sink.
     All borrowed streams and logging handlers are restored without I/O.
     """
 
-    def __init__(self, *, artifact: bool = False) -> None:
-        """Select count-based artifact wording or the standalone verified digest."""
-        self.artifact = artifact
+    def __init__(self) -> None:
+        """Start without borrowed streams or a display; take no output ownership."""
         self.display: ProgressDisplay | None = None
-        self._affected: set[str] = set()
         self._stderr: IO[str] | None = None
         self._output: _DownloadOutput | None = None
         self._log_streams: list[tuple[logging.StreamHandler, IO[str]]] = []
 
-    def __enter__(self) -> "DownloadWarnings":
+    def __enter__(self: _P) -> _P:  # noqa: PYI019 - support Python 3.10 without typing_extensions
         """Track stderr before telemetry setup, retaining renderer/logging stream identity."""
         self._stderr = sys.stderr
         self._output = _DownloadOutput(self._stderr)
@@ -392,11 +390,6 @@ class DownloadWarnings:
             self._restore_output()
             raise
         return self
-
-    def observe(self, event: DownloadStatus) -> None:
-        """Remember a fixed reason once per blob, without output or completion claims."""
-        if event.reason == "etag_changed" and event.digest is not None:
-            self._affected.add(event.digest)
 
     def result_failed(self) -> None:
         """Share failed-result alias state with outer coordinators, without retrying any sink."""
@@ -413,14 +406,7 @@ class DownloadWarnings:
         self, exc_type: type[BaseException] | None, exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> Literal[False]:
-        """Warn after cleanup/result or failure reporting, preserving any primary error.
-
-        Click normally reports cancellation/ClickException outside the callback.
-        For an affected invocation, report them here once before the warning and
-        retain their exit codes. Unexpected errors propagate unchanged; only their
-        type is reported here, never a potentially sensitive exception message.
-        Secondary sink errors are chained without logging back to the failed sink.
-        """
+        """Finish while preserving primary failures, then restore bindings without I/O."""
         try:
             return self._finish(exc)
         finally:
@@ -436,12 +422,43 @@ class DownloadWarnings:
             if sys.stderr is self._output and self._stderr is not None:
                 sys.stderr = self._stderr
 
-    def _finish(self, exc: BaseException | None) -> Literal[False]:
-        """Emit only after successful stderr use throughout the command's complete lifetime."""
-        if (
+    @property
+    def output_failed(self) -> bool:
+        """Include renderer failures even when a substituted callback bypassed stream tracking."""
+        return (
             (self._output is not None and self._output.failed)
             or (self.display is not None and self.display.sink_failed)
-        ):
+        )
+
+    def _finish(self, exc: BaseException | None) -> Literal[False]:
+        """Leave healthy Click reporting unchanged; silence it only for known failed sinks."""
+        if self.output_failed:
+            _raise_silent_exit(exc)
+        return False
+
+
+@final
+class DownloadWarnings(ProgressOutput):
+    """Coalesce changed-ETag observations independently of redraws and tracked stderr.
+
+    Only validated digests are retained, not ETags, URLs or diagnostic messages.
+    The set is bounded by the invocation's distinct blob inputs/graph budget.
+    """
+
+    def __init__(self, *, artifact: bool = False) -> None:
+        """Select count-based artifact wording or the standalone verified digest."""
+        super().__init__()
+        self.artifact = artifact
+        self._affected: set[str] = set()
+
+    def observe(self, event: DownloadStatus) -> None:
+        """Remember a fixed reason once per blob, without output or completion claims."""
+        if event.reason == "etag_changed" and event.digest is not None:
+            self._affected.add(event.digest)
+
+    def _finish(self, exc: BaseException | None) -> Literal[False]:
+        """Warn after result/diagnostic cleanup, never retrying failed sinks or masking errors."""
+        if self.output_failed:
             _raise_silent_exit(exc)
             return False
         if not self._affected:

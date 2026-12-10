@@ -14,17 +14,22 @@
               Inspection renders SDK-owned expanded trees or summaries without
               payload reads or CLI-owned classification/accounting.
               Legacy show preserves entry-point JSON with a deprecation warning.
-              Recursive validation opts into strict artifact graph policy.
+              Recursive validation opts into strict artifact graph policy and
+              shared SDK-driven local progress; shallow validation stays unchanged.
 
 .. moduleauthor:: ToddySM <toddysm@gmail.com>
 """
 
 import json
+from collections.abc import Callable
+from contextlib import nullcontext
+from functools import wraps
+from typing import Any
 
 import click
 import requests
 
-from regshape.cli.downloads import separate_file_log
+from regshape.cli.downloads import ProgressOutput, separate_file_log
 from regshape.cli.formatting import emit_error, emit_json, progress_status
 from regshape.cli.layout_inspect import (
     bind_inspection_telemetry,
@@ -32,10 +37,10 @@ from regshape.cli.layout_inspect import (
     write_inspection,
 )
 from regshape.cli.progress import ProgressDisplay
-from regshape.cli.telemetry import telemetry_options
 from regshape.cli.request_report import request_reporting
-from regshape.libs.decorators import request_report_scope
+from regshape.cli.telemetry import telemetry_options
 from regshape.libs.artifacts.models import ArtifactLimits
+from regshape.libs.decorators import request_report_scope
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import (
     ArtifactError,
@@ -71,6 +76,7 @@ from regshape.libs.models.mediatype import (
 )
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.client import TransportConfig
+from regshape.libs.validation import ValidationProgress
 
 # ===========================================================================
 # Private helpers
@@ -698,9 +704,25 @@ def inspect_cmd(
 # ===========================================================================
 
 
+class _LayoutValidationFailure(Exception):
+    """Carry operation diagnostics outside display cleanup without catching sink failures."""
+
+
+def _validation_output(func: Callable[..., None]) -> Callable[..., None]:
+    """Guard recursive stderr through telemetry/cancellation cleanup; leave shallow mode alone."""
+    @wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        """Borrow a failure-tracked stderr only when recursive validation was requested."""
+        with ProgressOutput() if kwargs["recursive"] else nullcontext():
+            return func(*args, **kwargs)
+    return wrapper
+
+
 @layout.command("validate")
+@_validation_output
 @telemetry_options
 @click.option("--recursive", is_flag=True, help="Verify the complete artifact graph.")
+@click.option("--no-progress", is_flag=True, help="Disable interactive recursive validation progress.")
 @click.option("--max-manifest-bytes", type=click.IntRange(min=1), default=None)
 @click.option("--max-objects", type=click.IntRange(min=1), default=None)
 @click.option("--max-depth", type=click.IntRange(min=1), default=None)
@@ -719,14 +741,18 @@ def inspect_cmd(
 @click.pass_context
 @track_scenario("layout validate")
 def validate(
-    ctx, layout_path, recursive, max_manifest_bytes, max_objects, max_depth,
-    max_total_bytes, max_archive_bytes, max_archive_input_bytes,
-):
+    ctx: click.Context, layout_path: str, recursive: bool, no_progress: bool,
+    max_manifest_bytes: int | None, max_objects: int | None, max_depth: int | None,
+    max_total_bytes: int | None, max_archive_bytes: int | None,
+    max_archive_input_bytes: int | None,
+) -> None:
     """Validate the structural and content integrity of an OCI Image Layout.
 
     Default behavior remains shallow. --recursive verifies all platforms,
     explicit subjects and every config/layer from a safe directory/archive
-    snapshot. Limits and gzip-tar input require --recursive.
+    snapshot. Limits and gzip-tar input require --recursive. --no-progress
+    affects only the display and is harmless in shallow mode. Observer/output
+    failures propagate unchanged; expected validation errors retain exit 1.
     """
     values = {
         "max_manifest_bytes": max_manifest_bytes, "max_objects": max_objects,
@@ -738,11 +764,34 @@ def validate(
     if supplied and not recursive:
         raise click.UsageError("Safety limits require --recursive")
     try:
-        if recursive:
-            validate_layout(layout_path, recursive=True, limits=ArtifactLimits(**supplied))
-        else:
-            validate_layout(layout_path)
-    except (ArtifactError, LayoutError, OSError) as exc:
+        with (
+            ProgressDisplay(disabled=no_progress, total_blobs=None, validation=True)
+            if recursive else nullcontext()
+        ) as progress:
+            observer_error: BaseException | None = None
+
+            try:
+                if progress is not None:
+                    def observe_validation(event: ValidationProgress) -> None:
+                        """Forward work while distinguishing sink failures from operation-owned I/O."""
+                        nonlocal observer_error
+                        try:
+                            progress.observe_validation(event)
+                        except BaseException as error:
+                            observer_error = error
+                            raise
+
+                    validate_layout(
+                        layout_path, recursive=True, limits=ArtifactLimits(**supplied),
+                        validation_callback=observe_validation,
+                    )
+                else:
+                    validate_layout(layout_path)
+            except (ArtifactError, LayoutError, OSError) as error:
+                if observer_error is error:
+                    raise
+                raise _LayoutValidationFailure(str(error)) from error
+    except _LayoutValidationFailure as exc:
         emit_error(layout_path, str(exc))
 
     click.echo(f"Layout at {layout_path} is valid.")

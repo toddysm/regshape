@@ -281,19 +281,22 @@ contains opaque payloads, not an executable image.
 The initial root row is upgraded in place when its kind/digest becomes known:
 
 ```text
-Manifest 1          -                       [□□□□■□□□□□□□□□□□□□□□]                  0 B / ?  Preparing
+Manifest 1          -                       [----■---------------]                  0 B / ?  Preparing
 ```
 
 Successive snapshots of the same tiny config row include:
 
 ```text
-Blob 1 (config)     sha256:99c78239400e...  [□□□□□□□□□□□□□□□□□□□□]               0 B / 25 B  Downloading
+Blob 1 (config)     sha256:99c78239400e...  [--------------------]               0 B / 25 B  Downloading
 Blob 1 (config)     sha256:99c78239400e...  [■■■■■■■■■■■■■■■■■■■■]              25 B / 25 B  Verifying
 Blob 1 (config)     sha256:99c78239400e...  [■■■■■■■■■■■■■■■■■■■■]              25 B / 25 B  Received
 Blob 1 (config)     sha256:99c78239400e...  [■■■■■■■■■■■■■■■■■■■■]              25 B / 25 B  Downloaded
+Blob 1 (config)     sha256:99c78239400e...  [--------------------]              25 B / 25 B  Validating
+Blob 1 (config)     sha256:99c78239400e...  [■■■■■■■■■■■■■■■■■■■■]              25 B / 25 B  Completed
 ```
 
-These are overwritten states, not four retained rows. Blob transport can also
+These are overwritten states, not six retained rows. The local-validation bar
+resets while the received-byte count stays fixed. Blob transport can also
 verify before its Received event; graph/storage verification is still required.
 Receipt or 100% transferred is not stored success. No artificial delay is added
 for the 25-byte config. Routine redraws are throttled, so very short states need
@@ -302,13 +305,13 @@ not be visibly distinct on every terminal.
 Final archive screen, with one row per unique object (completion order can vary):
 
 ```text
-Index 1             sha256:43ba918cc708...  [■■■■■■■■■■■■■■■■■■■■]            974 B / 974 B  Downloaded
-Index 2             sha256:b572bf153499...  [■■■■■■■■■■■■■■■■■■■■]            183 B / 183 B  Downloaded
-Index 3             sha256:e169cf10b886...  [■■■■■■■■■■■■■■■■■■■■]            586 B / 586 B  Downloaded
-Manifest 1          sha256:6ffc2b1d3ab2...  [■■■■■■■■■■■■■■■■■■■■]            736 B / 736 B  Downloaded
-Manifest 2          sha256:4f8254f069e3...  [■■■■■■■■■■■■■■■■■■■■]            724 B / 724 B  Downloaded
-Blob 1 (config)     sha256:99c78239400e...  [■■■■■■■■■■■■■■■■■■■■]              25 B / 25 B  Downloaded
-Blob 2 (layer)      sha256:59e5ca540bed...  [■■■■■■■■■■■■■■■■■■■■]              32 B / 32 B  Downloaded
+Index 1             sha256:43ba918cc708...  [■■■■■■■■■■■■■■■■■■■■]            974 B / 974 B  Completed
+Index 2             sha256:b572bf153499...  [■■■■■■■■■■■■■■■■■■■■]            183 B / 183 B  Completed
+Index 3             sha256:e169cf10b886...  [■■■■■■■■■■■■■■■■■■■■]            586 B / 586 B  Completed
+Manifest 1          sha256:6ffc2b1d3ab2...  [■■■■■■■■■■■■■■■■■■■■]            736 B / 736 B  Completed
+Manifest 2          sha256:4f8254f069e3...  [■■■■■■■■■■■■■■■■■■■■]            724 B / 724 B  Completed
+Blob 1 (config)     sha256:99c78239400e...  [■■■■■■■■■■■■■■■■■■■■]              25 B / 25 B  Completed
+Blob 2 (layer)      sha256:59e5ca540bed...  [■■■■■■■■■■■■■■■■■■■■]              32 B / 32 B  Completed
 Packaging OCI archive ... done
 Finalizing local artifact ... done
 ```
@@ -322,16 +325,22 @@ local artifact is finalized.
 The [renderer fixtures](../../src/regshape/tests/test_artifact_pull_cli.py)
 exercise unknown totals, local sources, cancellation, and failure.
 Unknown totals display `received / ?` and a moving indeterminate cell, with no
-percentage or remaining-time estimate. Embedded/local rows end with
-`Stored (embedded)` or `Stored (local)` and have no network rate; duplicates do
-not create fake skipped rows. Each bar has exactly 20 cells. Only the object
-type, role and digest are colored; a non-empty `NO_COLOR` disables styles without changing visible
-column positions, and incompatible encodings use `=`/`-` instead of `■`/`□`.
+percentage or remaining-time estimate. Embedded/local rows show
+`Stored (embedded)` or `Stored (local)` before local acceptance, then `Completed`,
+without network rates; duplicates do not create fake skipped rows. Each bar has
+exactly 20 cells. Object fields, bars and states use phase colors; a non-empty
+`NO_COLOR` disables styles without changing visible column positions, and
+incompatible encodings use `=`/`-` instead of `■`/`-`.
+The bounded live view prioritizes active work and retains a local-work summary.
+Recursive `layout validate` uses the same local progress for directories and
+archives; `--no-progress` disables it without changing validation or stdout.
+Result JSON, structured JSON telemetry and nonterminal stderr suppress pull
+progress too. Redirecting stdout alone does not suppress terminal stderr.
 See [download columns and compact-terminal behavior](live-transfer-progress.md#read-aligned-download-rows).
 Final stdout field order and the full result schema are in the
 [command reference](../../specs/cli/artifact.md#completed-output).
 
-The simple-root missing-config fixture retains one completed manifest row and a
+The simple-root missing-config fixture retains one downloaded manifest receipt and a
 `Failed` config row, then emits the Hypertext Transfer Protocol (HTTP) 404 error:
 
 ```text
@@ -339,7 +348,7 @@ Error [registry.example/source:moving]: Blob not found: registry.example/source@
 ```
 
 Cancellation at the same mocked boundary instead retains a `Cancelled` config
-row and the completed manifest, followed by:
+row and the downloaded manifest receipt, followed by:
 
 ```text
 Aborted!
@@ -347,7 +356,9 @@ Aborted!
 
 Both invocations exited 1, wrote no stdout, and left no output in the owned
 temporary parent. Those are fixture observations, not a promise that cleanup
-can always succeed.
+can always succeed. A final cancellation frame requires a usable output sink
+and control returning outside an observer call. Failed/interrupted sinks are
+not redrawn; forced termination cannot guarantee a final frame or cleanup.
 
 ## Failure, recovery, and migration
 
