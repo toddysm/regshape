@@ -205,9 +205,15 @@ or a sum across passes. Copy counts advance after complete writes; hash counts
 advance after hash updates. These hooks add no content reads or preliminary scans.
 Omitting the observer avoids progress-only identities, clocks and object records.
 
-`is_acceptance_pass` explicitly identifies the designated object-acceptance graph
-pass. Parallel pulls first report discovery hashing with this flag `False`, then
-the final stored graph hash with `True`. Sequential and legacy pulls use one
+`is_acceptance_pass` explicitly identifies the designated object-acceptance
+pass. Parallel pulls use one incremental pass with this flag `True`, accepting
+discovered documents/embedded objects and ready stored blobs while other
+receives may continue. Final graph checks rehash/reparse documents and check
+every descriptor/limit; accepted private blobs must retain their verified file
+identity/mutation metadata. They do not start a second object-acceptance pass.
+Typed object acceptance does not advance public receipt callbacks to `stored`:
+parallel blob receipt rows remain `verifying` until final graph verification
+as described below. Sequential and legacy pulls use one
 interleaved acceptance pass without an added final scan. Both activities can be
 `ValidationPhase.HASHING`; neither phase, opaque `pass_id`, event ordering nor
 download scheduling is a substitute for the purpose flag.

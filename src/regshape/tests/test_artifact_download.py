@@ -65,6 +65,7 @@ def test_incremental_acceptance_precedes_slow_receive_and_rechecks_storage(
     slow_started, release = threading.Event(), threading.Event()
     checked: set[str] = set()
     events: list[ValidationProgress] = []
+    receipts: list[ArtifactProgress] = []
     threads: set[int] = set()
     original_get, verify = registry.get, ContentStore.verify
     primary = KeyboardInterrupt("cancel incremental hash") if fault == "cancel" else OSError("observer")
@@ -118,7 +119,8 @@ def test_incremental_acceptance_precedes_slow_receive_and_rechecks_storage(
                 release.set()
 
     def receipt(event: ArtifactProgress):
-        """Alter an already accepted private file after another receive begins finalization."""
+        """Record public states and optionally alter accepted bytes before final graph checks."""
+        receipts.append(event)
         if event.digest == address(config) and event.phase == "received" and fault in ("mutate", "replace"):
             store, digest = target[0]
             algorithm, encoded = digest.split(":")
@@ -144,6 +146,7 @@ def test_incremental_acceptance_precedes_slow_receive_and_rechecks_storage(
                     pull_artifact(
                         _client(), "repo", "moving", tmp_path / "out",
                         download_options=DownloadOptions(concurrency=3),
+                        progress_callback=receipt,
                         validation_callback=observe if observer else None,
                     )
                 assert caught.value is primary
@@ -151,6 +154,7 @@ def test_incremental_acceptance_precedes_slow_receive_and_rechecks_storage(
                 pull_artifact(
                     _client(), "repo", "moving", tmp_path / "out",
                     download_options=DownloadOptions(concurrency=3),
+                    progress_callback=receipt,
                     validation_callback=observe if observer else None,
                 )
                 assert (tmp_path / "out").is_dir()
@@ -160,10 +164,15 @@ def test_incremental_acceptance_precedes_slow_receive_and_rechecks_storage(
     assert checked
     if fault in ("mutate", "replace", "cancel") or (fault == "observer" and observer):
         assert not list(tmp_path.iterdir())
+        assert not any(event.kind == "blob" and event.phase == "stored" for event in receipts)
     elif observer:
         accepted = [event.digest for event in events if event.scope is ValidationScope.OBJECT
                     and event.is_acceptance_pass and event.state is ValidationState.PASSED]
         assert len(accepted) == len(objects) and set(accepted) == objects.keys()
+    if (tmp_path / "out").exists():
+        for digest in (address(raw) for raw in (config, *layers)):
+            phases = [event.phase for event in receipts if event.digest == digest]
+            assert phases.count("stored") == 1 and phases[-1] == "stored"
     assert all(response.close_calls == 1 for response in registry.responses)
 
 

@@ -676,7 +676,7 @@ class ContentStore:
         if before is None:
             raise ArtifactError("Stored object has no retained validation proof")
         algorithm, encoded = digest_parts(digest)
-        with self.directory.open_child("blobs") as blobs, blobs.open_child(algorithm) as directory:
+        with self.directory.open_child("blobs") as blobs, blobs.open_child(algorithm) as directory:  # noqa: SIM117 - show handle lifetime
             with directory.read_file(encoded) as source:
                 after = os.fstat(source.fileno())
                 entry = os.stat(encoded, dir_fd=directory.fd, follow_symlinks=False)

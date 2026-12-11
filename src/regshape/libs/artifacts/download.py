@@ -92,7 +92,6 @@ def receive_graph_blobs(
         progress_callback(event)
         observe(edge, "network", "verifying")
         validate(edge)
-        observe(edge, "network", "stored")
 
     with _coordinated(client, policy, progress_callback=progress) as (_, coordinator):
 
