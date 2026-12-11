@@ -17,6 +17,14 @@
   `Downloading` -> `Downloaded` -> `Validating` -> `Completed`.
   This supersedes persistent combined receipt/validation labels, phase-specific
   fill characters and `Verified` as the final row status. Phase colors remain.
+- Usability correction: on 2026-12-10, the owner approved
+  [#323](https://github.com/toddysm/regshape/issues/323): remove the persistent
+  receipt summary/footer and put local aggregate context above active rows.
+  Follow-up hands-on feedback, recorded in
+  [#325](https://github.com/toddysm/regshape/issues/325), requires finished receipts to scroll into history
+  and removes the repeated aggregate line during per-object validation entirely;
+  summary-only preparation/packing retains its changing activity line.
+  This changes presentation only; performance/usability acceptance remains pending.
 - Publication scope: the owner requested a ready-for-review design pull
   request on 2026-12-08. Publish this document, navigation and the Planned
   inventory row using normal hosted checks. Experience approval and design
@@ -255,10 +263,11 @@ The normal bar has the existing 20-cell width. For artifact pulls, the byte
 column remains the actual received/total count, including after receipt is
 complete, as in the approved samples. Only the bar's work counter switches
 from receipt to local validation; its fill during validation must not be
-calculated from the retained full receipt count. The aggregate validation
-summary supplies the separate local bytes checked. Thus a partial validation
+calculated from the retained full receipt count. Typed validation observations
+retain the separate local bytes checked. Thus a partial validation
 bar alongside full receipt bytes is intentional, not restarted downloading.
-Receipt data stays in internal state, not a persistent `Downloaded` label.
+Receipt data stays in internal state and finished receipt history, not a
+combined `Downloaded` label on the current validation row.
 This design adds no validation rate or estimated time remaining, and no
 overall download-plus-validation percentage. Existing `_with_rate` download
 rate/estimate suffixes are intentionally omitted for scoped artifact-pull
@@ -272,19 +281,24 @@ having a green bar with command success.
 
 #### Viewport, completion and accessibility
 
-The display reserves an aggregate/activity summary and prioritizes rows doing
-work over rows awaiting validation. Received objects fold into a count but keep
-their identity in invocation state. When selected for validation, they reappear
+Receipt frames reserve no aggregate/activity line: object rows use the full
+viewport without a persistent footer. Per-object local work likewise has no
+aggregate header/footer, including after each accepted object. Concurrent local
+object work retains its own row. Summary-only preparation, discovery
+and packing remain visible without active object work.
+Finished receipt rows scroll into terminal history once; waiting receipts are
+not replayed to fill spare live slots, but keep their identity in invocation
+state. When selected for validation, they reappear
 with their original ordinal; the renderer never scrolls back to edit old
 terminal history. If more working rows exist than fit, a bounded rotating
-selection prevents starvation and a summary names how many are hidden.
+selection prevents starvation.
 
 Resizing reflows the current block using existing compact column layouts.
 Drop optional digest detail, then the bar/total/object detail as existing width
 rules require, while retaining a single trailing status. Do not introduce
 combined receipt/validation labels in compact mode either. At a one-line height
-combine the summary and current activity; no format can promise multiple
-visible rows then.
+show one object or summary-only activity; no format can promise multiple
+visible rows then. Resizing reflows only the live block, not finished history.
 For the existing `width < 23` seven-character status field, use `Validate`
 for `Validating`, `Done` for `Completed`, and `Copying` unchanged. Preserve
 existing `Pulling`, `Stored`, `Prepare`, `Verify`, `Retry` and `Cancel` receipt/
