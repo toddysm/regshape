@@ -332,8 +332,12 @@ def pull_artifact(
         observer, plus one final operation summary. Requires pooled transport;
         the raised domain/observer exception remains the failure authority.
     :param validation_callback: Optional synchronous local-work observer, separate
-        from receipt/phase callbacks. Discovery is non-acceptance; the final
-        parallel or interleaved serial graph pass accepts objects. Graph scope
+        from receipt/phase callbacks. Parallel pulls accept discovered documents
+        and each ready stored blob incrementally; serial graph traversal remains
+        interleaved. Blob acceptance hashes on the invoking thread while other
+        receives may continue. Final graph checks revalidate all descriptors and
+        documents and reject mutation/replacement of accepted private blob files
+        without rereading their content. Graph scope
         success does not establish packaging/publication success. Archive output
         reports packing integrity in a fresh non-acceptance validation scope.
         Observer exceptions propagate unchanged after required cleanup. Only the
@@ -396,10 +400,13 @@ def _pull_artifact(
         Ranged receipts borrow the private staging handle for default scratch;
         an explicit scratch override remains authoritative.
 
-    Pooled C>1 separates discovery/reservation from coordinated blob receipt;
+    Pooled C>1 separates discovery/reservation from coordinated blob receipt,
+    accepting discovered objects and each promoted blob incrementally. Final
+    graph checks still parse all documents and validate every edge, checking
+    retained private-file proof instead of rereading accepted blob payloads;
     serial policies keep the original incremental acquisition order.
     ``report`` borrows the outer publication/transport lifetime; its document
-    hook runs only during discovery, never during the second local verification.
+    hook runs only during discovery, never during final graph verification.
     Explicit manifest inheritance surrounds only internal receiver calls, not
     outer publication callbacks that may resolve a mutable selector again.
 
@@ -480,16 +487,36 @@ def _pull_artifact(
                     # Defer acquisition wiring to break the public SDK blob/artifact import cycle.
                     from regshape.libs.artifacts.download import receive_graph_blobs
 
-                    discovery_pass = validation.start_pass(
-                        ValidationPhase.HASHING, is_acceptance_pass=False,
+                    acceptance_pass = validation.start_pass(
+                        ValidationPhase.HASHING, is_acceptance_pass=True,
                     )
                     plan = plan_graph(
                         (root,), store, policy, acquire=acquire, observe=observers.observe,
                         describe=report.document, verified=observers.verified,
-                        _validation=validation, _pass_id=discovery_pass,
+                        _validation=validation, _pass_id=acceptance_pass,
                     )
-                    validation.set_phase(ValidationPhase.CHECKING_GRAPH)
-                    validation.finish_pass()
+                    validation.set_totals(plan.bytes_reserved, len(plan.objects))
+
+                    def accept_blob(edge: Edge) -> None:
+                        """Accept stored bytes once, retaining proof for final graph checks."""
+                        validation.start_object(
+                            edge.digest, kind="blob",
+                            role="config" if edge.role == "config" else (
+                                "layer" if edge.role == "layer" else None
+                            ),
+                            total_bytes=edge.size, pass_id=acceptance_pass,
+                        )
+
+                        def counted(count: int) -> None:
+                            """Report bytes actually hashed for this promoted blob."""
+                            validation.advance(count, digest=edge.digest, pass_id=acceptance_pass)
+
+                        store.verify(
+                            edge.digest, edge.size, _remember=True,
+                            _count_callback=counted if validation_callback is not None else None,
+                        )
+                        observers.verified(edge)
+                        validation.finish_object(edge.digest, pass_id=acceptance_pass)
 
                     def blob_progress(event: TransferProgress) -> None:
                         """Route interleaved caller-thread events to each digest's first row."""
@@ -500,21 +527,19 @@ def _pull_artifact(
                         staging_path=output.parent / namespace.name / staging.name,
                         identity=lambda edge: observers.row(edge).identity,
                         progress_callback=blob_progress, observe=observers.observe,
+                        validate=accept_blob,
                     )
                     sources = {item.digest: item.source for item in plan.objects}
 
                     def verify_progress(edge: Edge, source: str, phase: str) -> None:
-                        """Track the verified row with discovery provenance, deferring stored success."""
+                        """Forward final checks with discovery provenance, not another acceptance."""
                         if phase == "verifying":
                             observers.observe(edge, sources[edge.digest], phase)
 
-                    acceptance_pass = validation.start_pass(
-                        ValidationPhase.HASHING, is_acceptance_pass=True,
-                        total_bytes=plan.bytes_reserved, total_objects=len(plan.objects),
-                    )
+                    validation.set_phase(ValidationPhase.CHECKING_GRAPH)
                     verified = verify_graph(
                         (root,), store, policy, observe=verify_progress, verified=observers.verified,
-                        _validation=validation, _pass_id=acceptance_pass,
+                        _verified_blobs=True,
                     )
                     for item in verified.objects:
                         observers.rows[item.digest].emit("stored")

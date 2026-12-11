@@ -587,6 +587,8 @@ class ContentStore:
 
     Writable stores own their blob directories. Read-only stores open each path
     without symlinks; no serialized descriptor is ever used as an unchecked path.
+    Incremental acquisition may retain successful hash metadata, never content,
+    for final private-store mutation/replacement checks.
     """
 
     def __init__(self, directory: SafeDirectory, *, writable: bool = False) -> None:
@@ -594,6 +596,7 @@ class ContentStore:
         self.directory = directory
         self.blobs: SafeDirectory | None = None
         self.algorithms: dict[str, SafeDirectory] = {}
+        self._verified: dict[str, os.stat_result] = {}
         if writable:
             self.blobs = directory.mkdir("blobs")
             for algorithm in ("sha256", "sha512"):
@@ -612,6 +615,7 @@ class ContentStore:
     def verify(
         self, digest: str, size: int, *, cap: int | None = None,
         _count_callback: Callable[[int], None] | None = None,
+        _remember: bool = False,
     ) -> bytes | None:
         """Hash a bounded stream and optionally retain capped document bytes.
 
@@ -621,6 +625,9 @@ class ContentStore:
         :param _count_callback: Private synchronous absolute-byte hook, called
             after each hash update, not proof of digest/identity/parse acceptance.
             Hook exceptions propagate after handle cleanup.
+        :param _remember: Retain the successful file identity/mutation metadata
+            for a later private-store check, without retaining content. Only a
+            successful hash supplies this proof; transport receipt never does.
         """
         algorithm, encoded = digest_parts(digest)
         with self.directory.open_child("blobs") as blobs, blobs.open_child(algorithm) as directory:  # noqa: SIM117 - show handle lifetime
@@ -653,7 +660,35 @@ class ContentStore:
                 directory.verify()
                 if count != size or f"{algorithm}:{hasher.hexdigest()}" != digest:
                     raise ArtifactError("Stored object digest or size mismatch")
+                if _remember:
+                    self._verified[digest] = after
                 return bytes(payload) if payload is not None else None
+
+    def check_verified(self, digest: str, size: int) -> None:
+        """Reopen a previously hashed private object and reject replacement or mutation.
+
+        This is not a hash substitute for arbitrary local input. Incremental
+        acquisition uses it only on its owned private store, after ``verify``
+        retained proof and before final publication. No content is read.
+        Missing proof, changed metadata or unsafe hierarchy fails closed.
+        """
+        before = self._verified.get(digest)
+        if before is None:
+            raise ArtifactError("Stored object has no retained validation proof")
+        algorithm, encoded = digest_parts(digest)
+        with self.directory.open_child("blobs") as blobs, blobs.open_child(algorithm) as directory:  # noqa: SIM117 - show handle lifetime
+            with directory.read_file(encoded) as source:
+                after = os.fstat(source.fileno())
+                entry = os.stat(encoded, dir_fd=directory.fd, follow_symlinks=False)
+                if (
+                    not os.path.samestat(before, after)
+                    or not os.path.samestat(after, entry)
+                    or after.st_size != size
+                    or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                    != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                ):
+                    raise ArtifactError("Stored object changed after validation")
+                directory.verify()
 
     def copy_from(
         self, source: "ContentStore", digest: str, size: int, *,

@@ -342,11 +342,24 @@ Very narrow rows use `IN`/`MN`/`BN` (kind plus ordinal, such as `I1`,
 ends in `~`. Progress reserves the final terminal column to avoid wrapping.
 Resizing clears the previous live block without erasing earlier diagnostics.
 
-For `artifact pull` with local validation, finished downloads scroll into terminal
-history as later layers begin beneath them. Four active rows can reflect four
-concurrent downloads; they are not permanent slots for the whole operation.
-Local validation reuses each object's identity/ordinal in a new live row and
-scrolls it into history on completion. There is no aggregate header/footer during
+For `artifact pull` with local validation, selected rows appear in numeric order
+within each object kind. Each object uses the **same row** through
+`Downloading` -> `Downloaded` -> `Validating` -> `Completed`. The library validates
+each ready stored object while other downloads continue. A small Blob 55 can
+already be `Completed` while a large Blob 54 is still `Downloading`.
+Blob 55 then waits for Blob 54 before entering terminal history, when viewport
+space permits showing that held completion.
+
+Only final rows scroll, once, in numeric order. After Blob 54 completes, rows 54
+and 55 can enter history together; neither gets a separate validation listing.
+A slow earlier object delays scrolling, not the remaining downloads/validations.
+Four downloading rows can reflect four concurrent downloads, not four permanent
+display slots. A short viewport prioritizes working rows and rotates them when
+they do not all fit; held finished rows fill spare space.
+Fast intermediate states need not remain on screen artificially.
+An object's `Completed` is not whole-command success: final graph/storage checks,
+packing, publication and cleanup must still succeed.
+There is no aggregate header/footer during
 per-object work and no summary repeated after each validated object.
 Summary-only preparation/packing retains a changing activity line.
 This mode uses `-` empty cells, omits rate/estimate suffixes and colors bars/statuses
@@ -357,8 +370,8 @@ See the [local validation renderer contract](../library/transfer-progress.md#opt
 
 Each active blob has **one live row**, not a line for every byte update. Byte updates,
 retry, verification, commit, success, failure, and cancellation replace that row.
-For artifact pulls with local validation, its finished receipt stays in history
-and later acceptance has a separate live row with the same identity and ordinal.
+For artifact pulls with local validation, receipt and acceptance update that
+same live row; only its final outcome enters history.
 Shorter states erase old suffixes. Optional fields are removed on narrow
 terminals so the active row fits.
 

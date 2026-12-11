@@ -296,6 +296,7 @@ def verify_graph(
     verified: Callable[[Edge], None] | None = None,
     _validation: _ValidationProgress | None = None,
     _pass_id: str | None = None,
+    _verified_blobs: bool = False,
 ) -> VerifiedGraph:
     """Iteratively verify the full closure, with unique reservations and per-edge checks.
 
@@ -312,12 +313,19 @@ def verify_graph(
         Object acceptance follows own size/digest/identity and parse checks;
         later edges can still fail the graph. The owner ends pass/scope lifetimes.
     :param _pass_id: Owner's opaque pass identity, also bound to count hooks.
+    :param _verified_blobs: Private incremental-pull finalization only. Blob
+        bytes already hashed in the owned store must retain identical file
+        identity/mutation metadata. All edges and documents are still checked.
+        Do not use for mutable external layouts or with a fresh acceptance pass.
     """
+    if _verified_blobs and _validation is not None:
+        raise ValueError("Retained blob proofs cannot start another acceptance pass")
     graph = _walk_graph(
         roots, store, limits, acquire=acquire, observe=observe,
         embedded_missing=embedded_missing, defer_blobs=False, describe=describe,
         verified=verified,
         _validation=_validation, _pass_id=_pass_id,
+        _verified_blobs=_verified_blobs,
     )
     return VerifiedGraph(graph.roots, graph.objects, graph.reused_references, graph.bytes_reserved)
 
@@ -335,8 +343,10 @@ def plan_graph(
     :param observe: Observer for verified documents/embedded objects only.
     :param describe: Caller-thread unique document/descriptor metadata observer.
     :param verified: Caller-thread hash-proof observer, before later parsing or progress.
-    :param _validation: Private recorder for the owner's non-acceptance discovery
-        hash pass; deferred network blobs emit no local work.
+    :param _validation: Private recorder for the owner's discovery hash pass.
+        An incremental pull may designate own-object acceptance here: document
+        parsing and embedded checks precede object success, not graph success.
+        Deferred network blobs emit no local work.
     :param _pass_id: Opaque discovery identity bound to byte hooks.
     :returns: An unverified plan; never suitable for publication without verify_graph.
     :raises ArtifactError: For the same structural, per-edge and budget violations
@@ -346,6 +356,7 @@ def plan_graph(
         roots, store, limits, acquire=acquire, observe=observe,
         embedded_missing=True, defer_blobs=True, describe=describe, verified=verified,
         _validation=_validation, _pass_id=_pass_id,
+        _verified_blobs=False,
     )
 
 
@@ -355,6 +366,7 @@ def _walk_graph(
     embedded_missing: bool, defer_blobs: bool, describe: Describe | None,
     verified: Callable[[Edge], None] | None,
     _validation: _ValidationProgress | None, _pass_id: str | None,
+    _verified_blobs: bool,
 ) -> GraphPlan:
     """Share iterative parsing, reservations, cycles, reuse heights and inline checks.
 
@@ -364,6 +376,8 @@ def _walk_graph(
         including inline proof on reused descriptors before metadata consistency checks.
     :param _validation: Borrow the active pass; no records/hooks when disabled.
     :param _pass_id: Bind hooks to this pass across interleaved copying.
+    :param _verified_blobs: Final private-store blob metadata checks instead of
+        rereading incrementally hashed bytes; document/edge checks never skip.
     :returns: Traversal records, not a claim that deferred content exists.
     """
     objects: dict[str, GraphObject] = {}
@@ -438,10 +452,16 @@ def _walk_graph(
                 """Record only bytes hashed for this object in the owner's pass."""
                 _validation.advance(count, digest=digest, pass_id=_pass_id)
 
-        raw = None if deferred else store.verify(
-            edge.digest, edge.size, cap=limits.max_manifest_bytes if edge.document else None,
-            _count_callback=count_callback,
-        )
+        if deferred:
+            raw = None
+        elif _verified_blobs and not edge.document:
+            store.check_verified(edge.digest, edge.size)
+            raw = None
+        else:
+            raw = store.verify(
+                edge.digest, edge.size, cap=limits.max_manifest_bytes if edge.document else None,
+                _count_callback=count_callback, _remember=defer_blobs and not edge.document,
+            )
         if not deferred and inline is None and verified is not None:
             verified(edge)
         children: tuple[Edge, ...] = ()

@@ -19,6 +19,7 @@ from regshape.cli.main import regshape
 from regshape.libs.artifacts import (
     ArtifactError,
     ArtifactLimits,
+    ArtifactProgress,
     pull_artifact,
     snapshot_layout,
 )
@@ -27,7 +28,7 @@ from regshape.libs.artifacts.storage import ContentStore, SafeDirectory
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions
 from regshape.libs.transport import RegistryClient
-from regshape.libs.validation import ValidationPhase, ValidationScope, ValidationState
+from regshape.libs.validation import ValidationPhase, ValidationProgress, ValidationScope, ValidationState
 from regshape.tests.artifact_fixtures import (
     Registry,
     StreamResponse,
@@ -50,9 +51,134 @@ pytestmark = pytest.mark.skipif(
 R = 65_536
 
 
+@pytest.mark.parametrize("observer", [False, True])
+@pytest.mark.parametrize("fault", [None, "mutate", "replace", "cancel", "observer"])
+def test_incremental_acceptance_precedes_slow_receive_and_rechecks_storage(
+    tmp_path, observer, fault,
+):
+    """Ready blobs are accepted before an earlier read ends; later mutation still blocks publication."""
+    config = b"slow config"
+    layers = [f"layer-{index}".encode() for index in range(7)]
+    root = document(config=edge(config), layers=[edge(raw) for raw in layers])
+    objects = {address(raw): raw for raw in (root, config, *layers)}
+    registry = Registry(root, objects)
+    slow_started, release = threading.Event(), threading.Event()
+    checked: set[str] = set()
+    events: list[ValidationProgress] = []
+    receipts: list[ArtifactProgress] = []
+    threads: set[int] = set()
+    original_get, verify = registry.get, ContentStore.verify
+    primary = KeyboardInterrupt("cancel incremental hash") if fault == "cancel" else OSError("observer")
+    target: list[tuple[ContentStore, str]] = []
+
+    def get(path, **kwargs):
+        """Hold the config body while later source jobs and caller-thread validation run."""
+        response = original_get(path, **kwargs)
+        if "/blobs/" in path and path.endswith(address(config)):
+            read = response.raw.read
+
+            def read_chunk(*args, **options):
+                """The first receive cannot complete until later validation is observed."""
+                slow_started.set()
+                assert release.wait(5), "Validation waited for all downloads"
+                return read(*args, **options)
+
+            response.raw.read = read_chunk
+        elif "/blobs/" in path:
+            assert slow_started.wait(5), "Slow source never started"
+        return response
+
+    def local_verify(store, digest, size, **kwargs):
+        """Record actual stored-file verification independent of optional progress callbacks."""
+        result = verify(store, digest, size, **kwargs)
+        if digest in {address(raw) for raw in layers} and digest not in checked:
+            threads.add(threading.get_ident())
+            checked.add(digest)
+            target.append((store, digest))
+            if fault == "cancel":
+                release.set()
+                raise primary
+            if not observer and len(checked) >= 2:
+                release.set()
+        return result
+
+    def observe(event):
+        """Require two accepted blobs before permitting the earlier download to finish."""
+        threads.add(threading.get_ident())
+        events.append(event)
+        if (
+            event.scope is ValidationScope.OBJECT and event.is_acceptance_pass
+            and event.state is ValidationState.PASSED
+            and event.digest in checked
+        ):
+            if fault == "observer":
+                release.set()
+                raise primary
+            if len(checked) >= 2 and not release.is_set():
+                assert slow_started.is_set()
+                release.set()
+
+    def receipt(event: ArtifactProgress):
+        """Record public states and optionally alter accepted bytes before final graph checks."""
+        receipts.append(event)
+        if event.digest == address(config) and event.phase == "received" and fault in ("mutate", "replace"):
+            store, digest = target[0]
+            algorithm, encoded = digest.split(":")
+            directory = store.algorithms[algorithm]
+            if fault == "replace":
+                directory.unlink(encoded)
+                directory.write_bytes(encoded, objects[digest])
+            else:
+                with os.fdopen(os.open(encoded, os.O_WRONLY, dir_fd=directory.fd), "wb") as output:
+                    output.write(b"!" * len(objects[digest]))
+
+    with patch.object(RegistryClient, "get", side_effect=get), patch.object(ContentStore, "verify", local_verify):
+        try:
+            if fault in ("mutate", "replace"):
+                with pytest.raises(ArtifactError, match="changed after validation"):
+                    pull_artifact(
+                        _client(), "repo", "moving", tmp_path / "out",
+                        download_options=DownloadOptions(concurrency=3),
+                        progress_callback=receipt, validation_callback=observe if observer else None,
+                    )
+            elif fault == "cancel" or (fault == "observer" and observer):
+                with pytest.raises(type(primary)) as caught:
+                    pull_artifact(
+                        _client(), "repo", "moving", tmp_path / "out",
+                        download_options=DownloadOptions(concurrency=3),
+                        progress_callback=receipt,
+                        validation_callback=observe if observer else None,
+                    )
+                assert caught.value is primary
+            else:
+                pull_artifact(
+                    _client(), "repo", "moving", tmp_path / "out",
+                    download_options=DownloadOptions(concurrency=3),
+                    progress_callback=receipt,
+                    validation_callback=observe if observer else None,
+                )
+                assert (tmp_path / "out").is_dir()
+        finally:
+            release.set()
+    assert threads == {threading.get_ident()}
+    assert checked
+    if fault in ("mutate", "replace", "cancel") or (fault == "observer" and observer):
+        assert not list(tmp_path.iterdir())
+        assert not any(event.kind == "blob" and event.phase == "stored" for event in receipts)
+    elif observer:
+        accepted = [event.digest for event in events if event.scope is ValidationScope.OBJECT
+                    and event.is_acceptance_pass and event.state is ValidationState.PASSED]
+        assert len(accepted) == len(objects) and set(accepted) == objects.keys()
+    if (tmp_path / "out").exists():
+        for digest in (address(raw) for raw in (config, *layers)):
+            phases = [event.phase for event in receipts if event.digest == digest]
+            assert phases.count("stored") == 1 and phases[-1] == "stored"
+    assert all(response.close_calls == 1 for response in registry.responses)
+
+
 @pytest.mark.parametrize("mode", ["parallel", "sequential", "legacy"])
 def test_pull_validation_pass_purpose_and_exact_work(tmp_path, mode):
-    """Identical hash phases/opaque IDs explicitly distinguish discovery from acceptance."""
+    """Incremental and serial acceptance count each object once, with observer-independent I/O."""
     from regshape.tests.benchmark_validation_progress import Meter
 
     content = b"x" * (3 * R + 7)
@@ -99,8 +225,8 @@ def test_pull_validation_pass_purpose_and_exact_work(tmp_path, mode):
     assert receipt_sequences[0] == receipt_sequences[1]
     assert set(threads) == {threading.get_ident()}
     starts = [e for e in events if e.scope is ValidationScope.PASS and e.state is ValidationState.STARTED]
-    assert [e.phase for e in starts] == [ValidationPhase.HASHING] * (2 if mode == "parallel" else 1)
-    assert [e.is_acceptance_pass for e in starts] == ([False, True] if mode == "parallel" else [True])
+    assert [e.phase for e in starts] == [ValidationPhase.HASHING]
+    assert [e.is_acceptance_pass for e in starts] == [True]
     assert starts[0].pass_id == "green"
     for start in starts:
         same_pass = [e for e in events if e.pass_id == start.pass_id]
@@ -112,8 +238,9 @@ def test_pull_validation_pass_purpose_and_exact_work(tmp_path, mode):
     assert accepted[-1].bytes_completed == result.bytes_stored
     assert accepted[-1].objects_verified == len(objects)
     if mode == "parallel":
-        assert starts[-1].total_bytes == result.bytes_stored
-        assert starts[-1].total_objects == len(objects)
+        assert starts[0].total_bytes is None and starts[0].total_objects is None
+        assert events[-1].total_bytes == result.bytes_stored
+        assert events[-1].total_objects == len(objects)
     else:
         assert all(e.total_bytes is None and e.total_objects is None for e in events)
     content_events = [e for e in events if e.scope is ValidationScope.OBJECT
@@ -205,11 +332,17 @@ def test_validation_profiling_exact_stream_passes(case, shape):
         assert observed["graph-discovery"]["hash_bytes"] == documents + 2 * inline
     if case in ("parallel-pull", "legacy-pull", "directory-snapshot", "archive-snapshot"):
         verification = observed["graph-verification"]
-        assert verification["content_read_bytes"] == unique
-        assert verification["hash_bytes"] == unique + inline
+        assert verification["content_read_bytes"] == (documents if case == "parallel-pull" else unique)
+        assert verification["hash_bytes"] == (documents if case == "parallel-pull" else unique) + inline
         assert verification["unique_objects"] == 5
         assert verification["descriptor_occurrences"] == 7
         assert verification["reused_references"] == 2
+        if case == "parallel-pull":
+            # Incremental acceptance moves blob hashes, not adds another U-byte pass.
+            ready = observed["blob-acquisition"]
+            assert ready["content_read_bytes"] == unique - documents - inline
+            assert ready["hash_bytes"] == unique - documents - inline
+            assert sum(phase.get("content_read_bytes", 0) for phase in observed.values()) == unique + documents
     if case in ("directory-publication", "parallel-pull", "legacy-pull"):
         publication = observed["directory-publication"]
         assert publication.get("content_read_bytes", 0) == 0
@@ -721,7 +854,7 @@ def test_final_verifier_rejects_post_receive_corruption(
             progress_callback=events.append,
             validation_callback=validation_events.append,
         )
-    assert len(promoted) == (len(payloads) if concurrency > 1 else 1)
+    assert len(promoted) == 1
     phases = [event.phase for event in events if event.digest == promoted[0]]
     assert phases[-1] == "failed"
     assert "verifying" in phases and "stored" not in phases

@@ -25,6 +25,23 @@
   and removes the repeated aggregate line during per-object validation entirely;
   summary-only preparation/packing retains its changing activity line.
   This changes presentation only; performance/usability acceptance remains pending.
+- Ordering correction: the owner approved
+  [#327](https://github.com/toddysm/regshape/issues/327) after observing
+  completion-order jumps in a large parallel pull. Selected rows retain numeric
+  order within each kind. Finished receipts enter history only after earlier
+  observed receipts of that kind finish; held completions remain truthful and
+  fill spare viewport space. This may delay scrolling, never network work.
+  Already committed history is not replayed or edited; local acceptance remains
+  a separate SDK-driven lifecycle.
+- Incremental single-row amendment: on 2026-12-10, the owner approved
+  [#328](https://github.com/toddysm/regshape/issues/328) and its
+  [recorded behavior](https://github.com/toddysm/regshape/issues/328#issuecomment-7603335128).
+  Parallel pulls validate ready stored objects while other receives continue.
+  One row traverses `Downloading` -> `Downloaded` -> `Validating` -> `Completed`;
+  only final outcomes enter numeric-order history once. A slow earlier object
+  delays only this display frontier, not remaining downloads/validations.
+  This supersedes separate receipt/acceptance history for `artifact pull`;
+  default renderer and recursive-layout policies are unchanged.
 - Publication scope: the owner requested a ready-for-review design pull
   request on 2026-12-08. Publish this document, navigation and the Planned
   inventory row using normal hosted checks. Experience approval and design
@@ -266,7 +283,7 @@ from receipt to local validation; its fill during validation must not be
 calculated from the retained full receipt count. Typed validation observations
 retain the separate local bytes checked. Thus a partial validation
 bar alongside full receipt bytes is intentional, not restarted downloading.
-Receipt data stays in internal state and finished receipt history, not a
+Receipt data stays in internal state (and receipt history outside the single-row pull mode), not a
 combined `Downloaded` label on the current validation row.
 This design adds no validation rate or estimated time remaining, and no
 overall download-plus-validation percentage. Existing `_with_rate` download
@@ -286,12 +303,15 @@ viewport without a persistent footer. Per-object local work likewise has no
 aggregate header/footer, including after each accepted object. Concurrent local
 object work retains its own row. Summary-only preparation, discovery
 and packing remain visible without active object work.
-Finished receipt rows scroll into terminal history once; waiting receipts are
-not replayed to fill spare live slots, but keep their identity in invocation
-state. When selected for validation, they reappear
-with their original ordinal; the renderer never scrolls back to edit old
-terminal history. If more working rows exist than fit, a bounded rotating
-selection prevents starvation.
+For artifact pulls, receipts remain live/held until object acceptance; they do
+not enter history at `Downloaded`. A later accepted row waits for earlier rows
+of its kind and fills spare live slots with `Completed`. When the earlier row
+finishes, the contiguous final prefix scrolls once. Downloads and validations
+continue independently of this display frontier. Selected frames are ordered
+numerically within each kind; no second validation listing is printed.
+Default validation-renderer callers may still retire receipts separately and
+reactivate their identities for acceptance. No mode edits committed history.
+If more working rows exist than fit, bounded rotation prevents starvation.
 
 Resizing reflows the current block using existing compact column layouts.
 Drop optional digest detail, then the bar/total/object detail as existing width
@@ -656,7 +676,7 @@ source structure, not measured physical disk traffic or elapsed time.
 
 | Path | Existing work that must remain visible and intact |
 | --- | --- |
-| Parallel artifact pull | Raw root/document receipt and discovery; `plan_graph` verifies documents/embedded content; deferred blobs download with existing receive checks; `verify_graph` then rereads/hashes all U bytes before publication. |
+| Parallel artifact pull | Raw root/document receipt and reservation; `plan_graph` accepts documents/embedded content after own checks. Each promoted blob is hashed/accepted on the invoking thread while other receives may continue. Final `verify_graph` reparses/hashes documents and checks every edge/limit; accepted private blobs must match retained file identity/mutation metadata, without another payload read. |
 | Sequential/legacy artifact pull | `verify_graph(acquire=...)` interleaves acquisition and stored-file checks per object; no new final U-byte pass is added just to imitate the parallel display. |
 | Directory pull publication | Validate wrapper metadata, then native no-replace publication; this phase is not content hashing. |
 | Archive pull output | After graph verification, `write_archive` reads/hashes U again while packing, validates the packed stream and publishes. Label this existing integrity work as a distinct packing pass. |
@@ -669,8 +689,10 @@ Source anchors:
 [parallel receipt](../src/regshape/libs/artifacts/download.py),
 [storage loops](../src/regshape/libs/artifacts/storage.py),
 [archive reader/writer](../src/regshape/libs/artifacts/archive.py).
-Parallel discovery can hash D+E before the U-byte final pass; receive hashing,
-range scratch reads/writes and packing reads must be measured separately.
+Under #328, private stored-file reads total U+D: D+E during discovery, U-D-E
+for incremental network-blob acceptance and D during final document checks.
+Embedded descriptor checks, receive hashing, range scratch reads/writes and
+packing reads must be measured separately. No content is read purely for display.
 Do not summarize this as "every pull hashes exactly twice."
 
 The first implementation item records, per path: labeled start/end monotonic
@@ -752,6 +774,9 @@ Add an opt-in `validation: bool = False` construction mode to `ProgressDisplay`
 and an `observe_validation(event)` method. Only the two scoped commands enable
 it. Existing callers, standalone manifest/blob/component commands and uploads
 retain their renderer behavior.
+Artifact pulls additionally opt into `single_row=True`; it requires validation
+mode and defers history retirement until acceptance. Other callers retain their
+existing policy, avoiding a silent renderer-contract change.
 
 In that mode the existing artifact `transfer_id` remains the logical row key.
 When the digest becomes known, retain a digest-to-row map for validation events.
@@ -772,15 +797,13 @@ with the approved `-` unfilled cells in this mode. Rendering changes the bar's
 work source, color and single final status, not the column order or alignment.
 Keep optional suffixes out of these rows so the status remains last.
 
-Current `_observe_row` ignores keys already in `_finished`, and early document
-`stored` events can already be in terminal history. Therefore this mode must
-separate **receipt retirement** from **validation retirement**. Keep compact
-identity/receipt records for completed objects; remove them from the live block,
-not the invocation registry. An authoritative validation event can reactivate
-the same received row for its designated acceptance pass, but cannot reopen a
-row already shown as `Completed`. Do not globally remove the finished-event guard
-or replay stale receipt events, and do not duplicate final rows for repeated
-snapshots within the same pass.
+`_observe_row` ignores keys already in `_finished`. Retain compact receipt facts
+and pending ordered slots after `Downloaded`; in single-row mode that state
+does not make the slot ready for history. Authoritative validation updates the
+same logical row; only accepted/failure/cancelled final slots may enter history.
+Default-mode receipt retirement remains separate. Neither mode may reopen an
+accepted row or replay stale receipts. Do not remove the finished-event guard
+globally or duplicate rows for repeated snapshots.
 
 Existing legacy `verifying` receipt events are not sufficient to start/reset
 a local bar: they can describe receive-time checks. Only the typed validation
@@ -792,18 +815,27 @@ acceptance marker is false. Allocate/reuse the same `(validation_id, digest)`
 row and ordinal for its later acceptance hash; a complete copy is never
 `Completed`. A full `Copying` row may retire while awaiting hashing, retaining
 identity/counters without inventing `Copied` or reopening an accepted row.
-Other non-acceptance events, including pull discovery and packing, update
+Other non-acceptance events, including preliminary hashing and packing, update
 only the summary. Pass purpose is an SDK-supplied fact, not inferred from `hashing`, callback
 order, scheduler settings or the opaque `pass_id`. Likewise old `stored` callbacks do
 not establish whole-artifact success.
 
-Parallel discovery can check documents before the final graph pass. Expose
-discovery's real bytes/results in the summary/SDK observations only; keep
-received object rows `Downloaded`/`Stored (...)`, not `Completed`, during those
-preliminary checks. The final stored graph hash is the parallel pull's
-designated object-acceptance pass. Reactivate the received row then, reset its
-local counter/bar and replace its waiting status with `Validating`, preserving
-receipt bytes. Once accepted it becomes `Completed` exactly once.
+The incremental pull's designated acceptance pass spans discovery's actual
+document/embedded checks and each ready stored network blob. Totals begin
+unknown and become exact after the plan is reserved. The caller-thread
+completion adapter promotes the received file after source cleanup, then hashes
+the stored file and emits typed object acceptance. Network workers remain
+bounded and may receive concurrently; hashing/observers stay serialized and
+can apply existing queue backpressure. No new hashing executor is required.
+
+Blob verification retains only successful file identity/size/mtime/ctime proof,
+not payloads. Final graph verification reopens/checks that proof for blobs,
+rehashes/reparses documents and still checks every descriptor, inline data,
+reuse, height, cycle and graph budget. Missing proof or any changed/replaced
+private file fails closed; external snapshots never use this shortcut.
+No new full-object content pass is added for the screen. Preliminary hashes
+outside this designated pass remain non-acceptance; the renderer never infers
+acceptance from phase names or byte counts.
 Sequential pulls can alternate downloading and validation across objects;
 their interleaved graph check is the designated acceptance pass, so render the
 real sequence, not a synthetic extra scan. For recursive local validation the
@@ -933,8 +965,8 @@ and final verification can be `hashing`.
 
 | Existing work pass | `is_acceptance_pass` |
 | --- | --- |
-| Parallel discovery checks | `False`; summary-only, even for accepted documents. |
-| Parallel final stored graph hash | `True`; drives object `Validating`/`Completed`. |
+| Incremental parallel discovery and ready stored-object hash | `True`; own-object checks drive `Validating`/`Completed`, not whole-graph success. |
+| Parallel final graph/document/private-identity checks | Retain accepted counters under `checking_graph`; no second object acceptance lifecycle. |
 | Sequential/legacy interleaved graph hash | `True`; no artificial extra final pass. |
 | Recursive directory/archive snapshot graph hash | `True`; after any copying for that object. |
 | Copy pass | `False`; standalone recursive validation may show object `Copying` rows, never object acceptance. Pull copy work remains summary-only. |
@@ -1214,9 +1246,11 @@ Acceptance: a large object produces genuine partial hash/copy observations;
 deduped counters match reads; both parallel and serial paths preserve behavior;
 zero bytes, graph/parse/mutation failures and observer failures retain identity
 and cleanup. Existing receipt/phase callbacks remain compatible.
-SDK orchestration marks parallel discovery as non-acceptance, final parallel
-and interleaved serial graph hashes as acceptance, and snapshot graph hashes
-as acceptance independently of preceding copy phases. Assert the exact flags.
+Under the #328 amendment, SDK orchestration designates one incremental parallel
+acceptance pass spanning discovered documents/embedded objects and ready stored
+blobs. Final graph checks do not start a second acceptance lifecycle.
+Interleaved serial and snapshot graph hashes remain acceptance independently
+of preceding copy phases. Assert the exact flags.
 Extend [storage](../src/regshape/tests/test_artifact_storage.py),
 [graph](../src/regshape/tests/test_artifact_graph.py),
 [pull](../src/regshape/tests/test_artifact_download.py) and
@@ -1241,7 +1275,9 @@ labels. Explicitly test scoped Unicode `-` empty cells versus old-mode `□`,
 omitted network rate/estimate suffixes versus preserved old-mode suffixes,
 and new phase styling versus unchanged kind/digest styling.
 Original IDs/ordinals/labels survive received document rows and role discovery;
-discovery cannot finalize them and packing cannot reopen `Completed` rows.
+non-acceptance discovery cannot finalize them and packing cannot reopen
+`Completed` rows. The #328 incremental acceptance path may finalize an object
+after its own checks, without claiming final graph or command success.
 Use SDK `is_acceptance_pass=True` object events for `Validating`/`Completed`,
 and standalone object-scope copying events for `Copying` even with a false
 marker. Test partial/full copy then hash on the same row/ordinal, with no copy
@@ -1320,8 +1356,8 @@ static type checker; do not claim a type-check command ran.
 | --- | --- |
 | Unit: contract/recorder | Valid/invalid typed fields including required boolean acceptance purpose stable per opaque pass ID; monotonic counts, known/unknown/zero totals, same-pass dedup, new-pass reset, forced first/final events, callback failure identity and secondary-error precedence. |
 | Unit: existing loops | At least one real partial observation with `0 < count < size` for copy/hash; no extra content reads with a callback; full read count plus mismatch never emits object pass. |
-| Unit: frames | Same ID/ordinal/labels and aligned column starts through all four single trailing statuses; standalone false-marker partial/full `Copying` then true-marker hash/acceptance on that same row without copy completion; scoped `-` empties/fill fallback and new phase colors versus unchanged old-mode glyph/color/rate snapshots; unchanged receipt bytes during hashing; no combined labels/percentages/rates/suffixes; narrow `Validate`/`Done`/`Copying`; receive substates; no discovery `Completed` or packing reopening; correct monochrome transitions; waiting rows hidden before working rows; stable rotation; resize within dimensions. |
-| Integration | Parallel discovery false/final true and serial/snapshot graph true acceptance markers despite identical hashing phases; packing false; parallel and serial/legacy pull, directory/archive recursive validate, shared docs/configs/layers, zero content, graph/extra-member/cleanup failures, cancellation and callback/write errors. |
+| Unit: frames | Same ID/ordinal/labels and aligned column starts through all four single trailing statuses; standalone false-marker partial/full `Copying` then true-marker hash/acceptance on that same row without copy completion; scoped `-` empties/fill fallback and new phase colors versus unchanged old-mode glyph/color/rate snapshots; unchanged receipt bytes during hashing; no combined labels/percentages/rates/suffixes; narrow `Validate`/`Done`/`Copying`; receive substates; no non-acceptance discovery `Completed` or packing reopening; one final ordered history row per pull object; correct monochrome transitions; waiting rows hidden before working rows; stable rotation; resize within dimensions. |
+| Integration | One parallel acceptance pass spans discovery and ready stored blobs before unrelated receives finish; final private-file mutation/replacement checks remain mandatory. Serial/snapshot graph hashes are acceptance and packing is non-acceptance. Cover parallel and serial/legacy pull, directory/archive recursive validate, shared docs/configs/layers, zero content, graph/extra-member/cleanup failures, cancellation and callback/write errors. |
 | Compatibility | Old callback shapes/results, normal and JSON stdout, all suppression cases, requested telemetry/log/report behavior, import isolation and other shared-renderer callers. |
 | Resource/operator | Section 10's at-least-seven-pair per-fixture protocol and 5% no-op gate; controlled cache/filesystem conditions, exact read/write/hash bytes, rendered cost and wall/CPU/memory distributions; section 8's owner recognition exercise and frozen blocked-read counters. Budget changes require explicit design amendment. |
 

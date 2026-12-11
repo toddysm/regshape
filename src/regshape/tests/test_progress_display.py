@@ -563,6 +563,257 @@ def test_validation_finished_receipts_advance_history_before_next_downloads(
 
 @pytest.mark.parametrize("height", [1, 4])
 @pytest.mark.parametrize("no_color", [False, True])
+@pytest.mark.parametrize("width", [1, 22, 80, 160])
+def test_validation_receipts_scroll_in_numeric_order_without_blocking_later_work(
+    height: int, no_color: bool, width: int, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow first receipt holds only presentation while 119 later receipts finish."""
+    monkeypatch.setenv("NO_COLOR", "1" if no_color else "")
+    terminal, now = Terminal(encoding="ascii"), [0.0]
+    terminal.width = width
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=height),
+        ProgressDisplay(stream=terminal, validation=True, columns=lambda: terminal.width,
+                        clock=lambda: now[0]) as display,
+    ):
+        live = [
+            ArtifactProgress(str(index), "blob", "transferring", f"sha256:{index:064x}",
+                             "config" if index % 3 == 0 else "layer", 20, 100)
+            for index in range(120)
+        ]
+        display.observe(live[0])
+        for index in range(1, 120, 2):
+            display.observe(live[index])
+            if index + 1 < len(live):
+                display.observe(live[index + 1])
+                display.observe(replace(live[index + 1], phase="stored", bytes_completed=100))
+            display.observe(replace(live[index], phase="stored", bytes_completed=100))
+            now[0] += 1
+            display._draw(force=True)
+            rows = [row for row in terminal.rows if row]
+            assert terminal.row < height
+            assert len(rows) <= height
+            if width >= 80:
+                indices = [int(row.split()[1]) for row in rows]
+                assert indices == sorted(indices)
+                assert rows[0].endswith("Downloading")
+                if height > 1:
+                    assert any(row.endswith("Downloaded") for row in rows)
+            assert not any(row.startswith("Validation") for row in rows)
+        assert len(display._waiting) == 119
+        display.write_diagnostic("!\n")
+        diagnostic = terminal.rows[0]
+        terminal.resize(160, active_rows=len(display._rendered_lines))
+        display.observe(replace(live[0], phase="stored", bytes_completed=100))
+        history = terminal.rows[1:121]
+        assert terminal.rows[0] == diagnostic == "!"
+        assert [int(row.split()[1]) for row in history] == list(range(1, 121))
+        assert all(row.endswith("Downloaded") for row in history)
+        assert not display._active and len(display._waiting) == 120
+        snapshot = terminal.rows[:]
+        display.observe(replace(live[-1], phase="stored", bytes_completed=100))
+        assert terminal.rows == snapshot
+
+
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+def test_validation_ordered_receipts_preserve_later_success_on_early_failure(
+    error: type[BaseException],
+) -> None:
+    """Exit retires the failed/cancelled predecessor before the held successful receipt."""
+    terminal = Terminal(encoding="ascii")
+    with pytest.raises(error), ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160) as display:
+        first = ArtifactProgress("first", "blob", "transferring", DIGEST, "layer", 20, 100)
+        second = replace(first, transfer_id="second", digest="sha256:" + "b" * 64)
+        display.observe(first)
+        display.observe(second)
+        display.observe(replace(second, phase="stored", bytes_completed=100))
+        assert terminal.rows[0].startswith("Blob 1 ")
+        raise error("operation failed")
+    rows = [row for row in terminal.rows if row]
+    assert [int(row.split()[1]) for row in rows] == [1, 2]
+    assert rows[0].endswith("Cancelled" if error is KeyboardInterrupt else "Failed")
+    assert rows[1].endswith("Downloaded")
+    assert not display._active
+
+
+def test_validation_unknown_receipt_reserves_earlier_history_position() -> None:
+    """Classifying a slow root cannot place Manifest 1 after an already finished Manifest 2."""
+    terminal = Terminal(encoding="ascii")
+    with ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160) as display:
+        root = ArtifactProgress("root", "unknown", "transferring", None, None, 20, 100)
+        later = ArtifactProgress("later", "manifest", "stored", DIGEST, None, 100, 100)
+        display.observe(root)
+        display.observe(later)
+        assert terminal.row < len(display._rendered_lines)
+        display.observe(replace(root, kind="manifest", digest="sha256:" + "b" * 64))
+        display.observe(replace(root, kind="manifest", digest="sha256:" + "b" * 64,
+                                phase="stored", bytes_completed=100))
+        rows = [row for row in terminal.rows if row]
+        assert [row.split()[:2] for row in rows] == [["Manifest", "1"], ["Manifest", "2"]]
+        assert all(row.endswith("Downloaded") for row in rows)
+
+
+def test_validation_acceptance_does_not_replace_an_unprinted_receipt() -> None:
+    """Local acceptance can finish independently without losing a held receipt or replaying success."""
+    terminal = Terminal(encoding="ascii")
+    with ProgressDisplay(stream=terminal, validation=True, columns=lambda: 160) as display:
+        first = ArtifactProgress("first", "blob", "transferring", DIGEST, "layer", 20, 100)
+        digest = "sha256:" + "b" * 64
+        display.observe(first)
+        display.observe(replace(first, transfer_id="second", digest=digest,
+                                phase="stored", bytes_completed=100))
+        accepted = _validation(ValidationState.STARTED, digest=digest, count=25)
+        display.observe_validation(accepted)
+        rows = [row for row in terminal.rows if row]
+        assert len(rows) == 2 and rows[1].endswith("Validating")
+        display.observe_validation(replace(
+            accepted, state=ValidationState.PASSED, object_bytes_completed=100,
+            bytes_completed=100, objects_verified=1,
+        ))
+        display.observe(replace(first, phase="stored", bytes_completed=100))
+        rows = [row for row in terminal.rows if row]
+        assert len([row for row in rows if row.endswith("Completed")]) == 1
+        assert [int(row.split()[1]) for row in rows if row.endswith("Downloaded")] == [1, 2]
+        snapshot = terminal.rows[:]
+        display.observe_validation(accepted)
+        assert terminal.rows == snapshot
+        assert not display._active and not display._receipt_queues
+
+
+@pytest.mark.parametrize("error", [RuntimeError("failed"), KeyboardInterrupt()])
+def test_single_lifecycle_failure_preserves_held_acceptance_without_accepting_receipts(
+    error: BaseException,
+) -> None:
+    """Unwinding retires one ordered outcome per object without changing prior acceptance."""
+    terminal = Terminal(encoding="ascii")
+    with (
+        pytest.raises(type(error)) as raised,
+        ProgressDisplay(stream=terminal, validation=True, single_row=True, columns=lambda: 160) as display,
+    ):
+        first = ArtifactProgress("first", "blob", "transferring", DIGEST, "layer", 20, 100)
+        second = replace(first, transfer_id="second", digest="sha256:" + "b" * 64)
+        third = replace(first, transfer_id="third", digest="sha256:" + "c" * 64)
+        display.observe(first)
+        for event in (second, third):
+            display.observe(replace(event, phase="stored", bytes_completed=100))
+        display.observe_validation(_validation(
+            ValidationState.PASSED, digest=second.digest or "", count=100,
+            aggregate=100, verified=1,
+        ))
+        raise error
+    assert raised.value is error
+    rows = [row for row in terminal.rows if row.startswith("Blob ")]
+    assert [int(row.split()[1]) for row in rows] == [1, 2, 3]
+    status = "Cancelled" if isinstance(error, KeyboardInterrupt) else "Failed"
+    assert [row.split()[-1] for row in rows] == [status, "Completed", status]
+    assert not display._active and not display._waiting and not display._receipt_queues
+
+
+@pytest.mark.parametrize("height", [1, 4])
+@pytest.mark.parametrize("scope", [ValidationScope.PASS, ValidationScope.VALIDATION])
+@pytest.mark.parametrize("error,state", [
+    (RuntimeError("failed"), ValidationState.FAILED),
+    (KeyboardInterrupt(), ValidationState.CANCELLED),
+])
+def test_single_lifecycle_scope_failure_preserves_order_and_held_completion(
+    height: int, scope: ValidationScope, error: BaseException, state: ValidationState,
+) -> None:
+    """Scope termination queues its validating row before later completion or context teardown."""
+    terminal = Terminal(encoding="ascii")
+    with (
+        pytest.raises(type(error)) as raised,
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=height),
+        ProgressDisplay(stream=terminal, validation=True, single_row=True, columns=lambda: 160) as display,
+    ):
+        live = [
+            ArtifactProgress(str(index), "blob", "transferring", f"sha256:{index:064x}",
+                             "layer", 20, 100)
+            for index in range(3)
+        ]
+        for event in live:
+            display.observe(event)
+        for event in live[1:]:
+            display.observe(replace(event, phase="stored", bytes_completed=100))
+        display.observe_validation(_validation(
+            ValidationState.PASSED, digest=live[2].digest or "", count=100,
+            aggregate=100, total=300, verified=1, objects=3,
+        ))
+        validating = _validation(
+            ValidationState.STARTED, digest=live[1].digest or "", count=25,
+            aggregate=125, total=300, verified=1, objects=3,
+        )
+        display.observe_validation(validating)
+        display.observe_validation(replace(validating, scope=scope, state=state))
+        assert terminal.row < height
+        assert terminal.rows[0].startswith("Blob 1 ")
+        assert terminal.rows[0].endswith("Downloading")
+        raise error
+    assert raised.value is error
+    rows = [row for row in terminal.rows if row.startswith("Blob ")]
+    assert [int(row.split()[1]) for row in rows] == [1, 2, 3]
+    status = "Cancelled" if state == ValidationState.CANCELLED else "Failed"
+    assert [row.split()[-1] for row in rows] == [status, status, "Completed"]
+    assert not display._active and not display._waiting and not display._receipt_queues
+
+
+@pytest.mark.parametrize("height", [1, 4])
+@pytest.mark.parametrize("no_color", [False, True])
+def test_single_lifecycle_rows_wait_for_ordered_acceptance_without_receipt_history(
+    height: int, no_color: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later accepted object stays held without double-printing or suppressing earlier live work."""
+    monkeypatch.setenv("NO_COLOR", "1" if no_color else "")
+    terminal, now = Terminal(encoding="ascii"), [0.0]
+    with (
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=height),
+        ProgressDisplay(stream=terminal, validation=True, single_row=True,
+                        columns=lambda: terminal.width, clock=lambda: now[0]) as display,
+    ):
+        live = [
+            ArtifactProgress(str(index), "blob", "transferring", f"sha256:{index:064x}",
+                             "layer", 20, 100)
+            for index in range(105)
+        ]
+        display.observe(live[0])
+        for index in range(1, len(live)):
+            display.observe(live[index])
+            display.observe(replace(live[index], phase="stored", bytes_completed=100))
+            event = _validation(
+                ValidationState.STARTED, digest=live[index].digest or "", count=0,
+                aggregate=(index - 1) * 100, total=10500, objects=105, verified=index - 1,
+            )
+            now[0] += 1
+            display.observe_validation(event)
+            display.observe_validation(replace(
+                event, state=ValidationState.PASSED, object_bytes_completed=100,
+                bytes_completed=index * 100, objects_verified=index,
+            ))
+            assert terminal.row < height
+            rows = [row for row in terminal.rows if row]
+            assert rows[0].startswith("Blob 1 ") and rows[0].endswith("Downloading")
+            if height > 1:
+                assert any(row.endswith("Completed") for row in rows)
+            assert len(display._rendered_lines) <= height
+        display.write_diagnostic("warning\n")
+        terminal.resize(22, active_rows=len(display._rendered_lines))
+        now[0] += 1
+        display._draw(force=True)
+        assert terminal.rows[0] == "warning"
+        terminal.resize(160, active_rows=len(display._rendered_lines))
+        display.observe(replace(live[0], phase="stored", bytes_completed=100))
+        last = _validation(
+            ValidationState.PASSED, digest=live[0].digest or "", count=100,
+            aggregate=10500, total=10500, objects=105, verified=105,
+        )
+        display.observe_validation(last)
+        rows = [row for row in terminal.rows if row.startswith("Blob ")]
+        assert len(rows) == 105 and all(row.endswith("Completed") for row in rows)
+        assert [int(row.split()[1]) for row in rows] == list(range(1, 106))
+        assert not display._active and not display._waiting and not display._receipt_queues
+
+
+@pytest.mark.parametrize("height", [1, 4])
+@pytest.mark.parametrize("no_color", [False, True])
 def test_validation_object_rows_scroll_without_repeated_summary(
     height: int, no_color: bool, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
