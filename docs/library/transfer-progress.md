@@ -209,6 +209,9 @@ For example, Blob 1 can be `Downloading` while Blob 2 is already `Completed`;
 when Blob 1 completes, rows 1 and 2 scroll in order. Only presentation waits,
 not the remaining downloads or validations. No second validation listing is
 printed. Failures/cancellation finalize unfinished rows truthfully.
+Pass-level or whole-validation failure/cancellation follows the same numeric
+retirement rule; already accepted later objects retain `Completed` and are not
+lost behind a failed row.
 
 The Python library owns this behavior even without observers. Hashing and all
 observations remain serialized on the invoking thread; existing network workers

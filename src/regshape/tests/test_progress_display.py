@@ -710,6 +710,53 @@ def test_single_lifecycle_failure_preserves_held_acceptance_without_accepting_re
 
 
 @pytest.mark.parametrize("height", [1, 4])
+@pytest.mark.parametrize("scope", [ValidationScope.PASS, ValidationScope.VALIDATION])
+@pytest.mark.parametrize("error,state", [
+    (RuntimeError("failed"), ValidationState.FAILED),
+    (KeyboardInterrupt(), ValidationState.CANCELLED),
+])
+def test_single_lifecycle_scope_failure_preserves_order_and_held_completion(
+    height: int, scope: ValidationScope, error: BaseException, state: ValidationState,
+) -> None:
+    """Scope termination queues its validating row before later completion or context teardown."""
+    terminal = Terminal(encoding="ascii")
+    with (
+        pytest.raises(type(error)) as raised,
+        patch.object(ProgressDisplay, "_terminal_rows", return_value=height),
+        ProgressDisplay(stream=terminal, validation=True, single_row=True, columns=lambda: 160) as display,
+    ):
+        live = [
+            ArtifactProgress(str(index), "blob", "transferring", f"sha256:{index:064x}",
+                             "layer", 20, 100)
+            for index in range(3)
+        ]
+        for event in live:
+            display.observe(event)
+        for event in live[1:]:
+            display.observe(replace(event, phase="stored", bytes_completed=100))
+        display.observe_validation(_validation(
+            ValidationState.PASSED, digest=live[2].digest or "", count=100,
+            aggregate=100, total=300, verified=1, objects=3,
+        ))
+        validating = _validation(
+            ValidationState.STARTED, digest=live[1].digest or "", count=25,
+            aggregate=125, total=300, verified=1, objects=3,
+        )
+        display.observe_validation(validating)
+        display.observe_validation(replace(validating, scope=scope, state=state))
+        assert terminal.row < height
+        assert terminal.rows[0].startswith("Blob 1 ")
+        assert terminal.rows[0].endswith("Downloading")
+        raise error
+    assert raised.value is error
+    rows = [row for row in terminal.rows if row.startswith("Blob ")]
+    assert [int(row.split()[1]) for row in rows] == [1, 2, 3]
+    status = "Cancelled" if state == ValidationState.CANCELLED else "Failed"
+    assert [row.split()[-1] for row in rows] == [status, status, "Completed"]
+    assert not display._active and not display._waiting and not display._receipt_queues
+
+
+@pytest.mark.parametrize("height", [1, 4])
 @pytest.mark.parametrize("no_color", [False, True])
 def test_single_lifecycle_rows_wait_for_ordered_acceptance_without_receipt_history(
     height: int, no_color: bool, monkeypatch: pytest.MonkeyPatch,

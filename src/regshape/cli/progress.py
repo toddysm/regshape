@@ -942,7 +942,14 @@ class ProgressDisplay:
             self._starts.pop(key, None)
 
     def _terminal_row(self) -> _Row | None:
-        """Select a ready ordered receipt or an independently finished local/default row."""
+        """Queue single-row terminal transitions before selecting an ordered outcome.
+
+        Scope-level failure/cancellation can finalize active rows without a
+        per-object update; those rows must fill their existing queue slots too.
+        Default-mode local acceptance still retires independently of receipts.
+        """
+        if self.single_row:
+            self._hold_finished_receipts()
         for queue in self._receipt_queues.values():
             row = next(iter(queue.values()))
             if row is not None and not any(
