@@ -2,8 +2,8 @@
 
 <!-- doc-type: concept -->
 
-- Status: settled discussion consolidated for formal pull request review;
-  not implemented and not authorized for merge or runtime build.
+- Status: agreed design undergoing formal review and validation before the
+  owner-authorized merge; not implemented. Runtime build requires separate authorization.
 - Feature: [#291](https://github.com/toddysm/regshape/issues/291).
 - Formal design publication: [#334](https://github.com/toddysm/regshape/issues/334).
 - Discussion sources: [#331](https://github.com/toddysm/regshape/issues/331),
@@ -31,6 +31,13 @@ image into a complete, valid Open Container Initiative (OCI) layout. All
 capabilities belong to the Python software development kit (SDK); the
 command-line interface (CLI) only exposes library operations and renders results.
 
+The primary user is Todd, a registry-tool maintainer who needs to inspect
+published images and automate reproducible artifact transfers. Python library
+integrators with the same workflow are a secondary intended audience, not
+validated additional customers. The 0.2 priority comes from the owner's
+demonstrated all-platform transfer cost and request for annotation/config
+selection: answer which image is wanted before paying to download its layers.
+
 ### 2. Problem and evidence
 
 The owner's [captured Python 3.14 experiment](https://github.com/toddysm/regshape/issues/291)
@@ -44,27 +51,56 @@ not only platform, without knowing which layer contains an annotation.
 > not a permanent size, savings or performance promise. No additional customer
 > research, adoption target or latency baseline has been established.
 
+The owner's need is the entire validated demand case for this release. There
+are no recorded additional customer interviews, usage counts or market-size
+claims. Treat 0.2 as an owner-driven capability, not a validated broad-market
+launch; voluntary issue feedback after release can inform later prioritization.
+
 ### 3. Customer scenarios
 
-- **Find an image below an index.** Todd queries `docker.io/library/python:3.14`
-  with descriptor, manifest and config filter conditions. The library walks
-  supported nested indexes and returns the fully qualified matching manifest
-  references without downloading layers.
-- **Locate an annotation without a layer number.** Todd tests
-  `manifest.layers[].annotations["com.example.role"] == "base"`. A matching
-  annotation on layer 5 is found just as on layer 0. Output identifies the
-  containing image, not its matching blob.
-- **Constrain work.** Todd permits at most manifest metadata. A config-label
-  condition is rejected before credentials/network; manifest and descriptor
-  conditions can still be combined.
-- **Discover then pull.** Todd lists platform candidates and pulls Linux ARM64.
-  An ambiguous selector yields an actionable error. A direct image-manifest
-  source derives its platform from its verified config.
-- **Pin the inspected snapshot.** A tag changes between commands. Todd reuses
-  the reported index digest or a matching leaf digest rather than assuming
-  separate invocations pin the same tag automatically.
+1. **Find an image below an index.** Today Todd must retrieve the index,
+   manually follow child digests and inspect manifest/config JSON to combine
+   criteria; the existing full pull can download unwanted platforms first.
+   With `artifact inspect -a docker.io/library/python:3.14`, descriptor,
+   manifest and config conditions drive one bounded nested-index walk that
+   returns matching fully qualified manifest references without layers.
+2. **Locate an annotation without a layer number.** Today Todd must enumerate
+   each manifest's layer descriptors and search their annotation maps himself.
+   `manifest.layers[].annotations["com.example.role"] == "base"` finds a match
+   on layer 5 just as on layer 0. The output identifies the containing image
+   once, not the matching blob.
+3. **Constrain work.** Today a hand-written traversal must implement its own
+   fetch policy to avoid accidental config reads. Todd sets `--metadata
+   manifests`: descriptor/manifest conditions can be combined, but a config
+   condition fails before credentials/network, identifying its option number.
+4. **Discover then pull.** Today Todd must obtain platform metadata and copy a
+   child digest into a direct pull to avoid the full index closure. The new
+   platform view explains candidates/provenance, then `pull --platform
+   linux/arm64` selects one. Ambiguity is explicit; a direct manifest uses its
+   verified config. Missing indexed platform claims follow the deliberate
+   fail-closed policy in D3, not an automatic scan of sibling configs.
+5. **Pin the inspected snapshot.** Today reusing a mutable tag can invalidate
+   a manually chosen image between commands. For the new CLI, `manifest
+   platforms` prints a `Resolved:` root reference (also `resolved_reference`
+   in its JSON); Todd copies that digest reference into the later pull.
+   Generic `inspect` prints only leaf references, which can instead be pulled
+   directly. It does not report an index digest or pin a subsequent tag pull.
+6. **Use the Python library without a terminal.** Today an integrator must
+   write traversal, parsing and per-occurrence matching around low-level
+   receipt functions. The caller supplies its configured client to
+   `inspect_artifact(..., query=compile_filters(conditions))`, checks
+   `result.complete` and `result.issues`, then consumes
+   `result.matching_references` and `result.resolved_reference` directly.
+   It can pass the pinned digest and a typed selector to `pull_artifact`.
+   No Click import, CLI subprocess or stdout parsing is required.
 
 ### 4. Outcomes, requirements and scope
+
+**Priority:** R1-R10 are all Must-have for this capability's 0.2 delivery.
+None is a Should/Could item that may silently slip, including safety, unchanged
+defaults and final user documentation. If the full slice cannot land, explicitly
+replan its milestone rather than drop a requirement. Non-goals below are not
+deferred mandatory delivery.
 
 | Requirement | Outcome |
 | --- | --- |
@@ -104,7 +140,32 @@ rewrite that index while claiming its original digest.
 Use `[]` for layer array expansion; the earlier function/binding proposal is
 superseded, not an additional spelling.
 
+#### External alternatives
+
+- [Docker image pull](https://docs.docker.com/reference/cli/docker/image/pull/)
+  already supports `--platform` for pulling into Docker's image store.
+  [Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/)
+  displays registry platforms and offers raw manifest/Go-template output,
+  including config access.
+- [Skopeo inspect](https://github.com/containers/skopeo/blob/main/docs/skopeo-inspect.1.md)
+  provides manifest/config inspection;
+  [Skopeo copy](https://github.com/containers/skopeo/blob/main/docs/skopeo-copy.1.md)
+  supports image transfers with OS/architecture overrides and all-image modes,
+  including OCI-layout destinations.
+
+These are viable existing workarounds, often combined with JSON-processing
+scripts; selected pulls and metadata display are not unique to RegShape.
+The reason to implement here is one directly usable Python API and matching CLI
+contract for source-qualified, occurrence-aware conditions, bounded any-layer
+annotation searches and digest-preserving selected layouts within RegShape's
+existing verification, progress and reporting model. This is not a claim that
+other tools cannot express equivalent workflows or a feature-parity survey.
+
 ### 7. Commands, parameters and metadata
+
+Applicable surfaces are the Python SDK and CLI. Graphical/web user interfaces
+(UI), infrastructure as code (IaC), new package formats/distributions and
+deployment templates are not applicable; existing Python/CLI packaging remains.
 
 ```shell
 # Generic query: fetch depth is inferred from these conditions.
@@ -142,7 +203,12 @@ regshape artifact pull -a registry.example/team/app:stable \
 | `--max-config-bytes` | Positive integer | 16 MiB per inspected config |
 | `--max-objects` | Positive integer | 100,000 distinct examined addresses |
 | `--max-depth` | Positive integer | 64; queried root at depth zero |
-| `--max-total-bytes` | Positive integer | 1 TiB aggregate distinct received metadata bytes |
+| `--max-total-bytes` | Positive integer | 64 MiB (67,108,864 bytes) aggregate distinct received metadata bytes |
+
+This is a metadata-only default, not the existing 1 TiB pull budget for layers
+and other content. Config receipt also obeys its independent 16 MiB per-object
+cap. Callers may explicitly raise inspection's aggregate limit for larger
+queries; budget exhaustion fails clearly, never returns a truncated success.
 
 Retain existing telemetry and root infrastructure options. New inspection and
 platform commands use `artifact_option(..., legacy_aliases=False)`: preferred
@@ -234,13 +300,20 @@ It accepts the source, progress, JSON and inspection resource limits, not generi
 filter or metadata-ceiling options. Index platforms come from leaf descriptor
 claims; a direct image's platform comes from a bounded verified config.
 It never downloads layers or indexed leaf configs simply to print platforms.
+An indexed image with missing/incomplete required platform claims is unresolved,
+not silently skipped or recovered through sibling config reads; see D3.
 Human output includes full digests, operating system (OS), architecture,
 variant, OS version/features and descriptor/config provenance. Its detailed
 JSON is distinct from generic inspection's array of references.
 
 Existing `artifact pull` adds `--platform OS/ARCH[/VARIANT]`,
 `--os-version VERSION`, repeatable `--filter`, `--metadata` and
-`--max-config-bytes`. OS version requires a platform; duplicate platform/version
+`--max-config-bytes` and `--max-metadata-bytes` (64 MiB by default). The last
+option controls selection-scanning metadata, while existing `--max-total-bytes`
+still controls the entire pull and retains its 1 TiB default. Examined metadata
+counts against both budgets; selected layers count only against the pull budget.
+The SDK exposes the metadata budget through `inspection_limits.max_total_bytes`.
+OS version requires a platform; duplicate platform/version
 options and comma-separated selectors are rejected. Filter conditions and an
 optional platform combine using AND. Explicit query ceilings govern selection
 scanning, not the content required to pull/verify the chosen image. Even when
@@ -250,7 +323,8 @@ still fails before effects.
 
 Without a platform or filter, preserve current all-platform behavior, output
 keys and text. Selection-only `--metadata` without a selector/filter is an
-error. Existing format/output/concurrency/range/retry/telemetry controls remain.
+error, as is `--max-metadata-bytes` without a selector/filter. Existing
+format/output/concurrency/range/retry/telemetry controls remain.
 The inspection-config cap does not introduce a new unfiltered-pull restriction.
 
 ### 7A. Rendered success and error output
@@ -349,6 +423,17 @@ existing structured-output conventions. Incomplete queries never masquerade
 as an empty successful list. No-match is normal for inspection but is an error
 when a pull needs exactly one image.
 
+Invalid filter input uses a one-based condition number and, when locatable,
+a one-based UTF-8 byte offset within that option's value. For example, stderr
+with exit 2 (also when `--json` was requested):
+
+```text
+Error: Filter condition 2 at UTF-8 byte 1: config source exceeds --metadata manifests.
+```
+
+The user can locate the second `--filter` without exposing its key or value.
+There is no partial JSON success document on this error.
+
 ### 8. Success measures
 
 Baseline: no generic scanner/filter engine and no selected remote artifact
@@ -358,8 +443,24 @@ metadata reads, exact output/error contracts and validation/push round trips.
 Platform-only pulls must not fetch unselected sibling configs. Config filters
 may fetch candidate configs; measure/report this instead of promising otherwise.
 Counter-metrics are default-behavior regressions, unsafe output, import coupling
-and misleading incomplete results. No business-adoption or percentage-savings
-target is invented.
+and misleading incomplete results.
+
+To test the motivating transfer-cost outcome, run paired full and selected pulls
+against the same immutable controlled image graph with cold invocation caches.
+Record server-observed config/layer response bytes, not just output file sizes.
+The selected run must transfer exactly its verified unique required closure and
+zero sibling payload bytes. Use a small scaled graph whose full/selected unique
+config/layer bytes have a 20:1 ratio: the measured payload reduction must be 95%.
+Report discovery metadata and total wire bytes separately, including retry
+overhead, so the reduction cannot conceal expensive config-filter scans.
+This models the roughly 95% payload opportunity in the recorded snapshot
+(8.27 GB versus about 411 MB); it does not promise that saving for other tags.
+The snapshot need not be downloaded again to pass the gate.
+
+Adoption is intentionally not a 0.2 release gate or an automatically collected
+metric. There is no validated user-count baseline. That measurement limitation
+is explicit rather than substituting fixture correctness for real-world usage;
+PM-3 describes the privacy boundary and available caller-owned measurements.
 
 ### 9. Pricing
 
@@ -379,6 +480,27 @@ configured metadata/results plus parser overhead, not a promised resident-size
 constant. No latency percentile target has been measured. Gate request scope
 and resource limits rather than a speculative elapsed-time improvement.
 
+The initial supported workload profile to validate is **512 supported leaf
+occurrences**, up to 64 conditions and 32 layer descriptors per leaf, with
+flat and depth-eight nested-index variants. In the controlled profile,
+combined index bodies are at most 1 MiB and each manifest/config at most
+16 KiB, so scanning all unique manifests and configs needs at most 17 MiB
+of metadata, below the 64 MiB default. This is a validation target, not a
+latency guarantee or a replacement for hard limits.
+
+For the flat, unique-content, no-embedded-data case, require one root receipt
+for descriptor-only conditions, at most 512 additional manifest receipts for
+manifest conditions, and at most 512 additional config receipts for config
+conditions: **1 / 513 / 1,025 distinct receipts**, respectively, before
+authentication/retries. Filters that reject early must reduce those counts.
+Nested indexes add only their distinct structural receipts; repeated digests
+must reuse content while keeping occurrence context. Record elapsed time,
+metadata bytes and peak bookkeeping for these profiles during implementation,
+without claiming measurements exist yet. Larger or unusually large-config
+queries remain bounded/best-effort and may require an explicit higher metadata
+budget or smaller source hierarchy; 100,000 objects is a safety cap, not an
+interactive-sizing promise.
+
 ### 11. Observability and troubleshooting
 
 Typed SDK results retain queried/resolved root, occurrence paths, provenance,
@@ -388,6 +510,14 @@ No match: correct a condition or source. Ambiguity: refine or pin a leaf.
 Missing metadata: test existence or repair publisher metadata; unsupported
 required configs cannot be guessed. Preserve existing authentication, transport
 retry, progress and opt-in request-report guidance.
+
+For invalid filter syntax, paths, operators or source ceilings, identify the
+one-based `--filter` occurrence and UTF-8 byte position when known, plus a safe
+reason code/message. Never quote arbitrary keys, condition literals or source
+snippets, including in parser exceptions. A user with 64 conditions can locate
+the failing option without dumping the others. The 65th condition or the value
+that crosses the byte cap is identified similarly; non-filter policy errors
+need no invented condition position. PM-2 defines the library error fields.
 
 ### 12. Security and privacy
 
@@ -401,6 +531,15 @@ Inspection uses managed private temporary receipt with cleanup; it publishes
 no layout. Selected output preserves existing Linux/macOS trusted-namespace
 and native no-replace requirements; Windows publication remains fail-closed.
 No new identity, permission scope, remote service or analytics store is added.
+
+**Compliance applicability:** this adds no hosted data processor, billing,
+identity system or new regulated-data store, and claims no new certification.
+Existing dependency licensing, credential protection and any caller-required
+privacy, retention or residency controls still apply; metadata can contain
+regulated or confidential values. Service-specific compliance onboarding and
+new analytics consent/retention processes are not applicable to this scope.
+No independent legal assessment or blanket regulatory-compliance guarantee is
+claimed; operators remain responsible for their registry/logging environment.
 
 ### 13. Risks
 
@@ -417,6 +556,11 @@ The owner settled the discussion and authorized this formal review PR.
 Review/validate the document, then obtain explicit authorization to merge it
 and to start a dependency-aware implementation breakdown. No runtime work
 starts from document publication alone. Target 0.2 has no promised ship date.
+The planning range is 9-14 engineer-days (roughly two to three working weeks for
+one engineer) after separate implementation authorization, derived from PM-6.
+It excludes review turnaround, scheduling interruptions and release coordination;
+it is not a calendar commitment. No approved release date is recorded. Reassess
+the range when filing the implementation breakdown, particularly subject fencing.
 Library implementation precedes CLI exposure, integrated validation and final
 user documentation; the capability becomes Implemented only after required
 children and inventory close-out are merged. Hosted-service preview stages,
@@ -594,6 +738,23 @@ known platform fields are an error, never first-match. Incomplete supported
 platform metadata prevents platform-only selection, even when one displayed
 candidate appears to match. A known non-image root cannot select an image.
 
+This is intentional for an index whose supported image entries omit `platform`
+or its required OS/architecture, even though OCI permits omission. Platform
+discovery records `indexed-platform-incomplete`, reports `complete=false` and
+exits 1; platform-only pull raises selection reason `incomplete` before layers
+or publication. It does **not** fetch indexed leaf configs as an implicit
+fallback. Missing optional variant/version/features are displayed as unknown;
+they are unresolved for selectors that explicitly require them, not invented.
+This preserves the no-unselected-sibling-config guarantee for platform-only use.
+
+For such an index, a caller can explicitly use generic conditions on
+`config.os` and `config.architecture` to inspect candidate configs, obtain
+matching leaf references and pull an exact leaf digest. A direct-leaf pull with
+an explicit platform verifies that leaf's config. This opt-in, potentially
+more expensive route does not make `config.*` satisfy `descriptor.platform.*`.
+Publishers can instead repair their index platform descriptors. Automatic
+indexed-config recovery is not part of this design.
+
 Verify the chosen manifest and recognized config before scheduling layers.
 Required config OS/architecture must agree with descriptor claims; optional
 variant/version/features supplied by both must agree (feature sets ignore
@@ -674,10 +835,10 @@ select_platform(
 | --- | --- |
 | `FilterQuery` | Frozen parsed conditions, required source depth, validated count/bytes; no executable code |
 | `MetadataLevel` | String enum: descriptors/manifests/configs |
-| `InspectionLimits` | Frozen ArtifactLimits extension with positive `max_config_bytes=16*1024*1024`; existing budgets unchanged |
+| `InspectionLimits` | Frozen ArtifactLimits extension overriding `max_total_bytes=64*1024*1024` for metadata and adding positive `max_config_bytes=16*1024*1024`; remaining inherited budgets unchanged |
 | `MetadataOccurrence` | Parent digest/ordinal, zero-based path, original descriptor claims, namespaced fetched metadata and source states |
 | `InspectionIssue` | Stable code, safe message and nullable digest/path; no raw sensitive literals |
-| `ArtifactInspectionResult` | Source, resolved root reference/descriptor, completeness, ordered matching references, occurrences and issues |
+| `ArtifactInspectionResult` | `source: str`, `resolved_reference: str`, `root: Descriptor`, `complete: bool`, ordered `matching_references: tuple[str, ...]`, occurrences and issues |
 | `PlatformSelector` | Frozen normalized OS/architecture and nullable variant/OS version; library parser |
 | `PlatformDiscoveryResult` | Source/resolved root, completeness, ordered typed candidates/exclusions/issues; `to_dict()` |
 | `PlatformCandidate` | Full manifest descriptor, Platform value, descriptor/config evidence and all occurrences |
@@ -788,7 +949,13 @@ schema change needs a new schema version; the generic reference-array output
 remains the simple lookup contract.
 
 Syntax/count/ceiling/positive-policy errors raise ValueError-compatible library
-validation errors and map to CLI exit 2. Existing auth/manifest/blob/transport/
+validation errors and map to CLI exit 2. Filter-specific failures use
+`FilterValidationError(ValueError)` with safe `reason: str`,
+`condition_index: int or null` and `byte_offset: int or null`; both positions
+are one-based. Reason codes distinguish syntax, path, operator, source-ceiling,
+count-limit and byte-limit failures. The message and exception representation
+contain no raw condition/key/literal; missing positional information is null,
+not a fabricated offset. Existing auth/manifest/blob/transport/
 ArtifactError taxonomy remains. Add a typed ArtifactSelectionError with reason
 `no-match`, `ambiguous`, `incomplete`, `config-mismatch`, `unsupported-image`
 or `subject-scope`, preserving safe candidate context and exit 1.
@@ -803,6 +970,22 @@ analytics/adoption backend is introduced. No per-customer retention or churn
 metric is claimed for a local library/CLI. Cost is actual examined metadata
 plus selected unique content, not guaranteed savings for arbitrary filters.
 
+This is a deliberate **adoption-measurement gap**, not an assertion that local
+tools cannot measure use. Do not add a phone-home service, persistent customer
+identifier or silent local usage log for this feature. Embedding applications
+can explicitly wrap SDK calls using their own instrumentation to persist
+operation/feature counts, duration and outcome under their own privacy policy;
+that does not give RegShape fleet-wide adoption, frequency or churn data.
+Voluntary owner/user issue feedback is qualitative, not a usage denominator.
+Any project-wide usage collection needs a separately authorized privacy/consent
+design, rather than becoming an implicit requirement of this feature.
+
+Map the owner's cost outcome to I.8's paired transfer measurement and I.10's
+sized query profiles: verified selected-closure bytes and observed wire traffic
+show whether the motivating waste was removed, while namespace/depth/config
+read counts expose metadata cost. Correctness/cost gates can validate delivery;
+they cannot establish adoption or retention after 0.2.
+
 ### PM-4. Authentication, authorization and networking
 
 Borrow the caller's configured client and existing stored-credential construction
@@ -816,7 +999,7 @@ configuration or cloud infrastructure.
 
 | Condition | Behavior |
 | --- | --- |
-| Bad path/condition, excess count/bytes or explicit depth violation | Exit 2 before effects; no truncation |
+| Bad path/condition, excess count/bytes or explicit depth violation | Exit 2 before effects; safe condition number/byte position when applicable, no truncation |
 | Known absent key/out-of-range index/empty valid layer array | Defined non-match; `exists` is false |
 | Unsupported required config/potentially matching unresolved metadata | Incomplete SDK result; generic CLI exit 1 and no success stdout |
 | Bad JSON/types/digest/size, nested cycle or exhausted budget | Fatal error; no skipped successful branch |
@@ -824,6 +1007,7 @@ configuration or cloud infrastructure.
 | Complete empty/no-match query | Exit 0; explicit text message or JSON empty array |
 | Repeated digest with different descriptor annotations | Evaluate occurrences independently; deduplicate completed identities only |
 | Conflicting image platform evidence | Actionable conflict, not first-match or inferred host default |
+| Missing indexed OS/architecture or selector-required platform evidence | Incomplete platform view/selection; no implicit sibling-config fallback; explicit generic config-query/direct-leaf recovery |
 | Zero/multiple selected images or subject escape | Error before layer scheduling/publication |
 | Concurrent output creation/network exhaustion/cancellation | Preserve existing no-replace/error/cleanup contracts |
 
@@ -955,6 +1139,19 @@ synthetic metadata and controlled servers, not mutable public tags for gates:
     attribution and late publication failures preserve their contracts.
 11. Text/JSON match/no-match/incomplete/error contracts; default stdout never
     leaks config/conditions; direct SDK import/use does not import Click/CLI.
+12. Inspection and selected scanning default to 64 MiB metadata, independently
+    of the unchanged pull-content budget. Exact-limit/one-byte-over fixtures
+    fail closed, count reused metadata once and test explicit overrides.
+13. Indexed missing platform/OS/architecture is incomplete with no implicit
+    leaf-config reads; optional unknown fields and explicit-selector cases
+    follow D3. The generic config-query/direct-leaf workaround is tested.
+14. Paired cold-cache full/selected pulls assert server-observed transfer bytes
+    and the scaled 20:1 case's 95% payload reduction, with metadata/retries
+    accounted separately. Exercise all three 512-leaf query profiles in I.10;
+    do not download the live 8.27 GB snapshot for validation.
+15. Invalid condition 2/65 and byte-overflow diagnostics identify the correct
+    one-based option/UTF-8 position; quotes, Unicode and sensitive keys/literals
+    are not echoed through error strings or exception representations.
 
 Assert actual request paths, not only file counts. New tests must join existing
 explicit minimum-Click/legacy-transport selectors where applicable, with no
@@ -976,6 +1173,11 @@ The final SDK reference, command reference and filtering how-to must preserve:
   deduplication and non-successful incomplete queries.
 - Platform provenance/matching, separate-invocation tag pinning, config-filter
   cost, default all-platform behavior and selected layout validation/push.
+- The metadata-specific 64 MiB default versus the unchanged pull-content
+  budget, sized workload/read-count examples, missing-index-platform policy
+  and explicit generic-config/direct-leaf recovery.
+- Safe condition-number/UTF-8-offset troubleshooting and the distinct CLI
+  root-pinning versus leaf-only generic-output workflows.
 
 Review the formal document and proposed package order; authorize design merge
 and runtime Build separately. No service partner/legal rollout checklist is
