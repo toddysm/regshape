@@ -351,7 +351,7 @@ def test_image_command_wiring_and_clean_result_channels(
     assert all(not output.parent.exists() for output in exported)
     if mode == "json":
         document = json.loads(result.stdout)
-        assert result.stderr.startswith("Push request report\n")
+        assert result.stderr == ""
         if command == "layout":
             assert set(document) == {"layout_path", "destination", "manifests", "summary"}
             assert document["summary"]["blobs_uploaded"] == 1 and document["summary"]["blobs_skipped"] == 3

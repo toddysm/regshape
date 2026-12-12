@@ -124,9 +124,12 @@ class TelemetryConfig:
         commands that have no scenario wrapper).
     :param metrics: Aggregate performance metrics.
     :param request_report_collector: Optional caller-owned request-report store.
-        Defaults to None. Operations explicitly establish reporting scopes;
+        Defaults to None. Supplying a collector or factory opts into collection;
+        other telemetry flags do not. Export/logging of reports remains explicit.
+        Operations explicitly establish reporting scopes;
         telemetry-session exit neither finalizes reports nor closes the collector.
     :param request_report_factory: Optional caller-owned lazy acquisition callback.
+        Defaults to None, leaving automatic acquisition disabled.
         The first explicit operation scope installs its returned collector only
         when no collector is present. Preflight-only invocations acquire nothing.
         The caller retains cleanup ownership and acquisition errors propagate.

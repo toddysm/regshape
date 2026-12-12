@@ -13,10 +13,10 @@ Use a development build containing the unreleased 0.2 reporting APIs; inspect
 the installed version and leaf-command `--help`. Have an accessible registry and
 [stored credentials](../../specs/cli/auth.md), and a new destination for pulls.
 Secure report storage requires Linux/macOS. On platforms without those storage
-primitives, such as Windows, every report-enabled command, including `blob get`
-and `manifest get`, fails with `Request report initialization failed (...)`
-before any registry request. Add leaf `--telemetry-verbosity 0` (`-tv 0`) to
-bypass report acquisition and run otherwise-supported commands without reports.
+primitives, such as Windows, explicitly requesting a report, including on
+`blob get` and `manifest get`, fails with `Request report initialization failed (...)`
+before any registry request. Omit leaf `--request-report` to run otherwise-supported
+commands without report acquisition; this is the default.
 This bypass does not remove the operation's own native storage requirements.
 See [initialization recovery](../cli/request-reports.md#exit-behavior-and-recovery).
 Full-artifact operations also require
@@ -26,13 +26,15 @@ Do not assume the published 0.1.1 package supports these examples.
 ## Pull, inspect and push
 
 ```bash
-regshape artifact pull -a registry.example/team/app:latest -o ./app-layout
-regshape layout push -p ./app-layout -d registry.example/team/copy:latest --chunked
+regshape artifact pull -a registry.example/team/app:latest -o ./app-layout --request-report
+regshape layout push -p ./app-layout -d registry.example/team/copy:latest --chunked --request-report
 ```
 
 First read the result/error and exit status, then the final **Pull request report**
 or **Push request report** on standard error (stderr). Progress has already
-finished; noninteractive runs receive reports too. See the
+finished; opted-in noninteractive runs receive reports too. Without
+`--request-report`, results/progress/warnings/errors remain but the detailed
+report is neither collected nor printed. See the
 [command reference](../cli/request-reports.md) for every supported transfer.
 This workflow sends only requests needed by the operation, never diagnostic probes.
 
@@ -115,10 +117,10 @@ automatically report-enabled.
 ```bash
 regshape --log-file requests.jsonl artifact pull \
   -a registry.example/team/app:latest -o ./json-layout \
-  --json --telemetry-format json --no-progress
+  --json --request-report --telemetry-format json --no-progress
 
 regshape artifact pull -a registry.example/team/app:latest -o ./quiet-layout \
-  --telemetry-verbosity 0
+  --time-scenarios
 ```
 
 The first command keeps the existing result JSON on standard output (stdout)
@@ -128,12 +130,19 @@ The log appends across invocations and can contain other diagnostics; it is not
 one standalone JSON document. Keep it outside source layouts and separate from
 output/upload files. Protect it and choose your own retention period.
 
-The second command allocates no report collector and suppresses other telemetry.
-`--no-progress`, result `--json` and nonterminal stderr **do not suppress reports**.
+The second command allocates no report collector but retains explicitly enabled
+scenario timing and normal results/progress/diagnostics.
+`--no-progress`, result `--json` and nonterminal stderr **do not suppress opted-in reports**.
 `--debug-calls`, `--metrics`, `--time-methods` and `--time-scenarios` remain separate
 opt-in diagnostics with different coverage. For a standalone JSON document
 without a CLI dependency, use the
 [direct Python collector/export example](../library/request-reports.md#collect-and-export-from-python).
+
+For scripts written against earlier automatic-report development builds, add
+`--request-report` wherever you still consume a report. `--telemetry-format json`
+and `--log-file` alone no longer collect one. You no longer need `-tv 0` merely
+to omit reports; keep it only when you want all telemetry disabled, overriding
+even `--request-report`. Direct Python collector/factory configuration is unchanged.
 
 ## Failure, cancellation and incomplete collection
 
@@ -201,7 +210,7 @@ Pull request report - COLLECTION INCOMPLETE
   Collection failure: spool_limit
 ```
 
-Free suitable storage or suppress telemetry before the next operation.
+Free suitable storage or omit `--request-report` before the next operation.
 Do not blindly retry a successful published pull/push merely because reporting
 failed. A sole collection/export/cleanup failure returns nonzero without rollback;
 an existing operation failure retains precedence. Broken destinations can leave
@@ -218,7 +227,7 @@ never invented as an accessed endpoint.
 ### No-network execution
 
 ```bash
-regshape layout push -p ./app-layout -d registry.example/team/app:latest --dry-run
+regshape layout push -p ./app-layout -d registry.example/team/app:latest --dry-run --request-report
 ```
 
 With a valid complete layout, dry-run plans locally without constructing a

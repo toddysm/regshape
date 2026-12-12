@@ -1,4 +1,4 @@
-"""Render library request reports after command results, warnings and diagnostics.
+"""Render explicitly requested library reports after results, warnings and diagnostics.
 
 The invocation adapter owns diagnostic resources and borrows tracked output
 streams. Library operations choose scope boundaries and supply every identity,
@@ -186,8 +186,9 @@ def render_text(report: RequestReport, output: TextOutput) -> None:
 class _CommandReport:
     """Keep reports alive through command output, appending after the telemetry log closes."""
 
-    def __init__(self) -> None:
-        """Defer acquisition until the first library scope, after command-specific preflight."""
+    def __init__(self, *, requested: bool = False) -> None:
+        """Retain the opt-in; acquire nothing until an enabled library scope passes preflight."""
+        self.requested = requested
         self.collector: RequestReportCollector | None = None
         self.config: TelemetryConfig | None = None
         self.token: Token[_CommandReport | None]
@@ -226,11 +227,12 @@ class _CommandReport:
         return self
 
     def activate(self, config: TelemetryConfig) -> None:
-        """Defer acquisition to the first library scope, preserving command preflight errors."""
+        """Track cleanup on every invocation; opt in to lazy collection only at nonzero verbosity."""
         if self.config is not None:
             raise RuntimeError("Command request reporting is already active")
         self.config = config
-        config.request_report_factory = self.acquire
+        if self.requested and config.verbosity > 0:
+            config.request_report_factory = self.acquire
 
     def acquire(self) -> RequestReportCollector:
         """Acquire only the library collector, surfacing safe errors before remote side effects."""
@@ -243,7 +245,7 @@ class _CommandReport:
             raise click.ClickException(
                 f"Request report initialization failed ({code}). "
                 "Secure report storage is unsupported or unavailable; "
-                "use --telemetry-verbosity 0 to disable request reporting."
+                "omit --request-report to disable request reporting without disabling other telemetry."
             ) from error
         return self.collector
 
@@ -270,7 +272,7 @@ class _CommandReport:
         try:
             if self.shared_stdout and self.result_output.failed:
                 self.output.mark_failed(self.result_output.failure)
-            if self.collector is None or self.config is None:
+            if self.config is None or (self.collector is None and exc is not None):
                 return False
             config = self.config
             # Deferred warning/display adapters have restored the invocation's stderr.
@@ -308,7 +310,7 @@ class _CommandReport:
                 if failure is None:
                     failure = error
             if (
-                config.log_file_path and not self.telemetry_failed
+                self.collector is not None and config.log_file_path and not self.telemetry_failed
                 and (self.log_output is None or not self.log_output.failed)
             ):
                 try:
@@ -319,7 +321,7 @@ class _CommandReport:
                     self.log_output = None
             else:
                 self.log_output = None
-            for report in self.collector.iter_reports():
+            for report in self.collector.iter_reports() if self.collector is not None else ():
                 collection = report.collection
                 if collection.failure is not None and failure is None:
                     failure = RequestReportError(collection.failure.code, collection.failure.stage)
@@ -424,9 +426,9 @@ class _CommandReport:
 
 
 def activate_reporting(config: TelemetryConfig) -> bool:
-    """Activate eligible reporting and indicate whether its outer adapter owns context restoration."""
+    """Install a library factory only on opt-in; retain outer context restoration even when quiet."""
     reporting = _active.get()
-    if reporting is not None and config.verbosity > 0:
+    if reporting is not None:
         reporting.activate(config)
     return reporting is not None
 
@@ -447,13 +449,26 @@ def reporting_telemetry_failed() -> None:
 
 
 def request_reporting(function: Callable[..., _R]) -> Callable[..., _R]:
-    """Wrap outside telemetry and deferred result/warning decorators; add no command options."""
+    """Expose report opt-in outside telemetry and deferred result/warning decorators.
+
+    With no opt-in, library configuration retains its collector/factory defaults:
+    no report collection, storage, export or log output. Other telemetry is independent.
+    """
+    @click.option(
+        "--request-report",
+        is_flag=True,
+        default=False,
+        help=(
+            "Collect and print the detailed request report (off by default). "
+            "Uses --telemetry-format; --telemetry-verbosity 0 disables it."
+        ),
+    )
     @wraps(function)
-    def wrapper(*args: Any, **kwargs: Any) -> _R:
+    def wrapper(*args: Any, request_report: bool = False, **kwargs: Any) -> _R:
         """Restore caller policy after all deferred output, including early Click exits."""
         previous_config = get_telemetry_config()
         try:
-            with _CommandReport():
+            with _CommandReport(requested=request_report):
                 return function(*args, **kwargs)
         finally:
             configure_telemetry(previous_config)

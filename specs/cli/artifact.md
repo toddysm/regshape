@@ -84,6 +84,9 @@ Command telemetry options are `--time-methods`, `--time-scenarios`,
 `--debug-calls`, `--metrics`, `--telemetry-format [text|json]`, and
 `--telemetry-verbosity/-tv` (integer 0–2). Treat diagnostic files as sensitive;
 never supply or paste signed URLs/credentials as source references.
+`--request-report` separately opts into detailed request collection/output
+(off by default); format/log settings do not enable it and verbosity zero
+overrides it. See [report controls and migration](../../docs/cli/request-reports.md).
 `--json`, JSON telemetry, nonterminal stderr, and `--no-progress` suppress
 all animated rows. Progress/diagnostics use stderr, not stdout.
 Redirecting stdout alone leaves terminal stderr progress enabled. The same

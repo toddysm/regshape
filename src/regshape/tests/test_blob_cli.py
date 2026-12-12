@@ -102,7 +102,7 @@ def test_upload_404_actual_diagnostics_hide_session_and_echoed_urls(runner, tmp_
         result = runner.invoke(regshape, [
             "--log-file", str(log), "blob", "upload", "--repo", REPO,
             "--digest", DIGEST, "--file", str(source), "--no-progress",
-            "--debug-calls", "--telemetry-format", output_format,
+            "--debug-calls", "--telemetry-format", output_format, "--request-report",
         ])
     assert result.exit_code == 1 and not result.stdout
     assert dispatched == ["POST", "PUT"]
