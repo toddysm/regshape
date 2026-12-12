@@ -23,7 +23,7 @@ def telemetry_options(func: Callable[..., _R]) -> Callable[..., _R]:
     execute the callback in a library-owned telemetry session. Verbosity zero
     disables all four feature flags without forwarding them to the callback.
     Keep the command configuration active for outer result/warning cleanup.
-    Marked request-report commands retain a collector outside result/warning
+    Opted-in request-report commands retain a collector outside result/warning
     cleanup; telemetry log ownership and pre-result finalization are unchanged.
     Restore the caller's configuration at the outer command boundary; marked
     commands delegate restoration to the reporting adapter after deferred output.

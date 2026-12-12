@@ -70,6 +70,11 @@ animation. Keep logs separate from component output, including path/hard-link
 aliases. On Linux, ambiguous absent same-parent case-/Unicode-equivalent names
 fail closed; use names differing beyond case. Diagnostics can be sensitive.
 
+`--request-report` opts into detailed transfer diagnostics on stderr (off by
+default), independently of timing/debug/metrics. Neither `--json`,
+`--telemetry-format` nor logging enables report collection; `-tv 0` overrides
+opt-in. See [report controls and migration](../../docs/cli/request-reports.md).
+
 ## Output, publication and process status
 
 Payload bytes go **only** into the named file. No reserialization,

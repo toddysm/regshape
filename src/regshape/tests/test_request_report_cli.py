@@ -1,4 +1,4 @@
-"""Verify automatic CLI reports against real library models and physical dispatches.
+"""Verify opt-in CLI reports and quiet defaults against real models and dispatches.
 
 Network fixtures replace only adapter I/O; commands retain SDK validation,
 streaming, workers, publication, telemetry and result/error lifetimes.
@@ -13,6 +13,7 @@ from contextlib import contextmanager, nullcontext
 
 import click
 import pytest
+import requests
 
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.cli.downloads import DownloadWarnings
@@ -70,10 +71,11 @@ def _payloads():
 
 @pytest.mark.parametrize("command", ["artifact", "config", "layer", "blob", "manifest"])
 @pytest.mark.parametrize("format_", ["text", "json"])
+@pytest.mark.parametrize("requested", [False, True])
 def test_pull_leaves_keep_stdout_and_report_actual_requests(
-    tmp_path, monkeypatch, network, runner, command, format_,
+    tmp_path, monkeypatch, network, runner, command, format_, requested,
 ):
-    """Every supported pull leaf reports exact dispatches despite JSON results and --no-progress."""
+    """Every pull leaf stays quiet by default; opt-in reports do not change bytes or result JSON."""
     root, objects, config, layer = _payloads()
     _registry(monkeypatch, network, root, objects)
     output = tmp_path / "output"
@@ -89,6 +91,14 @@ def test_pull_leaves_keep_stdout_and_report_actual_requests(
     else:
         args = ["manifest", "get", "-a", SOURCE, "--raw"]
     args += ["--no-progress"]
+    if requested:
+        args += ["--request-report"]
+    else:
+        def forbidden(**kwargs):
+            """Reject hidden report collection even when its output would not be printed."""
+            raise AssertionError("default invocation allocated a report collector")
+
+        monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", forbidden)
     result = runner.invoke(regshape, [*args, "--telemetry-format", format_])
     assert result.exit_code == 0, (result.stderr, result.exception)
     if command == "manifest":
@@ -102,6 +112,9 @@ def test_pull_leaves_keep_stdout_and_report_actual_requests(
         elif command == "blob":
             assert output.read_bytes() == layer
     assert network.ledger
+    if not requested:
+        assert result.stderr == ""
+        return
     if format_ == "json":
         [report] = map(json.loads, result.stderr.splitlines())
         assert report["type"] == "request_report"
@@ -146,10 +159,11 @@ def test_text_and_json_use_stored_disclosure_provenance_and_library_url_strings(
 
 
 @pytest.mark.parametrize("command", ["manifest", "blob", "chunked", "mount", "layout", "docker"])
+@pytest.mark.parametrize("requested", [False, True])
 def test_push_leaves_log_equivalent_report_without_changing_results(
-    tmp_path, monkeypatch, network, runner, command,
+    tmp_path, monkeypatch, network, runner, command, requested,
 ):
-    """All push leaves expose actual methods; root append logs mirror one consolidated event."""
+    """All push leaves require report opt-in; logs alone never enable report collection."""
     registry = _Registry(monkeypatch, network)
     root, objects, _, layer = _payloads()
     source = tmp_path / "source"
@@ -176,8 +190,26 @@ def test_push_leaves_log_equivalent_report_without_changing_results(
         args = ["docker", "push", "-i", "local:latest", "--dest", SOURCE, "--json", "--no-progress"]
     log = tmp_path / "requests.log"
     log.write_text("existing\n")
+    if requested:
+        args += ["--request-report"]
+    else:
+        def forbidden(**kwargs):
+            """Catch default collection costs rather than only testing hidden output."""
+            raise AssertionError("default invocation allocated a report collector")
+
+        monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", forbidden)
     result = runner.invoke(regshape, ["--log-file", str(log), *args, "--telemetry-format", "json"])
     assert result.exit_code == 0, (result.stderr, result.exception)
+    if command == "manifest":
+        assert result.stdout == f"Pushed: {address(root)}\n"
+    else:
+        data = json.loads(result.stdout)
+        assert "request_report" not in data and "report" not in data
+    assert registry.publications or command in {"blob", "chunked", "mount"}
+    if not requested:
+        assert result.stderr == ""
+        assert log.read_text() == "existing\n"
+        return
     [report] = map(json.loads, result.stderr.splitlines())
     assert report["operation"]["direction"] == "push"
     assert log.read_text() == "existing\n" + result.stderr
@@ -191,16 +223,106 @@ def test_push_leaves_log_equivalent_report_without_changing_results(
     if command == "layout":
         assert report["operation"]["source"] == sanitize_report_location(str(layout))
     assert "private-session" not in result.stderr and "private-query" not in result.stderr
-    if command == "manifest":
-        assert result.stdout == f"Pushed: {address(root)}\n"
+
+
+@pytest.mark.parametrize("command", [
+    "artifact", "config", "layer", "blob", "manifest", "manifest_put",
+    "upload", "chunked", "mount", "layout", "docker",
+])
+@pytest.mark.parametrize("requested", [False, True])
+def test_transfer_errors_remain_visible_with_and_without_report(
+    tmp_path, monkeypatch, network, runner, command, requested,
+):
+    """Every eligible command preserves its failure; only opt-in allocates and exports a report."""
+    root, objects, _, layer = _payloads()
+    source, output, log = tmp_path / "source", tmp_path / "output", tmp_path / "log"
+    source.write_bytes(root if command == "manifest_put" else layer)
+    if command in {"artifact", "config", "layer"}:
+        args = [command, "pull" if command == "artifact" else "get",
+                "-a", SOURCE, "-o", str(output), "--no-progress", "--sequential"]
+        if command == "layer":
+            args += ["--index", "0"]
+    elif command == "manifest":
+        args = ["manifest", "get", "-a", SOURCE, "--raw", "--no-progress"]
+    elif command == "manifest_put":
+        args = ["manifest", "put", "-a", SOURCE, "-f", str(source)]
+    elif command in {"blob", "upload", "chunked", "mount"}:
+        leaf = "get" if command == "blob" else "mount" if command == "mount" else "upload"
+        args = ["blob", leaf, "--repo", "registry.example/repo", "-d", address(layer)]
+        if leaf == "mount":
+            args += ["--from-repo", "source"]
+        elif leaf == "get":
+            args += ["-o", str(output), "--no-progress", "--sequential"]
+        else:
+            args += ["-f", str(source), "--no-progress"]
+            if command == "chunked":
+                args += ["--chunked", "--chunk-size", "3"]
+    elif command == "layout":
+        layout = tmp_path / "layout"
+        write_layout(layout, root, objects, root_type=OCI_IMAGE_MANIFEST)
+        args = ["layout", "push", "--path", str(layout), "--dest", SOURCE, "--no-progress"]
     else:
-        data = json.loads(result.stdout)
-        assert "request_report" not in data and "report" not in data
-    assert registry.publications or command in {"blob", "chunked", "mount"}
+        def export(image, output, **kwargs):
+            """Keep Docker preparation local while exercising the real registry error path."""
+            write_layout(output, root, objects, root_type=OCI_IMAGE_MANIFEST)
+
+        monkeypatch.setattr("regshape.libs.docker.operations.export_image", export)
+        args = ["docker", "push", "-i", "local:latest", "--dest", SOURCE, "--no-progress"]
+    if requested:
+        args += ["--request-report"]
+    else:
+        def forbidden(**kwargs):
+            """Ensure default error reporting never allocates diagnostic storage."""
+            raise AssertionError("quiet failure allocated a report collector")
+
+        monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", forbidden)
+    network.routes = [requests.ConnectionError("private-connection-canary") for _ in range(16)]
+    result = runner.invoke(regshape, [
+        "--log-file", str(log), *args, "--telemetry-format", "json",
+    ])
+    assert result.exit_code == 1, (result.stderr, result.exception)
+    assert result.stdout == "" and "Error" in result.stderr
+    assert "private-connection-canary" not in result.stderr + log.read_text()
+    assert network.ledger
+    events = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    if requested:
+        [report] = events
+        assert report["type"] == "request_report"
+        assert report["operation"]["outcome"] == "failed"
+        assert report["summary"]["request_attempt_count"] == len(network.ledger)
+        assert [json.loads(line) for line in log.read_text().splitlines()] == [report]
+    else:
+        assert not events and log.read_text() == ""
+
+
+def test_independent_telemetry_does_not_enable_report(tmp_path, monkeypatch, network, runner):
+    """Explicit debug/timing/metrics and logging still work without collecting any request report."""
+    root, objects, _, _ = _payloads()
+    _registry(monkeypatch, network, root, objects)
+
+    def forbidden(*args, **kwargs):
+        """Catch storage acquisition through either the adapter or an unexpected library path."""
+        raise AssertionError("independent telemetry allocated report storage")
+
+    monkeypatch.setattr("regshape.libs.decorators.request_report.ReportStore", forbidden)
+    log = tmp_path / "telemetry.log"
+    result = runner.invoke(regshape, [
+        "--log-file", str(log), "manifest", "get", "-a", SOURCE, "--raw", "--no-progress",
+        "--debug-calls", "--time-methods", "--time-scenarios", "--metrics",
+        "--telemetry-format", "json",
+    ])
+    assert result.exit_code == 0, (result.stderr, result.exception)
+    assert result.stdout == root.decode() + "\n"
+    assert log.read_text() == result.stderr
+    events = [json.loads(line) for line in result.stderr.splitlines()]
+    kinds = {event["type"] for event in events}
+    assert {"debug_call", "scenario", "metrics"} <= kinds
+    assert any(event.get("methods") for event in events if event["type"] == "scenario")
+    assert "request_report" not in kinds
 
 
 def test_suppression_acquires_nothing_and_debug_flags_remain_opt_in(tmp_path, monkeypatch, network, runner):
-    """Verbosity zero keeps the old quiet execution path and never creates a report spool."""
+    """Verbosity zero overrides explicit reports and other flags without acquiring storage."""
     root, objects, _, _ = _payloads()
     _registry(monkeypatch, network, root, objects)
 
@@ -212,7 +334,7 @@ def test_suppression_acquires_nothing_and_debug_flags_remain_opt_in(tmp_path, mo
     result = runner.invoke(regshape, [
         "manifest", "get", "-a", SOURCE, "--raw", "--no-progress", "-tv", "0",
         "--metrics", "--debug-calls", "--time-methods", "--time-scenarios",
-        "--unsafe-urls",
+        "--unsafe-urls", "--request-report",
     ])
     assert result.exit_code == 0 and result.stderr == ""
     assert result.stdout == root.decode() + "\n"
@@ -235,7 +357,7 @@ def test_unsafe_cli_leaf_mode_warning_log_and_stored_provenance(tmp_path, networ
         click.echo("unchanged")
 
     log = tmp_path / "unsafe.log"
-    result = runner.invoke(command, ["--unsafe-urls", "--telemetry-format", format_], obj={"log_file": str(log)})
+    result = runner.invoke(command, ["--request-report", "--unsafe-urls", "--telemetry-format", format_], obj={"log_file": str(log)})
     assert result.exit_code == 0, (result.stderr, result.exception)
     assert result.stdout == "unchanged\n"
     assert result.stderr == log.read_text()
@@ -293,7 +415,9 @@ def test_embedded_unsafe_leaf_restores_outer_policy_after_deferred_output(networ
 
     command = click.command()(request_reporting(callback) if reporting else callback)
     with telemetry_session(outer):
-        result = runner.invoke(command, ["--unsafe-urls", "--debug-calls"])
+        result = runner.invoke(command, [
+            "--unsafe-urls", "--debug-calls", *(["--request-report"] if reporting else []),
+        ])
         assert result.exit_code == (1 if failure else 0), (result.stderr, result.exception)
         assert "embedded-secret" in result.stderr
         assert result.stderr.count(UNSAFE_URL_WARNING) == 1
@@ -322,7 +446,7 @@ def test_dry_run_gets_library_owned_empty_report_without_a_client(tmp_path, monk
     monkeypatch.setattr("regshape.cli.layout.RegistryClient", forbidden)
     result = runner.invoke(regshape, [
         "layout", "push", "--path", str(layout), "--dest", SOURCE, "--dry-run",
-        "--json", "--telemetry-format", "json",
+        "--json", "--telemetry-format", "json", "--request-report",
     ])
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["dry_run"]
@@ -406,7 +530,7 @@ def test_results_diagnostics_warnings_and_primary_errors_precede_report(runner, 
         click.echo('{"result":"unchanged"}')
         click.echo("Warning: deferred", err=True)
 
-    result = runner.invoke(command, ["--time-methods"])
+    result = runner.invoke(command, ["--request-report", "--time-methods"])
     assert result.exit_code == (0 if primary is None else 1)
     assert result.stderr.index("telemetry") < result.stderr.index("Pull request report")
     assert result.stderr.endswith("  Missing request records: 0\n")
@@ -442,7 +566,7 @@ def test_collection_failure_follows_result_and_precedes_incomplete_report(monkey
             pass
         click.echo("Acknowledged push")
 
-    result = runner.invoke(command, [])
+    result = runner.invoke(command, ["--request-report"])
     assert result.exit_code == 1 and result.stdout == "Acknowledged push\n"
     assert result.stderr.index("collection failed") < result.stderr.index("Push request report")
     assert "COLLECTION INCOMPLETE" in result.stderr and "Outcome: Succeeded" in result.stderr
@@ -511,7 +635,7 @@ def test_stderr_failure_is_not_retried_and_log_report_survives(
         click.echo("Pushed")
 
     log = tmp_path / "report.log"
-    result = runner.invoke(command, [], obj={"log_file": str(log)})
+    result = runner.invoke(command, ["--request-report"], obj={"log_file": str(log)})
     assert result.exit_code == 1
     assert sink.failures == 1 and sink.after_failure == 0
     assert not sink.closed
@@ -534,6 +658,7 @@ def test_real_deferred_download_warning_precedes_report(monkeypatch, runner):
     monkeypatch.setattr("regshape.cli.blob.get_blob", download)
     result = runner.invoke(regshape, [
         "blob", "get", "--repo", "registry.example/repo", "-d", DIGEST, "--no-progress",
+        "--request-report",
     ])
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["digest"] == DIGEST
@@ -558,7 +683,7 @@ def test_collector_initialization_failure_is_sanitized(monkeypatch, runner):
             pass
         click.echo("unexpected")
 
-    result = runner.invoke(command, [])
+    result = runner.invoke(command, ["--request-report"])
     assert result.exit_code == 1 and not result.stdout
     assert "Request report initialization failed (OSError)" in result.stderr
     assert "private-canary" not in result.stderr
@@ -574,7 +699,7 @@ def test_invalid_destination_precedes_unavailable_report_storage(monkeypatch, ru
     monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", unavailable)
     args = [command, "push", "--dest", "registry.example:/repo"]
     args += ["--path", str(tmp_path)] if command == "layout" else ["--image", "unused"]
-    result = runner.invoke(regshape, args)
+    result = runner.invoke(regshape, [*args, "--request-report"])
     assert result.exit_code == (2 if command == "layout" else 1)
     assert "Invalid push destination" in result.stderr
     assert get_telemetry_config().request_report_factory is None
@@ -649,7 +774,7 @@ def test_layout_source_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path
     monkeypatch.setattr("regshape.libs.transport.client.resolve_auth_credentials", forbidden)
     result = runner.invoke(regshape, [
         "--log-file", str(log), "layout", "push", "--path", str(layout),
-        "--dest", SOURCE, "--dry-run", "--json",
+        "--dest", SOURCE, "--dry-run", "--json", "--request-report",
     ])
     assert result.exit_code == 2 and not result.stdout
     assert "--log-file" in result.stderr
@@ -674,7 +799,7 @@ def test_late_collection_failure_changes_diagnostic_exit(monkeypatch, runner, fo
             pass
         click.echo("Acknowledged push")
 
-    result = runner.invoke(command, ["--telemetry-format", format_])
+    result = runner.invoke(command, ["--request-report", "--telemetry-format", format_])
     assert result.exit_code == 1 and result.stdout == "Acknowledged push\n"
     assert "were not rolled back" in result.stderr
     if format_ == "json":
@@ -705,7 +830,7 @@ def test_spool_iterator_failure_keeps_stderr_healthy(monkeypatch, runner, format
                 raise primary
         click.echo("Downloaded")
 
-    result = runner.invoke(command, ["--telemetry-format", format_])
+    result = runner.invoke(command, ["--request-report", "--telemetry-format", format_])
     assert result.exit_code == 1
     assert "Request report export failed" in result.stderr
     assert "private-operation" not in result.stderr
@@ -746,7 +871,7 @@ def test_primary_error_does_not_reopen_failed_telemetry_log(monkeypatch, runner,
             raise primary
 
     result = runner.invoke(
-        command, [], obj={"log_file": str(tmp_path / "report.log")},
+        command, ["--request-report"], obj={"log_file": str(tmp_path / "report.log")},
     )
     assert result.exception is primary and log.closed
     assert not reopened
@@ -848,7 +973,7 @@ def test_aliased_result_failure_reaches_outer_report_scope(
                 click.Context(command, obj={"log_file": str(log)}),
                 pytest.raises(BrokenPipeError) as caught,
             ):
-                command.callback()
+                command.callback(request_report=True)
             assert caught.value is primary
             sys.stdout.flush()
             sys.stderr.flush()
@@ -912,7 +1037,7 @@ def test_report_log_failure_preserves_result_and_healthy_stderr(
     monkeypatch.setattr("regshape.cli.request_report.open", append, raising=False)
     result = runner.invoke(regshape, [
         "--log-file", str(tmp_path / "report.log"), "manifest", "get",
-        "-a", SOURCE, "--raw", "--no-progress",
+        "-a", SOURCE, "--raw", "--no-progress", "--request-report",
     ])
     assert result.exit_code == 1
     assert result.stdout == root.decode() + "\n"
@@ -925,8 +1050,9 @@ def test_report_log_failure_preserves_result_and_healthy_stderr(
 
 
 @pytest.mark.parametrize("format_", ["text", "json"])
-def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, tmp_path, format_):
-    """Diagnose a failed result flush before healthy reports, preserving its exact cause."""
+@pytest.mark.parametrize("requested", [False, True])
+def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, tmp_path, format_, requested):
+    """Keep result-flush failures nonzero even without reports, preserving their exact cause."""
     failure = BrokenPipeError("private-result-flush")
     flushes = 0
 
@@ -957,7 +1083,7 @@ def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, t
             click.Context(command, obj={"log_file": str(log)}),
             pytest.raises(click.exceptions.Exit) as caught,
         ):
-            command.callback(telemetry_format=format_)
+            command.callback(request_report=requested, telemetry_format=format_)
         assert caught.value.exit_code == 1 and caught.value.__cause__ is failure
         sys.stdout.flush()
     assert flushes == 1 and output.getvalue() == "Acknowledged push\n"
@@ -967,7 +1093,9 @@ def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, t
     assert "Request report export failed" not in error.getvalue()
     assert "private-result-flush" not in error.getvalue()
     assert report == log.read_text()
-    if format_ == "json":
+    if not requested:
+        assert report == ""
+    elif format_ == "json":
         assert json.loads(report)["operation"]["outcome"] == "succeeded"
     else:
         assert report.startswith("Push request report\n") and "Outcome: Succeeded" in report
@@ -997,7 +1125,7 @@ def test_ascii_stdout_keeps_click_text_and_binary_adaptation(monkeypatch, verbos
         streams.setattr(sys, "stdout", output)
         streams.setattr(sys, "stderr", error)
         with click.Context(command):
-            command.callback(telemetry_verbosity=verbosity)
+            command.callback(request_report=True, telemetry_verbosity=verbosity)
         assert sys.stdout is output and sys.stderr is error
     output.flush()
     assert buffer.getvalue().startswith("caf\u00e9\nbinary\n".encode())
@@ -1047,7 +1175,7 @@ def test_ascii_stdout_binary_failure_stays_tracked(monkeypatch, tmp_path, cancel
             click.Context(command, obj={"log_file": str(log)}),
             pytest.raises(click.exceptions.Exit if cancelled else BrokenPipeError) as caught,
         ):
-            command.callback()
+            command.callback(request_report=True)
         if cancelled:
             assert caught.value.exit_code == 1 and caught.value.__cause__ is failure
         else:
@@ -1086,7 +1214,7 @@ def test_immutable_primary_survives_collector_cleanup_failure(monkeypatch, capsy
     context.__enter__()
     try:
         try:
-            command.callback()
+            command.callback(request_report=True)
         except _ImmutableError as error:
             assert error is primary
         else:

@@ -66,6 +66,7 @@ regshape layout push [OPTIONS]
 | `--dry-run` | | flag | `false` | Validate the layout and print what *would* be pushed without making any network calls |
 | `--json` | | flag | `false` | Preserve the structured result on stdout without animated progress |
 | `--no-progress` | | flag | `false` | Disable interactive progress without changing transfers or telemetry |
+| `--request-report` | | flag | `false` | Collect/print detailed request diagnostics; `-tv 0` overrides it |
 | `--max-manifest-bytes` | | positive integer | 16777216 | Per-document and wrapper byte cap |
 | `--max-objects` | | positive integer | 100000 | Unique content addresses |
 | `--max-depth` | | positive integer | 64 | Graph depth; roots are depth zero |
@@ -76,6 +77,8 @@ regshape layout push [OPTIONS]
 Root options include `--insecure`, `--verbose`, and `--log-file`.
 JSON and telemetry options belong to `layout push`; use
 `regshape layout push --help` for the complete command option list.
+Format/log options alone do not enable reports, including on dry runs. See
+[report controls and migration](../../docs/cli/request-reports.md).
 
 ---
 

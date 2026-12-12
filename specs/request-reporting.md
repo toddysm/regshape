@@ -23,6 +23,12 @@ Historical source-gap observations and locked illustrative samples below are
 design evidence, not assertions about current runtime coverage. The delivered
 text renderer uses full known digests and seconds at microsecond precision.
 
+The quiet-default follow-up [#326](https://github.com/toddysm/regshape/issues/326)
+replaces the automatic CLI enablement below with explicit `--request-report`.
+The original design remains historical; see the current
+[collection policy](../docs/library/request-reports.md#collection-and-output-policy)
+and [command migration](../docs/cli/request-reports.md#migration-from-automatic-development-build-reports).
+
 ## Part I - Product requirements
 
 ### 1. Executive overview

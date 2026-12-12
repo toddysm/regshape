@@ -208,6 +208,10 @@ settings even when registry connectivity works; see
 | `--chunk-size` | | Chunk size in bytes (default: 65536) |
 | `--json` | | Output as JSON |
 | `--no-progress` | | Disable interactive progress without changing the push or validation |
+| `--request-report` | | Opt into detailed registry request diagnostics on stderr (off by default); `-tv 0` overrides it |
+
+Format/log options alone do not enable report collection. See
+[report controls and migration](../cli/request-reports.md).
 
 ### Pushing to a local registry
 
@@ -244,7 +248,9 @@ replace Docker push's former per-manifest recounting; output labels and JSON key
 are unchanged. `--json`, noninteractive stderr, and `--no-progress` suppress
 animation and per-state progress lines.
 
-Docker push does not gain the common telemetry switches or whole-command timing.
+Docker push exposes the common timing/debug/metrics controls independently of
+`--request-report`. `--telemetry-format json` selects diagnostic formatting and
+suppresses live animation; it neither enables reports nor changes result JSON.
 The optional library `transfer_callback` is forwarded to layout push; see the
 [callback reference](../library/transfer-progress.md).
 

@@ -2382,9 +2382,7 @@ def test_blob_upload_real_library_consumption(
         for e in observations if e.phase != TransferPhase.PREPARING
     )
     assert observations[-1].phase == TransferPhase.COMPLETED
-    assert ("request_report" in result.stderr if mode == "structured" else (
-        result.stderr.startswith("Push request report\n")
-    ))
+    assert result.stderr == ""
     if mode == "tty":
         if data:
             assert any("Uploading 2 B" in row for frame in frames for row in frame)
@@ -2485,5 +2483,5 @@ def test_blob_download_real_library_wiring(runner: CliRunner, disabled: bool) ->
         result = runner.invoke(regshape, args)
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["digest"] == digest
-    assert result.stderr.startswith("Pull request report\n") and http.call_count == 1
+    assert result.stderr == "" and http.call_count == 1
     assert ("Downloaded" in terminal.getvalue()) is not disabled

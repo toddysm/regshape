@@ -576,5 +576,10 @@ For examples and callback semantics, see the
 - Command options `--time-methods`, `--time-scenarios`, `--debug-calls`,
   `--metrics`, `--telemetry-format`, and `--telemetry-verbosity` control
   instrumentation. There is no global `--telemetry` switch.
+- `get`, `upload` and `mount` additionally accept `--request-report` (off by
+  default) to collect/print detailed request diagnostics. Format/log settings do
+  not enable reports; verbosity zero overrides opt-in. Normal results, progress,
+  warnings/errors and independent telemetry remain unchanged. See
+  [report controls and migration](../../docs/cli/request-reports.md).
 - Blob commands do not expose `--dry-run`; `blob head` checks existence without
   downloading the body.
