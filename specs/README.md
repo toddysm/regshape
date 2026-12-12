@@ -17,6 +17,15 @@ and release-availability boundaries.
 
 ## CLI feature designs
 
+- [Artifact metadata inspection, filtering and selective pull](operations/artifact-inspection.md) -
+  consolidated requirements and engineering design for
+  [#291](https://github.com/toddysm/regshape/issues/291), published under
+  [#334](https://github.com/toddysm/regshape/issues/334).
+  Includes cumulative fetch ceilings/inference, source-qualified annotations,
+  `layers[]` conditions, digest-list output, platform discovery, library/CLI
+  ownership and selected-layout semantics. Targets 0.2; formal review,
+  design merge and implementation remain separate gates.
+
 - [Validation progress](validation-progress.md) -
   locked same-row download/validation experience and proposed SDK/CLI
   implementation for [#289](https://github.com/toddysm/regshape/issues/289).
