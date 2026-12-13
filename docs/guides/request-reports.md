@@ -119,8 +119,7 @@ regshape --log-file requests.jsonl artifact pull \
   -a registry.example/team/app:latest -o ./json-layout \
   --json --request-report --telemetry-format json --no-progress
 
-regshape artifact pull -a registry.example/team/app:latest -o ./quiet-layout \
-  --time-scenarios
+regshape artifact pull -a registry.example/team/app:latest -o ./quiet-layout
 ```
 
 The first command keeps the existing result JSON on standard output (stdout)
@@ -130,8 +129,15 @@ The log appends across invocations and can contain other diagnostics; it is not
 one standalone JSON document. Keep it outside source layouts and separate from
 output/upload files. Protect it and choose your own retention period.
 
-The second command allocates no report collector but retains explicitly enabled
-scenario timing and normal results/progress/diagnostics.
+The second command allocates no report collector and emits no optional telemetry;
+normal results/progress/diagnostics remain available. To enable scenario timing
+independently without collecting a request report, use a separate invocation:
+
+```bash
+regshape artifact pull -a registry.example/team/app:latest -o ./timed-layout \
+  --time-scenarios
+```
+
 `--no-progress`, result `--json` and nonterminal stderr **do not suppress opted-in reports**.
 `--debug-calls`, `--metrics`, `--time-methods` and `--time-scenarios` remain separate
 opt-in diagnostics with different coverage. For a standalone JSON document

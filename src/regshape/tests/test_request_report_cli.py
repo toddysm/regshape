@@ -1103,6 +1103,57 @@ def test_result_stdout_flush_failure_is_not_report_export_failure(monkeypatch, t
     assert get_telemetry_config().request_report_collector is None
 
 
+@pytest.mark.parametrize("fail_flush", [False, True])
+def test_report_free_telemetry_flushes_borrowed_diagnostics(monkeypatch, fail_flush):
+    """Deliver buffered independent telemetry and retain a final diagnostic-flush failure."""
+    failure = BrokenPipeError("private-diagnostic-flush")
+    flushes = 0
+
+    class Diagnostics(io.TextIOWrapper):
+        """Buffer diagnostics until the command flushes the borrowed text stream."""
+
+        def flush(self):
+            """Record a single final flush, optionally rejecting it without leaking the message."""
+            nonlocal flushes
+            flushes += 1
+            if fail_flush:
+                raise failure
+            return super().flush()
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    @track_scenario("independent")
+    def command():
+        """Write an ordinary result while emitting scenario timing without a report."""
+        sys.stdout.write("Completed\n")
+
+    buffer = io.BytesIO()
+    output, error = io.StringIO(), Diagnostics(buffer, encoding="utf-8")
+    try:
+        with monkeypatch.context() as streams:
+            streams.setattr(sys, "stdout", output)
+            streams.setattr(sys, "stderr", error)
+            with click.Context(command):
+                if fail_flush:
+                    with pytest.raises(click.exceptions.Exit) as caught:
+                        command.callback(time_scenarios=True, telemetry_format="json")
+                    assert caught.value.exit_code == 1
+                    assert caught.value.__cause__ is failure
+                    sys.stderr.flush()
+                else:
+                    command.callback(time_scenarios=True, telemetry_format="json")
+                    event = json.loads(buffer.getvalue())
+                    assert event["type"] == "scenario" and event["name"] == "independent"
+            assert sys.stdout is output
+        assert flushes == 1
+        assert output.getvalue() == "Completed\n"
+        assert not output.closed and not error.closed
+    finally:
+        fail_flush = False
+        error.close()
+
+
 @pytest.mark.parametrize("verbosity", [0, 1])
 @pytest.mark.parametrize("shared", [False, True])
 def test_ascii_stdout_keeps_click_text_and_binary_adaptation(monkeypatch, verbosity, shared):

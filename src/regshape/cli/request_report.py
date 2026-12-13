@@ -262,6 +262,8 @@ class _CommandReport:
         Collection failures discovered during rendering also make reporting fail.
         A failed final result flush is diagnosed separately before available
         reports; its exception remains the cause of a sole-failure exit.
+        Flush borrowed diagnostics even when no report follows, so buffered
+        independent telemetry is delivered before restoring the caller's streams.
         Result failures propagate across shared destinations before diagnostics;
         failed stdout buffers are guarded against shutdown flush retries.
         """
@@ -306,6 +308,8 @@ class _CommandReport:
                                 err=True,
                             )
                             failure_diagnosed = True
+                    if not self.output.failed:
+                        self.output.flush()
             except BaseException as error:  # noqa: BLE001 - retain cancellation while delivering available reports.
                 if failure is None:
                     failure = error
