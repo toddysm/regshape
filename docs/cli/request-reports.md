@@ -2,10 +2,12 @@
 
 <!-- doc-type: reference -->
 
-Supported transfers automatically emit **Pull request report** or
-**Push request report** on standard error (stderr), after progress, existing
-telemetry, results/errors and deferred warnings. This intentional default change
-also applies to noninteractive runs in **unreleased 0.2 development builds**.
+Supported transfers emit **Pull request report** or **Push request report** only
+with the leaf option `--request-report`. Reports go to standard error (stderr),
+after progress, existing telemetry, results/errors and deferred warnings.
+The default is off, including noninteractive runs: no report collector, private
+spool, report export or report log entry is created. This contract applies to
+**unreleased 0.2 development builds**.
 Check installed help; the published 0.1.1 package does not provide this contract.
 Scripts must inspect the exit status, not treat any stderr text as failure.
 
@@ -30,7 +32,7 @@ All dispatched methods are retained verbatim, including GET/HEAD/POST/PUT/PATCH,
 DELETE/OPTIONS and custom method tokens inside a supported scope. This does
 **not** automatically enable standalone head/info, list/delete, authentication
 login, local export or inspection reports. Embedded/shared assets do not invent
-requests. `layout push --dry-run` produces an honest zero-request report without
+requests. `layout push --dry-run --request-report` produces an honest zero-request report without
 constructing a registry client. Its preview is emitted inside the report scope
 and contributes to whole-operation elapsed, as can scope-local progress output.
 A preflight-only failure before scope acquisition
@@ -41,17 +43,19 @@ retains its normal error without allocating report storage.
 The six common telemetry controls (`--telemetry-verbosity`/`-tv`,
 `--telemetry-format`, `--time-methods`, `--time-scenarios`, `--debug-calls` and
 `--metrics`), plus `--unsafe-urls`, are leaf-command options, including on `docker push`. The table also
-covers `--no-progress`, command-result `--json` and root `--log-file`.
+covers the independent `--request-report` flag, `--no-progress`,
+command-result `--json` and root `--log-file`.
 Root `--log-file` goes **before** the command group.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--telemetry-verbosity 0\|1\|2`, `-tv` | `1` | Zero disables automatic report collection/output and other telemetry without acquiring a collector. Levels 1 and 2 retain every request, not a sample. |
-| `--telemetry-format text\|json` | `text` | Text report or one consolidated schema-2 `request_report` JSON event per top-level library invocation on stderr/enabled log, with required safe/unsafe `url_redaction` provenance. |
+| `--request-report` | Off | Collect and print the detailed report on supported transfers. No environment or persistent default. Does not enable other telemetry. |
+| `--telemetry-verbosity 0\|1\|2`, `-tv` | `1` | Zero overrides report opt-in and other telemetry without acquiring a collector. Levels 1 and 2 permit explicitly requested reports and retain every request, not a sample. |
+| `--telemetry-format text\|json` | `text` | Selects the format, not enablement: an opted-in text report or one consolidated schema-2 `request_report` JSON event per top-level library invocation on stderr/enabled log, with required safe/unsafe `url_redaction` provenance. |
 | `--unsafe-urls` | Off | Explicit per-invocation raw URL diagnosis, including enabled logs. Warns before capture; may leave credential-bearing private spool files after abrupt exit. No alias, environment default, new report coverage or implicit debug/logging/transport changes. Verbosity zero suppresses it. |
-| `--no-progress` | Off, where offered | Suppresses animation only; the report remains enabled. |
+| `--no-progress` | Off, where offered | Suppresses animation only; does not enable or suppress an opted-in report. |
 | `--json` | Off, where offered | Selects the existing command-result schema on stdout; does not select/suppress the report. |
-| Root `--log-file PATH` | None | Appends enabled diagnostics and the report to a log as well as stderr, in the selected telemetry format. No report-specific file flag is added. |
+| Root `--log-file PATH` | None | Appends enabled diagnostics and explicitly requested reports to a log as well as stderr. Does not enable report collection. An explicitly configured telemetry log can still be opened/created without reports. |
 | `--time-methods` | Off | Independent decorated Python method timings. |
 | `--time-scenarios` | Off | Independent workflow timing/scenario summaries. |
 | `--debug-calls` | Off | Immediate eligible request/response details, not the consolidated report. |
@@ -60,29 +64,39 @@ Root `--log-file` goes **before** the command group.
 ```bash
 regshape artifact pull -a registry.example/team/app:latest -o ./app-layout
 
-regshape artifact pull -a registry.example/team/app:latest -o ./quiet-layout \
-  --telemetry-verbosity 0
+regshape artifact pull -a registry.example/team/app:latest -o ./reported-layout \
+  --request-report
 
 regshape --log-file requests.jsonl artifact pull \
   -a registry.example/team/app:latest -o ./json-layout \
-  --json --telemetry-format json --no-progress
+  --json --request-report --telemetry-format json --no-progress
 
 regshape layout push -p ./app-layout -d registry.example/team/app:latest \
-  --chunked --telemetry-format json
+  --chunked --request-report --telemetry-format json
 
 regshape docker push --image app:latest --dest registry.example/team/app:latest \
-  --time-methods --time-scenarios --metrics --debug-calls
+  --request-report --time-methods --time-scenarios --metrics --debug-calls
 ```
 
 Use fresh pull destinations, an accessible registry and valid stored credentials.
-For `docker push`, a local daemon image is required. There are no new
-`--request-report` or `--transfer-report` flags.
+For `docker push`, a local daemon image is required. `--request-report` is offered
+only on the covered transfer leaves, not standalone head/list/delete/login leaves.
+
+### Migration from automatic development-build reports
+
+Earlier 0.2 development builds emitted reports automatically at verbosity 1/2.
+Add `--request-report` to scripts that consume those diagnostics; the report
+schema and existing result schemas are unchanged. Remove the old `-tv 0`
+workaround when you want independent debug/timing/metrics without a report.
+Format, verbosity, `--unsafe-urls` and root `--log-file` alone do not enable
+reports. Normal results, progress, warnings, errors and operation exit behavior
+remain; sole report failures can affect exit status only when reporting is enabled.
 
 For private diagnosis only, append `--unsafe-urls` after the leaf command:
 
 ```bash
 regshape manifest get -a registry.example/team/app:latest \
-  -o ./manifest.json --unsafe-urls
+  -o ./manifest.json --request-report --unsafe-urls
 regshape auth login --registry registry.example --debug-calls --unsafe-urls
 regshape tag list -a registry.example/team/app --debug-calls --unsafe-urls
 ```
@@ -106,7 +120,6 @@ Text reports label `URL disclosure: safe` immediately below the title.
 Version-1-only report consumers must reject schema 2 until upgraded; missing
 or unknown version-2 disclosure mode is invalid, not implicitly safe. See the
 [schema and migration contract](../library/request-reports.md#schema-version-2).
-Unsafe collection/CLI selection is not part of this safe-policy implementation.
 
 Logs must not alias download outputs or upload sources, including symlinks/hard
 links. Directory layout pushes, including dry runs, require logs outside the
@@ -134,7 +147,7 @@ publication even if the server committed: verify the destination before retrying
 without assuming a report performed a probe or rollback.
 
 Report storage requires native Linux/macOS safety primitives. On another
-platform use `-tv 0` for commands otherwise supported there; this does not bypass
+platform omit `--request-report` for commands otherwise supported there; this does not bypass
 separate native-filesystem restrictions on artifact/layout/component operations.
 See [limits and compatibility](../library/request-reports.md#privacy-limits-and-compatibility)
 and [troubleshooting](../guides/request-reports.md#failure-cancellation-and-incomplete-collection).

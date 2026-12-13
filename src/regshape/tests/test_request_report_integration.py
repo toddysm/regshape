@@ -575,6 +575,7 @@ def test_cli_auth_refresh_multihop_matches_physical_dispatches(
             str(log),
             *args,
             "--no-progress",
+            "--request-report",
             "--telemetry-format",
             format_,
         ],

@@ -543,7 +543,7 @@ def test_four_roots_exact_results_and_push_roundtrip(
             "downloaded_objects": len(objects), "embedded_objects": 0, "reused_references": 0,
             "bytes_downloaded": sum(map(len, objects.values())), "bytes_stored": sum(map(len, objects.values())),
         }
-        assert console.err.text.startswith("Pull request report\n")
+        assert console.err.text == ""
     else:
         assert console.out.text == (
             "Downloaded complete artifact.\n"
@@ -755,7 +755,7 @@ def test_all_object_kinds_respect_suppression(
     runner: CliRunner, tmp_path: Path, json_output: bool, disabled: bool,
     structured: bool, interactive: bool,
 ) -> None:
-    """Every suppression combination retains results/reports without local or transfer progress."""
+    """Every suppression combination retains results without unsolicited request reports."""
     root, objects = _graph("nested", "sha256")
     registry, console = ObjectRegistry(root, objects), ArtifactConsole(interactive=interactive)
     options = [
@@ -764,9 +764,7 @@ def test_all_object_kinds_respect_suppression(
     ]
     result, _ = _invoke(runner, console, registry, tmp_path / "out", options)
     assert result.exit_code == 0, result.exception
-    assert "request_report" in console.err.text if "--telemetry-format" in options else (
-        "Pull request report\n" in console.err.text
-    )
+    assert "request_report" not in console.err.text and "Pull request report" not in console.err.text
     if json_output or disabled or structured or not interactive:
         assert "\x1b" not in console.err.text
         assert not any(label in console.err.text for label in (

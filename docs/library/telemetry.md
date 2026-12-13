@@ -80,7 +80,7 @@ The Click-only `telemetry_options` decorator lives in `regshape.cli.telemetry`,
 not in the library. It maps the existing six
 [telemetry options](../../specs/telemetry-enhancements.md#8-updated-cli-flags)
 and root `--log-file` value into a library session. Option names, defaults,
-output formats are unchanged; automatic request reporting and sole-report-failure
+output formats are unchanged; explicitly requested reporting and sole-report-failure
 exit behavior extend the supported commands as described below. The adapter uses
 `restore_config=False` for marked reporting commands so outer result/warning
 scopes retain access to the command configuration after the owned log closes.
@@ -189,22 +189,27 @@ exits also discard active exception context rather than exposing it through
 
 ### Automatic command-line request reports
 
-Supported leaves automatically print a plain-text **Pull request report** or
+The heading is retained for existing links; reports now require explicit opt-in.
+
+With `--request-report`, supported leaves print a plain-text **Pull request report** or
 **Push request report** on stderr: `artifact pull`, `config get`, `layer get`,
 `blob get`, `manifest get`, `manifest put`, `layout push`, `docker push`,
-`blob upload`, and `blob mount`. This is an intentional change from quiet
-diagnostics by default, including noninteractive invocations.
+`blob upload`, and `blob mount`. Without that flag they acquire no collector and
+neither collect, export nor log reports, including noninteractive invocations.
+This replaces automatic reports in earlier 0.2 development builds; add the flag
+to scripts that need them. Independent timing/debug/metrics remain opt-in.
 
 - `--telemetry-verbosity 0` (or `-tv 0`) suppresses collection and output without
   acquiring report storage.
 - `--telemetry-format json` emits one consolidated, schema-versioned
-  `request_report` event per library invocation instead of text. It does not
+  `request_report` event per opted-in library invocation instead of text. It does not
   change command-result JSON or raw payloads on stdout.
 - `--no-progress`, result `--json`, and nonterminal stderr suppress animation,
-  **not** reporting. Local-only `layout push --dry-run` reports zero actual
+  **not** an opted-in report. Local-only `layout push --dry-run --request-report` reports zero actual
   requests without constructing a registry client. Layout push reports include
   the library-sanitized supplied source path, matching the library entry point.
-- Root `--log-file PATH` appends the report in the selected format. Existing
+- Root `--log-file PATH` appends an explicitly requested report in the selected format;
+  neither the path nor the format enables reporting. Existing
   telemetry closes its log before result/warning delivery; the report adapter
   then opens the same path in append mode for report delivery and closes only
   that owned handle. A failed telemetry log is not reopened.
@@ -226,7 +231,7 @@ First acquisition is serialized per configuration, including copied worker
 contexts; factory callbacks must not recursively establish reporting scopes.
 Secure report storage currently requires native Linux/macOS filesystem
 primitives. Other platforms fail explicitly instead of producing an unverified
-report; use `-tv 0` for commands otherwise supported there. This does not bypass
+report; omit `--request-report` for commands otherwise supported there. This does not bypass
 separate native-filesystem requirements of artifact and layout operations.
 
 The SDK records session flush/owned-log close failures in

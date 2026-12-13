@@ -22,6 +22,12 @@ verification and publication contracts.
 All requests use the shared `RegistryClient` transport and its authentication
 and telemetry support.
 
+`get` and `put` accept `--request-report` (off by default) for detailed request
+diagnostics on stderr. No report metadata/storage is collected without that
+opt-in; ordinary results, progress and independent telemetry are unchanged.
+`--telemetry-format` selects text/JSON diagnostics, not report enablement;
+`-tv 0` overrides opt-in. See [report controls and migration](../../docs/cli/request-reports.md).
+
 ## Usage
 
 ```

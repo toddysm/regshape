@@ -130,7 +130,7 @@ def test_command_aliases_preserve_results_and_requests(
     alias: str,
     insecure: bool,
 ) -> None:
-    """All eight commands use equivalent requests/output through each of the four spellings."""
+    """All aliases preserve requests/results and keep default diagnostics report-free."""
     credentials, http = network
     prefix = ["--insecure"] if insecure else []
     baseline = runner.invoke(
@@ -147,12 +147,7 @@ def test_command_aliases_preserve_results_and_requests(
     )
     assert result.exit_code == 0, result.output
     assert result.stdout == baseline.stdout
-    if command in (("manifest", "get"), ("manifest", "put")):
-        direction = "Pull" if command[1] == "get" else "Push"
-        assert result.stderr.startswith(f"{direction} request report\n")
-        assert baseline.stderr.startswith(f"{direction} request report\n")
-    else:
-        assert result.stderr == baseline.stderr == ""
+    assert result.stderr == baseline.stderr == ""
     assert http.call_args_list == original_requests
     assert credentials.call_args_list == original_credentials
     method, url = http.call_args.args
@@ -202,7 +197,7 @@ def test_identical_mixed_aliases_execute_once(
     network: tuple[MagicMock, MagicMock],
     command: tuple[str, str],
 ) -> None:
-    """Matching new/old target values remain one operation, including manifest/tag mutations."""
+    """Matching aliases remain one report-free operation, including manifest/tag mutations."""
     credentials, http = network
     result = runner.invoke(
         regshape,
@@ -210,10 +205,7 @@ def test_identical_mixed_aliases_execute_once(
         input=ARTIFACT,
     )
     assert result.exit_code == 0, result.output
-    if command in (("manifest", "get"), ("manifest", "put")):
-        assert "request report\n" in result.stderr
-    else:
-        assert result.stderr == ""
+    assert result.stderr == ""
     assert credentials.call_count == http.call_count == 1
 
 

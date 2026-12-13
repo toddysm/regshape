@@ -16,6 +16,33 @@ See the [command coverage matrix](../cli/request-reports.md#operation-coverage),
 The [telemetry reference](telemetry.md) covers the separate timing/debug/metrics
 configuration and log ownership.
 
+## Collection and output policy
+
+`TelemetryConfig(request_report_collector=None, request_report_factory=None)` is
+the default: without an explicit enclosing report scope, supported operations
+acquire no report storage and collect no report metadata.
+Timing, scenario, debug, metrics, output-format and log configuration do
+not enable a collector. Existing explicit collector/factory configuration is the
+library-owned opt-in; no additional Boolean or command-line dependency is needed.
+The CLI's `--request-report` exposes this policy by installing a lazy factory only
+when requested at nonzero verbosity.
+
+Supply `request_report_collector=reports` for a caller-owned collector, or
+`request_report_factory=acquire` to acquire one only at the first operation scope.
+Both preserve the existing return schema. `request_report_scope` at verbosity
+zero neither acquires the factory nor starts a configured report. Direct explicit
+`collector.operation(...)` remains a separate caller-controlled API; unsafe
+capture/export still requires nonzero verbosity for mandatory notices.
+
+Collection never implies export or logging: iterate reports and call
+`report.write_json(stream)` explicitly before closing the collector. A telemetry
+session's `log_file`/`log_file_path` mirrors enabled telemetry, not report bodies;
+Python callers choose their report-export stream separately. The CLI mirrors
+opted-in reports to its enabled log after other diagnostics, as described in the
+[command reference](../cli/request-reports.md#options-and-destinations).
+With no collector/factory, there is no report spool or report export/cleanup cost;
+an explicitly requested telemetry log retains its independent open/close policy.
+
 ## Collect and export from Python
 
 ```python
