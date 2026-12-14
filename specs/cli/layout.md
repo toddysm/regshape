@@ -1019,6 +1019,11 @@ remain available; see installed `--help`.
    `--telemetry-format json` and nonterminal stderr suppress all live progress,
    not validation or requested telemetry/logs. Redirected stdout alone does
    not suppress terminal stderr. Shallow validation never constructs a display.
+   Standalone copying may show `Copying` before acceptance; copy success never
+   means `Completed`. Unlike artifact pull's single-row retirement, this caller
+   can retain copy history and a later acceptance row with the same ordinal.
+   See [captured rows and controls](../../docs/library/validation-progress.md#terminal-rows-and-controls)
+   for scoped phase colors, neutral bytes, monochrome and compact forms.
 3. If no error is raised, print the existing success message and exit 0 only
    after snapshot and display cleanup. A passed object does not establish
    whole-command success.
@@ -1026,6 +1031,17 @@ remain available; see installed `--help`.
    exit 1. Recursive validation rejects incomplete markers, missing/corrupt
    objects, unsafe paths/archives, unsupported required documents, and exhausted
    budgets; it does not fetch missing content.
+
+Recursive validation copies content into private temporary storage and hashes
+the snapshot; archive input additionally needs an expanded-tar spool before
+copying/hashing. It is not metadata-only inspection. A static counter reports
+last observed work, not a heartbeat or proof of deadlock. Allow interruption
+and cleanup to unwind before retrying or inspecting retained storage; never
+delete another invocation's staging. See
+[costs and safe recovery](../../docs/library/validation-progress.md#cost-troubleshooting-and-recovery).
+This local command has no `--request-report` option and collects no network
+request report. Transfer commands such as `artifact pull` opt into reports
+separately; progress itself requires neither reports nor telemetry.
 
 #### Output (plain text)
 

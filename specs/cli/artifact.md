@@ -98,6 +98,15 @@ rows are not a completed artifact result. A failed/interrupted output sink is
 not redrawn, and a final `Cancelled` frame requires a usable sink and returned
 control, not forced process termination.
 
+The [captured validation-progress reference](../../docs/library/validation-progress.md#terminal-rows-and-controls)
+shows the exact aligned row through all four states, monochrome/failure frames
+and compact `Validate`/`Done`/`Copying` statuses. Only scoped bars/statuses gain
+phase colors (cyan receipt, yellow local work, green acceptance); bytes/padding
+stay neutral and object/digest kind colors are unchanged. Empty Unicode cells
+are `-`, with `=`/`-` fallback. Other command displays keep their prior behavior.
+No telemetry or report is needed for progress; detailed reports remain
+separately opt-in as described above.
+
 There are no `--platform`, `--part`, or `--raw` flags on this command.
 Standalone manifest/blob commands retain their existing semantics;
 [config/layer component commands](components.md) select one registry blob from
@@ -107,8 +116,10 @@ differs: a missing registry blob fails even if the descriptor embeds bytes.
 Default pooled acquisition pins/discovers documents serially, reserves all
 graph/byte limits, then overlaps independent blobs. Eligible ranges share the
 same global ceiling; scratch stays within concurrency × range-size. Only the
-caller registers/promotes completed files, and the complete local graph verifies
-before publication. `--sequential` keeps one-at-a-time graph acquisition but still
+caller registers/promotes and validates completed files while other receipts
+continue; the complete local graph verifies before publication. A later accepted
+row can wait for an earlier unfinished ordinal before scrolling, without
+blocking useful work. `--sequential` keeps one-at-a-time graph acquisition but still
 uses pooled transport; only `--legacy-transport` bypasses the new context.
 Range size remains validated but unused with legacy transport.
 See [range/retry behavior](../../docs/library/downloads.md).

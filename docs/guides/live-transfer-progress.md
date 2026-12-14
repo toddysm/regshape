@@ -364,7 +364,20 @@ per-object work and no summary repeated after each validated object.
 Summary-only preparation/packing retains a changing activity line.
 This mode uses `-` empty cells, omits rate/estimate suffixes and colors bars/statuses
 by phase; `blob get` retains the neutral bars/statuses illustrated above.
-See the [local validation renderer contract](../library/transfer-progress.md#opt-in-local-validation-rendering).
+Only scoped bars/statuses change color: bright cyan for receipt, yellow for
+local work, green for acceptance, red for failure. Byte counts, numbers and
+padding remain neutral; object/digest kind colors stay unchanged. Manifest cyan
+can coincide with receipt cyan and config yellow with validation yellow.
+Always read the status; color alone is not the state.
+
+The [captured validation frames](../library/validation-progress.md#terminal-rows-and-controls)
+show the exact aligned row in progress, completed, failed and monochrome,
+including `Validate`/`Done`/`Copying` on very narrow terminals.
+`NO_COLOR=1` preserves all words and bar geometry. Recursive `layout validate`
+also renders standalone copying/acceptance but can keep separate copy history;
+it has no result `--json` flag.
+The [callback reference](../library/validation-progress.md) covers the underlying
+library facts, pass counters and completion boundaries.
 
 ## Read a progress row
 
@@ -555,7 +568,8 @@ a later manifest failure prevents overall push success.
 
 ## Control output and combine telemetry
 
-All five commands accept `--no-progress`. It disables the display, not streamed
+The transfer commands below, `artifact pull` and recursive `layout validate`
+accept `--no-progress`. It disables the display, not streamed
 consumption, applicable validation/protocol checks, or telemetry:
 
 ```bash
@@ -568,6 +582,8 @@ regshape blob upload --repo registry.example.com/team/example \
 | Interactive stderr | Automatic animation, unless explicitly disabled |
 | Redirected/noninteractive stderr | No animation or per-state progress spam |
 | `layout push --json` / `docker push --json` | No animated progress; existing JSON remains on stdout |
+| `artifact pull --json` | No animated progress; complete-artifact result JSON remains on stdout |
+| `layout validate --recursive` | Local progress on terminal stderr; no result `--json` option |
 | `blob get` / `blob upload` | Results always use stdout JSON; interactive stderr can still show progress |
 | `manifest get` | JSON/raw/part results remain on stdout or in `--output`; ordinary JSON does not suppress progress |
 | `--telemetry-format json` on supported commands | No animation mixed into structured telemetry |
@@ -599,9 +615,26 @@ complete for every push/pull:
   subsequent streamed-body consumption.
 - Nested scenario metric resets remain separate work.
 
+Detailed request reports are separately opt-in via leaf `--request-report`
+(off by default); logging, format and other telemetry flags do not enable
+collection, and `-tv 0` overrides the opt-in. Omitting reports does not disable
+progress, results, metrics, warnings or errors. See
+[request-report controls](../cli/request-reports.md).
+
 Progress observations deliberately contain no credentials, URLs, headers,
 payload content, or raw exception messages. Telemetry has its own existing
 output/redaction behavior.
+
+### When local validation appears stuck
+
+The displayed counter is the last observed completed work, not a timed
+heartbeat. It cannot tell a blocked read from deadlock. Check free disk, storage
+health and the current copy/hash/archive activity before interrupting. Allow
+workers and safe cleanup to finish before inspecting retained paths; retries
+need a new absent destination. A `Cancelled` frame requires control returning
+outside an observer and a healthy enabled sink in a nonterminal scope; blocked
+calls, observer/sink interruption, kill or power loss cannot guarantee it.
+See [snapshot costs, corruption recovery and publication limits](../library/validation-progress.md#cost-troubleshooting-and-recovery).
 
 ## Cleanup and next steps
 
