@@ -139,6 +139,7 @@ class _Condition:
     value: _Scalar = field(repr=False)
     index: int
     source_offset: int
+    shape: str
 
 
 def _shape(source: str, steps: tuple[_Step, ...], index: int, offset: int) -> str:
@@ -362,7 +363,7 @@ class _Parser:
             self.fail()
         shape = _shape(source, steps, self.index, offset)
         _operator_shape(shape, operator, value, self.index, offset)
-        return _Condition(source, steps, operator, value, self.index, offset)
+        return _Condition(source, steps, operator, value, self.index, offset, shape)
 
 
 def _compile(conditions: Sequence[str]) -> tuple[tuple[_Condition, ...], int]:
@@ -423,6 +424,38 @@ def _equal(value: object, expected: _Scalar, index: int) -> bool:
     return value == expected
 
 
+def _validate_value(
+    value: object,
+    shape: str,
+    index: int,
+    *,
+    nullable: bool = True,
+) -> None:
+    """Enforce known path types before all operators, including presence/containment.
+
+    Optional properties may be null; array elements must have their declared
+    type. This checks queried value shapes, not required OCI fields/integrity.
+    """
+    if value is None:
+        if nullable:
+            return
+        raise _metadata_error(index)
+    if shape in _SCALARS:
+        valid = _scalar_kind(value) == shape
+    elif shape in _ARRAY_ITEMS:
+        if not isinstance(value, list):
+            raise _metadata_error(index)
+        for item in value:
+            _validate_value(item, _ARRAY_ITEMS[shape], index, nullable=False)
+        return
+    elif shape == "json":
+        valid = _scalar_kind(value) is not None or isinstance(value, (Mapping, list))
+    else:
+        valid = isinstance(value, Mapping)
+    if not valid:
+        raise _metadata_error(index)
+
+
 def _values(
     document: Mapping[str, object],
     condition: _Condition,
@@ -472,6 +505,7 @@ def _values(
 
 def _compare(value: object, condition: _Condition) -> bool:
     """Compare present values without coercion; containers only compare to null."""
+    _validate_value(value, condition.shape, condition.index)
     operator, expected = condition.operator, condition.value
     if operator == "exists":
         return True

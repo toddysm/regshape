@@ -146,7 +146,12 @@ JSON-roundtrippable decimal spelling. To preserve original fractional metadata
 precision, decode it with `json.loads(..., parse_float=Decimal)` before evaluation;
 precision already lost by an earlier float conversion cannot be recovered.
 `contains` tests case-sensitive string substrings or typed membership in scalar
-arrays. General functions, boolean/grouping expressions, executable code and
+arrays. Known path shapes are enforced at evaluation: an array-valued field
+cannot satisfy substring containment by supplying a string, nor can a
+string-valued field satisfy array membership. Known string arrays require every
+element to be a string; generic config-extension arrays may mix scalar types
+without treating booleans as numbers.
+General functions, boolean/grouping expressions, executable code and
 recursive paths are rejected.
 
 ```python

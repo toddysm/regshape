@@ -382,6 +382,43 @@ def test_runtime_incompatible_types_raise_safe_domain_errors(expression, value):
         compile_filters([expression]).evaluate(descriptor={field: value})
 
 
+@pytest.mark.parametrize(
+    "expression,sources",
+    [
+        ('contains(descriptor.urls, "safe")', {"descriptor": {"urls": "safe"}}),
+        ('contains(descriptor.digest, "safe")', {"descriptor": {"digest": ["safe"]}}),
+        (
+            'contains(config.config.Env, "safe")',
+            {"config": {"config": {"Env": ["safe", 1]}}},
+        ),
+        ('contains(config.os, "linux")', {"config": {"os": ["linux"]}}),
+        (
+            'contains(config["os.features"], "feature")',
+            {"config": {"os.features": ["feature", None]}},
+        ),
+        ("exists(config.config.Labels)", {"config": {"config": {"Labels": []}}}),
+        ("exists(descriptor.size)", {"descriptor": {"size": "wrong"}}),
+    ],
+)
+def test_known_path_shapes_reject_malformed_values_for_all_operators(
+    expression, sources
+):
+    """Containment/presence cannot mistake a malformed field for a compatible type."""
+    with pytest.raises(ArtifactError):
+        compile_filters([expression]).evaluate(**sources)
+
+
+def test_generic_json_array_containment_remains_typed_not_homogeneous():
+    """Extension arrays may mix JSON scalar types; number and boolean remain distinct."""
+    query = compile_filters(["contains(config.extension, 1)"])
+    assert (
+        query.evaluate(config={"extension": [True, "1", None]}) is FilterMatch.NO_MATCH
+    )
+    assert (
+        query.evaluate(config={"extension": [True, "1", None, 1]}) is FilterMatch.MATCH
+    )
+
+
 def test_false_or_true_conditions_do_not_hide_supplied_metadata_errors():
     """All supplied conditions are checked even if another condition decides the AND."""
     for conditions in [
