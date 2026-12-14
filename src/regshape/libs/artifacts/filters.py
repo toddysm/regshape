@@ -14,6 +14,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from sys import maxsize
 from typing import NoReturn
@@ -27,7 +28,7 @@ _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 _WHITESPACE = " \t\r\n"
 _MAX_CONDITIONS = 64
 _MAX_BYTES = 65_536
-_Scalar = str | int | float | bool | None
+_Scalar = str | Decimal | bool | None
 _Step = str | int | None
 
 # These are path shapes, not a second OCI structural validator.
@@ -173,6 +174,8 @@ def _scalar_kind(value: object) -> str | None:
         return "boolean"
     if type(value) is int or (type(value) is float and math.isfinite(value)):
         return "number"
+    if isinstance(value, Decimal) and value.is_finite():
+        return "number"
     return None
 
 
@@ -269,10 +272,8 @@ class _Parser:
             token = match.group()
             invalid = False
             try:
-                number = (
-                    float(token) if any(char in token for char in ".eE") else int(token)
-                )
-            except ValueError:
+                number = Decimal(token)
+            except InvalidOperation:
                 invalid = True
             if invalid:
                 self.fail(position=start)
@@ -397,6 +398,31 @@ def _metadata_error(index: int) -> ArtifactError:
     return ArtifactError(f"Invalid metadata for filter condition {index}")
 
 
+def _number(value: object, index: int) -> int | Decimal:
+    """Preserve integers/decimals and interpret floats by their JSON-roundtrip spelling.
+
+    This never converts strings or booleans. Callers needing source decimal
+    precision must decode that source with parse_float=Decimal before evaluation.
+    """
+    if type(value) is int:
+        return value
+    if isinstance(value, Decimal) and value.is_finite():
+        return value
+    if type(value) is float and math.isfinite(value):
+        return Decimal(str(value))
+    raise _metadata_error(index)
+
+
+def _equal(value: object, expected: _Scalar, index: int) -> bool:
+    """Compare compatible scalar types, preserving exact numeric literal precision."""
+    kind, expected_kind = _scalar_kind(value), _scalar_kind(expected)
+    if kind != expected_kind:
+        return False
+    if kind == "number":
+        return _number(value, index) == _number(expected, index)
+    return value == expected
+
+
 def _values(
     document: Mapping[str, object],
     condition: _Condition,
@@ -462,26 +488,25 @@ def _compare(value: object, condition: _Condition) -> bool:
             if any(item is None for item in kinds):
                 raise _metadata_error(condition.index)
             return any(
-                item_kind == expected_kind and item == expected
+                item_kind == expected_kind and _equal(item, expected, condition.index)
                 for item, item_kind in zip(value, kinds)
             )
         raise _metadata_error(condition.index)
     if kind is None or (kind != expected_kind and "null" not in (kind, expected_kind)):
         raise _metadata_error(condition.index)
     if operator in ("==", "!="):
-        equal = kind == expected_kind and value == expected
+        equal = _equal(value, expected, condition.index)
         return equal if operator == "==" else not equal
     if kind != "number" or expected_kind != "number":
         raise _metadata_error(condition.index)
-    if not isinstance(value, (int, float)) or not isinstance(expected, (int, float)):
-        raise _metadata_error(condition.index)
+    left, right = _number(value, condition.index), _number(expected, condition.index)
     if operator == "<":
-        return value < expected
+        return left < right
     if operator == "<=":
-        return value <= expected
+        return left <= right
     if operator == ">":
-        return value > expected
-    return value >= expected
+        return left > right
+    return left >= right
 
 
 @dataclass(frozen=True, init=False)

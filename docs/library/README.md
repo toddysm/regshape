@@ -139,6 +139,12 @@ Compile a sequence containing one comparison, `exists(path)` or
 or `config.*` wire-format paths. JSON-string keys preserve dots, slashes and
 case; fixed array indexes are zero-based. Comparisons are `==`, `!=`, `<`, `<=`,
 `>` and `>=`; ordering requires finite numbers, without boolean/string coercion.
+Numeric literals retain decimal precision, so integer, decimal and exponent
+spellings of the same value compare identically even above `2**53`. In-memory
+integers and `decimal.Decimal` values are exact; finite floats use their
+JSON-roundtrippable decimal spelling. To preserve original fractional metadata
+precision, decode it with `json.loads(..., parse_float=Decimal)` before evaluation;
+precision already lost by an earlier float conversion cannot be recovered.
 `contains` tests case-sensitive string substrings or typed membership in scalar
 arrays. General functions, boolean/grouping expressions, executable code and
 recursive paths are rejected.

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import traceback
 from dataclasses import FrozenInstanceError
+from decimal import Decimal, localcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -112,6 +113,82 @@ def test_occurrence_and_annotation_sources_are_not_merged():
         query.evaluate(descriptor={}, config={"annotations": {"channel": "stable"}})
         is FilterMatch.NO_MATCH
     )
+
+
+@pytest.mark.parametrize(
+    "literal",
+    ["9007199254740993", "9007199254740993.0", "9.007199254740993e15"],
+)
+def test_equivalent_numeric_spellings_preserve_large_integer_identity(literal):
+    """Integer/decimal/exponent spellings select the same exact value above 2**53."""
+    exact = 9_007_199_254_740_993
+    equal = compile_filters([f"descriptor.size == {literal}"])
+    assert equal.evaluate(descriptor={"size": exact}) is FilterMatch.MATCH
+    assert equal.evaluate(descriptor={"size": exact - 1}) is FilterMatch.NO_MATCH
+    for operator, value in [
+        ("<", exact - 1),
+        (">", exact + 1),
+        ("<=", exact),
+        (">=", exact),
+    ]:
+        assert (
+            compile_filters([f"descriptor.size {operator} {literal}"]).evaluate(
+                descriptor={"size": value},
+            )
+            is FilterMatch.MATCH
+        )
+    contains = compile_filters([f"contains(config.extension, {literal})"])
+    assert contains.evaluate(config={"extension": [exact]}) is FilterMatch.MATCH
+    assert (
+        contains.evaluate(config={"extension": [exact - 1, True]})
+        is FilterMatch.NO_MATCH
+    )
+
+
+def test_fractional_extreme_and_float_metadata_numbers_keep_decimal_semantics():
+    """Literal parsing/comparison never rounds through float or the decimal context."""
+    with localcontext() as context:
+        context.prec = 3
+        query = compile_filters(["config.extension == 0.10000000000000000000000000001"])
+        assert (
+            query.evaluate(
+                config={"extension": Decimal("0.10000000000000000000000000001")}
+            )
+            is FilterMatch.MATCH
+        )
+        assert (
+            query.evaluate(config={"extension": Decimal("0.1")}) is FilterMatch.NO_MATCH
+        )
+        assert (
+            compile_filters(["config.extension == 1e-10000"]).evaluate(
+                config={"extension": 0},
+            )
+            is FilterMatch.NO_MATCH
+        )
+        assert (
+            compile_filters(["descriptor.size < 1e309"]).evaluate(
+                descriptor={"size": 1},
+            )
+            is FilterMatch.MATCH
+        )
+        assert (
+            compile_filters(["config.extension == 0.1"]).evaluate(
+                config={"extension": 0.1},
+            )
+            is FilterMatch.MATCH
+        )
+    large = "9" * 10_000
+    assert (
+        compile_filters([f"descriptor.size < {large}"]).evaluate(
+            descriptor={"size": 0},
+        )
+        is FilterMatch.MATCH
+    )
+    for invalid in [Decimal("NaN"), Decimal("Infinity"), Decimal("sNaN")]:
+        with pytest.raises(ArtifactError):
+            compile_filters(["config.extension == 1"]).evaluate(
+                config={"extension": invalid}
+            )
 
 
 def test_independent_expansion_fixed_indexes_and_repeated_digests():
@@ -346,7 +423,7 @@ def test_false_or_true_conditions_do_not_hide_supplied_metadata_errors():
         ('descriptor.size == {"x": 1}', "syntax"),
         ("descriptor.size == NaN", "syntax"),
         ("descriptor.size == Infinity", "syntax"),
-        ("descriptor.size == 1e309", "syntax"),
+        ("descriptor.size == 1e999999999999999999999999", "syntax"),
         ("descriptor.size == 01", "syntax"),
         ("descriptor.digest == 'x'", "syntax"),
         ('descriptor.digest == "x" and descriptor.size == 1', "syntax"),
