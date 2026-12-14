@@ -101,7 +101,8 @@ control, not forced process termination.
 The [captured validation-progress reference](../../docs/library/validation-progress.md#terminal-rows-and-controls)
 shows the exact aligned row through all four states, monochrome/failure frames
 and compact `Validate`/`Done`/`Copying` statuses. Only scoped bars/statuses gain
-phase colors (cyan receipt, yellow local work, green acceptance); bytes/padding
+phase colors (cyan receipt, yellow local work, green acceptance, red failure,
+yellow cancellation); bytes/padding
 stay neutral and object/digest kind colors are unchanged. Empty Unicode cells
 are `-`, with `=`/`-` fallback. Other command displays keep their prior behavior.
 No telemetry or report is needed for progress; detailed reports remain

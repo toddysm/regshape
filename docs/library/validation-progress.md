@@ -174,8 +174,12 @@ operation error; an observer error without a primary error still propagates.
 
 Success has three distinct boundaries:
 
-1. **Object `PASSED`:** own size/digest/stable-identity and applicable document
-   checks succeeded. Later references, graph checks or other objects can fail.
+1. **Object `PASSED`:** the checks for that pass succeeded. In a non-acceptance
+   copying pass, this establishes size and source stability, not digest or
+   document validity: same-size corrupt content can pass copying before failing
+   hashing. Only object `PASSED` with `is_acceptance_pass=True` establishes
+   acceptance after size/digest/stable-identity and applicable document checks.
+   Later references, graph checks or other objects can still fail.
 2. **Pass / validation `PASSED`:** a pass outcome is not validation scope
    success. Snapshot scope success follows consumer completion and required
    context-exit cleanup, not just successful entry. Pull graph validation
@@ -353,7 +357,7 @@ Check the separate diagnostic and exit code, not just the bar.
 | --- | --- |
 | Counter stops changing | It is the last observed completed work, not a heartbeat. It cannot distinguish slow/blocked I/O from deadlock. Check available disk, storage health, permissions and the reported activity; investigate externally without mutating owned staging. |
 | Unknown total / zero-byte work | Wait for explicit outcomes; do not invent a denominator or treat zero as skipped checks. |
-| Corrupt/missing object or archive | Repair/refetch the authoritative source, then retry with a new absent destination. Validation does not fetch missing layout content or repair corruption. |
+| Corrupt/missing object or archive | Repair/refetch the authoritative source. Rerun standalone `layout validate --recursive` against that repaired existing source; retry an `artifact pull` with a new absent destination. Validation does not fetch missing layout content or repair corruption. |
 | Interrupt | Request ordinary interruption and allow workers/handles to unwind before inspecting retained storage. A blocked read can delay control and cleanup; socket inactivity timeouts are not elapsed-time limits. |
 | Retained private path / cleanup error | Inspect the precise reported path and ownership. Never blindly delete `.regshape-*` paths or another process's scratch; automatic takeover/resume is unsupported. |
 | Nonzero exit after publication | Complete output may already exist and is retained. Inspect/verify it before retrying; publication is irreversible and not crash-durable `fsync` storage. |

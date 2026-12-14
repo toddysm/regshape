@@ -568,7 +568,8 @@ a later manifest failure prevents overall push success.
 
 ## Control output and combine telemetry
 
-The transfer commands below, `artifact pull` and recursive `layout validate`
+`blob get`, `blob upload`, `manifest get`, `layout push`, `docker push`,
+`artifact pull`, `config get`, `layer get` and recursive `layout validate` all
 accept `--no-progress`. It disables the display, not streamed
 consumption, applicable validation/protocol checks, or telemetry:
 
@@ -630,8 +631,10 @@ output/redaction behavior.
 The displayed counter is the last observed completed work, not a timed
 heartbeat. It cannot tell a blocked read from deadlock. Check free disk, storage
 health and the current copy/hash/archive activity before interrupting. Allow
-workers and safe cleanup to finish before inspecting retained paths; retries
-need a new absent destination. A `Cancelled` frame requires control returning
+workers and safe cleanup to finish before inspecting retained paths. Retry an
+`artifact pull` with a new absent destination; rerun standalone
+`layout validate --recursive` against the repaired existing source.
+A `Cancelled` frame requires control returning
 outside an observer and a healthy enabled sink in a nonterminal scope; blocked
 calls, observer/sink interruption, kill or power loss cannot guarantee it.
 See [snapshot costs, corruption recovery and publication limits](../library/validation-progress.md#cost-troubleshooting-and-recovery).
