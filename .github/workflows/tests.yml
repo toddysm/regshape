@@ -150,6 +150,7 @@ jobs:
           src/regshape/tests/test_auth_challenge_origin.py
           src/regshape/tests/test_tag_pagination.py
           src/regshape/tests/test_artifact_graph.py
+          src/regshape/tests/test_artifact_filters.py
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_layout_operations.py
           src/regshape/tests/test_component_download.py
@@ -199,6 +200,7 @@ jobs:
           src/regshape/tests/test_layout_inspect_cli.py
           src/regshape/tests/test_layout_inspection_integration.py
           src/regshape/tests/test_artifact_graph.py
+          src/regshape/tests/test_artifact_filters.py
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_artifact_archive.py
           src/regshape/tests/test_artifact_push.py

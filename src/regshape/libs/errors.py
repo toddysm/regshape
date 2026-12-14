@@ -139,6 +139,40 @@ class ReferenceValidationError(ValueError):
     """
 
 
+class FilterValidationError(ValueError):
+    """Safe filter-usage failure with optional one-based option/UTF-8 positions.
+
+    Only fixed reason codes/messages are retained; keys, literals and source
+    snippets must never be supplied to this constructor.
+    """
+
+    def __init__(
+        self, reason: str, condition_index: int | None = None,
+        byte_offset: int | None = None,
+    ) -> None:
+        """Reject unknown classifications/positions and retain a redacted diagnostic."""
+        messages = {
+            "syntax": "invalid condition syntax",
+            "path": "unsupported metadata path",
+            "operator": "operator and value are incompatible with this path",
+            "source-ceiling": "condition requires metadata above the permitted level",
+            "count-limit": "at most 64 filter conditions are permitted",
+            "byte-limit": "combined filter text exceeds 65,536 UTF-8 bytes",
+        }
+        if not isinstance(reason, str) or reason not in messages:
+            raise ValueError("Invalid filter error classification")
+        for position in (condition_index, byte_offset):
+            if position is not None and (type(position) is not int or position < 1):
+                raise ValueError("Filter error positions must be positive integers or None")
+        self.reason = reason
+        self.condition_index = condition_index
+        self.byte_offset = byte_offset
+        location = "" if condition_index is None else f" condition {condition_index}"
+        if byte_offset is not None:
+            location += f" at byte {byte_offset}"
+        super().__init__(f"Invalid filter{location}: {messages[reason]}")
+
+
 class UnsafeReferenceError(ValueError):
     """Reference parsing rejected URL/userinfo syntax or unsafe characters.
 
