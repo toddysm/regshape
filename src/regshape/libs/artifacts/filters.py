@@ -142,23 +142,29 @@ class _Condition:
     shape: str
 
 
+def _next_shape(shape: str, step: _Step) -> str | None:
+    """Resolve one declared field/item shape for both compilation and evaluation."""
+    if isinstance(step, str):
+        if shape in _FIELDS:
+            following = _FIELDS[shape].get(step)
+            if following is None and shape in ("config", "runtime-config"):
+                following = "json"
+        elif shape in _MAP_ITEMS:
+            following = _MAP_ITEMS[shape]
+        else:
+            following = "json" if shape == "json" else None
+    else:
+        following = _ARRAY_ITEMS.get(shape, "json" if shape == "json" else None)
+    return following
+
+
 def _shape(source: str, steps: tuple[_Step, ...], index: int, offset: int) -> str:
     """Check statically known path shapes, permitting opaque image-config extensions."""
     shape = source
     for position, step in enumerate(steps):
         if step is None and (source != "manifest" or steps[:position] != ("layers",)):
             raise FilterValidationError("path", index, offset)
-        if isinstance(step, str):
-            if shape in _FIELDS:
-                following = _FIELDS[shape].get(step)
-                if following is None and shape in ("config", "runtime-config"):
-                    following = "json"
-            elif shape in _MAP_ITEMS:
-                following = _MAP_ITEMS[shape]
-            else:
-                following = "json" if shape == "json" else None
-        else:
-            following = _ARRAY_ITEMS.get(shape, "json" if shape == "json" else None)
+        following = _next_shape(shape, step)
         if following is None:
             raise FilterValidationError("path", index, offset)
         shape = following
@@ -466,40 +472,45 @@ def _values(
     a different expanded value matches. Callers own whole-document verification.
     """
     values: list[object] = [document]
+    shape = condition.source
     for position, step in enumerate(condition.steps):
+        following_shape = _next_shape(shape, step)
+        if following_shape is None:
+            raise _metadata_error(condition.index)
+        required_layers = (
+            condition.source == "manifest" and position == 0 and step == "layers"
+        )
         following: list[object] = []
         for value in values:
             if isinstance(step, str):
                 if not isinstance(value, Mapping):
                     raise _metadata_error(condition.index)
                 if step not in value:
-                    if (
-                        condition.source == "manifest"
-                        and position == 0
-                        and step == "layers"
-                    ):
+                    if required_layers:
                         raise _metadata_error(condition.index)
                     continue
                 child = value[step]
-                if (
-                    condition.source == "manifest"
-                    and position == 0
-                    and step == "layers"
-                    and (
-                        not isinstance(child, list)
-                        or not all(isinstance(item, Mapping) for item in child)
-                    )
-                ):
-                    raise _metadata_error(condition.index)
+                _validate_value(
+                    child,
+                    following_shape,
+                    condition.index,
+                    nullable=not required_layers,
+                )
                 following.append(child)
             else:
                 if not isinstance(value, list):
                     raise _metadata_error(condition.index)
-                if step is None:
-                    following.extend(value)
-                elif step < len(value):
-                    following.append(value[step])
+                selected = value if step is None else value[step : step + 1]
+                for child in selected:
+                    _validate_value(
+                        child,
+                        following_shape,
+                        condition.index,
+                        nullable=shape not in _ARRAY_ITEMS,
+                    )
+                    following.append(child)
         values = following
+        shape = following_shape
     return values
 
 

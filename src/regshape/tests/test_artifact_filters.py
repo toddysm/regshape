@@ -408,6 +408,48 @@ def test_known_path_shapes_reject_malformed_values_for_all_operators(
         compile_filters([expression]).evaluate(**sources)
 
 
+@pytest.mark.parametrize(
+    "path,sources",
+    [
+        ("config.config.Env[0]", {"config": {"config": {"Env": [None]}}}),
+        (
+            "config.config.Entrypoint[1]",
+            {"config": {"config": {"Entrypoint": ["valid", None]}}},
+        ),
+        ("descriptor.urls[0]", {"descriptor": {"urls": [None]}}),
+        ("config.history[0]", {"config": {"history": [None]}}),
+    ],
+)
+def test_fixed_indexes_cannot_hide_null_elements_in_known_arrays(path, sources):
+    """Known array elements stay non-nullable even for presence or explicit-null queries."""
+    for expression in (f"exists({path})", f"{path} == null", f"{path} != null"):
+        with pytest.raises(ArtifactError):
+            compile_filters([expression]).evaluate(**sources)
+
+
+def test_generic_json_array_nulls_remain_distinct_from_nullable_properties():
+    """Generic JSON array nulls are present; typed nullable properties also remain valid."""
+    source = {"extension": [None]}
+    assert (
+        compile_filters(["exists(config.extension[0])"]).evaluate(config=source)
+        is FilterMatch.MATCH
+    )
+    assert (
+        compile_filters(["config.extension[0] == null"]).evaluate(config=source)
+        is FilterMatch.MATCH
+    )
+    assert (
+        compile_filters(["config.extension[0] != null"]).evaluate(config=source)
+        is FilterMatch.NO_MATCH
+    )
+    assert (
+        compile_filters(["config.config.Entrypoint == null"]).evaluate(
+            config={"config": {"Entrypoint": None}},
+        )
+        is FilterMatch.MATCH
+    )
+
+
 def test_generic_json_array_containment_remains_typed_not_homogeneous():
     """Extension arrays may mix JSON scalar types; number and boolean remain distinct."""
     query = compile_filters(["contains(config.extension, 1)"])

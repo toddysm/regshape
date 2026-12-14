@@ -150,7 +150,10 @@ arrays. Known path shapes are enforced at evaluation: an array-valued field
 cannot satisfy substring containment by supplying a string, nor can a
 string-valued field satisfy array membership. Known string arrays require every
 element to be a string; generic config-extension arrays may mix scalar types
-without treating booleans as numbers.
+without treating booleans as numbers. Fixed-index access still validates
+non-nullable elements in known typed arrays; it cannot treat a malformed null
+element as a nullable property. Generic extension-array nulls remain present
+JSON values.
 General functions, boolean/grouping expressions, executable code and
 recursive paths are rejected.
 
