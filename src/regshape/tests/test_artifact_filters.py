@@ -198,6 +198,48 @@ def test_null_presence_and_missing_are_distinct():
         compile_filters([f"exists({path})"]).evaluate(config={"config": None})
 
 
+@pytest.mark.parametrize(
+    "name,present",
+    [
+        ("Labels", {"key": "value"}),
+        ("Entrypoint", ["/bin/example"]),
+        ("Env", []),
+        ("ExposedPorts", {}),
+        ("Volumes", {}),
+    ],
+)
+def test_nullable_config_containers_compare_to_null_without_becoming_missing(
+    name, present
+):
+    """Null containers are present; non-null containers differ; absent keys match neither."""
+    path = f"config.config.{name}"
+    equal = compile_filters([f"{path} == null"])
+    unequal = compile_filters([f"{path} != null"])
+    exists = compile_filters([f"exists({path})"])
+    null_source = {"config": {name: None}}
+    present_source = {"config": {name: present}}
+    absent_source = {"config": {}}
+    assert equal.evaluate(config=null_source) is FilterMatch.MATCH
+    assert unequal.evaluate(config=null_source) is FilterMatch.NO_MATCH
+    assert exists.evaluate(config=null_source) is FilterMatch.MATCH
+    assert equal.evaluate(config=present_source) is FilterMatch.NO_MATCH
+    assert unequal.evaluate(config=present_source) is FilterMatch.MATCH
+    assert equal.evaluate(config=absent_source) is FilterMatch.NO_MATCH
+    assert unequal.evaluate(config=absent_source) is FilterMatch.NO_MATCH
+    with pytest.raises(FilterValidationError):
+        compile_filters([f'{path} == "not-a-container"'])
+    with pytest.raises(ArtifactError):
+        equal.evaluate(config={"config": {name: object()}})
+
+
+@pytest.mark.parametrize("layers", [None, "bad", [None], [{}, "bad"]])
+def test_null_comparisons_do_not_hide_malformed_required_layers(layers):
+    """Optional-container null support never turns required malformed layers into no-match."""
+    for expression in ("manifest.layers == null", "manifest.layers != null"):
+        with pytest.raises(ArtifactError):
+            compile_filters([expression]).evaluate(manifest={"layers": layers})
+
+
 def test_large_indexes_and_leading_zero_indexes_are_known_positions():
     """Large bounded-text indexes are absent; leading zeroes do not change the position."""
     for index in ("9" * 10_000, "9999999999999999999"):

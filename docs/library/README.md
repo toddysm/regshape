@@ -182,7 +182,12 @@ source is unfetched or unsupported and produces `FilterMatch.UNRESOLVED` when
 needed. An available empty mapping has known-absent keys. Missing keys,
 out-of-range indexes and valid empty layer arrays do not match comparisons,
 including inequality. Explicit null is present for `exists`, equals null and
-differs from other scalars; it cannot be traversed as an object/array.
+differs from non-null values; it cannot be traversed as an object/array.
+Null-literal equality/inequality also accepts nullable config containers such as
+`config.config.Labels == null` and `config.config.Entrypoint != null`. Present
+non-null containers differ from null; missing containers match neither
+comparison. This does not enable non-null object/array equality or permit
+malformed required manifest layer arrays.
 An any-layer inequality means at least one present unequal value, not universal
 inequality. A conclusive false AND condition gives `NO_MATCH` despite another
 unresolved condition. Compare enum members explicitly, not their truthiness.

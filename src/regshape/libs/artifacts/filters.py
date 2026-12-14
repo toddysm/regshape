@@ -193,6 +193,8 @@ def _operator_shape(
         )
     elif operator in ("<", "<=", ">", ">="):
         valid = shape in ("number", "json") and kind == "number"
+    elif value is None:
+        valid = True
     else:
         valid = shape == "json" or shape in _SCALARS and kind in (shape, "null")
     if not valid:
@@ -419,13 +421,22 @@ def _values(
                     ):
                         raise _metadata_error(condition.index)
                     continue
-                following.append(value[step])
+                child = value[step]
+                if (
+                    condition.source == "manifest"
+                    and position == 0
+                    and step == "layers"
+                    and (
+                        not isinstance(child, list)
+                        or not all(isinstance(item, Mapping) for item in child)
+                    )
+                ):
+                    raise _metadata_error(condition.index)
+                following.append(child)
             else:
                 if not isinstance(value, list):
                     raise _metadata_error(condition.index)
                 if step is None:
-                    if not all(isinstance(item, Mapping) for item in value):
-                        raise _metadata_error(condition.index)
                     following.extend(value)
                 elif step < len(value):
                     following.append(value[step])
@@ -434,11 +445,15 @@ def _values(
 
 
 def _compare(value: object, condition: _Condition) -> bool:
-    """Evaluate one present value without coercion or object/array equality."""
+    """Compare present values without coercion; containers only compare to null."""
     operator, expected = condition.operator, condition.value
     if operator == "exists":
         return True
     kind, expected_kind = _scalar_kind(value), _scalar_kind(expected)
+    if operator in ("==", "!=") and expected is None:
+        if kind is None and not isinstance(value, (Mapping, list)):
+            raise _metadata_error(condition.index)
+        return (value is None) if operator == "==" else (value is not None)
     if operator == "contains":
         if isinstance(value, str) and isinstance(expected, str):
             return expected in value
