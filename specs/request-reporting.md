@@ -29,6 +29,17 @@ The original design remains historical; see the current
 [collection policy](../docs/library/request-reports.md#collection-and-output-policy)
 and [command migration](../docs/cli/request-reports.md#migration-from-automatic-development-build-reports).
 
+The useful-URL follow-up [#290](https://github.com/toddysm/regshape/issues/290)
+supersedes this snapshot's blanket path/query suppression with the
+[approved contextual disclosure design](url-redaction.md#d1-components-retained).
+Safe registry/authentication/storage metadata now follows operation-owned
+provenance; explicit unsafe capture is library-owned and requires per-invocation
+selection. Current [schema-2 provenance](../docs/library/request-reports.md#schema-version-2),
+[worked redirects and URL examples](../docs/guides/request-reports.md#recognize-retained-and-redacted-url-components),
+and [security-preserving rollback](../docs/library/request-reports.md#security-preserving-rollback-and-caller-recovery)
+take precedence over the historical output/privacy/rollback samples below.
+The original design and its completion history are not rewritten.
+
 ## Part I - Product requirements
 
 ### 1. Executive overview
@@ -1159,15 +1170,18 @@ is not protection from a privileged local attacker.
 | Exhaustion/lock contention corrupts diagnostics or masks operation failure | Bounded transactions/budget, explicit incomplete state, primary-error precedence | Overflow/disk-full/lock/write/cleanup fault injection |
 | Observer changes streams, replay, credentials or request destinations | Preserve response/adapter ownership and existing origin/redirect/retry policies | Buffered/streamed/worker/upload compatibility and credential-origin tests |
 
-Extend [shared sanitization](../src/regshape/libs/decorators/sanitization.py).
-Never retain headers/payloads or raw exception strings; failure codes are trusted
-type/domain classifications. Discard URL user information and fragments; replace
-all query content with `?<redacted>`, including parameter names if untrusted.
-Known validated registry paths may retain repository/resource/digest/tag metadata.
-Upload session identifiers render as `<session>`; foreign or unrecognized opaque
-paths render as `/<redacted-path>` unless explicitly safe operation metadata proves
-the segments. Do not promise arbitrary signed paths can be recognized by regex.
-Sanitize source/destination/redirect targets and all labels by the same rules.
+Current policy reconciliation: [shared sanitization](../src/regshape/libs/decorators/sanitization.py)
+implements [contextual safe disclosure and explicit unsafe mode](url-redaction.md#d-design-and-exact-disclosure-policy).
+In safe mode, userinfo/fragments are removed; finite proven resource paths and
+public query values remain, while credential/signature/session/identity values
+and unclassified names/segments receive reason-bearing markers. Upload suffixes
+use `<redacted:upload-session>`, not a public session identifier. Explicit unsafe
+capture preserves observed URL components and persists its schema-2 mode before
+records; reports, exports, enabled logs and crash spools may contain credentials.
+Neither mode retains report headers/payloads or raw exception strings.
+Header/body/error protections and transport policy remain in effect. There is
+no promise that arbitrary signed paths can be recognized by regex. The original
+blanket markers in the locked samples above are historical, not current output.
 
 Use the ephemeral HMAC key solely for equality so sanitized paths do not collapse
 endpoint counts. Do not retain a reverse map to raw URL keys. No new encryption

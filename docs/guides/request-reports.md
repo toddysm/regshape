@@ -41,22 +41,24 @@ This workflow sends only requests needed by the operation, never diagnostic prob
 ### Successful pull: authentication and multiple redirects
 
 The following table projects selected schema-2 fields from a **synthetic
-successful blob pull**, not a replacement console/JSON format. `D` denotes
-one full known blob digest. In an actual report it is printed in full.
+successful blob pull**, not a replacement console/JSON format. The known digest
+is `sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`.
 Every row shown is a physical dispatch; the grouped console shows Authentication
-first even though the asset challenge happened earlier. These examples use the
-current built-in observers, which do not yet supply operation-owned URL context.
-The authentication GET supplies `service` and `scope`; both storage URLs use
-a one-segment path and a `sig` query parameter.
+first even though the asset challenge happened earlier. Built-in registry,
+authentication and worker paths now supply operation-owned public URL context.
+Both storage hops use the **same host but different supported object paths**.
+The second Location is relative to the first storage request:
+`/registry-v2/docker/registry/v2/blobs/sha256/01/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/data?sig=example-second`.
+The observer resolves it against that actual prepared request URL.
 
 | Sequence | Group | Method | Sanitized endpoint | Status | Attempt / hop |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Blob - D | GET | `https://registry.example/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 401 | asset attempt 1 / 0 |
-| 2 | Authentication | GET | `https://auth.example/token?service=<redacted:unclassified>&scope=<redacted:unclassified>` | 401 | token GET attempt 1 / 0 |
+| 1 | Blob | GET | `https://registry.example/v2/team/app/blobs/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` | 401 | asset attempt 1 / 0 |
+| 2 | Authentication | GET | `https://auth.example/token?service=registry.example&scope=repository%3Ateam%2Fapp%3Apull` | 401 | token GET attempt 1 / 0 |
 | 3 | Authentication | POST | `https://auth.example/token` | 200 | token fallback attempt 2 / 0 |
-| 4 | Blob - D | GET | `https://registry.example/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 302 | asset attempt 2 / 0 |
-| 5 | Blob - D | GET | `https://storage.example/<redacted:unclassified-segment>?sig=<redacted:signature>` | 307 | asset attempt 2 / 1 |
-| 6 | Blob - D | GET | `https://cdn.example/<redacted:unclassified-segment>?sig=<redacted:signature>` | 200 | asset attempt 2 / 2 |
+| 4 | Blob | GET | `https://registry.example/v2/team/app/blobs/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` | 302 | asset attempt 2 / 0 |
+| 5 | Blob | GET | `https://storage.example/docker/registry/v2/blobs/sha256/01/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/data?X-Amz-Expires=300&sig=<redacted:signature>` | 307 | asset attempt 2 / 1 |
+| 6 | Blob | GET | `https://storage.example/registry-v2/docker/registry/v2/blobs/sha256/01/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/data?sig=<redacted:signature>` | 200 | asset attempt 2 / 2 |
 
 Here `request_attempt_count=6`, `logical_call_count=2`,
 `authentication_request_count=2`, `redirect_hop_count=2` and
@@ -66,7 +68,14 @@ specific asset attempt. Token GET and refresh-POST fallback share one
 Authentication call ID; both attempts link to asset attempt 1, not to each other.
 Repeated token exchanges stay separate rows rather than being deduplicated.
 
-The asset's original endpoint is the registry; its terminal endpoint is the CDN.
+Safe mode keeps the known object path, digest and validated expiry; it replaces
+only `sig=example-first` / `sig=example-second` with signature markers.
+Explicit unsafe mode displays those exact observed query pairs instead; method,
+status, ordering, counts and actual request destinations are unchanged.
+Unsafe does not reconstruct components already absent from a prepared URL.
+
+The asset's original endpoint is the registry; its terminal endpoint is the
+second storage path.
 Intermediate 302/307 responses have their own `headers_s` and `full_response_s`.
 For example, redirect responses lasting 0.020 s and 0.030 s total 0.050 s.
 If the final headers arrive 0.070 s after the first dispatch and the final body
@@ -82,24 +91,24 @@ Embedded objects may be verified without any network row.
 
 ### Successful push: all dispatched methods, not just GET
 
-A synthetic chunked blob upload can have these schema-2 projections:
+A synthetic chunked upload of the three bytes `abc` can have these schema-2
+projections:
 
 | Method | Sanitized path | Status | Call annotation / meaning |
 | --- | --- | --- | --- |
-| HEAD | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 404 | `missing_blob`; normal prerequisite, not a failed push |
-| POST | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/` | 202 | Upload initiation |
-| PATCH | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>` | 202 | `chunk_index=0`, inclusive range 0-2 |
-| PUT | `/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>/<redacted:unclassified-segment>?digest=<redacted:unclassified>` | 201 | Acknowledged commit of the three-byte entity |
+| HEAD | `/v2/team/app/blobs/sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` | 404 | `missing_blob`; normal prerequisite, not a failed push |
+| POST | `/v2/team/app/blobs/uploads/` | 202 | Upload initiation |
+| PATCH | `/v2/team/app/blobs/uploads/<redacted:upload-session>` | 202 | `chunk_index=0`, inclusive range 0-2 |
+| PUT | `/v2/team/app/blobs/uploads/<redacted:upload-session>?digest=sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` | 201 | Acknowledged commit of the three-byte entity |
 
 Four physical requests use three unique paths if PATCH and PUT use the same
-actual upload-session path. POST actually targets `/v2/team/app/blobs/uploads/`;
-built-in observers conservatively redact all these paths. Location rotation to
+actual upload-session path. The digest is the full SHA-256 of `abc`.
+POST targets `/v2/team/app/blobs/uploads/`. Location rotation to
 a new path would increase the unique count even when displays look identical.
-The display preserves each slash and query-pair position, not the unproven
-resource names. Callers explicitly supplying
-[matching URL context](../library/request-reports.md#url-context-for-explicit-observers)
-can retain the approved public components; these context-free examples do not
-promise that automatic propagation is already available.
+Safe mode retains the proven repository/digest, not a session secret.
+For raw suffix `example-session`, unsafe PATCH/PUT paths instead contain
+`/v2/team/app/blobs/uploads/example-session`; `_state=example-state`, if present,
+is retained only in unsafe mode and otherwise becomes `_state=<redacted:session>`.
 The upload ID is an
 invocation-local scope ID, not that session secret.
 An acknowledged unique asset counts once in `assets_uploaded` and contributes
@@ -111,6 +120,98 @@ duplicating shared assets. Docker export is local preparation, not a registry
 request. DELETE, OPTIONS and custom methods are retained too when actually
 dispatched inside a supported scope; standalone delete commands are not
 automatically report-enabled.
+
+## Recognize retained and redacted URL components
+
+These are exact synthetic projections with matching public operation context,
+not requests to send. **Unsafe output equals the complete observed input** in
+each row (with representation escaping for controls); all credential-like values
+below are deliberately nonfunctional examples.
+
+| Case / public evidence | Observed input (also unsafe display) | Safe display |
+| --- | --- | --- |
+| Authentication: known service and repository | `https://demo:example-password@auth.example/token?service=registry.example&scope=repository%3Ateam%2Fapp%3Apull&account=demo&access_token=example-token#example-fragment` | `https://auth.example/token?service=registry.example&scope=repository%3Ateam%2Fapp%3Apull&account=<redacted:identity>&access_token=<redacted:credential>` |
+| Manifest: repository and selected tag | `https://registry.example/v2/team/app/manifests/latest` | `https://registry.example/v2/team/app/manifests/latest` |
+| Manifest: repository and selected digest | `https://registry.example/v2/team/app/manifests/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` | `https://registry.example/v2/team/app/manifests/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
+| Tags: explicit public `last=v1.9.0` | `https://registry.example/v2/team/app/tags/list?n=100&last=v1.9.0&feature=example-value` | `https://registry.example/v2/team/app/tags/list?n=100&last=v1.9.0&<redacted:parameter-name>=<redacted:unclassified>` |
+| Layer: operation-owned blob digest | `https://registry.example/v2/team/app/blobs/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` | `https://registry.example/v2/team/app/blobs/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
+| Signed storage: known object digest | `https://storage.example/docker/registry/v2/blobs/sha256/01/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/data?X-Amz-Expires=300&X-Amz-Credential=example-key-scope&X-Amz-Signature=example-signature&X-Amz-Security-Token=example-session` | `https://storage.example/docker/registry/v2/blobs/sha256/01/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/data?X-Amz-Expires=300&X-Amz-Credential=<redacted:credential>&X-Amz-Signature=<redacted:signature>&X-Amz-Security-Token=<redacted:credential>` |
+| Upload: known repository and commit digest | `https://registry.example/v2/team/app/blobs/uploads/example-session?digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&_state=example-state` | `https://registry.example/v2/team/app/blobs/uploads/<redacted:upload-session>?digest=sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef&_state=<redacted:session>` |
+| Capability route: known storage digest | `https://cdn.example/download/example-capability/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` | `https://cdn.example/download/<redacted:path-credential>/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
+| Unknown route: only digest proven | `https://cdn.example/private/example-ticket/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` | `https://cdn.example/<redacted:unclassified-segment>/<redacted:unclassified-segment>/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
+
+Safe mode removes userinfo/fragments entirely. Recognized credential, signature,
+identity and session query values use their named reason; unknown names **and**
+values are hidden. Public page size/cursor values require endpoint grammar and
+context; a tag-shaped token from an unverified Link is not public evidence.
+Supported storage templates preserve the operation's full known digest and
+finite validated signing metadata, not signatures or access credentials.
+Foreign `/v2/` lookalikes receive no registry trust. Context-free raw HTTP remains
+conservative; see the [context contract](../library/request-reports.md#url-context-for-explicit-observers).
+No display marker is a request target, and no diagnostic probe is made to
+classify an unknown route.
+
+### A blocked redirect is not another request
+
+Suppose one GET to the blob endpoint above receives 307 and relative Location
+`/download/example-capability/0123456789abcdef0123456789abcdef0123456789abcdef`,
+then an existing transport policy or response hook rejects it. Safe projections:
+
+```text
+request_attempt_count: 1
+redirect_hop_count: 0
+redirect_target: https://registry.example/download/<redacted:path-credential>/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+redirect_to_sequence: null
+final_endpoint: null
+chain_state: blocked
+```
+
+In unsafe mode only the displayed target changes, to
+`https://registry.example/download/example-capability/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`.
+There is no target status or dispatched row. `last_endpoint` remains the real
+registry blob request. Malformed targets may be omitted with a fixed safe
+warning rather than echoed; a safe sanitizer call on
+`https://[malformed/example-private` raises `ValueError("Invalid request-report endpoint")`.
+Unsafe display is not URL validation and does not authorize dispatch.
+
+URL disclosure does not relax error-message safety. In **both** modes, a
+rejected upload can say
+`Upload session not found : HTTP 404; BLOB_UPLOAD_UNKNOWN`, not the private
+session or a remote signed-URL echo. A token connection failure says
+`Authentication token request failed: connection error.`, not its raw realm or
+Requests message. Transport/operation classifications and primary-error
+precedence remain; diagnostics do not read extra bodies or replay requests.
+Control/bidirectional characters remain representation-escaped even in unsafe
+URLs: an actual escape character is printed as `\u001b`, not executed by the
+terminal.
+
+### Diagnose an unknown provider route privately
+
+1. First inspect the safe report. If the route is still unclassified, use an
+   access-controlled terminal and a **read-only** request, not another upload:
+
+   ```bash
+   regshape manifest get -a registry.example/team/app:latest \
+     -o ./private-manifest.json --request-report --unsafe-urls
+   ```
+
+   Use an accessible resource, stored credentials and a private destination.
+   The leaf flag neither enables debug nor logging; `--request-report` is the
+   independent report opt-in. For debug-only diagnosis, a read-only
+   `tag list --debug-calls --unsafe-urls` has no report spool.
+2. Read the credential warning and record the exact owned spool directory/PID
+   if reporting is active. Keep raw terminal output, exports and enabled logs
+   private. Follow [ownership/liveness-checked cleanup](../library/request-reports.md#identify-and-clean-an-unsafe-orphan)
+   after a crash; normal collector close removes owned storage.
+3. If support is needed, [file an issue](https://github.com/toddysm/regshape/issues/new)
+   linked to [#290](https://github.com/toddysm/regshape/issues/290), using a
+   synthetic provider shape such as `/custom/example-ticket/object`, a fake
+   origin and fake query values. State build version, method/status, redirect
+   order and expected public semantics. Never paste a working signed URL,
+   authorization header, session identifier or raw unsafe log.
+4. Do not repeat a mutation or weaken redirect/authentication policy for
+   diagnostics. Cleanup does not revoke credentials; revoke exposed access
+   independently when necessary.
 
 ## Capture machine-readable diagnostics or stay quiet
 
@@ -274,7 +375,8 @@ defines every field and unit.
 
 Collection has a default 256 mebibyte (MiB) database-plus-rollback reservation
 budget, not an application memory cap or a promised request count. Queries,
-credentials and opaque paths are sanitized before retention; registry/repository
+credentials and opaque paths are sanitized before retention **in safe mode**;
+unsafe capture intentionally retains URL secrets. Registry/repository
 metadata may remain sensitive. Custom transports outside the shared HTTP path
 are not certified; unsupported borrowed adapters fail explicitly. These reports
 do not relax existing redirect/authentication/publication protections.
@@ -284,3 +386,13 @@ compatibility tests and actual synthetic macOS measurements. The 100,000-event
 case exhausted the budget; real-network overhead is not certified.
 Performance-budget acceptance and security/release readiness still need owner
 decisions. Merged implementation and final documentation are not a release.
+The subsequent [URL-disclosure acceptance](../library/request-report-validation.md#url-disclosure-safe-and-unsafe-acceptance)
+passed its separately defined synthetic gates; it does not certify real-network
+overhead or replace the older report-on/report-off measurements.
+
+Legacy debug output now omits raw body previews, server reasons and unclassified
+header parameters; operation errors retain safe classifications, not echoed
+remote prose or upload sessions. Increasing verbosity or selecting unsafe URLs
+does not undo those non-URL protections. For package recovery, follow the
+[security-preserving rollback and caller changes](../library/request-reports.md#security-preserving-rollback-and-caller-recovery),
+not an unchanged older release with known diagnostic bypasses.
