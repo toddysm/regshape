@@ -50,6 +50,9 @@ snapshot_layout(
 
 Import `ValidationProgressCallback`, `ValidationProgress`, `ValidationScope`,
 `ValidationState` and `ValidationPhase` from `regshape.libs.validation`.
+The [validation-progress API reference](../../docs/library/validation-progress.md)
+lists every field/default, closed enum, pass mapping, observer error rule and
+completion boundary, with a direct Python observer example.
 `DirectorySnapshot` and `ArchiveSnapshot` also accept the optional keyword-only
 `validation_callback`. This is a separate channel from receipt progress and
 packaging/publication phases; their existing records and callbacks are unchanged.
@@ -255,7 +258,7 @@ failed callable before unwind. Distinct healthy receipt callbacks still receive
 their existing failure/cancellation notification; sharing the failed callable
 across channels never reenters it. A failure-notification error is secondary to
 an existing operation error. Closed enum and
-[typed observation contracts](../../src/regshape/libs/validation.py) apply.
+[typed observation contracts](../../docs/library/validation-progress.md#observation-fields) apply.
 
 For recursive local validation, use the same callback on
 `validate_layout(path, recursive=True, validation_callback=observe)`.

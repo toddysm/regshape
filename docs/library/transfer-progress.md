@@ -266,7 +266,10 @@ Scoped bars use square fill with `-` empty cells, retaining ASCII `=`/`-`
 fallback. Download bar/status are bright cyan, local work yellow and accepted
 completion green; failure is red and cancellation yellow. Nonempty `NO_COLOR`
 removes styling. Object/digest styling and column positions stay unchanged;
-scoped object rows omit rate/estimate suffixes. At widths below 23 columns,
+byte counts, numbers and padding remain neutral. Manifest-cyan and config-yellow
+kind styling can coincide with download/validation phase colors; the trailing
+word and separate local bar work, not color alone, distinguish the activity.
+Scoped object rows omit rate/estimate suffixes. At widths below 23 columns,
 local statuses shorten to `Validate`, `Done` and `Copying`. Scoped compact rows
 reserve eight status cells so byte counters yield space before `Validate` is
 truncated; default-mode rows retain their existing seven-cell reservation.
@@ -289,6 +292,16 @@ Compact summaries retain activity and advancing byte counts until available
 width requires elision.
 Existing noninteractive, structured-output, telemetry and diagnostic policies
 also apply to this mode. The renderer never reads content or decides integrity.
+
+See the [validation callback reference](validation-progress.md) for every typed
+field, current incremental pass mapping, unknown/empty work, lifecycle/error
+boundaries and executable observer example. Its
+[captured row samples](validation-progress.md#terminal-rows-and-controls) include
+success, full-work failure, monochrome and compact output; its
+[recovery guidance](validation-progress.md#cost-troubleshooting-and-recovery)
+explains snapshot disk/hash costs and why a static counter cannot identify a
+deadlock. Request reports are independently opt-in via `--request-report`;
+progress requires neither report collection nor telemetry.
 
 The [download status callback](downloads.md#status-and-statistics)
 is separate from byte progress. CLI consumers collect `etag_changed` without a

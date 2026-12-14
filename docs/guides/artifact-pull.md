@@ -302,7 +302,8 @@ Receipt or 100% transferred is not stored success. No artificial delay is added
 for the 25-byte config. Routine redraws are throttled, so very short states need
 not be visibly distinct on every terminal.
 
-Final archive screen, with one row per unique object (completion order can vary):
+Final archive screen, with one row per unique object (numeric history order
+within each kind; active completion timing can vary):
 
 ```text
 Index 1             sha256:43ba918cc708...  [■■■■■■■■■■■■■■■■■■■■]            974 B / 974 B  Completed
@@ -328,27 +329,42 @@ Unknown totals display `received / ?` and a moving indeterminate cell, with no
 percentage or remaining-time estimate. Embedded/local rows show
 `Stored (embedded)` or `Stored (local)` before local acceptance, then `Completed`,
 without network rates; duplicates do not create fake skipped rows. Each bar has
-exactly 20 cells. Object fields, bars and states use phase colors; a non-empty
+exactly 20 cells. Object keywords/roles/digests keep their kind colors; only
+scoped bars/statuses use phase colors (cyan receipt, yellow local work, green
+acceptance, red failure). Byte counts, numbers and padding stay neutral.
+Manifest-cyan/config-yellow can overlap the phase colors; read the trailing
+word and local bar reset, not just color. A non-empty
 `NO_COLOR` disables styles without changing visible column positions, and
 incompatible encodings use `=`/`-` instead of `■`/`-`.
-The bounded live view prioritizes active work and retains a local-work summary.
+The bounded live view prioritizes active work, rotating oversubscribed rows.
+Later accepted objects may wait for earlier ordinals before scrolling, without
+blocking downloads/validation. During object work there is no permanent
+summary/header/footer; summary-only preparation/packing uses an activity line.
 Recursive `layout validate` uses the same local progress for directories and
 archives; `--no-progress` disables it without changing validation or stdout.
 Result JSON, structured JSON telemetry and nonterminal stderr suppress pull
 progress too. Redirecting stdout alone does not suppress terminal stderr.
 See [download columns and compact-terminal behavior](live-transfer-progress.md#read-aligned-download-rows).
+The [validation-progress reference](../library/validation-progress.md#terminal-rows-and-controls)
+adds captured monochrome, full-work failure, ASCII and narrow
+`Validate`/`Done`/`Copying` frames and the SDK-owned acceptance rules.
 Final stdout field order and the full result schema are in the
 [command reference](../../specs/cli/artifact.md#completed-output).
 
-The simple-root missing-config fixture retains one downloaded manifest receipt and a
-`Failed` config row, then emits the Hypertext Transfer Protocol (HTTP) 404 error:
+The current pooled simple-root missing-config capture retains an already
+`Completed` manifest and a `Failed` config row, then emits the Hypertext Transfer
+Protocol (HTTP) 404 error. These are the affected-object/diagnostic excerpts:
 
 ```text
-Error [registry.example/source:moving]: Blob not found: registry.example/source@sha256:023288e5045e93ce2bf1d4159183249b2fe416d09d1ae79e0d48f6d2809e1b64 : HTTP 404
+Manifest 1          sha256:8787b60a8035...  [■■■■■■■■■■■■■■■■■■■■]            543 B / 543 B  Completed
+Blob 1 (config)     sha256:023288e5045e...  [--------------------]               0 B / 19 B  Failed
+Error [registry.example/source:moving]: Blob not found : HTTP 404
 ```
 
-Cancellation at the same mocked boundary instead retains a `Cancelled` config
-row and the downloaded manifest receipt, followed by:
+The earlier accepted manifest does not reopen or establish whole-command success.
+Other pending blobs can show `Cancelled`, and the final validation summary
+reports failure. Cancellation at the same mocked request boundary instead
+retains a `Cancelled` config row and the accepted manifest, followed by:
 
 ```text
 Aborted!
@@ -393,6 +409,15 @@ directory and archive output, including with `--json` (no success record is
 emitted). Nothing is automatically deleted, merged, overwritten, or resumed.
 The unchanged-content statement describes this preflight rejection, not every
 failure after transfer or publication.
+
+Recursive validation needs a private copy and hashing even for an already
+downloaded layout. Archive input can peak at expanded tar plus copied content;
+archive output rehashes content while packing. Progress does not add payload
+rescans, but does not remove these integrity costs. A stationary counter is
+last-observed work, not proof of deadlock; check disk/storage health and allow
+safe interruption/cleanup. Do not repair corruption in another invocation's
+owned staging. Fix/refetch the source and retry to a new destination.
+See [validation cost and recovery boundaries](../library/validation-progress.md#cost-troubleshooting-and-recovery).
 
 If you use `--log-file`, select a path distinct from `--output`. An initially
 absent shared path (including equivalent spellings) is a usage error, rejected

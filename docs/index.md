@@ -45,6 +45,7 @@ to build your own tools. The CLI tool is built on top of the libraries and uses
 - [Monitor live transfer progress](guides/live-transfer-progress.md)
 - [Download a manifest or index with progress](guides/live-transfer-progress.md#download-a-manifest-or-index)
 - [Library transfer callbacks](library/transfer-progress.md)
+- [Local validation callbacks, row states and recovery](library/validation-progress.md) (unreleased 0.2 development API)
 - [Library telemetry configuration and sessions](library/telemetry.md) (unreleased 0.2 development API)
 - [Read and capture request reports, including failures](guides/request-reports.md)
 - [Request-report command coverage and output controls](cli/request-reports.md)

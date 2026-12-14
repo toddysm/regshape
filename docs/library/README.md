@@ -105,11 +105,11 @@ for the distinction between absent credentials and a broken configured helper.
   contract or schema version. `pull_artifact`, `snapshot_layout`,
   `DirectorySnapshot`, `ArchiveSnapshot` and recursive `validate_layout` accept
   an optional keyword-only `validation_callback`; see
-  [local validation observations](../../specs/operations/artifacts.md#local-validation-observations)
-  for actual byte counters, pass purpose and cleanup lifetimes. Archive
-  preparation/packing byte observations and CLI rendering in the
-  [approved validation-progress design](../../specs/validation-progress.md#pm-2-api-contracts-and-compatibility)
-  remain separate integration work.
+  [validation-progress reference](validation-progress.md) for all fields,
+  implemented pass mappings, archive preparation/packing counters, callback
+  errors and cleanup lifetimes. The
+  [captured CLI frames](validation-progress.md#terminal-rows-and-controls)
+  show aligned receipt/acceptance rows, phase colors and output controls.
 - **Blob results:** `upload_blob_stream_result`, `upload_blob_chunked_result`
   and `mount_blob_result` in `regshape.libs.blobs` return library-owned
   [upload/mount result metadata](transfer-progress.md#upload-and-mount-results);
