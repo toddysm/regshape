@@ -138,12 +138,16 @@ It constructs no registry client and sends no request.
 
 ## Explicit unsafe URL diagnosis
 
+Uniform Resource Locator (URL) disclosure defaults to `"safe"`.
 Unsafe mode preserves every observed URL component, including userinfo, unknown
 query values and fragments. It does not expose bodies, opaque header credentials,
 local filesystem labels or raw exception messages, and never changes transport
 security. Use matching modes before collection:
 
 ```python
+import io
+import json
+
 from regshape.libs.decorators import (
     RequestReportCollector, TelemetryConfig, request_report_scope, telemetry_session,
 )
@@ -157,8 +161,17 @@ with RequestReportCollector(url_redaction="unsafe") as collector:
         with request_report_scope("local diagnosis", "pull"):
             pass
     print(collector.spool_directory)
+    report = next(collector.iter_reports())
+    assert collector.url_redaction == report.url_redaction == "unsafe"
+    # Export after the unsafe session ends: stored provenance still governs.
+    output = io.StringIO()
+    report.write_json(output)
+    assert json.loads(output.getvalue())["url_redaction"] == "unsafe"
 ```
 
+This example sends no requests. For a real transfer, replace the empty scope
+with a supported library operation, using the same matching collector/config.
+Do not pass an unsafe collector to a default-safe `TelemetryConfig`.
 Mismatches raise exactly
 `ValueError("URL redaction mode mismatch: collector and telemetry configuration must match.")`
 before dispatch/capture; unknown modes also raise `ValueError`. Mode is immutable
@@ -166,7 +179,14 @@ for the collector. Later exports retain its stored mode and warn even after
 the telemetry context changes. Formatting cannot recover discarded safe URLs
 or make unsafe exports safe.
 
-The warning names credential-bearing crash-orphan spools. Reusing a telemetry
+The exact text warning is:
+
+```text
+WARNING: --unsafe-urls is enabled. Diagnostic URLs are not redacted and may contain live credentials. Reports, exports, enabled logs and private report spool files must be treated as secrets. Abrupt termination may leave credential-bearing spool files; use the reported private directory for targeted cleanup after verifying the owning process has stopped.
+```
+
+JSON telemetry encodes this notice as a diagnostic event, not a result object.
+Reusing a telemetry
 configuration for a new session renews the warning, including in a reopened log;
 nested sessions and worker copies share the invocation's warning. Separately
 configured transport loggers also receive it before raw URLs, repeated at higher
@@ -189,6 +209,15 @@ Custom exporters call `report.ensure_unsafe_warning()` before writing any
 report URL values. JSON export does this automatically; the public method emits
 nothing for safe reports and rejects unsafe exports at verbosity zero.
 
+### Identify and clean an unsafe orphan
+
+Before raw storage, the notice `Unsafe request-report spool: <absolute directory>
+(PID <process ID>).` identifies the one owned namespace. These angle-bracketed
+fields describe variable notice fields, not literal output. Record that notice
+or `collector.spool_directory` **while the collector is open**; the accessor
+cannot discover old collectors after close. The `report-owner.json` marker is
+ownership evidence, not an export or a recovery API.
+
 Abrupt exit can leave both files. Before targeted manual cleanup, cross-check
 the reported exact directory, effective-user ownership, no symlinks, marker
 PID/start identity and stopped-process status. A live or reused PID, missing
@@ -198,6 +227,25 @@ regular `report.sqlite` and `report-owner.json` in that directory, then remove
 the now-empty directory. Unexpected entries require investigation, not recursive
 deletion. No crash recovery/export or secure-erasure guarantee is offered;
 revoke exposed credentials independently if needed.
+
+1. Use only the exact directory from that invocation's notice/accessor. Inspect
+   it without following links; do not identify an orphan by age or by globbing
+   every `.regshape-private-*` directory.
+2. Verify effective-user ownership, private permissions and regular files.
+   Read the non-secret marker's mode, PID, creation time and process-start identity.
+3. Check native process liveness and start identity against the marker. On macOS,
+   inspect the PID with `LC_ALL=C ps -p <PID> -o user=,pid=,lstart=,command=`;
+   on Linux compare the recorded boot/start-time identity with procfs as well.
+   `<PID>` must be replaced with the recorded integer. A live process, reused PID,
+   inaccessible process state, missing marker, symlink, foreign owner or ambiguous
+   identity means stop and investigate; do not use elevated privileges to bypass it.
+4. Only for a verified stopped, owned invocation, unlink the named regular files
+   `report.sqlite` and `report-owner.json`, then remove that exact **empty**
+   directory. Unexpected files or a nonempty directory are a refusal condition,
+   not permission for recursive deletion.
+5. Apply separate retention/deletion to exports and enabled logs. File removal
+   does not guarantee secure erasure on snapshots/backups or revoke signed URLs;
+   revoke/rotate potentially exposed credentials with their issuer.
 
 ## Collector, scopes and lifetime
 
@@ -299,6 +347,7 @@ ReportURLContext(
 sanitize_report_url(
     value: str, *, registry_path: bool = False,
     url_context: ReportURLContext | None = None,
+    url_redaction: Literal["safe", "unsafe"] = "safe",
 )
 ```
 
@@ -610,21 +659,25 @@ never include exception messages. For worked examples, see
 
 ## Privacy, limits and compatibility
 
-Sanitization happens **before retention**: no payloads, header values, cookies,
-tokens, URL userinfo/fragments, or raw exception messages are stored. Only the
-finite approved public URL components described above may be retained.
+In **safe mode**, sanitization happens **before retention**: no payloads, header
+values, cookies, URL credentials/userinfo/fragments, or raw exception messages
+are stored. Only the finite approved public URL components described above may
+be retained. Explicit unsafe mode instead stores every observed URL component;
+it does not disable non-URL header/body/error protections. Neither mode scrubs
+functional command output or artifact payloads.
 Upload-route suffixes become `<redacted:upload-session>`; unknown path segments
 and query fields receive reason-bearing markers. A known asset grouping alone
 does not authorize resource disclosure. Local/unrecognized source paths are redacted wholly; validated
 registry references can retain repository/tag/digest metadata. Endpoint equality
 uses a per-invocation keyed fingerprint; the key is destroyed on close.
 Before accepting any report records, private store metadata persists the
-immutable `"safe"` mode. Every report view/export reads that stored provenance,
+immutable selected `"safe"` / `"unsafe"` mode. Every report view/export reads that stored provenance,
 not the current telemetry configuration; missing/unsupported stored provenance
 raises `RequestReportError("spool_read")`. A report's failed provenance read marks
 its collection incomplete even if the caller catches the exception; collector
 context exit still raises the collection failure. Text reports display
-`URL disclosure: safe` immediately below the title. The schema-2 change is
+`URL disclosure: safe` or `URL disclosure: unsafe (credentials may be present)`
+immediately below the title. The schema-2 change is
 intentional and requires consumer upgrades; previously discarded secrets cannot
 be reconstructed.
 Safe metadata can still identify a registry, repository or artifact: protect
@@ -686,3 +739,36 @@ metadata-only costs, not real-network overhead certification. The 100,000-event
 workload exhausted its budget and produced incomplete reports. Owner acceptance
 of elapsed/CPU/memory budgets and security/release readiness remains separate;
 passing tests and merged runtime delivery are not release approval.
+
+## Security-preserving rollback and caller recovery
+
+A rollback is a **reviewed build retaining the header/body/session/error
+hardening**, not an unchanged older release. If an affected emitter cannot
+retain those protections, disable it and use fixed safe failure output with
+the original nonzero exit semantics. An unchanged older release has known
+diagnostic bypasses and is not "safe-only", even with debug disabled.
+
+For a reviewed rollback that removes the new interfaces:
+
+- The CLI rejects `--unsafe-urls` with `No such option: --unsafe-urls` and
+  usage exit **2**, before the operation. Remove the flag to accept that
+  reviewed build's conservative diagnostics, or pin/reinstall a reviewed
+  compatible version. Do not repeat a successful mutation for visibility.
+- Python constructors without the new argument raise `TypeError` for unexpected
+  keyword `url_redaction`, for either `"safe"` or `"unsafe"`. Remove the keyword
+  from **both** `RequestReportCollector` and `TelemetryConfig`, or pin a reviewed
+  compatible version. Remove reads of `collector.url_redaction`,
+  `report.url_redaction` and `collector.spool_directory`, and calls to
+  `report.ensure_unsafe_warning()` when unavailable. Never catch `TypeError` and
+  automatically resend an operation using another mode.
+- A restored old writer may emit schema 1; already-exported schema-2 documents
+  remain schema 2 with required provenance. Readers must retain version-2
+  support or reject it explicitly, never downgrade `schema_version` or delete
+  `url_redaction`. Version 1 has unspecified provenance, not a safe default.
+
+Before releasing a rollback, run the same default-mode URL, header, body,
+upload-session and operation-error secret canaries. Raw debug URLs, Location
+headers, server-prose echoes and exception chains must not return. There is no
+private-spool migration or retroactive sanitization of existing exports/logs.
+Delete retained copies under your policy and revoke credentials independently.
+See the [approved rollback design](../../specs/url-redaction.md#n-rollback).
