@@ -108,6 +108,21 @@ spool. Treat terminal output, exports, enabled logs and crash-orphan spools as
 secrets. See [Python mode matching and targeted orphan cleanup](../library/request-reports.md#explicit-unsafe-url-diagnosis).
 Removing a warning never sanitizes stored URLs.
 
+`--unsafe-urls` has no short alias and no environment/configuration-file default.
+Placing it before the leaf (for example `regshape --unsafe-urls ...`) is a usage
+error. `--request-report --unsafe-urls -tv 0` acquires no report collector and
+emits no unsafe telemetry warning/output; normal results/errors and any
+independently configured log-file open/close policy remain. On a debug-only
+leaf the unsafe flag changes only already-enabled URL diagnostics, not report
+coverage. It never changes authentication, redirect authorization, retries,
+upload replay or transport security.
+
+Unsafe URL-valued headers follow the selected URL mode, but authorization/
+cookie/token headers, opaque header attributes, raw body previews, local
+filesystem labels and operation-error messages remain protected. Functional
+command payloads are not scrubbed. See the [worked safe/unsafe examples](../guides/request-reports.md#recognize-retained-and-redacted-url-components)
+and [private read-only diagnosis](../guides/request-reports.md#diagnose-an-unknown-provider-route-privately).
+
 Raw manifest/blob stdout and existing result files/schemas stay unchanged.
 Report JSON is **diagnostics, not result JSON**. JSON telemetry is a
 newline-delimited stream; other diagnostic events can precede the report and
@@ -151,3 +166,9 @@ platform omit `--request-report` for commands otherwise supported there; this do
 separate native-filesystem restrictions on artifact/layout/component operations.
 See [limits and compatibility](../library/request-reports.md#privacy-limits-and-compatibility)
 and [troubleshooting](../guides/request-reports.md#failure-cancellation-and-incomplete-collection).
+For a reviewed rollback without `--unsafe-urls`, Click reports
+`No such option: --unsafe-urls` with usage exit **2** before the operation.
+Remove the flag only when accepting that reviewed build's conservative
+diagnostics, or pin a reviewed supporting version. Never automatically replay
+a transfer after an option/API error; see
+[rollback and Python caller recovery](../library/request-reports.md#security-preserving-rollback-and-caller-recovery).

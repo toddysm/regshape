@@ -99,3 +99,45 @@ rendered in those samples.
 These are measured metadata costs and explicit overflow results, not accepted
 performance limits. Owner acceptance of workload-specific elapsed/CPU and
 peak-memory budgets is still required.
+
+## URL-disclosure safe and unsafe acceptance
+
+The later [#298](https://github.com/toddysm/regshape/issues/298) delivery,
+[merged #304](https://github.com/toddysm/regshape/pull/304), passed the separate
+[URL-disclosure design budgets](../../specs/url-redaction.md#10-performance-and-scale).
+This is not a new acceptance claim for the original report-on/report-off
+measurements above.
+
+The [complete passing native evidence](https://github.com/toddysm/regshape/issues/298#issuecomment-7531196414)
+pins candidate `062573e2c6ee69b3afc45970bd8a2273cb724cd9` and baseline
+`9691aa03c300bd126fbfd3010bfa750f835a0e10`. Its exact uncompressed JSON is
+295,534 bytes, SHA-256
+`f75d139ebe09c0ab649833c32b5dca91cd3a9ced36479a08d34ad3e4e3e45a0c`.
+The [driver](../../src/regshape/tests/benchmark_url_redaction.py) uses identical
+synthetic 1,000/10,000-request workloads at concurrency 1/4, three warmups and
+20 alternating fresh samples: 276 records, four workload configurations.
+It compares safe against baseline and unsafe against safe.
+
+| Gate, for each comparison/configuration | Required limit | Recorded result |
+| --- | --- | --- |
+| Collection, text and JSON elapsed median | At most 1.20 times reference | All passed |
+| Nearest-rank elapsed 95th percentile | At most 1.25 times reference | All passed |
+| Peak resident set size | At most reference maximum + 8 MiB | All passed |
+| Spool allocation | At most reference + twice positive added persisted URL UTF-8 bytes + 2 MiB | All passed |
+| Collection/accounting | Complete, exact expected counts, no missing rows | All passed |
+
+Unsafe-minus-safe peak-memory differences were -65,536 / 0 bytes for the two
+1,000-request configurations and -524,288 / -1,343,488 bytes for 10,000.
+These are process high-water observations, not promises of negative memory cost.
+Earlier complete failed datasets remain in the issue history; the accepted
+independent repetition neither excluded/pooled samples nor changed thresholds.
+See the [completion record](https://github.com/toddysm/regshape/issues/298#issuecomment-7531241126)
+for the final-head hosted checks, 993 local regression passes/one skip, typing
+and review disposition.
+
+These are native macOS synthetic metadata measurements, not real-network
+overhead, provider coverage or security/release certification. Final
+[documentation #299](https://github.com/toddysm/regshape/issues/299), separate
+inventory close-out and explicit owner authorization still gate closing
+[#290](https://github.com/toddysm/regshape/issues/290). Merged runtime is not
+release approval.

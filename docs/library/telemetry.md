@@ -287,7 +287,7 @@ user-facing contracts.
 ## Library request reports
 
 `TelemetryConfig.request_report_collector` defaults to `None`. The opt-in
-`RequestReportCollector` owns sanitized metadata storage, not clients or output
+`RequestReportCollector` owns mode-selected metadata storage, not clients or output
 streams. Inside an explicit report scope, the shared HTTP path observes actual
 ordinary, legacy and pooled adapter dispatches, including token GET/POST calls,
 authentication probes, retries and every automatic redirect hop. With the collector
@@ -410,7 +410,7 @@ spool supports transaction rollback but is not durable or recoverable after a
 process crash. No per-observation journal file or durability synchronization is
 needed. SQLite's 2 MiB page cache excludes the separately reserved journal and
 allocator overhead; these limits do not cap total application memory.
-Detail iteration uses pages of at most 256 records. Integrated elapsed/CPU and
+Detail iteration uses pages of at most 256 safe or 32 unsafe records. Integrated elapsed/CPU and
 peak-memory measurements are recorded in [validation evidence](request-report-validation.md);
 acceptance of workload-specific budgets remains an owner decision.
 Constant-size identity/accounting state is retained per top-level operation
@@ -419,7 +419,8 @@ until collector close, independently of detail-storage availability.
 Completed reports expose immutable `operation`, `summary` and `collection`
 records plus `iter_scopes()`, `iter_groups()`, `iter_calls()`, `iter_requests()`
 and `iter_references(group_id)`. References are not materialized on group records.
-Schema-v1 JSON includes required nullable fields; unknown values are `null`,
+Schema-2 JSON requires stored `url_redaction` (`"safe"` / `"unsafe"`) and
+nullable fields; unknown values are `null`,
 durations are finite nonnegative seconds at microsecond resolution, and actual
 physical sequence is distinct from deterministic grouped display order. Export
 streams references and requests, can be repeated before close, and never flushes
@@ -450,12 +451,17 @@ export or cancellation exceptions win over secondary collection/cleanup failures
 `close()` deletes only owned storage and destroys endpoint equality keys.
 Reports and even already-started iterators become invalid after close.
 
-Metadata is sanitized before storage: no bodies, header values, raw exception
-messages, URL credentials, fragments or query contents. Foreign opaque paths
-are redacted. Built-in physical observers also redact registry
-manifest/blob/upload paths, regardless of known asset identity.
-Explicit observer calls that opt into validated registry-path preservation
-replace upload session identifiers.
+Safe-mode metadata is sanitized before storage: no bodies, header values, raw
+exception messages, URL credentials or fragments. Built-in semantic operations
+and workers now carry independently known registry/authentication/storage
+context, preserving proven resource paths and finite public query values.
+Upload session suffixes, signing credentials and unclassified components receive
+reason-bearing markers. A known asset grouping or a foreign `/v2/` path alone
+does not authorize disclosure. Explicit unsafe mode instead retains every
+observed URL component without disabling non-URL protections.
+See the [current context contract](request-reports.md#url-context-for-explicit-observers),
+[schema-2 consumer gate](request-reports.md#schema-version-2), and
+[safe/unsafe examples](../guides/request-reports.md#recognize-retained-and-redacted-url-components).
 Local/unrecognized source and destination locations are wholly redacted;
 only validated registry references retain repository/tag/digest metadata.
 Endpoint equality uses invocation-keyed fingerprints, not sanitized display
@@ -468,10 +474,12 @@ the incomplete report before collector exit, which raises `RequestReportError`.
 
 Normal/error exit removes owned files. Abrupt process termination may leave a
 private `.regshape-private-*` directory under the selected parent. After verifying
-that its owning process has stopped and identifying that exact owned directory,
-the owner can remove its request-report database/journal and empty directory;
-do not remove unrelated private namespaces. Exports/log retention remains the
-caller's responsibility.
+that its owning process has stopped and matching user ownership and marker
+process-start identity, remove only the exact owned `report.sqlite`,
+`report-owner.json` and now-empty directory. Live, ambiguous, symlinked or
+foreign namespaces must not be deleted. See
+[orphan identification and cleanup](request-reports.md#identify-and-clean-an-unsafe-orphan);
+exports/log retention and credential revocation remain the caller's responsibility.
 
 ### Pull-side asset correlation
 
