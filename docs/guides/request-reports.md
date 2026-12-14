@@ -154,7 +154,7 @@ classify an unknown route.
 ### A blocked redirect is not another request
 
 Suppose one GET to the blob endpoint above receives 307 and relative Location
-`/download/example-capability/0123456789abcdef0123456789abcdef0123456789abcdef`,
+`/download/example-capability/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`,
 then an existing transport policy or response hook rejects it. Safe projections:
 
 ```text
