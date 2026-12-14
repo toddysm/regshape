@@ -85,7 +85,7 @@ _FIELDS = {
         "Memory": "number",
         "MemorySwap": "number",
         "CpuShares": "number",
-        "Healthcheck": "json",
+        "Healthcheck": "json-object",
     },
     "rootfs": {"type": "string", "diff_ids": "string-array"},
     "history-entry": {
@@ -101,7 +101,7 @@ _ARRAY_ITEMS = {
     "descriptor-array": "descriptor",
     "history-array": "history-entry",
 }
-_MAP_ITEMS = {"string-map": "string", "object-map": "object"}
+_MAP_ITEMS = {"string-map": "string", "object-map": "object", "json-object": "json"}
 _SCALARS = {"string", "number", "boolean"}
 
 

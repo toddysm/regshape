@@ -450,6 +450,65 @@ def test_generic_json_array_nulls_remain_distinct_from_nullable_properties():
     )
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        'config.config.Healthcheck == "x"',
+        "config.config.Healthcheck > 1",
+        'contains(config.config.Healthcheck, "x")',
+    ],
+)
+def test_healthcheck_container_rejects_scalar_operators_before_effects(expression):
+    """Known object operators fail during compilation without credential/telemetry/I/O."""
+    with (
+        patch("regshape.libs.auth.credentials.resolve_credentials") as credentials,
+        patch("regshape.libs.decorators.telemetry_session") as telemetry,
+        patch("requests.sessions.Session.request") as request,
+    ):
+        with pytest.raises(FilterValidationError) as caught:
+            compile_filters([expression])
+        assert caught.value.reason == "operator"
+        assert caught.value.condition_index == 1
+        credentials.assert_not_called()
+        telemetry.assert_not_called()
+        request.assert_not_called()
+
+
+def test_healthcheck_object_retains_generic_children_and_nullable_presence():
+    """Object-only Healthcheck keeps unknown child JSON paths and optional null semantics."""
+    query = compile_filters(
+        [
+            "exists(config.config.Healthcheck)",
+            'contains(config.config.Healthcheck.Test, "CMD")',
+            'config.config.Healthcheck.Test[1] == "probe"',
+            "config.config.Healthcheck.Interval >= 10",
+        ]
+    )
+    assert query.required_metadata is MetadataLevel.CONFIGS
+    assert (
+        query.evaluate(
+            config={
+                "config": {"Healthcheck": {"Test": ["CMD", "probe"], "Interval": 10}}
+            }
+        )
+        is FilterMatch.MATCH
+    )
+    null_query = compile_filters(["config.config.Healthcheck == null"])
+    assert (
+        null_query.evaluate(config={"config": {"Healthcheck": None}})
+        is FilterMatch.MATCH
+    )
+    assert (
+        null_query.evaluate(config={"config": {"Healthcheck": {}}})
+        is FilterMatch.NO_MATCH
+    )
+    assert null_query.evaluate(config={"config": {}}) is FilterMatch.NO_MATCH
+    with pytest.raises(ArtifactError):
+        query.evaluate(config={"config": {"Healthcheck": "invalid"}})
+    with pytest.raises(FilterValidationError):
+        compile_filters(["exists(config.config.Healthcheck[0])"])
+
+
 def test_generic_json_array_containment_remains_typed_not_homogeneous():
     """Extension arrays may mix JSON scalar types; number and boolean remain distinct."""
     query = compile_filters(["contains(config.extension, 1)"])

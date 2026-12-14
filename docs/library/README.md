@@ -156,6 +156,11 @@ element as a nullable property. Generic extension-array nulls remain present
 JSON values.
 General functions, boolean/grouping expressions, executable code and
 recursive paths are rejected.
+Known object containers such as `config.config.Healthcheck` support presence and
+null comparisons, not scalar comparison, ordering or containment; invalid
+container operators fail during compilation. Healthcheck child keys remain
+generic JSON, so `contains(config.config.Healthcheck.Test, "CMD")` and
+`config.config.Healthcheck.Test[0] == "CMD"` are valid.
 
 ```python
 from regshape.libs.artifacts import (
