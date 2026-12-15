@@ -4,7 +4,8 @@ Pulls and snapshots accept optional local-work observations whose typed contract
 live in :mod:`regshape.libs.validation`, separate from artifact receipt progress.
 Pure typed metadata conditions live in :mod:`regshape.libs.artifacts.filters`;
 bounded metadata discovery lives in :mod:`regshape.libs.artifacts.inspection`.
-Neither changes existing pull behavior.
+Explicit image selection reuses that scanner within the pull's pinned lifetime;
+omitting selectors preserves existing full-graph behavior.
 """
 
 from regshape.libs.artifacts.archive import ArchiveSnapshot
@@ -40,8 +41,17 @@ from regshape.libs.artifacts.operations import (
     pull_artifact,
     snapshot_layout,
 )
+from regshape.libs.artifacts.selection import (
+    ArtifactSelectionResult,
+    PlatformSelector,
+    select_platform,
+)
 from regshape.libs.blobs.download import DownloadOptions, DownloadStats, DownloadStatus
-from regshape.libs.errors import ArtifactError, FilterValidationError
+from regshape.libs.errors import (
+    ArtifactError,
+    ArtifactSelectionError,
+    FilterValidationError,
+)
 
 __all__ = [
     "ArchiveSnapshot",
@@ -54,6 +64,8 @@ __all__ = [
     "ArtifactProgress",
     "ArtifactProgressCallback",
     "ArtifactPullResult",
+    "ArtifactSelectionError",
+    "ArtifactSelectionResult",
     "DirectorySnapshot",
     "DownloadOptions",
     "DownloadStats",
@@ -68,10 +80,12 @@ __all__ = [
     "PlatformCandidate",
     "PlatformDiscoveryResult",
     "PlatformExclusion",
+    "PlatformSelector",
     "compile_filters",
     "discover_platforms",
     "inspect_artifact",
     "preflight_artifact_pull",
     "pull_artifact",
+    "select_platform",
     "snapshot_layout",
 ]

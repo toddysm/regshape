@@ -4,12 +4,18 @@ Limits are independent positive integer budgets, not estimates of available
 resources. Archive input, header, expanded-stream and metadata caps are separate.
 """
 
+from __future__ import annotations
+
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 from enum import Enum
+from typing import TYPE_CHECKING, Any
 
 from regshape.libs.models.descriptor import Descriptor
+
+if TYPE_CHECKING:
+    from regshape.libs.artifacts.selection import ArtifactSelectionResult
 
 _DIGEST = re.compile(r"(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})")
 
@@ -128,6 +134,8 @@ class ArtifactPullResult:
     Object counts are unique addresses; reused_references counts repeated edges.
     Byte counts exclude generated metadata and unsuccessful retry bodies.
     The record is frozen; root uses the existing mutable Descriptor value type.
+    Explicit selections retain the queried root under resolved_reference while
+    root identifies published content. Default serialization omits selection.
     """
 
     source: str
@@ -143,3 +151,16 @@ class ArtifactPullResult:
     reused_references: int
     bytes_downloaded: int
     bytes_stored: int
+    selection: ArtifactSelectionResult | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the existing completed-pull shape, adding attribution only for selected pulls."""
+        data = {
+            field.name: getattr(self, field.name) for field in fields(self)
+            if field.name != "selection"
+        }
+        data["root"] = self.root.to_dict()
+        data["output_format"] = self.output_format.value
+        if self.selection is not None:
+            data["selection"] = self.selection.to_dict()
+        return data

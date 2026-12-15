@@ -5,6 +5,8 @@ successful result means publication completed. Directory/archive snapshots expos
 verified private files for consumers; recursive registry push is a separate layer.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -15,7 +17,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import TracebackType
-from typing import Literal, final
+from typing import TYPE_CHECKING, Literal, final
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -28,6 +30,7 @@ from regshape.libs.artifacts.graph import (
     OCI_INDEX,
     REF_NAME,
     Edge,
+    ParsedDocument,
     VerifiedGraph,
     layout_roots,
     parse_document,
@@ -69,6 +72,11 @@ from regshape.libs.validation import (
 )
 
 _TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+
+if TYPE_CHECKING:
+    from regshape.libs.artifacts.filters import FilterQuery, MetadataLevel
+    from regshape.libs.artifacts.inspection import InspectionLimits
+    from regshape.libs.artifacts.selection import PlatformSelector
 
 
 def validate_tag(value: str) -> str:
@@ -147,6 +155,10 @@ def preflight_artifact_pull(
     registry: str, repo: str, reference: str, output_path: str | Path, *,
     output_format: ArtifactFormat = ArtifactFormat.OCI,
     limits: ArtifactLimits | None = None,
+    platform: PlatformSelector | None = None,
+    filters: FilterQuery | None = None,
+    metadata: MetadataLevel | None = None,
+    inspection_limits: InspectionLimits | None = None,
 ) -> None:
     """Validate a pull before credential lookup, without reserving the destination.
 
@@ -162,8 +174,14 @@ def preflight_artifact_pull(
     :raises ValueError: For invalid source, policy or destination syntax.
     :raises ArtifactError: For an existing destination or unsafe/unsupported storage.
     :raises OSError: For filesystem acquisition/probe/cleanup failures.
+
+    Selection arguments follow pull_artifact and are validated without metadata
+    receipt. An explicit metadata ceiling never replaces chosen-config checks.
     """
-    output, _, _ = _pull_inputs(registry, repo, reference, output_path, output_format, limits)
+    from regshape.libs.artifacts.selection import _selection_policy
+
+    output, _, policy = _pull_inputs(registry, repo, reference, output_path, output_format, limits)
+    _selection_policy(policy, platform, filters, metadata, inspection_limits)
     with SafeDirectory.open(output.parent) as parent:
         _require_new_destination(parent, output)
         with SafeDirectory.private_namespace(parent):
@@ -174,7 +192,7 @@ class _Observation:
     """Mutable invocation-local state that emits only frozen public observations."""
 
     def __init__(
-        self, owner: "_Observers", *, digest: str | None = None,
+        self, owner: _Observers, *, digest: str | None = None,
         kind: str = "unknown", role: str | None = None, source: str = "network",
     ) -> None:
         """Reserve a stable logical identity before an unresolved-root request."""
@@ -296,8 +314,12 @@ def pull_artifact(
     download_options: DownloadOptions | None = None,
     download_status_callback: Callable[[DownloadStatus], None] | None = None,
     validation_callback: ValidationProgressCallback | None = None,
+    platform: PlatformSelector | None = None,
+    filters: FilterQuery | None = None,
+    metadata: MetadataLevel | None = None,
+    inspection_limits: InspectionLimits | None = None,
 ) -> ArtifactPullResult:
-    """Pull every platform/subject/config/layer into a new OCI directory or gzip-tar.
+    """Pull a complete graph, or one explicitly selected image, into new OCI output.
 
     :param client: Borrowed configured transport; no credential lookup occurs here.
     :param repo: Strict relative registry repository.
@@ -345,14 +367,27 @@ def pull_artifact(
         its existing failure/cancellation notification.
     Opt-in request reporting spans preparation through publication/transport
     teardown and retains every graph occurrence, including local embedded assets.
+
+    :param platform: Explicit image platform; None preserves full-graph behavior
+        unless nonempty filters request one distinct supported image.
+    :param filters: Compiled per-occurrence AND conditions, evaluated on one pin.
+    :param metadata: Optional cumulative filter ceiling, not an eager-fetch request.
+    :param inspection_limits: Metadata-only caps, narrowed by whole-pull limits;
+        defaults to 64 MiB total/16 MiB per config. Selected config and subject
+        agreement are mandatory even with descriptor-only scanning.
     """
+    from regshape.libs.artifacts.selection import _selection_policy
+
     policy = resolve_download_options(
         client, download_options, requires_pooled=download_status_callback is not None,
     )
     for callback in (progress_callback, phase_callback, download_status_callback, validation_callback):
         if callback is not None and not callable(callback):
             raise TypeError("Artifact observers must be callable")
-    _pull_inputs(client.config.registry, repo, reference, output_path, output_format, limits)
+    _, _, full_limits = _pull_inputs(
+        client.config.registry, repo, reference, output_path, output_format, limits,
+    )
+    selection_limits = _selection_policy(full_limits, platform, filters, metadata, inspection_limits)
     with PullReport("artifact pull", client, repo, reference, str(output_path)) as report:
         if policy.transport == "legacy":
             if validation_callback is not None:
@@ -367,6 +402,7 @@ def pull_artifact(
                 limits=limits, progress_callback=progress_callback, phase_callback=phase_callback,
                 blob_options=policy, report=report,
                 validation_callback=validation_callback,
+                platform=platform, filters=filters, inspection_limits=selection_limits,
             )
         from regshape.libs.blobs.batch import _coordinated, _guard_observer
 
@@ -381,6 +417,7 @@ def pull_artifact(
                 phase_callback=_guard_observer(phase_callback, failures),
                 blob_options=None, report=report,
                 validation_callback=_guard_observer(validation_callback, failures),
+                platform=platform, filters=filters, inspection_limits=selection_limits,
             )
 
 
@@ -391,6 +428,9 @@ def _pull_artifact(
     phase_callback: ArtifactPhaseCallback | None, blob_options: DownloadOptions | None,
     report: PullReport,
     validation_callback: ValidationProgressCallback | None = None,
+    platform: PlatformSelector | None = None,
+    filters: FilterQuery | None = None,
+    inspection_limits: InspectionLimits | None = None,
 ) -> ArtifactPullResult:
     """Acquire and publish a graph under the already selected borrowed transport.
 
@@ -412,6 +452,10 @@ def _pull_artifact(
 
     :param validation_callback: Borrow the caller-thread sink for graph validation
         and a distinct archive-packing lifetime; no progress records when absent.
+    :param platform: Normalized optional image constraint, already locally validated.
+    :param filters: Optional compiled image conditions; no raw literals are reported.
+    :param inspection_limits: Non-null only for explicit single-image selection;
+        shares this transport/report lifetime and reserves discovery-only bytes.
     """
     observers = _Observers(progress_callback)
     if phase_callback is not None and not callable(phase_callback):
@@ -424,31 +468,58 @@ def _pull_artifact(
     try:
         with validation, SafeDirectory.open(output.parent) as parent:
             _require_new_destination(parent, output)
-            with SafeDirectory.private_namespace(parent) as namespace, namespace.temporary() as staging:
+            with (
+                SafeDirectory.private_namespace(parent) as namespace,
+                namespace.temporary() as staging,
+                ExitStack() as selection_stack,
+            ):
                 store = ContentStore(staging, writable=True)
-                root_file = "root-" + uuid4().hex
-                with AssetBinding(
-                    report.scope, report.group,
-                    reference=(client.config.registry, repo, reference),
-                ):
-                    received = download_manifest(
-                        client, repo, reference, ACCEPT, root_file,
-                        max_bytes=min(policy.max_manifest_bytes, policy.max_total_bytes),
-                        progress_callback=observers.root.manifest, output_dir_fd=staging.fd,
+                selection = None
+                cached_sources: dict[str, str] = {}
+                if inspection_limits is not None:
+                    from regshape.libs.artifacts.filters import FilterQuery
+                    from regshape.libs.artifacts.inspection import _Scanner
+                    from regshape.libs.artifacts.selection import _prepare_selection
+
+                    metadata_staging = selection_stack.enter_context(namespace.temporary())
+                    scanner = _Scanner(
+                        client, repo, inspection_limits, filters if filters is not None else FilterQuery(()),
+                        True, metadata_staging,
+                        output.parent / namespace.name / metadata_staging.name,
+                        observers, report, download_options=blob_options, retain_files=True,
                     )
-                staging.register(root_file)
-                parsed_root = parse_document(
-                    staging.read_bytes(root_file, policy.max_manifest_bytes), policy,
-                    header=received.media_type,
-                )
-                root = Edge(received.digest, received.size, parsed_root.media_type, True)
-                report.manifest(parsed_root.media_type, root.digest, verified=True, size=root.size)
-                observers.root.digest = root.digest
-                observers.rows[root.digest] = observers.root
-                store.promote(root_file, root.digest)
+                    root, selection, cached_sources, policy = _prepare_selection(
+                        scanner, reference, platform, store, policy,
+                    )
+                    parsed_root = scanner.cache[root.digest].parsed
+                    if parsed_root is None:
+                        raise ArtifactError("Selected image has no verified manifest")
+                else:
+                    root_file = "root-" + uuid4().hex
+                    with AssetBinding(
+                        report.scope, report.group,
+                        reference=(client.config.registry, repo, reference),
+                    ):
+                        received = download_manifest(
+                            client, repo, reference, ACCEPT, root_file,
+                            max_bytes=min(policy.max_manifest_bytes, policy.max_total_bytes),
+                            progress_callback=observers.root.manifest, output_dir_fd=staging.fd,
+                        )
+                    staging.register(root_file)
+                    parsed_root = parse_document(
+                        staging.read_bytes(root_file, policy.max_manifest_bytes), policy,
+                        header=received.media_type,
+                    )
+                    root = Edge(received.digest, received.size, parsed_root.media_type, True)
+                    report.manifest(parsed_root.media_type, root.digest, verified=True, size=root.size)
+                    observers.root.digest = root.digest
+                    observers.rows[root.digest] = observers.root
+                    store.promote(root_file, root.digest)
 
                 def acquire(edge: Edge, remaining: int) -> tuple[str, str]:
                     """Receive a reserved object, retaining its artifact row identity for status."""
+                    if edge.digest in cached_sources:
+                        return cached_sources[edge.digest], ""
                     if edge.digest == root.digest:
                         return "network", received.media_type
                     row = observers.row(edge)
@@ -478,6 +549,15 @@ def _pull_artifact(
                     store.promote(filename, edge.digest)
                     return "network", header
 
+                def describe(edge: Edge, parsed: ParsedDocument) -> None:
+                    """Report new graph documents once; scanner already attributed cached metadata."""
+                    if edge.digest not in cached_sources:
+                        report.document(edge, parsed)
+
+                cached_blobs = frozenset(
+                    digest for digest in cached_sources
+                    if not scanner.cache[digest].edge.document
+                ) if selection is not None else frozenset()
                 context = getattr(client, "_download_context", None)
                 if (
                     context is not None and isinstance(context, DownloadTransport)
@@ -492,8 +572,9 @@ def _pull_artifact(
                     )
                     plan = plan_graph(
                         (root,), store, policy, acquire=acquire, observe=observers.observe,
-                        describe=report.document, verified=observers.verified,
+                        describe=describe, verified=observers.verified,
                         _validation=validation, _pass_id=acceptance_pass,
+                        _cached_blobs=frozenset(cached_sources),
                     )
                     validation.set_totals(plan.bytes_reserved, len(plan.objects))
 
@@ -528,6 +609,7 @@ def _pull_artifact(
                         identity=lambda edge: observers.row(edge).identity,
                         progress_callback=blob_progress, observe=observers.observe,
                         validate=accept_blob,
+                        _cached_blobs=cached_blobs,
                     )
                     sources = {item.digest: item.source for item in plan.objects}
 
@@ -552,9 +634,10 @@ def _pull_artifact(
                     )
                     graph = verify_graph(
                         (root,), store, policy, acquire=acquire,
-                        observe=observers.observe, embedded_missing=True, describe=report.document,
+                        observe=observers.observe, embedded_missing=True, describe=describe,
                         verified=observers.verified,
                         _validation=validation, _pass_id=acceptance_pass,
+                        _cached_objects=frozenset(cached_sources),
                     )
                 validation.set_phase(ValidationPhase.CHECKING_GRAPH)
                 validation.finish_pass()
@@ -562,6 +645,7 @@ def _pull_artifact(
                 root_descriptor = Descriptor(
                     root.media_type, root.digest, root.size,
                     artifact_type=parsed_root.artifact_type,
+                    platform=selection.platform if selection is not None else None,
                 )
                 if ":" not in reference:
                     root_descriptor.annotations = {REF_NAME: validate_tag(reference)}
@@ -585,7 +669,7 @@ def _pull_artifact(
                     )
                 result = ArtifactPullResult(
                     source=f"{registry}/{repo}{'@' if ':' in reference else ':'}{reference}",
-                    resolved_reference=f"{registry}/{repo}@{root.digest}",
+                    resolved_reference=f"{registry}/{repo}@{selection.source_root.digest if selection is not None else root.digest}",
                     root=root_descriptor, output_path=str(output), output_format=output_format,
                     indexes=sum(item.kind == "index" for item in graph.objects),
                     manifests=sum(item.kind == "manifest" for item in graph.objects),
@@ -595,6 +679,7 @@ def _pull_artifact(
                     reused_references=graph.reused_references,
                     bytes_downloaded=sum(item.size for item in graph.objects if item.source == "network"),
                     bytes_stored=graph.bytes_stored,
+                    selection=selection,
                 )
             return result
     except BaseException as primary:
@@ -644,7 +729,7 @@ class DirectorySnapshot:
         self.graph: VerifiedGraph
         self.wrapper_bytes: bytes
 
-    def __enter__(self) -> "DirectorySnapshot":
+    def __enter__(self) -> DirectorySnapshot:
         """Bind recording to this thread and copy/hash reachable objects.
 
         Source handles close before return; scope outcome waits for cleanup.

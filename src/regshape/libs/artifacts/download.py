@@ -31,6 +31,7 @@ def receive_graph_blobs(
     progress_callback: ProgressCallback,
     observe: Observe,
     validate: Callable[[Edge], None],
+    _cached_blobs: frozenset[str] = frozenset(),
 ) -> None:
     """Receive each unique deferred blob after all graph limits have been reserved.
 
@@ -45,6 +46,8 @@ def receive_graph_blobs(
     :param validate: Caller-thread stored-object acceptance after promotion and
         source cleanup, while other receives may still be running. Exceptions
         abort/drain the coordinator; no publication occurs here.
+    :param _cached_blobs: Invocation-owned blobs already accepted by plan_graph;
+        preserve their receipt provenance without scheduling them again.
     :raises RuntimeError: If no invocation coordinator is available.
 
     Worker, observer and storage failures propagate after draining active jobs;
@@ -58,7 +61,7 @@ def receive_graph_blobs(
     pending: dict[str, tuple[Edge, str]] = {}
     sources = []
     for item in plan.objects:
-        if item.kind != "blob" or item.source != "network":
+        if item.kind != "blob" or item.source != "network" or item.digest in _cached_blobs:
             continue
         edge = Edge(item.digest, item.size, item.media_type, False, item.role)
         filename = "receive-" + uuid4().hex
