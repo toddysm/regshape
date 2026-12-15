@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -548,7 +549,11 @@ def test_real_client_transport_progress_and_status_reuse(private_staging, pooled
         """Use the real borrowed/forked client with controlled verified registry responses."""
         return registry.get(path, **kwargs)
 
-    with patch.object(RegistryClient, "get", get):
+    backend = nullcontext() if pooled else patch(
+        "regshape.libs.transport.download._DownloadAdapter",
+        side_effect=AssertionError("Explicit legacy inspection must not create pooled transport"),
+    )
+    with patch.object(RegistryClient, "get", get), backend:
         result = inspect_artifact(
             client, "repo", "moving", query=compile_filters(['config.os == "linux"']),
             download_options=DownloadOptions() if pooled else DownloadOptions.legacy(),

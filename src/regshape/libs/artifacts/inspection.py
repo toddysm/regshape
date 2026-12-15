@@ -56,6 +56,8 @@ _CONFIG_TYPES = (
 )
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*", re.ASCII)
 _Result = TypeVar("_Result")
+_ExclusionReason = Literal["attestation", "non-image", "unsupported-media-type"]
+"""Closed non-candidate classifications used in platform discovery."""
 SourceState = Literal["available", "unfetched", "unsupported", "not-applicable"]
 """Whether a namespace is known, not yet read, opaque, or inapplicable to an index."""
 
@@ -166,7 +168,7 @@ class PlatformExclusion:
 
     manifest: Descriptor
     occurrences: tuple[MetadataOccurrence, ...]
-    reason: Literal["attestation", "non-image", "unsupported-media-type"]
+    reason: _ExclusionReason
 
     def to_dict(self) -> dict[str, Any]:
         """Return the specialized exclusion shape with all source occurrences."""
@@ -263,12 +265,13 @@ class _Scanner:
     def __init__(
         self, client: RegistryClient, repo: str, limits: InspectionLimits,
         query: FilterQuery, platforms: bool, staging: SafeDirectory, staging_path: Path,
-        observers: _Observers, report: PullReport,
+        observers: _Observers, report: PullReport, download_options: DownloadOptions | None = None,
     ) -> None:
         """Borrow active contexts; initialize digest identities, byte charges and occurrence results."""
         self.client, self.repo, self.limits, self.query = client, repo, limits, query
         self.platforms, self.staging, self.staging_path = platforms, staging, staging_path
         self.observers, self.report = observers, report
+        self.download_options = download_options
         self.cache: dict[str, _Content] = {}
         self.addresses: dict[str, tuple[int, str]] = {}
         self.total_bytes = 0
@@ -368,6 +371,7 @@ class _Scanner:
                     total_size=edge.size, max_bytes=max(1, edge.size),
                     output_dir_fd=self.staging.fd, progress_callback=row.blob,
                     staging=(self.staging, self.staging_path), transfer_id=row.identity,
+                    download_options=self.download_options,
                 )
             content = self.accept(
                 edge, self.staging.read_bytes(filename, cap),
@@ -473,7 +477,7 @@ class _Scanner:
 
 def _exclusion(
     value: dict[str, Any], manifest: dict[str, Any] | None,
-) -> Literal["attestation", "non-image", "unsupported-media-type"] | None:
+) -> _ExclusionReason | None:
     """Classify only known non-images; never fetch indexed configs to guess image status."""
     if value["mediaType"] not in MANIFEST_TYPES:
         return "unsupported-media-type"
@@ -509,7 +513,7 @@ def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResul
     candidate_occurrences: dict[str, list[MetadataOccurrence]] = {}
     usable: set[str] = set()
     claims: dict[str, dict[str, Any]] = {}
-    excluded: dict[tuple[str, str], PlatformExclusion] = {}
+    excluded_occurrences: dict[tuple[str, _ExclusionReason], list[MetadataOccurrence]] = {}
     issues = list(result.issues)
     complete = result.complete
     for occurrence in result.occurrences:
@@ -520,12 +524,7 @@ def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResul
         reason = _exclusion(value, occurrence.manifest)
         if reason is not None:
             key = (digest, reason)
-            previous_exclusion = excluded.get(key)
-            excluded[key] = PlatformExclusion(
-                _value_descriptor(value),
-                (*previous_exclusion.occurrences, occurrence)
-                if previous_exclusion is not None else (occurrence,), reason,
-            )
+            excluded_occurrences.setdefault(key, []).append(occurrence)
             continue
         indexed = bool(occurrence.path)
         fields = _platform_fields(
@@ -551,7 +550,10 @@ def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResul
     )
     return PlatformDiscoveryResult(
         result.source, result.resolved_reference, result.root, complete,
-        candidates, tuple(excluded.values()), tuple(issues),
+        candidates, tuple(
+            PlatformExclusion(_value_descriptor(occurrences[0].descriptor), tuple(occurrences), reason)
+            for (_, reason), occurrences in excluded_occurrences.items()
+        ), tuple(issues),
     )
 
 
@@ -600,7 +602,7 @@ def _inspect(
                 scanner = _Scanner(
                     worker, repo, budget, query, platforms, staging,
                     Path(tempfile.gettempdir()).resolve() / namespace.name / staging.name,
-                    observers, report,
+                    observers, report, download_options=policy,
                 )
                 root = scanner.root(reference)
                 scanner.walk(root)
