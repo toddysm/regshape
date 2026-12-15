@@ -537,3 +537,66 @@ def test_cached_manifest_reused_as_selected_layer_is_not_received_again(tmp_path
     assert f"/v2/repo/blobs/{address(other[2])}" not in registry.calls
     assert result.bytes_stored == len(leaf) + len(config) + len(other[0])
     assert (result.manifests, result.blobs) == (1, 2)
+
+
+@native
+@pytest.mark.parametrize("mode", ["legacy", "serial", "pooled"])
+def test_cached_layer_cannot_skip_transitive_subject_fence(tmp_path, mode):
+    """Content reuse never substitutes for checking each required manifest's subject chain."""
+    escaped = _image({"os": "windows", "architecture": "arm64", "variant": "v8"}, layer=b"forbidden escape")
+    subject = _image(
+        subject=edge(escaped[0], OCI_MANIFEST), layer=b"forbidden subject layer", author="other",
+    )
+    config = json.dumps({**PLATFORM, "author": "wanted"}).encode()
+    leaf = document(
+        config=edge(config, CONFIG), layers=[edge(subject[0], OCI_MANIFEST)],
+        subject=edge(subject[0], OCI_MANIFEST),
+    )
+    registry = _registry((leaf, config), subject)
+    registry.objects.update({address(raw): raw for raw in escaped})
+    options = {
+        "legacy": DownloadOptions.legacy(), "serial": DownloadOptions(concurrency=1),
+        "pooled": DownloadOptions(concurrency=3),
+    }[mode]
+    with (
+        patch.object(RegistryClient, "get", side_effect=registry.get),
+        pytest.raises(ArtifactSelectionError) as caught,
+    ):
+        pull_artifact(
+            _client(), "repo", "moving", tmp_path / "out",
+            filters=compile_filters(['config.author == "wanted"']), download_options=options,
+        )
+    assert caught.value.reason == "subject-scope"
+    assert f"/v2/repo/blobs/{address(subject[2])}" not in registry.calls
+    assert f"/v2/repo/blobs/{address(escaped[2])}" not in registry.calls
+    assert not (tmp_path / "out").exists()
+
+
+@native
+@pytest.mark.parametrize("variant,selector,reason", [
+    ("v9", "linux/arm64", "config-mismatch"),
+    ("v8", "linux/arm64/v8", None),
+])
+def test_filtered_occurrences_retain_digest_wide_platform_evidence(tmp_path, variant, selector, reason):
+    """Filters stay occurrence-specific without erasing compatible claims on the chosen digest."""
+    image = _image({**PLATFORM, "variant": variant})
+    root = document(children=[
+        edge(
+            image[0], OCI_MANIFEST, platform={"os": "linux", "architecture": "arm64"},
+            annotations={"chosen": "yes"},
+        ),
+        edge(image[0], OCI_MANIFEST, platform=PLATFORM, annotations={"chosen": "no"}),
+    ])
+    registry = Registry(root, {address(raw): raw for raw in image})
+    kwargs = {
+        "platform": PlatformSelector.parse(selector),
+        "filters": compile_filters(['descriptor.annotations["chosen"] == "yes"']),
+    }
+    if reason is None:
+        result = pull_artifact(registry, "repo", "moving", tmp_path / "out", **kwargs)
+        assert result.selection.platform.variant == "v8"
+    else:
+        with pytest.raises(ArtifactSelectionError) as caught:
+            pull_artifact(registry, "repo", "moving", tmp_path / "out", **kwargs)
+        assert caught.value.reason == reason
+        assert f"/v2/repo/blobs/{address(image[2])}" not in registry.calls

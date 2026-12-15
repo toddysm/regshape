@@ -262,6 +262,12 @@ def _prepare_selection(
             item for item in result.occurrences
             if item.descriptor["mediaType"] in INDEX_TYPES or item.match == FilterMatch.MATCH
         ))) if scanner.query.condition_count else all_platforms
+        if scanner.query.condition_count:
+            digest_platforms = {item.manifest.digest: item.platform for item in all_platforms.platforms}
+            discovery = replace(discovery, platforms=tuple(
+                replace(item, platform=digest_platforms[item.manifest.digest])
+                for item in discovery.platforms
+            ))
         candidate = select_platform(discovery, platform)
         claims = _platform_fields(candidate.platform.to_dict())
         occurrences = candidate.occurrences
@@ -296,15 +302,17 @@ def _prepare_selection(
         raise ArtifactSelectionError("no-match")
     allowed: set[str] = set()
     visiting: set[str] = set()
+    checked_manifests: set[str] = set()
     stack = [(root, content, 0, False)]
     while stack:
         current, current_content, depth, exiting = stack.pop()
         if exiting:
             visiting.remove(current.digest)
+            checked_manifests.add(current.digest)
             continue
         if current.digest in visiting or depth > scanner.limits.max_depth:
             raise ArtifactSelectionError("subject-scope")
-        if current.digest in allowed:
+        if current.digest in checked_manifests:
             continue
         visiting.add(current.digest)
         allowed.add(current.digest)
