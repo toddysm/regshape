@@ -70,6 +70,13 @@ for the distinction between absent credentials and a broken configured helper.
 - **References:** `regshape.libs.refs` provides
   [digest classification and validation](../guides/artifact-options.md#classify-and-validate-sdk-references)
   and [plain-repository parsing with an unsafe-input guard](../guides/artifact-options.md#parse-plain-repositories-and-reject-unsafe-input).
+- **Typed metadata conditions:** `compile_filters`, `FilterQuery`,
+  `MetadataLevel`, `FilterMatch` and `FilterValidationError` in
+  `regshape.libs.artifacts` compile and evaluate in-memory conditions without
+  registry access. See [pure filter conditions](#pure-filter-conditions).
+  This building block does not implement registry scanning, new commands or
+  selected pulls; those remain separate work under
+  [#291](https://github.com/toddysm/regshape/issues/291).
 - **Layout preparation and updates:** `prepare_layer_content` in
   `regshape.libs.layout` prepares bytes and media types for
   [staging layers](../guides/create-oci-layout.md#prepare-and-stage-a-layer-from-python);
@@ -124,6 +131,99 @@ for the distinction between absent credentials and a broken configured helper.
 Each linked reference documents inputs, results, errors and compatibility.
 Additive result APIs preserve the older descriptor/digest-string APIs; consult
 the operation reference before opting in to new result shapes or behavior.
+
+## Pure filter conditions
+
+Compile a sequence containing one comparison, `exists(path)` or
+`contains(path, scalar)` per string. Conditions use `descriptor.*`, `manifest.*`
+or `config.*` wire-format paths. JSON-string keys preserve dots, slashes and
+case; fixed array indexes are zero-based. Comparisons are `==`, `!=`, `<`, `<=`,
+`>` and `>=`; ordering requires finite numbers, without boolean/string coercion.
+Numeric literals retain decimal precision, so integer, decimal and exponent
+spellings of the same value compare identically even above `2**53`. In-memory
+integers and `decimal.Decimal` values are exact; finite floats use their
+JSON-roundtrippable decimal spelling. To preserve original fractional metadata
+precision, decode it with `json.loads(..., parse_float=Decimal)` before evaluation;
+precision already lost by an earlier float conversion cannot be recovered.
+`contains` tests case-sensitive string substrings or typed membership in scalar
+arrays. Known path shapes are enforced at evaluation: an array-valued field
+cannot satisfy substring containment by supplying a string, nor can a
+string-valued field satisfy array membership. Known string arrays require every
+element to be a string; generic config-extension arrays may mix scalar types
+without treating booleans as numbers. Fixed-index access still validates
+non-nullable elements in known typed arrays; it cannot treat a malformed null
+element as a nullable property. Generic extension-array nulls remain present
+JSON values.
+General functions, boolean/grouping expressions, executable code and
+recursive paths are rejected.
+Known object containers such as `config.config.Healthcheck` support presence and
+null comparisons, not scalar comparison, ordering or containment; invalid
+container operators fail during compilation. Healthcheck child keys remain
+generic JSON, so `contains(config.config.Healthcheck.Test, "CMD")` and
+`config.config.Healthcheck.Test[0] == "CMD"` are valid.
+
+```python
+from regshape.libs.artifacts import (
+    FilterMatch, MetadataLevel, compile_filters,
+)
+
+query = compile_filters([
+    'manifest.layers[].annotations["com.example.role"] == "base"',
+    'manifest.layers[].annotations["com.example.trust"] == "verified"',
+])
+query.validate_metadata(MetadataLevel.MANIFESTS)
+result = query.evaluate(manifest={
+    "layers": [
+        {"annotations": {"com.example.role": "base"}},
+        {"annotations": {"com.example.trust": "verified"}},
+    ],
+})
+assert result is FilterMatch.MATCH
+```
+
+Repeated conditions combine with AND on **one candidate/descriptor occurrence**.
+Each `layers[]` condition is independent, so the example can match different
+layers of the same image. `[0]` targets only the first layer; no other array
+expansion or unknown-layer same-element grouping is supported. Preserve
+occurrences even when their content digests repeat. Do not combine source
+mappings from different occurrences, inherit index annotations or merge
+descriptor/config/manifest annotations.
+
+`query.required_metadata` and `query.validate_metadata()` report minimum source
+depth; they do not fetch anything. An explicit ceiling is cumulative:
+`DESCRIPTORS` permits descriptor conditions, `MANIFESTS` adds manifest conditions,
+and `CONFIGS` adds config conditions. A higher ceiling does not require unused
+reads. `validate_metadata` rejects conditions above it before effects.
+
+Pass borrowed, structurally verified wire mappings to `query.evaluate`;
+neither they nor the option sequence are retained or mutated. An omitted/`None`
+source is unfetched or unsupported and produces `FilterMatch.UNRESOLVED` when
+needed. An available empty mapping has known-absent keys. Missing keys,
+out-of-range indexes and valid empty layer arrays do not match comparisons,
+including inequality. Explicit null is present for `exists`, equals null and
+differs from non-null values; it cannot be traversed as an object/array.
+Null-literal equality/inequality also accepts nullable config containers such as
+`config.config.Labels == null` and `config.config.Entrypoint != null`. Present
+non-null containers differ from null; missing containers match neither
+comparison. This does not enable non-null object/array equality or permit
+malformed required manifest layer arrays.
+An any-layer inequality means at least one present unequal value, not universal
+inequality. A conclusive false AND condition gives `NO_MATCH` despite another
+unresolved condition. Compare enum members explicitly, not their truthiness.
+Invalid supplied container/value types raise `ArtifactError`, even when another
+condition determines the result. The evaluator is not a replacement for
+whole-document Open Container Initiative (OCI) structural/integrity validation.
+
+The compiler accepts at most **64 conditions** and **65,536 combined UTF-8 bytes**,
+counting all whitespace and no synthetic separators. One `[]` comparison counts
+once, regardless of the number of layers. An empty query matches and requires
+only descriptors. `FilterValidationError` is a `ValueError` with safe `reason`,
+`condition_index` and `byte_offset` fields. Positions are one-based; byte offsets
+refer to the offending option and are `None` when unknown. Count overflow
+identifies option 65; byte overflow identifies the crossing option/byte.
+Messages, exception representations and query representations omit condition
+keys/literals. Do not log original options, configs or private parsed fields.
+These APIs perform no credential lookup, telemetry, network or filesystem work.
 
 ## Other registry operations and downloads
 
