@@ -8,6 +8,7 @@ authentication, retry, cancellation and integrity; no descriptor URL is followed
 
 from __future__ import annotations
 
+import math
 import re
 import tempfile
 from collections.abc import Callable
@@ -265,6 +266,14 @@ class _Content:
     parsed: ParsedDocument | None
 
 
+def _document_number(value: str) -> float:
+    """Keep structural extension numbers JSON-serializable or reject unsupported overflow safely."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ArtifactError("Structural metadata number exceeds supported range")
+    return number
+
+
 class _Scanner:
     """One invocation's walker/cache/budget state inside owned staging and borrowed transport."""
 
@@ -312,7 +321,7 @@ class _Scanner:
         """Parse one verified body and charge it once; inspect all declared edges before filtering."""
         cap = self.limits.max_manifest_bytes if edge.document else self.limits.max_config_bytes
         value = strict_json(
-            raw, self.limits, cap, parse_float=float if edge.document else Decimal,
+            raw, self.limits, cap, parse_float=_document_number if edge.document else Decimal,
         )
         parsed = parse_document(
             raw, self.limits, media_type=edge.media_type, header=header,

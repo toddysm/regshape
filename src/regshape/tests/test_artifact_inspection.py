@@ -420,6 +420,16 @@ def test_platform_provenance_extensions_are_json_serializable(private_staging):
 
 
 @native
+def test_structural_number_overflow_cannot_escape_into_platform_json(private_staging):
+    """Unrepresentable structural extensions fail explicitly instead of returning Infinity in a JSON view."""
+    leaf, _ = _image()
+    root = _index([edge(leaf, OCI_MANIFEST, platform={**PLATFORM, "extension": 0.5})])
+    root = root.replace(b'"extension":0.5', b'"extension":1e9999')
+    with pytest.raises(ArtifactError, match="number exceeds supported range"):
+        discover_platforms(_registry(root), "repo", "moving")
+
+
+@native
 @pytest.mark.parametrize("optional", [
     {"variant": None}, {"os.version": None}, {"os.features": None},
     {"variant": None, "os.version": None, "os.features": None},
