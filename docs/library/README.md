@@ -74,8 +74,9 @@ for the distinction between absent credentials and a broken configured helper.
   `MetadataLevel`, `FilterMatch` and `FilterValidationError` in
   `regshape.libs.artifacts` compile and evaluate in-memory conditions without
   registry access. See [pure filter conditions](#pure-filter-conditions).
-  This building block does not implement registry scanning, new commands or
-  selected pulls; those remain separate work under
+  Registry scanning is exposed separately through
+  [bounded metadata inspection](#bounded-registry-metadata-inspection).
+  New commands and selected pulls remain separate work under
   [#291](https://github.com/toddysm/regshape/issues/291).
 - **Layout preparation and updates:** `prepare_layer_content` in
   `regshape.libs.layout` prepares bytes and media types for
@@ -131,6 +132,84 @@ for the distinction between absent credentials and a broken configured helper.
 Each linked reference documents inputs, results, errors and compatibility.
 Additive result APIs preserve the older descriptor/digest-string APIs; consult
 the operation reference before opting in to new result shapes or behavior.
+
+## Bounded registry metadata inspection
+
+`inspect_artifact(client, repo, reference, *, query=None, metadata=None,
+limits=None, progress_callback=None, download_options=None,
+download_status_callback=None)` accepts a caller-configured registry client.
+It resolves the root once, traverses supported nested OCI/Docker indexes in
+source order, and returns an `ArtifactInspectionResult`. It never fetches layer
+payloads, follows descriptor URLs, traverses subjects or enumerates referrers.
+
+```python
+from regshape.libs.artifacts import compile_filters, inspect_artifact
+
+# client is an existing configured RegistryClient.
+result = inspect_artifact(client, "team/app", "stable", query=compile_filters([
+    'descriptor.platform.os == "linux"',
+    'config.config.Labels["com.example.channel"] == "stable"',
+]))
+if not result.complete:
+    raise RuntimeError("Required metadata was unresolved; inspect result.issues")
+references = result.matching_references
+pinned_root = result.resolved_reference
+```
+
+An empty query enumerates supported leaf references. `matching_references`
+contains fully qualified digest references, deduplicated **after** matching
+each occurrence independently. `occurrences` preserves root/index/leaf/opaque
+entry paths, immediate parent digest, ordinal, original descriptor claims,
+separate manifest/config mappings, namespace `source_states`, and leaf `match`.
+Missing fields in available metadata are known absence; unfetched or unsupported
+namespaces remain unresolved. Unsupported structural entries produce safe
+`InspectionIssue` diagnostics rather than becoming image candidates. An
+unresolved potentially matching leaf makes `complete=False`; callers must not
+present its partial reference list as a complete answer. Fatal integrity,
+malformed metadata, network and budget errors still raise.
+
+`metadata` accepts `MetadataLevel` and is a cumulative ceiling, not a request
+to eagerly read configs. Conclusive descriptor/manifest rejection avoids deeper
+receipt. Reused content is verified once but each descriptor occurrence retains
+its own annotations and source path. A direct manifest has a synthesized
+identity-only root descriptor: its manifest annotations and config platform
+never become `descriptor.*`.
+
+`InspectionLimits` extends `ArtifactLimits`, overriding aggregate
+`max_total_bytes` to **64 MiB** and adding **16 MiB** `max_config_bytes`.
+`max_manifest_bytes` remains **16 MiB**; the inherited 100,000-address,
+500,000-edge, depth-64 and JSON-depth-128 bounds remain. Budgets accept exact
+limits and reject overages; explicit positive integer overrides are supported.
+Only distinct received/used embedded metadata is byte-charged, not unreceived
+layer sizes. Receipt uses existing private Linux/macOS staging and removes it
+before returning, including on exceptions/cancellation. Results hold metadata
+values, not payload bytes, file handles or a live client. Records are frozen,
+but nested metadata mappings and existing `Descriptor`/`Platform` values are
+not deeply immutable. Fetched metadata numbers with fractions/exponents use
+`decimal.Decimal`, preserving their original precision for conditions.
+
+`discover_platforms(client, repo, reference, *, limits=None,
+progress_callback=None, download_options=None, download_status_callback=None)`
+uses the same walker. `PlatformDiscoveryResult.platforms` contains ordered
+`PlatformCandidate` values with manifest, platform, evidence and occurrences.
+Indexed leaves use `evidence="index-descriptor"` without fetching sibling
+manifests/configs. A direct image uses its verified recognized config and
+`evidence="config"`. Missing indexed OS/architecture yields
+`indexed-platform-incomplete` and `complete=False`, with no implicit config
+fallback. Explicit generic `config.os`/`config.architecture` queries can instead
+recover direct leaf references. Optional variant/version/features remain
+unknown when absent; tokens are normalized without architecture aliases or
+host inference. Conflicting known claims for a digest raise `ArtifactError`.
+Known attestations, non-images and unsupported types appear in `excluded`.
+`to_dict()` returns the version-one platform JSON shape with provenance,
+nullable source locations and safe issues; it never includes config documents.
+
+Both operations borrow caller authentication/transport and reuse pooled or
+explicit legacy download policy, artifact progress and opt-in request reporting.
+Status callbacks require pooled transport. Input policy/callback errors occur
+before effects. Existing auth/manifest/blob/transport exceptions retain their
+taxonomy; observer exceptions propagate unchanged after owned cleanup. This
+library slice adds no commands, selector or selected pull behavior.
 
 ## Pure filter conditions
 

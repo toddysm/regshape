@@ -44,11 +44,16 @@ def _reject_constant(value: str) -> None:
     raise ArtifactError("Non-finite JSON numbers are not supported")
 
 
-def strict_json(raw: bytes, limits: ArtifactLimits, cap: int) -> dict[str, Any]:
+def strict_json(
+    raw: bytes, limits: ArtifactLimits, cap: int, *,
+    parse_float: Callable[[str], Any] = float,
+) -> dict[str, Any]:
     """Decode bounded strict UTF-8 JSON after a string-aware nesting precheck.
 
     Caps include whitespace. Malformed input, duplicate keys, excessive nesting,
     non-object roots and the interpreter's own parser limits become ArtifactError.
+    Metadata queries may supply Decimal parsing to retain exact numeric values;
+    the default preserves existing graph consumers' JSON float representation.
     """
     if len(raw) > cap:
         raise ArtifactError("JSON exceeds metadata byte cap")
@@ -74,7 +79,7 @@ def strict_json(raw: bytes, limits: ArtifactLimits, cap: int) -> dict[str, Any]:
     try:
         value = json.loads(
             raw.decode("utf-8"), object_pairs_hook=_unique_pairs,
-            parse_constant=_reject_constant,
+            parse_constant=_reject_constant, parse_float=parse_float,
         )
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise ArtifactError("Invalid UTF-8 JSON document") from error
@@ -200,9 +205,14 @@ class ParsedDocument:
 
 def parse_document(
     raw: bytes, limits: ArtifactLimits, *, media_type: str | None = None,
-    header: str = "",
+    header: str = "", allow_unsupported_entries: bool = False,
 ) -> ParsedDocument:
-    """Resolve declarations/shape and artifact classification, returning subject-first edges."""
+    """Resolve declarations/shape and artifact classification, returning subject-first edges.
+
+    Inspection may retain unsupported index entries as opaque, non-document
+    edges. Their descriptor fields are still validated; subjects and all other
+    graph consumers retain strict required-document media-type validation.
+    """
     document = strict_json(raw, limits, limits.max_manifest_bytes)
     declarations = [media_type] if media_type is not None else []
     if "mediaType" in document:
@@ -227,7 +237,11 @@ def parse_document(
         if len(document["manifests"]) + len(children) > limits.max_edges:
             raise ArtifactError("Graph exceeds max_edges")
         children.extend(
-            descriptor(value, document=True, ordinal=ordinal)
+            descriptor(
+                value, document=not allow_unsupported_entries or (
+                    isinstance(value, dict) and value.get("mediaType") in DOCUMENT_TYPES
+                ), ordinal=ordinal,
+            )
             for ordinal, value in enumerate(document["manifests"])
         )
     else:

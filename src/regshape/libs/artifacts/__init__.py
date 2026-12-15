@@ -3,7 +3,8 @@
 Pulls and snapshots accept optional local-work observations whose typed contracts
 live in :mod:`regshape.libs.validation`, separate from artifact receipt progress.
 Pure typed metadata conditions live in :mod:`regshape.libs.artifacts.filters`;
-they do not perform registry discovery or change existing pull behavior.
+bounded metadata discovery lives in :mod:`regshape.libs.artifacts.inspection`.
+Neither changes existing pull behavior.
 """
 
 from regshape.libs.artifacts.archive import ArchiveSnapshot
@@ -12,6 +13,17 @@ from regshape.libs.artifacts.filters import (
     FilterQuery,
     MetadataLevel,
     compile_filters,
+)
+from regshape.libs.artifacts.inspection import (
+    ArtifactInspectionResult,
+    InspectionIssue,
+    InspectionLimits,
+    MetadataOccurrence,
+    PlatformCandidate,
+    PlatformDiscoveryResult,
+    PlatformExclusion,
+    discover_platforms,
+    inspect_artifact,
 )
 from regshape.libs.artifacts.models import (
     ArtifactFormat,
@@ -35,6 +47,7 @@ __all__ = [
     "ArchiveSnapshot",
     "ArtifactError",
     "ArtifactFormat",
+    "ArtifactInspectionResult",
     "ArtifactLimits",
     "ArtifactPhase",
     "ArtifactPhaseCallback",
@@ -48,8 +61,16 @@ __all__ = [
     "FilterMatch",
     "FilterQuery",
     "FilterValidationError",
+    "InspectionIssue",
+    "InspectionLimits",
     "MetadataLevel",
+    "MetadataOccurrence",
+    "PlatformCandidate",
+    "PlatformDiscoveryResult",
+    "PlatformExclusion",
     "compile_filters",
+    "discover_platforms",
+    "inspect_artifact",
     "preflight_artifact_pull",
     "pull_artifact",
     "snapshot_layout",
