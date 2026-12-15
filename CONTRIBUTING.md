@@ -292,6 +292,11 @@ proof of macOS compatibility. Its receipt records `platform: linux` and is
 **not accepted** by the unchanged macOS publication verifier. An installation
 failure on an available Mac is not grounds to select the fallback.
 
+The test workflow currently selects this Linux fallback after repeated macOS
+queue cancellations without runner assignment. It exposes the Ubuntu runner's
+preinstalled Homebrew on `PATH` before invoking the same validation driver.
+Other platform jobs and the macOS publication verifier are unchanged.
+
 Passing native evidence is mandatory and **digest-bound**, whether produced
 on an authorized local Mac or hosted macOS runner. A different sdist, manifest,
 recipe, originating run/attempt/artifact or expected output invalidates the old
