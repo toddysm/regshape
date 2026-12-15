@@ -554,10 +554,7 @@ def _pull_artifact(
                     if edge.digest not in cached_sources:
                         report.document(edge, parsed)
 
-                cached_blobs = frozenset(
-                    digest for digest in cached_sources
-                    if not scanner.cache[digest].edge.document
-                ) if selection is not None else frozenset()
+                cached_blobs = frozenset(cached_sources)
                 context = getattr(client, "_download_context", None)
                 if (
                     context is not None and isinstance(context, DownloadTransport)

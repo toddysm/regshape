@@ -494,3 +494,46 @@ def test_embedded_selected_manifest_needs_no_registry_copy(tmp_path, output_form
     assert result.bytes_downloaded == len(image[1]) + len(image[2])
     with snapshot_layout(tmp_path / "out") as snapshot:
         assert snapshot.store.verify(address(image[0]), len(image[0]), cap=10000) == image[0]
+
+
+@native
+@pytest.mark.parametrize("with_platform", [False, True])
+def test_known_non_image_unresolved_config_cannot_block_image_selection(tmp_path, with_platform):
+    """Image selection excludes known opaque artifact configs instead of treating them as candidates."""
+    image = _image()
+    opaque_config = b"{}"
+    non_image = document(config=edge(opaque_config, "application/example.config"), layers=[])
+    root = document(children=[
+        edge(image[0], OCI_MANIFEST, platform=PLATFORM),
+        edge(non_image, OCI_MANIFEST, artifactType="application/example.artifact"),
+    ])
+    registry = Registry(root, {address(raw): raw for raw in (*image, non_image, opaque_config)})
+    result = pull_artifact(
+        registry, "repo", "moving", tmp_path / "out",
+        platform=PlatformSelector.parse("linux/arm64") if with_platform else None,
+        filters=compile_filters(['config.os == "linux"']),
+    )
+    assert result.root.digest == address(image[0])
+    assert f"/v2/repo/blobs/{address(opaque_config)}" not in registry.calls
+
+
+@native
+@pytest.mark.parametrize("mode", ["legacy", "pooled"])
+def test_cached_manifest_reused_as_selected_layer_is_not_received_again(tmp_path, mode):
+    """Content can be metadata in one context and an opaque selected layer in another."""
+    other = _image(author="other")
+    config = json.dumps({**PLATFORM, "author": "wanted"}).encode()
+    leaf = document(config=edge(config, CONFIG), layers=[edge(other[0], OCI_MANIFEST)])
+    image = (leaf, config)
+    registry = _registry(image, other)
+    options = DownloadOptions.legacy() if mode == "legacy" else DownloadOptions(concurrency=3)
+    with patch.object(RegistryClient, "get", side_effect=registry.get):
+        result = pull_artifact(
+            _client(), "repo", "moving", tmp_path / "out",
+            filters=compile_filters(['config.author == "wanted"']), download_options=options,
+        )
+    assert registry.calls.count(f"/v2/repo/manifests/{address(other[0])}") == 1
+    assert f"/v2/repo/blobs/{address(other[0])}" not in registry.calls
+    assert f"/v2/repo/blobs/{address(other[2])}" not in registry.calls
+    assert result.bytes_stored == len(leaf) + len(config) + len(other[0])
+    assert (result.manifests, result.blobs) == (1, 2)

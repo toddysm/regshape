@@ -185,9 +185,13 @@ def _selection_policy(
 
 
 def _scan_result(scanner: _Scanner, root: _Content, reference: str) -> ArtifactInspectionResult:
-    """Project the invocation's cache into an owned result without another root resolution."""
+    """Project image-eligible matches without another root resolution or opaque non-image blockers."""
+    eligible = tuple(
+        item for item in scanner.occurrences
+        if _exclusion(item.descriptor, item.manifest) is None
+    )
     matched = dict.fromkeys(
-        item.descriptor["digest"] for item in scanner.occurrences if item.match == FilterMatch.MATCH
+        item.descriptor["digest"] for item in eligible if item.match == FilterMatch.MATCH
     )
     return ArtifactInspectionResult(
         format_ref(scanner.client.config.registry, scanner.repo, reference),
@@ -195,7 +199,7 @@ def _scan_result(scanner: _Scanner, root: _Content, reference: str) -> ArtifactI
         Descriptor(root.edge.media_type, root.edge.digest, root.edge.size),
         not any(
             item.match == FilterMatch.UNRESOLVED and item.descriptor["digest"] not in matched
-            for item in scanner.occurrences
+            for item in eligible
         ),
         tuple(format_ref(scanner.client.config.registry, scanner.repo, digest) for digest in matched),
         tuple(scanner.occurrences), tuple(scanner.issues),
