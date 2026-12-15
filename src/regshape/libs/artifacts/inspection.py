@@ -202,13 +202,19 @@ class PlatformDiscoveryResult:
         }
 
 
-def _platform_fields(value: Any) -> dict[str, Any]:
+def _platform_fields(value: Any, *, config: bool = False) -> dict[str, Any]:
     """Validate/normalize present OCI platform fields, preserving missing fields.
 
+    Config-only optional null fields mean absence; descriptor claims stay strict.
     Invalid present types/tokens raise ArtifactError, without echoing metadata.
     """
     if not isinstance(value, dict):
         raise ArtifactError("Platform metadata must be an object")
+    if config:
+        value = {
+            key: field for key, field in value.items()
+            if field is not None or key not in ("variant", "os.version", "os.features")
+        }
     tokens: dict[str, Any] = {}
     for key in ("os", "architecture", "variant"):
         if key in value:
@@ -305,7 +311,9 @@ class _Scanner:
     def accept(self, edge: Edge, raw: bytes, header: str = "") -> _Content:
         """Parse one verified body and charge it once; inspect all declared edges before filtering."""
         cap = self.limits.max_manifest_bytes if edge.document else self.limits.max_config_bytes
-        value = strict_json(raw, self.limits, cap, parse_float=Decimal)
+        value = strict_json(
+            raw, self.limits, cap, parse_float=float if edge.document else Decimal,
+        )
         parsed = parse_document(
             raw, self.limits, media_type=edge.media_type, header=header,
             allow_unsupported_entries=True,
@@ -528,7 +536,7 @@ def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResul
             continue
         indexed = bool(occurrence.path)
         fields = _platform_fields(
-            value.get("platform", {}) if indexed else occurrence.config or {},
+            value.get("platform", {}) if indexed else occurrence.config or {}, config=not indexed,
         )
         candidate_occurrences.setdefault(digest, []).append(occurrence)
         claims[digest] = _merge_claims(claims.get(digest, {}), fields)

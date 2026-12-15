@@ -374,6 +374,17 @@ def test_received_config_numbers_preserve_decimal_precision(private_staging):
 
 
 @native
+def test_unrepresentable_received_config_number_is_a_metadata_error(private_staging):
+    """Decimal conversion failure stays ArtifactError rather than leaking an arithmetic exception."""
+    config = b'{"value":1e999999999999999999999999999999}'
+    leaf = document(config=edge(config, CONFIG))
+    with pytest.raises(ArtifactError, match="Invalid UTF-8 JSON"):
+        inspect_artifact(_registry(leaf, config), "repo", "moving", query=compile_filters([
+            "exists(config.value)",
+        ]))
+
+
+@native
 @pytest.mark.parametrize("indexed", [False, True])
 def test_platform_provenance_no_sibling_config_fallback(private_staging, indexed):
     """Index platform evidence costs one receipt; direct images use verified config and null source claims."""
@@ -395,6 +406,32 @@ def test_platform_provenance_no_sibling_config_fallback(private_staging, indexed
         "platform": PLATFORM if indexed else None,
     }
     assert wire["resolved_reference"] == f"registry.example/repo@{address(root)}"
+
+
+@native
+def test_platform_provenance_extensions_are_json_serializable(private_staging):
+    """Opaque platform extensions retain ordinary JSON values without changing exact config evaluation."""
+    leaf, _ = _image()
+    platform = {**PLATFORM, "extension": 0.5}
+    root = _index([edge(leaf, OCI_MANIFEST, platform=platform)])
+    result = discover_platforms(_registry(root), "repo", "moving")
+    wire = json.loads(json.dumps(result.to_dict(), allow_nan=False))
+    assert wire["platforms"][0]["occurrences"][0]["platform"] == platform
+
+
+@native
+@pytest.mark.parametrize("optional", [
+    {"variant": None}, {"os.version": None}, {"os.features": None},
+    {"variant": None, "os.version": None, "os.features": None},
+])
+def test_direct_config_optional_null_platform_fields_are_unknown(private_staging, optional):
+    """Config null optionals mean absent evidence without mutating the original config namespace."""
+    leaf, config = _image(config=optional)
+    result = discover_platforms(_registry(leaf, config), "repo", "moving")
+    candidate, = result.platforms
+    assert result.complete
+    assert candidate.platform.to_dict() == {"os": "linux", "architecture": "arm64"}
+    assert all(candidate.occurrences[0].config[key] is None for key in optional)
 
 
 @native

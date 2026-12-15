@@ -185,7 +185,7 @@ layer sizes. Receipt uses existing private Linux/macOS staging and removes it
 before returning, including on exceptions/cancellation. Results hold metadata
 values, not payload bytes, file handles or a live client. Records are frozen,
 but nested metadata mappings and existing `Descriptor`/`Platform` values are
-not deeply immutable. Fetched metadata numbers with fractions/exponents use
+not deeply immutable. Config metadata numbers with fractions/exponents use
 `decimal.Decimal`, preserving their original precision for conditions.
 
 `discover_platforms(client, repo, reference, *, limits=None,
@@ -199,7 +199,9 @@ manifests/configs. A direct image uses its verified recognized config and
 fallback. Explicit generic `config.os`/`config.architecture` queries can instead
 recover direct leaf references. Optional variant/version/features remain
 unknown when absent; tokens are normalized without architecture aliases or
-host inference. Conflicting known claims for a digest raise `ArtifactError`.
+host inference. Optional null platform fields in a direct image config also
+mean unknown; indexed descriptor platform fields retain strict validation.
+Conflicting known claims for a digest raise `ArtifactError`.
 Known attestations, non-images and unsupported types appear in `excluded`.
 `to_dict()` returns the version-one platform JSON shape with provenance,
 nullable source locations and safe issues; it never includes config documents.

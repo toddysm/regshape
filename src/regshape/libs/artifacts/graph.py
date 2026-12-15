@@ -81,7 +81,7 @@ def strict_json(
             raw.decode("utf-8"), object_pairs_hook=_unique_pairs,
             parse_constant=_reject_constant, parse_float=parse_float,
         )
-    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+    except (UnicodeDecodeError, ValueError, ArithmeticError, RecursionError) as error:
         raise ArtifactError("Invalid UTF-8 JSON document") from error
     if not isinstance(value, dict):
         raise ArtifactError("Document must be a JSON object")
