@@ -131,6 +131,22 @@ append log as one standalone JSON document or assume every stderr line is JSON.
 Use [direct Python export](../library/request-reports.md#collect-and-export-from-python)
 when a standalone report document is needed.
 
+### Group heading colors
+
+On terminals, text report headings reuse the
+[download-progress palette](../guides/live-transfer-progress.md): index values
+are bright magenta, manifests bright cyan, configs bright yellow, and layers,
+generic blobs and non-image content bright blue. Only the value after `Group: `
+is colored, including its full digest; the prefix, group contents, report title
+and summary retain the terminal's default foreground, not forced white.
+
+Classification comes from library metadata, not heading names or URLs. A shared
+digest keeps its first retained group kind while all reference roles remain
+listed. Unknown and authentication groups stay default-colored. A nonempty
+`NO_COLOR` disables colors; redirected output, diagnostic logs, persisted report
+data and JSON remain free of terminal color escapes, even with Click color forced.
+`--no-progress` does not suppress these opted-in report headings.
+
 Text reports label `URL disclosure: safe` immediately below the title.
 Version-1-only report consumers must reject schema 2 until upgraded; missing
 or unknown version-2 disclosure mode is invalid, not implicitly safe. See the

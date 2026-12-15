@@ -512,6 +512,113 @@ def test_text_json_same_model_preserves_attempts_hops_order_and_untrusted_labels
         assert "canary" not in rendered and "canary" not in json_output.getvalue()
 
 
+@pytest.mark.parametrize("direction", ["pull", "push"])
+def test_heading_colors_follow_metadata_without_styling_prefix_or_body(tmp_path, direction):
+    """Only complete typed heading values gain SGR; plain text and stored JSON stay identical."""
+    kinds = [
+        ("index", "95"), ("manifest", "96"), ("config", "93"),
+        ("layer", "94"), ("blob", "94"), ("content", "94"),
+        ("unknown", None), (None, None),
+    ]
+    headings = []
+    with RequestReportCollector(spool_dir=tmp_path) as collector:
+        with collector.operation("fixture", direction) as scope:
+            _observe(scope, "authentication", "https://auth.example/token")
+            for ordinal, (kind, code) in enumerate(kinds, 1):
+                name = f"Object {ordinal} (Manifest-looking label)"
+                digest = f"sha256:{ordinal:064x}"
+                group = scope.add_group(name, kind=kind, digest=digest, digest_source="descriptor")
+                scope.add_reference(group, Reference(None, ordinal, "root", "linux/amd64"))
+                _observe(scope, group, hops=2)
+                value = f"{name} - {digest}"
+                headings.append(f"Group: \x1b[{code}m{value}\x1b[0m" if code else f"Group: {value}")
+        [report] = collector.iter_reports()
+        colored, plain, structured = io.StringIO(), io.StringIO(), io.StringIO()
+        render_text(report, colored, color=True)
+        render_text(report, plain)
+        report.write_json(structured)
+        raw = colored.getvalue()
+        assert [line for line in raw.splitlines() if line.startswith("Group: ")] == [
+            "Group: Authentication", *headings,
+        ]
+        assert all("\x1b" not in line for line in raw.splitlines() if not line.startswith("Group: "))
+        assert click.unstyle(raw) == plain.getvalue()
+        assert "\x1b" not in plain.getvalue() and "\x1b" not in structured.getvalue()
+        assert all(group["name"].startswith("Object ") for group in json.loads(
+            structured.getvalue(),
+        )["groups"] if group["category"] != "authentication")
+
+
+@pytest.mark.parametrize("first,second,code", [
+    ("config", "layer", "93"), ("layer", "config", "94"),
+    ("content", "config", "94"), ("blob", "config", "94"),
+])
+def test_shared_asset_heading_keeps_first_library_kind_and_all_references(tmp_path, first, second, code):
+    """Shared digests retain the first truthful classification, not the last or preferred role."""
+    with RequestReportCollector(spool_dir=tmp_path) as collector:
+        with collector.operation("fixture", "pull") as scope:
+            group = scope.add_group("First occurrence", kind=first, digest=DIGEST)
+            scope.add_reference(group, Reference(None, 0, first, None))
+            assert scope.add_group("Later occurrence", kind=second, digest=DIGEST) == group
+            scope.add_reference(group, Reference(None, 1, second, None))
+        [report] = collector.iter_reports()
+        output = io.StringIO()
+        render_text(report, output, color=True)
+        raw = output.getvalue()
+        assert f"Group: \x1b[{code}mFirst occurrence - {DIGEST}\x1b[0m\n" in raw
+        assert "Later occurrence" not in raw
+        assert f"  Reference: {first}; ordinal: 0;" in raw
+        assert f"  Reference: {second}; ordinal: 1;" in raw
+
+
+@pytest.mark.parametrize("format_", ["text", "json"])
+@pytest.mark.parametrize("terminal", [False, True])
+@pytest.mark.parametrize("no_color", [None, "", "1"])
+def test_terminal_heading_policy_never_colors_logs_or_json(
+    tmp_path, monkeypatch, runner, format_, terminal, no_color,
+):
+    """Real invocation sinks honor terminal/NO_COLOR policy even when Click color is forced."""
+    if no_color is None:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+    else:
+        monkeypatch.setenv("NO_COLOR", no_color)
+    sink = io.StringIO()
+    monkeypatch.setattr(sink, "isatty", lambda: terminal)
+    original = runner.isolation
+
+    @contextmanager
+    def isolation(*args, **kwargs):
+        """Replace only diagnostic stderr while preserving the runner's output lifecycle."""
+        with original(*args, **kwargs) as streams:
+            monkeypatch.setattr(sys, "stderr", sink)
+            yield streams
+
+    monkeypatch.setattr(runner, "isolation", isolation)
+
+    @click.command()
+    @request_reporting
+    @telemetry_options
+    def command():
+        """Exercise actual terminal and log adapters with a library-owned typed report."""
+        with request_report_scope("fixture", "pull") as scope:
+            group = scope.add_group("Manifest", kind="manifest", digest=DIGEST)
+            _observe(scope, group)
+        click.echo("done")
+
+    log = tmp_path / "report.log"
+    result = runner.invoke(command, ["--request-report", "--telemetry-format", format_],
+                           obj={"log_file": str(log)}, color=True)
+    assert result.exit_code == 0, result.exception
+    assert result.stdout == "done\n"
+    raw, logged = sink.getvalue(), log.read_text()
+    assert ("\x1b[96m" in raw) == (terminal and not no_color and format_ == "text")
+    assert "\x1b" not in logged
+    assert logged == click.unstyle(raw)
+    if format_ == "json":
+        assert "\x1b" not in raw
+        assert json.loads(raw)["groups"][1]["kind"] == "manifest"
+
+
 @pytest.mark.parametrize("primary", [
     None, click.ClickException("expected failure"), KeyboardInterrupt(),
     CancelledError(), RuntimeError("private-message"),

@@ -8,6 +8,7 @@ Rendering streams grouped records without retaining the request history in RAM.
 
 import json
 import logging
+import os
 import sys
 from collections.abc import Callable
 from contextvars import ContextVar, Token
@@ -19,9 +20,17 @@ import click
 
 from regshape.cli.downloads import _DownloadOutput, _same_output_sink
 from regshape.cli.layout_inspect import _FailedFlushStream
-from regshape.cli.progress import _redirect_stderr_handlers, _restore_stderr_handlers
+from regshape.cli.progress import (
+    _DOWNLOAD_COLORS,
+    _redirect_stderr_handlers,
+    _restore_stderr_handlers,
+)
 from regshape.libs._http import report_secondary_failure
-from regshape.libs.decorators import TelemetryConfig, configure_telemetry, get_telemetry_config
+from regshape.libs.decorators import (
+    TelemetryConfig,
+    configure_telemetry,
+    get_telemetry_config,
+)
 from regshape.libs.decorators.request_report import (
     Call,
     Failure,
@@ -107,13 +116,16 @@ def _call(output: TextOutput, call: Call) -> None:
         _line(output, f"  {annotations[call.annotation]}")
 
 
-def render_text(report: RequestReport, output: TextOutput) -> None:
+def render_text(report: RequestReport, output: TextOutput, *, color: bool = False) -> None:
     """Stream the library's group/call/hop order and exact summary to a borrowed text sink.
 
     All descriptor occurrences are shown, including shared roles and zero-based
     ordinals. Nullable facts remain Unknown. Sink/storage errors propagate; the
     caller owns flushing and failure precedence. URL disclosure is read from
     persisted library provenance, never inferred from the current CLI options.
+    ``color`` styles only known group heading values; the invocation adapter
+    enables it only for eligible terminals, never logs. Borrowed sinks default
+    to plain text. The library's first retained kind governs shared assets.
     """
     mode = report.url_redaction
     report.ensure_unsafe_warning()
@@ -137,7 +149,12 @@ def render_text(report: RequestReport, output: TextOutput) -> None:
     for group in report.iter_groups():
         _line(output)
         digest = "" if group.digest is None else f" - {_text(group.digest)}"
-        _line(output, f"Group: {_text(group.name)}{digest}")
+        heading = f"{_text(group.name)}{digest}"
+        if color and group.category != "authentication" and group.kind is not None:
+            foreground = _DOWNLOAD_COLORS.get(group.kind)
+            if foreground is not None:
+                heading = click.style(heading, fg=foreground)
+        _line(output, f"Group: {heading}")
         if group.digest is not None:
             _line(output, f"  Digest source: {_text(group.digest_source)}; verified: {group.verified}")
         for reference in report.iter_references(group.id):
@@ -350,7 +367,13 @@ class _CommandReport:
                             report.write_json(sink)
                             _line(sink)
                         else:
-                            render_text(report, sink)
+                            render_text(
+                                report, sink,
+                                color=(
+                                    sink is self.output and self.stderr.isatty()
+                                    and not os.environ.get("NO_COLOR")
+                                ),
+                            )
                         sink.flush()
                     except BaseException as error:  # noqa: BLE001 - retain sink/cancellation identity and try only healthy sinks.
                         if failure is None:
