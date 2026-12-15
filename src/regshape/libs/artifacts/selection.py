@@ -255,6 +255,15 @@ def _prepare_selection(
     result = _scan_result(scanner, source_root, reference)
     if not result.complete:
         raise ArtifactSelectionError("incomplete")
+    source_claims: dict[str, dict[str, Any]] = {}
+    for occurrence in result.occurrences:
+        if _exclusion(occurrence.descriptor, occurrence.manifest) is not None:
+            continue
+        digest = occurrence.descriptor["digest"]
+        source_claims[digest] = _merge_claims(
+            source_claims.get(digest, {}),
+            _platform_fields(occurrence.descriptor.get("platform", {})),
+        )
     matched = tuple(item for item in result.occurrences if item.match == FilterMatch.MATCH)
     if platform is not None:
         all_platforms = _platform_result(result)
@@ -282,13 +291,14 @@ def _prepare_selection(
             raise ArtifactSelectionError("ambiguous", tuple(candidates))
         digest = next(iter(candidates))
         occurrences = tuple(item for item in matched if item.descriptor["digest"] == digest)
-        claims = {}
-        for item in result.occurrences:
-            if item.descriptor["digest"] != digest:
-                continue
-            claims = _merge_claims(claims, _platform_fields(item.descriptor.get("platform", {})))
+        claims = source_claims[digest]
+    chosen_digest = occurrences[0].descriptor["digest"]
     root_occurrence = next(
-        (item for item in occurrences if "data" in item.descriptor), occurrences[0],
+        (
+            item for item in result.occurrences
+            if item.descriptor["digest"] == chosen_digest and "data" in item.descriptor
+        ),
+        occurrences[0],
     )
     root = descriptor(root_occurrence.descriptor, document=True)
     content, effective, evidence = _verified_image(scanner, root, claims)
@@ -339,7 +349,13 @@ def _prepare_selection(
             if _exclusion(subject, None) is not None:
                 raise ArtifactSelectionError("subject-scope")
             subject_edge = descriptor(subject, document=True)
-            subject_claims = _platform_fields(subject.get("platform", {}))
+            try:
+                subject_claims = _merge_claims(
+                    source_claims.get(subject_edge.digest, {}),
+                    _platform_fields(subject.get("platform", {})),
+                )
+            except ArtifactError:
+                raise ArtifactSelectionError("subject-scope") from None
             try:
                 subject_content, subject_platform, _ = _verified_image(
                     scanner, subject_edge, subject_claims, subject=True,

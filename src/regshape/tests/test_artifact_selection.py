@@ -654,3 +654,46 @@ def test_selected_full_closure_budget_is_reserved_before_first_layer(tmp_path, m
         )
     assert caught.value.reason == "subject-scope"
     assert all(f"/v2/repo/blobs/{address(raw)}" not in registry.calls for raw in layers)
+
+
+@native
+@pytest.mark.parametrize("with_platform", [False, True])
+def test_filtered_out_occurrence_can_supply_verified_inline_content(tmp_path, with_platform):
+    """Content reuse crosses occurrence boundaries without combining their filter annotations."""
+    image = _image()
+    root = document(children=[
+        edge(image[0], OCI_MANIFEST, platform=PLATFORM, annotations={"chosen": "yes"}),
+        edge(
+            image[0], OCI_MANIFEST, platform=PLATFORM, annotations={"chosen": "no"},
+            data=base64.b64encode(image[0]).decode(),
+        ),
+    ])
+    registry = Registry(root, {address(raw): raw for raw in image[1:]})
+    result = pull_artifact(
+        registry, "repo", "moving", tmp_path / "out",
+        platform=PlatformSelector.parse("linux/arm64") if with_platform else None,
+        filters=compile_filters(['descriptor.annotations["chosen"] == "yes"']),
+    )
+    assert result.root.digest == address(image[0])
+    assert f"/v2/repo/manifests/{address(image[0])}" not in registry.calls
+
+
+@native
+@pytest.mark.parametrize("policy", ["platform", "filter", "both"])
+def test_subject_verification_retains_source_index_platform_claims(tmp_path, policy):
+    """Required subjects cannot ignore contradictory digest-wide evidence on index occurrences."""
+    subject = _image(layer=b"forbidden subject layer", author="other")
+    image = _image(subject=edge(subject[0], OCI_MANIFEST), author="wanted")
+    registry = _registry(image, subject, platforms=[
+        PLATFORM, {**PLATFORM, "os": "windows"},
+    ])
+    with pytest.raises(ArtifactSelectionError) as caught:
+        pull_artifact(
+            registry, "repo", "moving", tmp_path / "out",
+            platform=PlatformSelector.parse("linux/arm64") if policy != "filter" else None,
+            filters=compile_filters(['config.author == "wanted"']) if policy != "platform" else None,
+        )
+    assert caught.value.reason == "subject-scope"
+    assert f"/v2/repo/blobs/{address(image[2])}" not in registry.calls
+    assert f"/v2/repo/blobs/{address(subject[2])}" not in registry.calls
+    assert not (tmp_path / "out").exists()
