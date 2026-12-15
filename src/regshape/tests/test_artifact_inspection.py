@@ -237,6 +237,22 @@ def test_corrupt_embedded_duplicate_cannot_hide_behind_cheap_rejection(private_s
 
 
 @native
+@pytest.mark.parametrize("repetitions", [1, 32])
+def test_reused_embedded_indexes_have_constant_decode_work(private_staging, repetitions):
+    """Expanded paths retain every occurrence without multiplying verified inline payload decoding."""
+    child = _index([])
+    parent = _index([edge(child, OCI_INDEX, data=base64.b64encode(child).decode())])
+    root = _index([edge(parent, OCI_INDEX) for _ in range(repetitions)])
+    registry = _registry(root, parent)
+    with patch("regshape.libs.artifacts.graph.base64.b64decode", wraps=base64.b64decode) as decode:
+        result = inspect_artifact(registry, "repo", "moving")
+    assert result.complete and len(result.occurrences) == 1 + 2 * repetitions
+    assert len(registry.calls) == 2
+    # One descriptor claim verification and one first-use decode, independent of paths.
+    assert sum(len(call.args[0]) for call in decode.call_args_list) == 2 * len(base64.b64encode(child))
+
+
+@native
 def test_unknown_entries_and_opaque_config_have_explicit_completeness(private_staging):
     """Opaque structural entries are diagnostics; required unsupported config namespaces are unresolved."""
     leaf, config = _image(config_type="application/example.opaque")

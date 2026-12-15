@@ -350,11 +350,12 @@ class _Scanner:
     def receive(self, edge: Edge) -> _Content:
         """Reuse verified content or receive one bounded pinned manifest/recognized config.
 
-        Each occurrence's embedded data is verified even when content was reused.
+        Containing-document acceptance has already checked each inline claim,
+        including corrupt duplicate descriptors. Cache hits need no repeat decode.
         """
-        inline = self.inline(edge)
         if edge.digest in self.cache:
             return self.cache[edge.digest]
+        inline = self.inline(edge)
         cap = self.limits.max_manifest_bytes if edge.document else self.limits.max_config_bytes
         if edge.size > cap:
             raise ArtifactError("Inspection metadata exceeds individual byte cap")
