@@ -600,3 +600,57 @@ def test_filtered_occurrences_retain_digest_wide_platform_evidence(tmp_path, var
             pull_artifact(registry, "repo", "moving", tmp_path / "out", **kwargs)
         assert caught.value.reason == reason
         assert f"/v2/repo/blobs/{address(image[2])}" not in registry.calls
+
+
+@native
+@pytest.mark.parametrize("mode", ["legacy", "serial", "pooled"])
+def test_selected_document_blob_role_conflict_precedes_layers(tmp_path, mode):
+    """Even same-platform subject content cannot also be an opaque selected layer."""
+    subject = _image(layer=b"forbidden subject layer")
+    config = json.dumps(PLATFORM).encode()
+    leaf = document(
+        config=edge(config, CONFIG), layers=[edge(subject[0], OCI_MANIFEST)],
+        subject=edge(subject[0], OCI_MANIFEST),
+    )
+    registry = _registry((leaf, config))
+    registry.objects.update({address(raw): raw for raw in subject})
+    options = {
+        "legacy": DownloadOptions.legacy(), "serial": DownloadOptions(concurrency=1),
+        "pooled": DownloadOptions(concurrency=3),
+    }[mode]
+    with (
+        patch.object(RegistryClient, "get", side_effect=registry.get),
+        pytest.raises(ArtifactSelectionError) as caught,
+    ):
+        pull_artifact(
+            _client(), "repo", "moving", tmp_path / "out",
+            platform=PlatformSelector.parse("linux/arm64"), download_options=options,
+        )
+    assert caught.value.reason == "subject-scope"
+    assert f"/v2/repo/blobs/{address(subject[2])}" not in registry.calls
+
+
+@native
+@pytest.mark.parametrize("mode", ["legacy", "serial", "pooled"])
+def test_selected_full_closure_budget_is_reserved_before_first_layer(tmp_path, mode):
+    """A later layer cannot reveal a known total-byte deficit after an earlier layer is received."""
+    config = json.dumps(PLATFORM).encode()
+    layers = (b"first layer", b"second layer")
+    leaf = document(config=edge(config, CONFIG), layers=[edge(raw) for raw in layers])
+    registry = _registry((leaf, config, *layers))
+    total = len(registry.root) + len(leaf) + len(config) + sum(map(len, layers))
+    options = {
+        "legacy": DownloadOptions.legacy(), "serial": DownloadOptions(concurrency=1),
+        "pooled": DownloadOptions(concurrency=3),
+    }[mode]
+    with (
+        patch.object(RegistryClient, "get", side_effect=registry.get),
+        pytest.raises(ArtifactSelectionError) as caught,
+    ):
+        pull_artifact(
+            _client(), "repo", "moving", tmp_path / "out",
+            platform=PlatformSelector.parse("linux/arm64"), download_options=options,
+            limits=ArtifactLimits(max_total_bytes=total - 1),
+        )
+    assert caught.value.reason == "subject-scope"
+    assert all(f"/v2/repo/blobs/{address(raw)}" not in registry.calls for raw in layers)

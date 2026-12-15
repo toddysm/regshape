@@ -303,6 +303,7 @@ def _prepare_selection(
     allowed: set[str] = set()
     visiting: set[str] = set()
     checked_manifests: set[str] = set()
+    closure: dict[str, Edge] = {}
     stack = [(root, content, 0, False)]
     while stack:
         current, current_content, depth, exiting = stack.pop()
@@ -314,6 +315,17 @@ def _prepare_selection(
             raise ArtifactSelectionError("subject-scope")
         if current.digest in checked_manifests:
             continue
+        parsed = current_content.parsed
+        if parsed is None or depth + 1 > scanner.limits.max_depth:
+            raise ArtifactSelectionError("subject-scope")
+        for closure_edge in (current, *parsed.children):
+            previous = closure.get(closure_edge.digest)
+            if previous is not None and (
+                previous.size != closure_edge.size or previous.media_type != closure_edge.media_type
+                or previous.document != closure_edge.document
+            ):
+                raise ArtifactSelectionError("subject-scope")
+            closure[closure_edge.digest] = closure_edge
         visiting.add(current.digest)
         allowed.add(current.digest)
         allowed.add(current_content.value["config"]["digest"])
@@ -356,6 +368,11 @@ def _prepare_selection(
         sources[digest] = source
     extra = [item for digest, item in scanner.cache.items() if digest not in allowed]
     extra_bytes = sum(item.edge.size for item in extra)
+    if (
+        extra_bytes + sum(item.size for item in closure.values()) > limits.max_total_bytes
+        or len(extra) + len(closure) > limits.max_objects
+    ):
+        raise ArtifactSelectionError("subject-scope")
     if extra_bytes >= limits.max_total_bytes or len(extra) >= limits.max_objects:
         raise ArtifactError("Selection metadata exhausts whole-pull budget")
     remaining = replace(
