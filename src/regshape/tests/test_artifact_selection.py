@@ -459,3 +459,38 @@ def test_existing_destination_rejects_before_selection_receipt(tmp_path):
         )
     assert registry.calls == []
     assert (output / "sentinel").read_bytes() == b"caller owned"
+
+
+@native
+@pytest.mark.parametrize("output_format", list(ArtifactFormat))
+@pytest.mark.parametrize("mode", ["legacy", "serial", "pooled"])
+def test_embedded_selected_manifest_needs_no_registry_copy(tmp_path, output_format, mode):
+    """Selected root retains inline data even when a preceding duplicate has no embedded body."""
+    image = _image()
+    root = document(children=[
+        edge(image[0], OCI_MANIFEST, platform=PLATFORM),
+        edge(
+            image[0], OCI_MANIFEST, platform=PLATFORM,
+            data=base64.b64encode(image[0]).decode(),
+        ),
+    ])
+    registry = Registry(root, {address(raw): raw for raw in image[1:]})
+    options = {
+        "legacy": DownloadOptions.legacy(), "serial": DownloadOptions(concurrency=1),
+        "pooled": DownloadOptions(concurrency=3),
+    }[mode]
+    with patch.object(RegistryClient, "get", side_effect=registry.get):
+        result = pull_artifact(
+            _client(), "repo", "moving", tmp_path / "out",
+            platform=PlatformSelector.parse("linux/arm64"), download_options=options,
+            output_format=output_format,
+        )
+    assert registry.calls == [
+        "/v2/repo/manifests/moving",
+        f"/v2/repo/blobs/{address(image[1])}", f"/v2/repo/blobs/{address(image[2])}",
+    ]
+    assert result.root.digest == address(image[0])
+    assert result.embedded_objects == 1
+    assert result.bytes_downloaded == len(image[1]) + len(image[2])
+    with snapshot_layout(tmp_path / "out") as snapshot:
+        assert snapshot.store.verify(address(image[0]), len(image[0]), cap=10000) == image[0]

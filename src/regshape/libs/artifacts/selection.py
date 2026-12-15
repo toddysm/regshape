@@ -25,7 +25,6 @@ from regshape.libs.artifacts.inspection import (
     _platform_fields,
     _platform_result,
     _Scanner,
-    _value_descriptor,
 )
 from regshape.libs.artifacts.models import ArtifactLimits
 from regshape.libs.artifacts.storage import ContentStore
@@ -260,7 +259,6 @@ def _prepare_selection(
             if item.descriptor["mediaType"] in INDEX_TYPES or item.match == FilterMatch.MATCH
         ))) if scanner.query.condition_count else all_platforms
         candidate = select_platform(discovery, platform)
-        chosen = candidate.manifest
         claims = _platform_fields(candidate.platform.to_dict())
         occurrences = candidate.occurrences
     else:
@@ -272,15 +270,17 @@ def _prepare_selection(
             raise ArtifactSelectionError("no-match")
         if len(candidates) != 1:
             raise ArtifactSelectionError("ambiguous", tuple(candidates))
-        digest, occurrence = next(iter(candidates.items()))
-        chosen = _value_descriptor(occurrence.descriptor)
+        digest = next(iter(candidates))
         occurrences = tuple(item for item in matched if item.descriptor["digest"] == digest)
         claims = {}
         for item in result.occurrences:
             if item.descriptor["digest"] != digest:
                 continue
             claims = _merge_claims(claims, _platform_fields(item.descriptor.get("platform", {})))
-    root = Edge(chosen.digest, chosen.size, chosen.media_type, True)
+    root_occurrence = next(
+        (item for item in occurrences if "data" in item.descriptor), occurrences[0],
+    )
+    root = descriptor(root_occurrence.descriptor, document=True)
     content, effective, evidence = _verified_image(scanner, root, claims)
     config = scanner.cache[content.value["config"]["digest"]].value
     if platform is not None and not _matches(effective, platform):
