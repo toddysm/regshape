@@ -401,8 +401,8 @@ def _walk_graph(
     :param _pass_id: Bind hooks to this pass across interleaved copying.
     :param _verified_blobs: Final private-store blob metadata checks instead of
         rereading incrementally hashed bytes; document/edge checks never skip.
-    :returns: Traversal records, not a claim that deferred content exists.
     :param _cached_blobs: Private previously received blobs accepted during planning.
+    :returns: Traversal records, not a claim that deferred content exists.
     """
     objects: dict[str, GraphObject] = {}
     heights: dict[str, int] = {}

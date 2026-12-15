@@ -124,6 +124,19 @@ def _matches(platform: Platform, selector: PlatformSelector) -> bool:
     return True
 
 
+def _possible_platform(value: dict[str, Any], selector: PlatformSelector) -> bool:
+    """Reject only known descriptor mismatches before a combined query reads deeper metadata."""
+    known = _platform_fields(value.get("platform", {}))
+    requested = {
+        "os": selector.os, "architecture": selector.architecture,
+        "variant": selector.variant, "os.version": selector.os_version,
+    }
+    return not any(
+        expected is not None and key in known and known[key] != expected
+        for key, expected in requested.items()
+    )
+
+
 def select_platform(
     discovery: PlatformDiscoveryResult, selector: PlatformSelector,
 ) -> PlatformCandidate:
@@ -159,8 +172,9 @@ def _selection_policy(
     """Validate selection policy locally and narrow every inherited metadata budget.
 
     Explicit metadata budgets cannot exceed the whole-pull byte limit. An
-    omitted budget is narrowed automatically. A config cap alone never changes
-    an unfiltered full-graph pull.
+    omitted budget is narrowed automatically. Supplying InspectionLimits passes
+    its entire policy, including the default aggregate limit, not a partial
+    override. Selection-only policy requires a selector or nonempty filters.
     """
     if platform is not None and not isinstance(platform, PlatformSelector):
         raise ValueError("platform must be PlatformSelector")
@@ -250,6 +264,9 @@ def _prepare_selection(
     Return the selected root, attribution, cached receipt sources and graph
     budgets reduced by discovery-only metadata. No layers are received here.
     """
+    if platform is not None and scanner.query.condition_count:
+        selected_platform = platform
+        scanner.candidate_filter = lambda value: _possible_platform(value, selected_platform)
     source_root = scanner.root(reference)
     scanner.walk(source_root)
     result = _scan_result(scanner, source_root, reference)
@@ -302,6 +319,7 @@ def _prepare_selection(
     )
     root = descriptor(root_occurrence.descriptor, document=True)
     content, effective, evidence = _verified_image(scanner, root, claims)
+    has_subject = "subject" in content.value
     config = scanner.cache[content.value["config"]["digest"]].value
     if platform is not None and not _matches(effective, platform):
         raise ArtifactSelectionError("config-mismatch")
@@ -373,7 +391,9 @@ def _prepare_selection(
         len(item.parsed.children) for digest, item in scanner.cache.items()
         if item.parsed is not None and digest not in scanner.walked_documents
     ) > scanner.limits.max_edges:
-        raise ArtifactSelectionError("subject-scope")
+        if has_subject:
+            raise ArtifactSelectionError("subject-scope")
+        raise ArtifactError("Selection metadata exceeds max_edges")
     sources: dict[str, str] = {}
     for digest in allowed:
         filename, source = scanner.files[digest]
@@ -384,11 +404,14 @@ def _prepare_selection(
         sources[digest] = source
     extra = [item for digest, item in scanner.cache.items() if digest not in allowed]
     extra_bytes = sum(item.edge.size for item in extra)
-    if (
-        extra_bytes + sum(item.size for item in closure.values()) > limits.max_total_bytes
-        or len(extra) + len(closure) > limits.max_objects
-    ):
-        raise ArtifactSelectionError("subject-scope")
+    if extra_bytes + sum(item.size for item in closure.values()) > limits.max_total_bytes:
+        if has_subject:
+            raise ArtifactSelectionError("subject-scope")
+        raise ArtifactError("Selected closure exceeds max_total_bytes")
+    if len(extra) + len(closure) > limits.max_objects:
+        if has_subject:
+            raise ArtifactSelectionError("subject-scope")
+        raise ArtifactError("Selected closure exceeds max_objects")
     if extra_bytes >= limits.max_total_bytes or len(extra) >= limits.max_objects:
         raise ArtifactError("Selection metadata exhausts whole-pull budget")
     remaining = replace(

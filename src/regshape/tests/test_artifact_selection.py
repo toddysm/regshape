@@ -401,12 +401,12 @@ def test_source_and_selected_edges_share_one_invocation_budget(tmp_path):
     """Discovery-only index edges and later chosen-image edges cannot each spend the full cap."""
     image = _image()
     registry = _registry(image)
-    with pytest.raises(ArtifactSelectionError) as caught:
+    with pytest.raises(ArtifactError, match="max_edges") as caught:
         pull_artifact(
             registry, "repo", "moving", tmp_path / "out", platform=PlatformSelector.parse("linux/arm64"),
             limits=ArtifactLimits(max_edges=3),
         )
-    assert caught.value.reason == "subject-scope"
+    assert type(caught.value) is ArtifactError
     assert f"/v2/repo/blobs/{address(image[2])}" not in registry.calls
 
 
@@ -645,14 +645,14 @@ def test_selected_full_closure_budget_is_reserved_before_first_layer(tmp_path, m
     }[mode]
     with (
         patch.object(RegistryClient, "get", side_effect=registry.get),
-        pytest.raises(ArtifactSelectionError) as caught,
+        pytest.raises(ArtifactError, match="max_total_bytes") as caught,
     ):
         pull_artifact(
             _client(), "repo", "moving", tmp_path / "out",
             platform=PlatformSelector.parse("linux/arm64"), download_options=options,
             limits=ArtifactLimits(max_total_bytes=total - 1),
         )
-    assert caught.value.reason == "subject-scope"
+    assert type(caught.value) is ArtifactError
     assert all(f"/v2/repo/blobs/{address(raw)}" not in registry.calls for raw in layers)
 
 
@@ -697,3 +697,66 @@ def test_subject_verification_retains_source_index_platform_claims(tmp_path, pol
     assert f"/v2/repo/blobs/{address(image[2])}" not in registry.calls
     assert f"/v2/repo/blobs/{address(subject[2])}" not in registry.calls
     assert not (tmp_path / "out").exists()
+
+
+@native
+def test_combined_platform_filter_skips_known_other_platform_metadata(tmp_path):
+    """Conclusive descriptor rejection prevents unrelated missing manifests/configs from blocking a pull."""
+    image = _image(author="wanted")
+    other = _image({"os": "linux", "architecture": "amd64"}, author="wanted")
+    root = document(children=[
+        edge(image[0], OCI_MANIFEST, platform=PLATFORM),
+        edge(other[0], OCI_MANIFEST, platform={"os": "linux", "architecture": "amd64"}),
+    ])
+    registry = Registry(root, {address(raw): raw for raw in image})
+    result = pull_artifact(
+        registry, "repo", "moving", tmp_path / "out",
+        platform=PlatformSelector.parse("linux/arm64"),
+        filters=compile_filters(['config.author == "wanted"']),
+    )
+    assert result.root.digest == address(image[0])
+    assert f"/v2/repo/manifests/{address(other[0])}" not in registry.calls
+    assert f"/v2/repo/blobs/{address(other[1])}" not in registry.calls
+
+
+@native
+def test_explicit_inspection_policy_includes_its_default_total(tmp_path):
+    """A full explicit policy never silently widens or overrides the caller's whole-pull ceiling."""
+    limits = ArtifactLimits(max_total_bytes=32 * 1024 * 1024)
+    with pytest.raises(ValueError, match="Metadata byte budget"):
+        preflight_artifact_pull(
+            "registry.example", "repo", "moving", tmp_path / "out", limits=limits,
+            platform=PlatformSelector.parse("linux/arm64"),
+            inspection_limits=InspectionLimits(max_config_bytes=1024 * 1024),
+        )
+    preflight_artifact_pull(
+        "registry.example", "repo", "moving", tmp_path / "out", limits=limits,
+        platform=PlatformSelector.parse("linux/arm64"),
+        inspection_limits=InspectionLimits(
+            max_total_bytes=limits.max_total_bytes, max_config_bytes=1024 * 1024,
+        ),
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+@native
+@pytest.mark.parametrize("with_platform", [False, True])
+def test_required_subject_reuses_inline_data_from_filtered_occurrence(tmp_path, with_platform):
+    """A filtered descriptor cannot hide verified bytes needed by the chosen image's subject."""
+    subject = _image(layer=b"subject layer")
+    image = _image(subject=edge(subject[0], OCI_MANIFEST))
+    root = document(children=[
+        edge(image[0], OCI_MANIFEST, platform=PLATFORM, annotations={"chosen": "yes"}),
+        edge(
+            subject[0], OCI_MANIFEST, platform=PLATFORM,
+            data=base64.b64encode(subject[0]).decode(),
+        ),
+    ])
+    registry = Registry(root, {address(raw): raw for raw in (*image, *subject[1:])})
+    result = pull_artifact(
+        registry, "repo", "moving", tmp_path / "out",
+        platform=PlatformSelector.parse("linux/arm64") if with_platform else None,
+        filters=compile_filters(['descriptor.annotations["chosen"] == "yes"']),
+    )
+    assert result.manifests == 2
+    assert f"/v2/repo/manifests/{address(subject[0])}" not in registry.calls

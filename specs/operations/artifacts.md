@@ -197,6 +197,15 @@ whole-pull policy; an explicit metadata total above the whole-pull total raises
 policies require a selector or nonempty filter; preflight checks them locally
 without registry receipt.
 
+An explicitly supplied `InspectionLimits` is a complete policy, not a partial
+override: its default 64 MiB total still applies when only `max_config_bytes`
+was written in the constructor. With a 32 MiB whole-pull limit, pass
+`InspectionLimits(max_total_bytes=32*1024*1024, max_config_bytes=1024*1024)`
+to narrow the config cap to 1 MiB. The library cannot distinguish an omitted
+constructor argument from an explicitly chosen default value and never silently
+ignores a supplied total. Omitting the entire inspection policy narrows its
+default total automatically.
+
 On selection, `result.source` and `resolved_reference` identify the queried root,
 while `root` identifies the selected output image. Nullable `result.selection`
 records source/selected descriptors, requested selector, filter count, effective
@@ -441,7 +450,9 @@ diagnostic/result sink exceptions retain their original identity.
 `ArtifactPullResult` is returned only after complete publication. Its frozen
 fields are `source`, `resolved_reference`, `root`, `output_path`, `output_format`,
 `indexes`, `manifests`, `blobs`, `downloaded_objects`, `embedded_objects`,
-`reused_references`, `bytes_downloaded`, and `bytes_stored`. `root` retains the
+`reused_references`, `bytes_downloaded`, `bytes_stored`, and nullable `selection`.
+`selection` is an `ArtifactSelectionResult` only for explicit selected pulls.
+`root` retains the
 existing mutable `Descriptor` value type. Counts are unique addresses except
 reused references. Byte counts exclude generated metadata and unsuccessful
 attempts; downloaded bytes also exclude embedded data.
@@ -449,7 +460,9 @@ attempts; downloaded bytes also exclude embedded data.
 `output_format` is `ArtifactFormat`; all counters are integers. JSON uses
 `root.to_dict()` (camel-case descriptor wire keys) and `output_format.value`.
 The [exact field table](../cli/artifact.md#completed-output) includes all
-thirteen fields; there is no partial result on failure.
+thirteen default serialized fields; the fourteenth SDK field, `selection`, is
+omitted from default serialization and added only for selected pulls. There is
+no partial result on failure.
 
 ## Safe storage and snapshot consumers
 

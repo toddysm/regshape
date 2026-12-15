@@ -286,14 +286,17 @@ class _Scanner:
         query: FilterQuery, platforms: bool, staging: SafeDirectory, staging_path: Path,
         observers: _Observers, report: PullReport, download_options: DownloadOptions | None = None,
         *, retain_files: bool = False,
+        candidate_filter: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
-        """Borrow active contexts and optionally retain verified metadata files for selected pulls."""
+        """Borrow contexts, optional retained files and a conclusive cheap candidate predicate."""
         self.client, self.repo, self.limits, self.query = client, repo, limits, query
         self.platforms, self.staging, self.staging_path = platforms, staging, staging_path
         self.observers, self.report = observers, report
         self.download_options = download_options
         self.retain_files = retain_files
+        self.candidate_filter = candidate_filter
         self.files: dict[str, tuple[str, str]] = {}
+        self.embedded: dict[str, Edge] = {}
         self.cache: dict[str, _Content] = {}
         self.addresses: dict[str, tuple[int, str]] = {}
         self.total_bytes = 0
@@ -349,6 +352,8 @@ class _Scanner:
             for child in parsed.children:
                 self.reserve(child)
                 self.inline(child)
+                if child.data is not None:
+                    self.embedded.setdefault(child.digest, child)
             for child in value.get("manifests", ()):
                 if "platform" in child:
                     _platform(child["platform"])
@@ -363,6 +368,8 @@ class _Scanner:
         """
         if edge.digest in self.cache:
             return self.cache[edge.digest]
+        if edge.data is None and edge.digest in self.embedded:
+            edge = replace(edge, data=self.embedded[edge.digest].data)
         inline = self.inline(edge)
         cap = self.limits.max_manifest_bytes if edge.document else self.limits.max_config_bytes
         if edge.size > cap:
@@ -474,6 +481,8 @@ class _Scanner:
                 states["manifest"] = states["config"] = "not-applicable"
             elif edge.media_type in MANIFEST_TYPES:
                 match = self.query.evaluate(descriptor=value)
+                if self.candidate_filter is not None and not self.candidate_filter(value):
+                    match = FilterMatch.NO_MATCH
                 if match == FilterMatch.UNRESOLVED or not path:
                     content = self.receive(edge)
                     manifest = content.value
