@@ -34,6 +34,9 @@ from regshape.libs.artifacts.graph import (
     Edge,
     parse_document,
 )
+from regshape.libs.artifacts.graph import (
+    descriptor as validate_descriptor,
+)
 from regshape.libs.artifacts.inspection import _Content, _Scanner
 from regshape.libs.artifacts.operations import _Observers
 from regshape.libs.artifacts.storage import SafeDirectory
@@ -250,6 +253,37 @@ def test_reused_embedded_indexes_have_constant_decode_work(private_staging, repe
     assert len(registry.calls) == 2
     # One descriptor claim verification and one first-use decode, independent of paths.
     assert sum(len(call.args[0]) for call in decode.call_args_list) == 2 * len(base64.b64encode(child))
+
+
+@native
+@pytest.mark.parametrize("repetitions", [1, 512])
+def test_cached_index_expansion_reuses_validated_descriptor_claims(private_staging, repetitions):
+    """Heavy descriptor maps are validated once, not once per expanded path; subjects stay untraversed."""
+    leaf, _ = _image()
+    annotations = {f"key-{ordinal}": "value" for ordinal in range(16_384)}
+    claim = edge(leaf, OCI_MANIFEST, annotations=annotations)
+    parent = _index([claim], subject=edge(b"unreceived subject", OCI_MANIFEST))
+    root = _index([edge(parent, OCI_INDEX) for _ in range(repetitions)])
+    registry = _registry(root, parent)
+    with (
+        patch("regshape.libs.artifacts.graph.descriptor", wraps=validate_descriptor) as parsed,
+        patch("regshape.libs.artifacts.inspection.descriptor", wraps=validate_descriptor) as expanded,
+    ):
+        result = inspect_artifact(registry, "repo", "moving")
+    checked_pairs = sum(
+        len(call.args[0].get("annotations", {}))
+        for call in (*parsed.call_args_list, *expanded.call_args_list)
+    )
+    assert checked_pairs == len(annotations)
+    assert result.complete and result.matching_references == (f"registry.example/repo@{address(leaf)}",)
+    assert [item.path for item in result.occurrences if item.match == FilterMatch.MATCH] == [
+        (ordinal, 0) for ordinal in range(repetitions)
+    ]
+    assert all(
+        item.descriptor == claim and item.parent_digest == address(parent) and item.ordinal == 0
+        for item in result.occurrences if item.match == FilterMatch.MATCH
+    )
+    assert registry.calls == ["/v2/repo/manifests/moving", f"/v2/repo/manifests/{address(parent)}"]
 
 
 @native

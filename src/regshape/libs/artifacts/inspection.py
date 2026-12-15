@@ -429,7 +429,12 @@ class _Scanner:
         self.issues.append(InspectionIssue(code, message, edge.digest, path))
 
     def walk(self, root: _Content) -> None:
-        """Depth-first source-order index walk; structural validation never follows query rejection."""
+        """Expand cached validated edges in source order without repeating descriptor validation.
+
+        Original wire claims and paths remain occurrence-specific; subject edges
+        have no ordinal and are never traversed. Structural acceptance precedes
+        query rejection, even for cached content.
+        """
         wire: dict[str, Any] = {
             "mediaType": root.edge.media_type, "digest": root.edge.digest, "size": root.edge.size,
         }
@@ -484,13 +489,13 @@ class _Scanner:
                 if edge.media_type in INDEX_TYPES:
                     children = content.value["manifests"]
                     lineage = (*ancestors, edge.digest)
-                    for ordinal in range(len(children) - 1, -1, -1):
-                        child = children[ordinal]
-                        child_edge = descriptor(
-                            child, document=child["mediaType"] in INDEX_TYPES + MANIFEST_TYPES,
-                            ordinal=ordinal,
-                        )
-                        stack.append((child_edge, child, edge.digest, (*path, ordinal), lineage))
+                    for child_edge in reversed(content.parsed.children):
+                        if child_edge.ordinal is None:
+                            continue
+                        ordinal = child_edge.ordinal
+                        stack.append((
+                            child_edge, children[ordinal], edge.digest, (*path, ordinal), lineage,
+                        ))
 
 
 def _exclusion(
