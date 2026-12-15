@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import pytest
 import requests
 
-from regshape.libs.artifacts import ArtifactPhase, pull_artifact
+from regshape.libs.artifacts import ArtifactPhase, compile_filters, inspect_artifact, pull_artifact
 from regshape.libs.artifacts.graph import OCI_INDEX, OCI_MANIFEST
 from regshape.libs.blobs import BlobDownload, DownloadOptions, get_blob, get_blobs
 from regshape.libs.blobs._download_worker import _BlobOutput
@@ -91,6 +91,38 @@ def _assets(report):
     groups = [group for group in report.iter_groups() if group.category == "asset"]
     assert len({group.digest for group in groups}) == len(groups)
     return {group.digest: group for group in groups}
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_inspection_reports_only_actual_metadata_receipts(monkeypatch, reports, network, legacy):
+    """Inspection borrows real authentication/transport attribution without requesting layers or subjects."""
+    config = b'{"os":"linux","architecture":"arm64"}'
+    leaf = document(
+        config=edge(config, OCI_IMAGE_CONFIG), layers=[edge(b"unreceived layer")],
+        subject=edge(b"unreceived subject", OCI_MANIFEST),
+    )
+    root = document(children=[
+        edge(leaf, OCI_MANIFEST, platform={"os": "linux", "architecture": "arm64"}),
+        edge(leaf, OCI_MANIFEST, platform={"os": "windows", "architecture": "arm64"}),
+    ])
+    _registry(monkeypatch, network, root, {address(leaf): leaf, address(config): config})
+    with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+        result = inspect_artifact(
+            _client(), "repo", "moving",
+            query=compile_filters(['descriptor.platform.os == "linux"', 'config.os == "linux"']),
+            download_options=DownloadOptions.legacy() if legacy else DownloadOptions(),
+        )
+    report, rows, calls = _result(reports, network)
+    groups = _assets(report)
+    assert result.complete and len(result.matching_references) == 1
+    assert len(rows) == len(calls) == 3
+    assert report.operation.name == "artifact inspect" and report.operation.outcome == "succeeded"
+    assert {digest for digest, group in groups.items() if group.verified} == {
+        address(root), address(leaf), address(config),
+    }
+    assert report.summary.verified_download_bytes == sum(map(len, (root, leaf, config)))
+    assert groups[address(config)].kind == "config"
+    assert len(list(report.iter_references(groups[address(leaf)].id))) == 2
 
 
 @pytest.mark.parametrize("concurrency", [0, 1, 3])
