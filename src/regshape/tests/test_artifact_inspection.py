@@ -437,6 +437,24 @@ def test_platform_duplicates_normalization_optional_unknowns_and_conflicts(priva
 
 
 @native
+@pytest.mark.parametrize("reverse", [False, True])
+def test_partial_platform_occurrences_preserve_all_compatible_evidence(private_staging, reverse):
+    """Partial claims contribute provenance/optional fields in either order without erasing incompleteness."""
+    leaf, _ = _image()
+    platforms = [{"os": "linux", "architecture": "arm64"}, {"variant": "v8"}]
+    if reverse:
+        platforms.reverse()
+    registry = _registry(_index([edge(leaf, OCI_MANIFEST, platform=value) for value in platforms]))
+    result = discover_platforms(registry, "repo", "moving")
+    candidate, = result.platforms
+    assert not result.complete and result.issues[0].code == "indexed-platform-incomplete"
+    assert candidate.platform.to_dict() == {"os": "linux", "architecture": "arm64", "variant": "v8"}
+    assert [item.path for item in candidate.occurrences] == [(0,), (1,)]
+    assert [item.descriptor["platform"] for item in candidate.occurrences] == platforms
+    assert len(registry.calls) == 1
+
+
+@native
 def test_platform_exclusions_and_unknown_optional_fields(private_staging):
     """Known attestations, non-images and unknown media types remain explicit non-candidates."""
     leaf, config = _image()

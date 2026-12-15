@@ -506,7 +506,8 @@ def _merge_claims(first: dict[str, Any], following: dict[str, Any]) -> dict[str,
 
 def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResult:
     """Project the shared walk into typed candidates/exclusions without any further I/O."""
-    candidates: dict[str, PlatformCandidate] = {}
+    candidate_occurrences: dict[str, list[MetadataOccurrence]] = {}
+    usable: set[str] = set()
     claims: dict[str, dict[str, Any]] = {}
     excluded: dict[tuple[str, str], PlatformExclusion] = {}
     issues = list(result.issues)
@@ -530,6 +531,7 @@ def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResul
         fields = _platform_fields(
             value.get("platform", {}) if indexed else occurrence.config or {},
         )
+        candidate_occurrences.setdefault(digest, []).append(occurrence)
         claims[digest] = _merge_claims(claims.get(digest, {}), fields)
         platform = _platform(fields)
         if platform is None:
@@ -538,17 +540,18 @@ def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResul
                 "indexed-platform-incomplete" if indexed else "config-platform-incomplete",
                 "Image platform lacks required OS or architecture", digest, occurrence.path,
             ))
-            continue
-        previous = candidates.get(digest)
-        candidates[digest] = PlatformCandidate(
-            _value_descriptor(value),
-            Platform.from_dict(claims[digest]),
-            "index-descriptor" if indexed else "config",
-            (*previous.occurrences, occurrence) if previous is not None else (occurrence,),
+        else:
+            usable.add(digest)
+    candidates = tuple(
+        PlatformCandidate(
+            _value_descriptor(occurrences[0].descriptor), Platform.from_dict(claims[digest]),
+            "index-descriptor" if occurrences[0].path else "config", tuple(occurrences),
         )
+        for digest, occurrences in candidate_occurrences.items() if digest in usable
+    )
     return PlatformDiscoveryResult(
         result.source, result.resolved_reference, result.root, complete,
-        tuple(candidates.values()), tuple(excluded.values()), tuple(issues),
+        candidates, tuple(excluded.values()), tuple(issues),
     )
 
 
