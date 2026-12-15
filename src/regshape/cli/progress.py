@@ -40,6 +40,15 @@ from regshape.libs.validation import (
 
 logger = logging.getLogger(__name__)
 
+_DOWNLOAD_COLORS = {
+    "index": "bright_magenta",
+    "manifest": "bright_cyan",
+    "config": "bright_yellow",
+    "layer": "bright_blue",
+    "blob": "bright_blue",
+    "content": "bright_blue",
+}
+
 
 def _redirect_stderr_handlers(
     source: IO[str], destination: IO[str],
@@ -1223,11 +1232,11 @@ class ProgressDisplay:
         """Style kind/digest and opt-in work/status after visible-width accounting."""
         if not self._color or not event.column_layout:
             return text
-        color = (
-            "bright_magenta" if event.label == "Index" else
-            "bright_cyan" if event.label == "Manifest" else
-            "bright_yellow" if event.role == "config" else "bright_blue"
-        )
+        color = _DOWNLOAD_COLORS[
+            "index" if event.label == "Index" else
+            "manifest" if event.label == "Manifest" else
+            "config" if event.role == "config" else "blob"
+        ]
         spans: list[tuple[int, int, str]] = []
         if text.startswith(event.label):
             spans.append((0, len(event.label), color))
