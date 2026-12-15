@@ -34,7 +34,6 @@ from regshape.libs.artifacts.graph import (
 from regshape.libs.artifacts.models import ArtifactLimits, ArtifactProgressCallback
 from regshape.libs.artifacts.operations import _Observers, _registry
 from regshape.libs.artifacts.storage import SafeDirectory
-from regshape.libs.blobs.batch import _coordinated, _guard_observer
 from regshape.libs.blobs.download import (
     DownloadOptions,
     DownloadStatus,
@@ -562,6 +561,9 @@ def _inspect(
     finish: Callable[[ArtifactInspectionResult], _Result],
 ) -> _Result:
     """Validate before effects and own report/transport/private-staging through all receipt/cleanup."""
+    # Batch imports artifact models during package initialization.
+    from regshape.libs.blobs.batch import _coordinated, _guard_observer
+
     budget = InspectionLimits() if limits is None else limits
     if not isinstance(budget, InspectionLimits):
         raise ValueError("limits must be InspectionLimits")  # noqa: TRY004 - public validation contract
