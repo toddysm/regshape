@@ -17,10 +17,12 @@ import threading
 import time
 from collections import Counter
 from contextlib import contextmanager
+from functools import wraps
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -48,7 +50,8 @@ from regshape.libs.artifacts.inspection import _Content, _Scanner
 from regshape.libs.artifacts.selection import _prepare_selection
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.blobs import DownloadOptions
-from regshape.libs.errors import ArtifactError
+from regshape.libs.errors import ArtifactError, FilterValidationError
+from regshape.libs.layout import push_layout
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.tests.artifact_fixtures import address, edge
 from regshape.tests.test_artifact_options import runner as runner  # noqa: PLC0414
@@ -57,6 +60,16 @@ from regshape.tests.test_manifest_cli_progress import reset_telemetry as reset_t
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="Existing native receipt requires POSIX")
 CONFIG = "application/vnd.oci.image.config.v1+json"
 LAYER = "application/vnd.oci.image.layer.v1.tar"
+
+
+def _record(observation):
+    """Emit measured scalars and optionally retain JSON Lines in the CI-owned artifact path."""
+    encoded = json.dumps(observation, sort_keys=True)
+    print(encoded)
+    destination = os.environ.get("REGSHAPE_METADATA_OBSERVATIONS")
+    if destination:
+        with open(destination, "a", encoding="utf-8") as output:
+            output.write(encoded + "\n")
 
 
 def _json(value, size=None):
@@ -85,7 +98,11 @@ def _tar(index):
 
 
 def _graph(count, *, depth=1, padded=False, layers=1, unique_platform=False, config_sizes=None):
-    """Build flat/depth-eight metadata or a complete equal-payload multi-platform graph."""
+    """Build bounded metadata or a complete equal-payload multi-platform graph.
+
+    Padded profiles intentionally omit layer bodies so any layer request fails.
+    ``layers=0`` plus config_sizes builds layer-free exact-size metadata graphs.
+    """
     layer_values = [_tar(i) for i in range(max(count if unique_platform else layers, 1))]
     objects = {}
     configs, manifests, payload_ids = [], [], set()
@@ -138,6 +155,12 @@ class _WireRegistry:
         self.condition = threading.Condition()
         self.active = 0
         self.move_after_root = None
+        self.completed_responses = 0
+        self.stored = {}
+        self.references = {}
+        self.documents = []
+        self.uploads = 0
+        self.drop_paths = set()
 
     def reset(self):
         """Reset completed-operation counters, never a live request or invocation cache."""
@@ -146,6 +169,7 @@ class _WireRegistry:
             self.paths.clear()
             self.body_bytes.clear()
             self.header_bytes.clear()
+            self.completed_responses = 0
 
     def snapshot(self):
         """Wait for response bookkeeping and return immutable aggregate copies."""
@@ -156,6 +180,22 @@ class _WireRegistry:
     def __enter__(self):
         """Start only a private loopback endpoint, with no external network or credentials."""
         owner = self
+
+        def tracked(method):
+            """Record every parsed HTTP attempt before any body read or response write can fail."""
+            @wraps(method)
+            def invoke(handler):
+                """Keep failed requests observable and always settle the bookkeeping condition."""
+                with owner.condition:
+                    owner.active += 1
+                    owner.paths.append(handler.path)
+                try:
+                    return method(handler)
+                finally:
+                    with owner.condition:
+                        owner.active -= 1
+                        owner.condition.notify_all()
+            return invoke
 
         class Handler(BaseHTTPRequestHandler):
             """Serve byte-exact manifests/blobs and retain actual successful response writes."""
@@ -170,32 +210,86 @@ class _WireRegistry:
             def log_message(self, _format, *_args):
                 """Suppress access-log noise; HTTP status, paths and bytes remain explicit assertions."""
 
+            @tracked
             def do_GET(self):
                 """Serve the moving tag or one content address without discovery shortcuts."""
+                if self.path in owner.drop_paths:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    self.close_connection = True
+                    return
+                reference = self.path.rsplit("/", 1)[-1]
+                raw = owner.root if reference == "moving" else owner.graph["objects"].get(reference)
+                status = 200 if raw is not None else 404
+                raw = raw if raw is not None else b'{"errors":[{"code":"BLOB_UNKNOWN"}]}'
+                self._respond(status, raw, {
+                    "Content-Type": "application/json" if "/manifests/" in self.path else "application/octet-stream",
+                    "Docker-Content-Digest": address(raw),
+                })
                 with owner.condition:
-                    owner.active += 1
-                try:
-                    reference = self.path.rsplit("/", 1)[-1]
-                    raw = owner.root if reference == "moving" else owner.graph["objects"].get(reference)
-                    status = 200 if raw is not None else 404
-                    raw = raw if raw is not None else b'{"errors":[{"code":"BLOB_UNKNOWN"}]}'
-                    self.send_response(status)
-                    self.send_header("Content-Length", str(len(raw)))
-                    self.send_header("Content-Type", "application/json" if "/manifests/" in self.path else "application/octet-stream")
-                    self.send_header("Docker-Content-Digest", address(raw))
-                    header_size = sum(map(len, self._headers_buffer)) + 2
-                    self.end_headers()
-                    assert self.wfile.write(raw) == len(raw)
-                    with owner.condition:
-                        owner.paths.append(self.path)
-                        owner.body_bytes[self.path] += len(raw)
-                        owner.header_bytes[self.path] += header_size
-                        if reference == "moving" and owner.move_after_root is not None:
-                            owner.root = owner.move_after_root
-                finally:
-                    with owner.condition:
-                        owner.active -= 1
-                        owner.condition.notify_all()
+                    if reference == "moving" and owner.move_after_root is not None:
+                        owner.root = owner.move_after_root
+
+            def _respond(self, status, raw=b"", headers=None, *, head=False):
+                """Count completed response bytes separately from entry-time request attempts."""
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(raw)))
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
+                header_size = sum(map(len, self._headers_buffer)) + 2
+                self.end_headers()
+                body = b"" if head else raw
+                assert self.wfile.write(body) == len(body)
+                with owner.condition:
+                    owner.body_bytes[self.path] += len(body)
+                    owner.header_bytes[self.path] += header_size
+                    owner.completed_responses += 1
+
+            @tracked
+            def do_HEAD(self):
+                """Answer actual destination existence checks without inventing uploaded data."""
+                digest = urlsplit(self.path).path.rsplit("/", 1)[-1]
+                raw = owner.stored.get(digest)
+                self._respond(
+                    200 if raw is not None else 404, raw or b"",
+                    {"Docker-Content-Digest": digest} if raw is not None else None, head=True,
+                )
+
+            @tracked
+            def do_POST(self):
+                """Create a bounded monolithic-upload location for the actual push implementation."""
+                assert int(self.headers.get("Content-Length", "0")) == 0
+                owner.uploads += 1
+                self._respond(202, headers={"Location": f"/v2/dest/blobs/uploads/{owner.uploads}"})
+
+            @tracked
+            def do_PUT(self):
+                """Accept original blobs/manifests and reject missing document dependencies."""
+                length = int(self.headers.get("Content-Length", "0"))
+                assert 0 <= length <= 1024**2
+                raw = self.rfile.read(length)
+                assert len(raw) == length
+                parsed = urlsplit(self.path)
+                reference = parsed.path.rsplit("/", 1)[-1]
+                if "/manifests/" in parsed.path:
+                    body = json.loads(raw)
+                    dependencies = body.get("layers", []) + body.get("manifests", [])
+                    if "config" in body:
+                        dependencies.append(body["config"])
+                    if "subject" in body:
+                        dependencies.append(body["subject"])
+                    assert all(item["digest"] in owner.stored for item in dependencies)
+                    digest = address(raw)
+                    if ":" in reference:
+                        assert digest == reference
+                    owner.stored[digest] = raw
+                    owner.references[reference] = digest
+                    owner.documents.append((reference, raw))
+                    self._respond(201, headers={"Docker-Content-Digest": digest})
+                else:
+                    digest = parse_qs(parsed.query)["digest"][0]
+                    assert address(raw) == digest
+                    owner.stored[digest] = raw
+                    self._respond(201, headers={"Docker-Content-Digest": digest})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
@@ -253,12 +347,16 @@ def test_sized_metadata_profiles_bound_receipts_and_observed_bytes(depth, level)
     assert sum(map(len, graph["indexes"])) <= 1024**2
     assert max(map(len, (*graph["configs"], *graph["manifests"]))) <= 16384
     assert sum(bodies.values()) <= 17 * 1024**2
-    print(json.dumps({
+    assert len(paths) == server.completed_responses
+    _record({
         "profile": f"{level}-depth-{depth}", "leaves": 512, "conditions": 64,
         "requests": len(paths), "metadata_bytes": sum(bodies.values()),
         "http_response_bytes": sum(bodies.values()) + sum(headers.values()),
         "elapsed_seconds": elapsed,
-    }, sort_keys=True))
+        "occurrence_count": len(result.occurrences), "issue_count": len(result.issues),
+        "matching_reference_count": len(result.matching_references),
+        "unique_request_count": len(set(paths)),
+    })
 
 
 @pytest.mark.parametrize("output_format", list(ArtifactFormat))
@@ -309,22 +407,31 @@ def test_observed_selected_payload_savings_and_exact_closure(tmp_path, output_fo
         with tarfile.open(tmp_path / "selected", "r:gz") as archive:
             assert set(archive.getnames()) == expected_paths
     assert full.bytes_stored > selected.bytes_stored
-    print(json.dumps({
+    _record({
         "selected_payload_bytes": selected_payload, "full_payload_bytes": full_payload,
         "payload_reduction_percent": 100 * (full_payload - selected_payload) / full_payload,
         "full_http_response_bytes": sum(full_bodies.values()) + sum(full_headers.values()),
         "selected_http_response_bytes": sum(bodies.values()) + sum(headers.values()),
         "source_only_metadata_bytes": selected.selection.metadata_bytes,
         "physical_retry_count": len(paths) - len(set(paths)),
-    }, sort_keys=True))
+    })
 
 
-def test_exact_default_64mib_metadata_receipt_and_one_byte_failure():
+def test_exact_default_64mib_metadata_receipt_and_one_byte_failure(tmp_path):
     """Actually receive exactly 64 MiB once per address, then reject a one-byte-smaller override."""
     target = 64 * 1024**2
     sizes = [16 * 1024**2] * 4
     for _ in range(3):
         graph = _graph(4, layers=0, config_sizes=sizes)
+        old_root = graph["root"]
+        root_body = json.loads(old_root)
+        root_body["manifests"].append({
+            **root_body["manifests"][0], "annotations": {"alias": "same-address"},
+        })
+        graph["root"] = _json(root_body)
+        del graph["objects"][address(old_root)]
+        graph["objects"][address(graph["root"])] = graph["root"]
+        graph["indexes"] = [graph["root"]]
         total = sum(map(len, graph["objects"].values()))
         if total == target:
             break
@@ -336,8 +443,17 @@ def test_exact_default_64mib_metadata_receipt_and_one_byte_failure():
         )
         paths, bodies, _ = server.snapshot()
         assert result.complete and len(result.matching_references) == 4
+        assert len(result.occurrences) == 6
         assert len(paths) == 9 and sum(bodies.values()) == target
         del result
+        server.reset()
+        selected = pull_artifact(
+            server.client(), "repo", "moving", tmp_path / "selected",
+            filters=compile_filters(['config.author == "candidate-000"']),
+        )
+        selected_paths, selected_bodies, _ = server.snapshot()
+        assert len(selected_paths) == 9 and sum(selected_bodies.values()) == target
+        assert selected.bytes_stored + selected.selection.metadata_bytes == target
         server.reset()
         with pytest.raises(ArtifactError, match="max_total_bytes"):
             inspect_artifact(
@@ -363,7 +479,13 @@ def test_live_utf8_and_condition_boundaries_fail_before_effects(runner):
             server.client(), "repo", "moving", query=compile_filters(["descriptor.size > 0"] * 64),
         )
         assert len(result.matching_references) == 1 and len(server.snapshot()[0]) == 1
-        for conditions in ([exact + " "], ["descriptor.size > 0"] * 65):
+        for conditions, reason, index, offset in (
+            ([exact + " "], "byte-limit", 1, 65537),
+            (["descriptor.size > 0"] * 65, "count-limit", 65, 1),
+        ):
+            with pytest.raises(FilterValidationError) as caught:
+                compile_filters(conditions)
+            assert (caught.value.reason, caught.value.condition_index, caught.value.byte_offset) == (reason, index, offset)
             with (
                 patch("regshape.cli.inspection.RegistryClient") as client,
                 patch("regshape.cli.telemetry.telemetry_session") as telemetry,
@@ -374,6 +496,7 @@ def test_live_utf8_and_condition_boundaries_fail_before_effects(runner):
                 failed = runner.invoke(regshape, args)
             assert failed.exit_code == 2 and failed.stdout == ""
             assert "private-" not in failed.stderr and "hidden" not in failed.stderr
+            assert f"condition {index} at byte {offset}" in failed.stderr
             client.assert_not_called()
             telemetry.assert_not_called()
             assert len(server.snapshot()[0]) == 1
@@ -573,3 +696,64 @@ def test_wire_unknown_required_config_never_becomes_empty_cli_success(runner):
         assert command.exit_code == 1 and command.stdout == ""
         assert "incomplete" in command.stderr
         assert len(server.snapshot()[0]) == 2
+
+
+@pytest.mark.parametrize("output_format", list(ArtifactFormat))
+def test_wire_allowed_subject_pushes_original_selected_digest(tmp_path, output_format):
+    """Accept a complete same-platform subject and push original selected bytes over real HTTP."""
+    graph = _graph(2)
+    subject = graph["manifests"][1]
+    original = json.loads(graph["manifests"][0])
+    leaf = _json({**original, "subject": edge(subject, OCI_MANIFEST)})
+    root = _json({
+        "schemaVersion": 2, "mediaType": OCI_INDEX,
+        "manifests": [edge(leaf, OCI_MANIFEST, platform={"os": "linux", "architecture": "arm64"})],
+    })
+    graph["root"] = root
+    graph["objects"].update({address(root): root, address(leaf): leaf})
+    with _wire(graph) as server:
+        selected = pull_artifact(
+            server.client(), "repo", "moving", tmp_path / "selected",
+            platform=PlatformSelector.parse("linux/arm64"), output_format=output_format,
+        )
+        assert selected.manifests == 2
+        push_layout(tmp_path / "selected", server.client(), "dest", tag_override="selected")
+        assert server.references["selected"] == selected.root.digest == address(leaf)
+        assert server.documents[-1] == ("selected", leaf)
+        assert server.stored[address(subject)] == subject
+        assert address(root) not in server.stored
+
+
+@pytest.mark.parametrize("selector,reason", [("linux/arm64", "ambiguous"), ("windows/amd64", "no-match")])
+def test_wire_selection_outcomes_never_schedule_payload(tmp_path, selector, reason):
+    """Ambiguity and no-match are explicit failures before any manifest/config/layer acquisition."""
+    graph = _graph(2)
+    from regshape.libs.errors import ArtifactSelectionError
+
+    with _wire(graph) as server:
+        with pytest.raises(ArtifactSelectionError) as caught:
+            pull_artifact(
+                server.client(), "repo", "moving", tmp_path / "out",
+                platform=PlatformSelector.parse(selector),
+            )
+        paths, _, _ = server.snapshot()
+    assert caught.value.reason == reason
+    assert paths == ["/v2/repo/manifests/moving"]
+    assert not (tmp_path / "out").exists()
+
+
+def test_wire_fixture_records_aborted_attempt_before_response():
+    """A deliberately dropped response cannot hide a layer request from zero-payload assertions."""
+    graph = _graph(1)
+    path = "/v2/repo/blobs/" + next(iter(graph["layer_ids"]))
+    with _wire(graph) as server:
+        server.drop_paths.add(path)
+        with socket.create_connection(server.server.server_address, timeout=5) as connection:
+            connection.sendall(
+                f"GET {path} HTTP/1.1\r\nHost: {server.registry}\r\nConnection: close\r\n\r\n".encode(),
+            )
+            assert connection.recv(1) == b""
+        paths, bodies, headers = server.snapshot()
+        assert paths == [path]
+        assert server.completed_responses == 0
+        assert not bodies and not headers
