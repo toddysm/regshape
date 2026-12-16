@@ -96,9 +96,24 @@ jobs:
           python -m pytest -q
           --ignore=src/regshape/tests/test_build_backend.py
           --ignore=src/regshape/tests/test_release.py
+          ${{ matrix.python-version == '3.12' && '--ignore=src/regshape/tests/test_artifact_metadata_integration.py' || '' }}
       - name: Verify release identity, retained-bundle recovery and local evidence gates
         if: always()
         run: python -m pytest -q src/regshape/tests/test_release.py
+      - name: Measure controlled metadata scale and payload observations
+        if: always() && matrix.python-version == '3.12'
+        run: |
+          set -o pipefail
+          python -m pytest -q -s src/regshape/tests/test_artifact_metadata_integration.py \
+            | tee "${{ runner.temp }}/metadata-observations.log"
+      - name: Retain controlled metadata observations
+        if: always() && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: metadata-observations-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/metadata-observations.log
+          if-no-files-found: error
+          retention-days: 90
       - name: Verify isolated source, wheel, prepared and editable build lifecycles
         if: always()
         run: python -m pytest -q src/regshape/tests/test_build_backend.py
@@ -160,6 +175,7 @@ jobs:
           src/regshape/tests/test_artifact_inspection.py
           src/regshape/tests/test_artifact_selection.py
           src/regshape/tests/test_artifact_inspection_cli.py
+          src/regshape/tests/test_artifact_metadata_integration.py
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_layout_operations.py
           src/regshape/tests/test_component_download.py
@@ -213,6 +229,7 @@ jobs:
           src/regshape/tests/test_artifact_inspection.py
           src/regshape/tests/test_artifact_selection.py
           src/regshape/tests/test_artifact_inspection_cli.py
+          src/regshape/tests/test_artifact_metadata_integration.py
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_artifact_archive.py
           src/regshape/tests/test_artifact_push.py
@@ -258,6 +275,7 @@ jobs:
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_artifact_selection.py
           src/regshape/tests/test_artifact_inspection_cli.py
+          src/regshape/tests/test_artifact_metadata_integration.py
           src/regshape/tests/test_component_download.py
           src/regshape/tests/test_component_cli.py
           src/regshape/tests/test_artifact_namespace.py
