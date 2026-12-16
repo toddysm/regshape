@@ -12,7 +12,7 @@ import pytest
 
 from regshape.cli.main import regshape
 from regshape.cli.progress import ProgressDisplay
-from regshape.libs.artifacts import MetadataLevel
+from regshape.libs.artifacts import ArtifactProgress, MetadataLevel
 from regshape.libs.artifacts.graph import OCI_MANIFEST
 from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.transport import RegistryClient
@@ -275,3 +275,80 @@ def test_selected_progress_separates_examined_metadata_and_accepted_content(runn
         related = [event for event in events if event.digest == address(raw)]
         assert {event.scope for event in related} == {"metadata", "content"}
         assert len({event.transfer_id for event in related}) == 1
+
+
+@native
+@pytest.mark.parametrize("group,command", [("artifact", "inspect"), ("manifest", "platforms")])
+def test_metadata_scenario_timing_is_named_and_stderr_only(runner, group, command):
+    """Both metadata workflows time real SDK receipt without contaminating structured results."""
+    registry = _registry(_image())
+    result = _invoke(runner, registry, [
+        group, command, "-a", SOURCE, "--json", "--time-scenarios", "--no-progress",
+    ])
+    assert result.exit_code == 0, result.exception
+    json.loads(result.stdout)
+    assert f"{group} {command}" in result.stderr
+    assert "telemetry" in result.stderr
+
+
+def test_non_observer_stderr_failure_preserves_original_exception(runner):
+    """A failed diagnostic sink must not be wrapped and retried through the same stderr."""
+    primary = OSError("synthetic diagnostic failure")
+
+    def fail(_client, _repo, _reference, **kwargs):
+        """Model a telemetry-proxy failure reported by the real progress owner."""
+        kwargs["progress_callback"].__self__.display.sink_failed = True
+        raise primary
+
+    with patch("regshape.cli.inspection.inspect_artifact", side_effect=fail):
+        result = _invoke(runner, _registry(_image()), ["artifact", "inspect", "-a", SOURCE])
+    assert result.exception is primary
+
+
+@native
+def test_supported_query_surfaces_opaque_entry_diagnostics_without_changing_list(runner):
+    """Nonfatal SDK issues are safe stderr diagnostics, not silent omissions or stdout headers."""
+    image = _image()
+    root = document(children=[
+        edge(image[0], OCI_MANIFEST, platform=PLATFORM),
+        edge(b"opaque", "application/example.unknown"),
+    ])
+    result = _invoke(runner, Registry(root), ["artifact", "inspect", "-a", SOURCE, "--json"])
+    assert result.exit_code == 0, result.exception
+    assert json.loads(result.stdout) == [f"registry.example/repo@{address(image[0])}"]
+    assert "unsupported-media-type" in result.stderr
+    assert address(b"opaque") in result.stderr
+
+
+@pytest.mark.parametrize("validation", [False, True])
+def test_embedded_metadata_terminal_attribution_is_not_downloaded(validation):
+    """Receipt-only completion preserves embedded provenance in ordinary and validation displays."""
+    from regshape.tests.test_progress_display import Terminal
+
+    terminal = Terminal()
+    with ProgressDisplay(
+        stream=terminal, columns=lambda: 160, validation=validation, single_row=validation,
+    ) as display:
+        display.observe(ArtifactProgress(
+            "metadata", "blob", "stored", "sha256:" + "a" * 64, "config", 12, 12,
+            source="embedded", scope="metadata",
+        ))
+    text = "\n".join(terminal.rows)
+    assert "Stored (embedded)" in text
+    assert "Downloaded" not in text
+
+
+@native
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_selection_recovery_hint_matches_the_failure_reason(runner, tmp_path, mismatch):
+    """Refinement is suggested for ambiguity, not for contradictory verified image content."""
+    if mismatch:
+        registry = _registry(_image({"os": "windows", "architecture": "arm64", "variant": "v8"}))
+    else:
+        registry = _registry(_image(), _image(author="other"))
+    result = _invoke(runner, registry, [
+        "artifact", "pull", "-a", SOURCE, "-o", str(tmp_path / "out"), "--platform", "linux/arm64",
+    ])
+    assert result.exit_code == 1
+    assert ("Refine filters/platform" in result.stderr) is (not mismatch)
+    assert "No output was published." in result.stderr

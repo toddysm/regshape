@@ -33,6 +33,7 @@ from regshape.libs.artifacts import (
     preflight_artifact_selection,
 )
 from regshape.libs.decorators.output import flush_telemetry
+from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import (
     ArtifactError,
     AuthError,
@@ -246,6 +247,12 @@ def _inspection_lifetime(
             else:
                 if not isinstance(result, ArtifactInspectionResult):
                     raise TypeError("Artifact inspection returned an invalid result")
+                for issue in result.issues:
+                    emit_text(
+                        f"Diagnostic: {_text(issue.code)} digest={_text(issue.digest)} "
+                        f"path={_text(issue.path)}: {_text(issue.message)}",
+                        err=True,
+                    )
                 if not result.complete:
                     emit_error(
                         kwargs["image_ref"],
@@ -269,20 +276,24 @@ def _run_inspection(
     with ProgressDisplay(disabled=no_progress, structured=json_output) as progress:
         observer = _MetadataObserver(progress)
         try:
-            client = RegistryClient(TransportConfig(
-                registry=registry, insecure=ctx.obj.get("insecure", False) if ctx.obj else False,
-            ))
-            if platforms:
-                result: InspectionResult = discover_platforms(
-                    client, repo, reference, limits=budget, progress_callback=observer.observe,
-                )
-            else:
-                result = inspect_artifact(
+            @track_scenario("manifest platforms" if platforms else "artifact inspect")
+            def execute() -> InspectionResult:
+                """Time client/acquisition work inside the active progress/telemetry lifetime."""
+                client = RegistryClient(TransportConfig(
+                    registry=registry, insecure=ctx.obj.get("insecure", False) if ctx.obj else False,
+                ))
+                if platforms:
+                    return discover_platforms(
+                        client, repo, reference, limits=budget, progress_callback=observer.observe,
+                    )
+                return inspect_artifact(
                     client, repo, reference, query=query, metadata=metadata,
                     limits=budget, progress_callback=observer.observe,
                 )
+
+            result = execute()
         except (ArtifactError, AuthError, ManifestError, BlobError, requests.RequestException, OSError) as error:
-            if observer.error is not None:
+            if observer.error is not None or progress.sink_failed:
                 raise
             raise _InspectionCommandFailure(safe_error_message(error)) from error
         flush_telemetry()

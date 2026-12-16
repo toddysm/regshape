@@ -385,6 +385,7 @@ role. `source` distinguishes network, embedded and local work.
 | `total_bytes` | `int \| None`, required | Nonnegative total or unknown; count cannot exceed a present total |
 | `attempt` | `int = 1` | At least one; boolean counters are invalid |
 | `source` | `str = "network"` | `network`, `embedded`, or `local` |
+| `scope` | `str = "content"` | `content` or `metadata`; metadata `stored` is verified receipt, not selected-content acceptance |
 
 `ArtifactProgressCallback = Callable[[ArtifactProgress], None]`.
 Invalid event values raise `ValueError`. Counters are not deltas or aggregate

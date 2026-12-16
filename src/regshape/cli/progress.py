@@ -1077,7 +1077,9 @@ class ProgressDisplay:
             _ManifestStage.RECEIVED: "Received",
             _ManifestStage.PROCESSING: "Processing",
             _ManifestStage.WRITING: "Writing",
-            _ManifestStage.COMPLETED: "Downloaded",
+            _ManifestStage.COMPLETED: (
+                "Downloaded" if event.source == "network" else f"Stored ({event.source})"
+            ),
             _ArtifactStage.STORED: (
                 "Downloaded" if event.source == "network" else f"Stored ({event.source})"
             ),

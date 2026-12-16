@@ -332,7 +332,9 @@ def _pull_with_progress(
         if isinstance(error, ArtifactSelectionError):
             if error.candidates:
                 message += "\nCandidates: " + ", ".join(error.candidates)
-            message += "\nRefine filters/platform, variant or OS version, or pull an exact image digest. No output was published."
+            if error.reason in ("ambiguous", "no-match", "incomplete"):
+                message += "\nRefine filters/platform, variant or OS version, or pull an exact image digest."
+            message += "\nNo output was published."
         raise _ArtifactCommandFailure(message) from error
     progress.finish_preparation()
     return result
