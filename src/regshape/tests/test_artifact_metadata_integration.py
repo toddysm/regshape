@@ -63,13 +63,9 @@ LAYER = "application/vnd.oci.image.layer.v1.tar"
 
 
 def _record(observation):
-    """Emit measured scalars and optionally retain JSON Lines in the CI-owned artifact path."""
+    """Emit measured scalar JSON; CI captures the stream in its own fixed artifact path."""
     encoded = json.dumps(observation, sort_keys=True)
     print(encoded)
-    destination = os.environ.get("REGSHAPE_METADATA_OBSERVATIONS")
-    if destination:
-        with open(destination, "a", encoding="utf-8") as output:
-            output.write(encoded + "\n")
 
 
 def _json(value, size=None):
@@ -251,7 +247,7 @@ class _WireRegistry:
                 raw = owner.stored.get(digest)
                 self._respond(
                     200 if raw is not None else 404, raw or b"",
-                    {"Docker-Content-Digest": digest} if raw is not None else None, head=True,
+                    {"Docker-Content-Digest": address(raw)} if raw is not None else None, head=True,
                 )
 
             @tracked
@@ -286,10 +282,12 @@ class _WireRegistry:
                     owner.documents.append((reference, raw))
                     self._respond(201, headers={"Docker-Content-Digest": digest})
                 else:
-                    digest = parse_qs(parsed.query)["digest"][0]
-                    assert address(raw) == digest
-                    owner.stored[digest] = raw
-                    self._respond(201, headers={"Docker-Content-Digest": digest})
+                    requested_digest = parse_qs(parsed.query)["digest"][0]
+                    computed_digest = address(raw)
+                    if computed_digest != requested_digest:
+                        raise ValueError("Synthetic upload digest mismatch")
+                    owner.stored[computed_digest] = raw
+                    self._respond(201, headers={"Docker-Content-Digest": computed_digest})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
