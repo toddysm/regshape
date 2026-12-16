@@ -92,10 +92,13 @@ payload extraction, or resume is performed.
 | `--scratch-dir` | Private artifact staging | Existing caller-trusted root for private bounded range scratch |
 | `--help` | — | Installed command help |
 
-All byte/object/depth limit options require positive integers. Library-only budgets are
-listed in [ArtifactLimits](../operations/artifacts.md#limits). The same six
-options apply to [recursive validation](layout.md#layout-validate) and
-[layout push](layout-push.md#options), including dry-run.
+All byte/object/depth limit options require positive integers. Library-only budgets
+are listed in [ArtifactLimits](../operations/artifacts.md#limits). The six shared
+options `--max-manifest-bytes`, `--max-objects`, `--max-depth`,
+`--max-total-bytes`, `--max-archive-bytes` and `--max-archive-input-bytes`
+also apply to [recursive validation](layout.md#layout-validate) and
+[layout push](layout-push.md#options), including dry-run. The config/metadata caps
+in this pull table are selection-only, not layout validation/push options.
 
 Source tags must fully match ASCII `[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}`.
 Digests use `sha256:` plus 64 or `sha512:` plus 128 lowercase hex characters.

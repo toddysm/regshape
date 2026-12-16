@@ -205,17 +205,23 @@ from regshape.libs.artifacts import (
 from regshape.libs.transport import RegistryClient, TransportConfig
 
 client = RegistryClient(TransportConfig(registry="registry.example"))
-query = compile_filters(['manifest.annotations["com.example.channel"] == "stable"'])
+query = compile_filters([
+    'manifest.annotations["com.example.channel"] == "stable"',
+    'config.os == "linux"', 'config.architecture == "arm64"',
+])
 scan = inspect_artifact(client, "team/app", "stable", query=query)
 for issue in scan.issues:
     print(issue.code, issue.digest, issue.path)  # safe diagnostics, not raw config
 if not scan.complete:
     raise RuntimeError("Required metadata is incomplete")
+if len(scan.matching_references) != 1:
+    raise RuntimeError("Refine the query until exactly one image matches")
 
-# A separate invocation rereads metadata, but this immutable root cannot move.
+# Consume the returned immutable leaf identity; never choose the first of many.
+leaf_digest = scan.matching_references[0].rsplit("@", 1)[1]
 result = pull_artifact(
-    client, "team/app", scan.root.digest, "./app-arm64",
-    filters=query, platform=PlatformSelector.parse("linux/arm64"),
+    client, "team/app", leaf_digest, "./app-arm64",
+    platform=PlatformSelector.parse("linux/arm64"),
 )
 assert result.selection is not None
 print(result.root.digest, result.selection.field_evidence)
