@@ -26,7 +26,7 @@ New APIs, defaults, flags and estimates are **proposals for review**.
 | D4 | Uploading the **final chunk in the closing `PUT`** is **in scope**. |
 | D5 | Delivery happens later in an owner-granted autonomous time window, after design, breakdown and per-item acceptance criteria are approved. |
 
-Revisions 2 and 3 narrow D2's credential exposure (§12) and restates the residual
+Revisions 2 and 3 narrow D2's credential exposure (§12) and restate the residual
 risk. The owner is asked to reconfirm D2 against that restated risk at the
 breakdown gate, before any item is delivered.
 
@@ -256,7 +256,10 @@ unchanged. The exception contract changes only as listed in §F.
 - **Request count (proposed, not measured):** on the happy path the request
   sequence is identical to today's (`POST`, one PATCH per chunk, `PUT`). The
   final chunk on the `PUT` removes one PATCH. Each reconciliation adds one
-  status `GET` plus at most one resend.
+  status `GET` plus at most one resend. On a cross-origin session, each
+  upload-origin challenge whose realm is not the registry or upload origin
+  adds one unauthenticated `GET /v2/` to the registry (§12); same-origin
+  uploads are unaffected.
 
 ### 9. Pricing
 
@@ -288,8 +291,9 @@ Not applicable. This is open-source client behavior with no hosted cost.
   range restart starts a new logical call.
 - The status `GET` is a separate logical call in the same group, with `reason:
   "initial"`, `chunk_index: null` and the session's `upload_id`.
-- A **bodied closing `PUT`** stays a publication call (`publication: true`, as
-  for today's closing `PUT`) and additionally carries the final chunk's
+- A **bodied closing `PUT`** stays a publication call (bound with the internal
+  `report.blob(..., publication=True)` argument, as for today's closing `PUT`;
+  this is not a report field) and additionally carries the final chunk's
   `chunk_index` and inclusive `range`, which `AssetBinding` already supports.
   An R2 resend on a new bodied `PUT` is a new `range_restart` publication call
   with the same `chunk_index` and its actual `range`. The empty `PUT` that
@@ -312,15 +316,25 @@ that (out of scope). Instead:
   resend appear as calls with the fields above, so `advanced`, `resent` and
   `fatal` outcomes are distinguishable from the call sequence and the final
   error.
-- **Rejected origins** are named in the error itself. The four origin errors in
-  §PM-5 end with ` (origin <scheme>://<host>[:<port>])`, rendered from the
-  normalized output of the existing `_url_origin` validation. Paths, queries,
-  userinfo and session IDs are never included. If the URL cannot be parsed into
-  a valid origin, the suffix is omitted.
+- **Rejected origins** are named in the error itself. The three `BlobError`
+  origin errors marked † in §PM-5 end with ` (origin <scheme>://<host>[:<port>])`.
+  - The suffix is emitted only when the resolved URL first passes the same
+    character screening that `require_authentication_origin` and
+    `resolve_registry_url` apply (no whitespace, control characters, DEL or
+    backslash) and then `_url_origin`. Otherwise it is omitted, so the
+    remaining text is always printable ASCII and terminal-safe.
+  - It is rendered from `_url_origin`'s `(scheme, host, port)` tuple: the
+    lowercase hostname, IPv6 hosts in brackets, and `:<port>` only when the
+    port differs from the scheme default (`443` or `80`).
+  - Paths, queries, userinfo and session IDs are never included.
+  - The disallowed-realm `AuthError` stays a fixed string with no origin, which
+    keeps `_validate_token_realm`'s rule that unsafe realms never appear in
+    errors.
 - **Library callers** who configure Python logging also receive `DEBUG`
   records from `regshape.libs.blobs.operations` for ignored
   `OCI-Chunk-Min-Length` values, the effective chunk size and each
-  reconciliation outcome, using the existing redaction.
+  reconciliation outcome (`advanced`, `resent` or `fatal`), using the existing
+  redaction. W2 and W3 assert these records.
 
 ### 12. Security
 
@@ -396,7 +410,7 @@ Likelihood (L) and impact (I) are judgments, rated Low (L), Medium (M) or High (
 | Risk | L | I | Mitigation |
 | --- | --- | --- | --- |
 | Credential exposure to a delegated host or its realm | L | H | §12 realm and origin constraints; owner decision D2, to be reconfirmed at the breakdown gate. |
-| A registry that works today returns another 2xx for `POST` or PATCH and now fails | L | M | It is a registry MUST. The release notes call it out. Recourse is in §14. |
+| A registry that works today returns another 2xx for a chunked `POST` or PATCH and now fails | L | M | It is a registry MUST. The release notes call it out. Recourse is in §14. |
 | An absolute `Location` on another hostname that worked only because RegShape reduced it to a path | L | M | Same-hostname locations keep today's behavior (§D2). Recourse is in §14. |
 | Lenient registries omit `Range` or `Location` on `202` | M | L | Accept an absent header (documented deviation). A present but mismatched `Range` triggers reconciliation. |
 | A registry does not support the status `GET` | M | L | Reconciliation fails with the status-query error. The original cause is preserved, and budget `0` restores today's behavior. |
@@ -531,6 +545,10 @@ with no schema change).
   dispatches to `origin + url` instead of `base_url + url` when it is set.
 - `AuthMiddleware` passes it to `require_authentication_origin` in place of
   `base_url`, for that request only, and applies the §12 realm constraint.
+  The authenticated retry it rebuilds after a `401` copies `origin` along with
+  the other preserved fields, so the retried PATCH, `PUT` or status `GET`
+  (with its body and new `Authorization` header) goes to the upload origin.
+  The `RegistryRequest` docstring's list of retry-preserved fields is updated.
   Any `GET /v2/` probe it builds from such a request (§12) has `origin=None`,
   so it goes to the registry base URL and is validated against the registry
   origin. No attribute is added to `AuthMiddleware` or `RegistryClient`, so
@@ -599,9 +617,10 @@ empty session and a one-byte session
 Each guess consumes budget, so resolving the lost one-byte case needs a budget
 of at least `2` (the default is `3`). This covers a fully accepted one-byte
 PATCH whose response was lost: the first guess gets a `416`, and the second
-advances under R1. If the budget runs out after the first guess, the normal
-exhaustion error for the second rejection's trigger applies (§PM-5), not the
-ambiguity error.
+advances under R1. If the budget runs out when the first guess is rejected,
+the normal exhaustion error for that rejection's trigger applies (§PM-5), not
+the ambiguity error. The ambiguity error is raised only when the second guess
+is rejected.
 
 **Budget.** The exact errors for each trigger, at a budget of `0` and on
 exhaustion, are in §PM-5. With `max_offset_recoveries=0`, a `416` raises
@@ -695,7 +714,9 @@ Exposing these options there is not proposed; it can be a later item if wanted.
   collection, by design. Real-world use of reconciliation and cross-origin
   following is therefore not measured, and issue reports are the feedback
   channel.
-- **Request count:** unchanged on the happy path, or one lower with the final
+- **Request count:** see §8, including the extra registry `/v2/` request for
+  each third-party-realm challenge on a cross-origin session. Otherwise
+  unchanged on the happy path, or one lower with the final
   chunk sent on the `PUT`.
 
 ### PM-4. Authentication, authorization and networking
@@ -709,8 +730,8 @@ environment authentication rules are unchanged.
 
 All new errors are `BlobError`, or `AuthError` for authentication. None
 includes remote prose or session IDs, and the CLI keeps exit code `1`. Messages
-marked † end with the validated ` (origin <scheme>://<host>[:<port>])` suffix
-from §11.
+marked † end with the screened ` (origin <scheme>://<host>[:<port>])` suffix
+from §11, or omit it when screening fails.
 
 | Case | Exception and message | `status_code` |
 | --- | --- | --- |
@@ -726,11 +747,11 @@ from §11.
 | Status query transport failure | original `requests.exceptions.RequestException`, unchanged | n/a |
 | R3 | `BlobError("Registry regressed acknowledged upload offset")` | `204` (the status response) |
 | R4 | `BlobError("Registry reported an upload offset beyond sent data")` | `204` |
-| R5 still ambiguous | `BlobError("Registry upload offset is ambiguous")` | the second rejection's status: `416`, or `202` for a mismatched `Range` |
+| R5 still ambiguous | `BlobError("Registry upload offset is ambiguous")` | the status of the rejected second guess: `416`, or `202` for a mismatched `Range` |
 | Untrusted or third origin | `BlobError("Upload Location changed to an untrusted origin")` † | response status |
 | `http` cross-origin | `BlobError("Insecure cross-origin upload Location")` † | response status |
 | Cross-origin without middleware | `BlobError("Cross-origin upload Location requires the middleware transport")` † | response status |
-| Disallowed realm | `AuthError("Upload origin requested an untrusted token realm")` † (realm origin) | n/a |
+| Disallowed realm | `AuthError("Upload origin requested an untrusted token realm")` (fixed string, no origin) | n/a |
 | Invalid option values | the two `BlobError` messages in §7B | `None` |
 
 Primary-error precedence and response cleanup follow `ClosingResponse`, as today.
@@ -761,7 +782,11 @@ These behavior changes are default-on:
   that reduction and now **fail** instead:
   - with `enable_middleware=False` or a custom client;
   - with an `http` delegated location on a client that is not `--insecure`;
-  - when a rotated `Location` moves to a third origin.
+  - when a rotated `Location` moves to a third origin;
+  - when the `Location` has userinfo, a Unicode authority or an invalid port;
+  - when the `Location` came from a response redirected to a third origin.
+
+  This list is exhaustive for the origin changes in this design.
 - With `final_chunk_in_put=True` (opt-in), the caller's `content_type` is not
   sent on a bodied closing `PUT` (§7B).
 - `416` is recovered by default. `max_offset_recoveries=0` restores today's
@@ -858,7 +883,8 @@ docstrings. W5 is the single mandatory final documentation item.
       is rejected, including after a redirect.
 - [ ] Cross-origin PATCH, `PUT` and status `GET` requests go to the delegated
       host (the initiating `POST` always goes to the registry). A `401` there
-      is negotiated with the registry's credentials (D2).
+      is negotiated with the registry's credentials (D2), and the
+      authenticated retry, with its body, also goes to the delegated host.
 - [ ] An upload-origin challenge whose realm is outside §12's allowed set
       raises `AuthError` and sends no password, identity token or ACR refresh
       token. An allowed realm succeeds, including a third realm origin
@@ -877,7 +903,9 @@ docstrings. W5 is the single mandatory final documentation item.
 - [ ] Requests without an upload origin keep the existing 401-origin refusal
       (regression test).
 - [ ] No session token or ID appears in errors, logs or request reports. The
-      origin errors in PM-5 carry only the validated origin suffix (§11).
+      origin errors in PM-5 carry only the screened origin suffix (§11), and
+      a `Location` host containing a control character or `ESC` yields no
+      suffix. The realm error never names a realm.
 - [ ] `from_location` keeps its current public behavior. The monolithic and
       streamed facades follow cross-origin sessions.
 - [ ] The new cross-origin and redirect tests also run in the `urllib3-legacy`
@@ -896,7 +924,8 @@ docstrings. W5 is the single mandatory final documentation item.
       "Registry reported an unexpected upload offset" (until W3).
 - [ ] `OCI-Chunk-Min-Length` raises the effective chunk size. Invalid values
       are ignored, values above the ceiling fail, and every chunk except the
-      final one is exactly the effective size.
+      final one is exactly the effective size. The effective chunk size and
+      ignored minimums are logged at `DEBUG` (§11).
 - [ ] Progress, request-report chunk identity and acknowledged-byte tests pass
       unchanged in meaning. `layout push --chunked` works against the strict
       fixture.
@@ -922,6 +951,8 @@ docstrings. W5 is the single mandatory final documentation item.
       `range_restart` call with the same chunk index, and the status `GET` as a
       separate call (§11). `specs/request-reporting.md` documents this mapping.
 - [ ] `KeyboardInterrupt`, observer and source errors are never reconciled.
+- [ ] Each reconciliation outcome (`advanced`, `resent`, `fatal`) is logged at
+      `DEBUG` without session URLs or IDs (§11).
 - [ ] `blob upload --max-offset-recoveries` is wired straight through with
       `IntRange(0, 100)`, and using it without `--chunked`, even with an
       explicit default value, is a usage error.
