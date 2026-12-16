@@ -1,6 +1,8 @@
-# CLI: `artifact pull`
+# CLI: `artifact`
 
 <!-- doc-type: reference -->
+
+<a id="cli-artifact-pull"></a>
 
 The command-line interface (CLI) downloads a complete Open Container Initiative
 (OCI) graph. This is the development implementation targeting 0.2, not a promise
@@ -13,6 +15,41 @@ Windows is unsupported and fails closed.** Private storage requires the
 [caller trust boundary](../../docs/guides/artifact-pull.md#before-you-start-supported-storage-and-trust);
 it is not a sandbox against hostile same-user or root processes.
 
+## `artifact inspect`
+
+```bash
+regshape artifact inspect -a registry.example/team/app:stable --json
+regshape artifact inspect -a registry.example/team/app:stable \
+  --filter 'config.os == "linux"' --metadata configs
+```
+
+This metadata-only command accepts preferred `--artifact`/`-a`, not legacy
+`--image-ref`/`-i`. Registry must be embedded. It downloads no layer payloads.
+
+| Option | Default / contract |
+|---|---|
+| `--filter` | Repeatable AND on one occurrence; none enumerates supported leaves |
+| `--metadata` | Inferred; cumulative `descriptors`, `manifests`, `configs` ceiling |
+| `--max-manifest-bytes` | `16777216` per structural/leaf document |
+| `--max-config-bytes` | `16777216` per needed config |
+| `--max-total-bytes` | `67108864` distinct metadata bytes, not pull's 1 TiB |
+| `--max-objects`, `--max-depth` | `100000`, `64` |
+| `--json` | Array of unique full leaf digest references |
+| `--no-progress` | Suppress interactive metadata receipt rows |
+
+Shared telemetry and opt-in request-report controls remain available. Config
+conditions under an insufficient explicit ceiling fail before effects. The
+[source/annotation/condition reference](../../docs/library/artifact-inspection.md)
+covers location, array, null/missing and exact 64-condition/65,536-byte semantics.
+
+Complete no-match exits 0 with `No matching artifacts found.` or `[]`. Incomplete
+required metadata exits 1 with no success list. Invalid input exits 2 with safe
+one-based filter-option/UTF-8 offsets. Nonfatal unsupported-entry diagnostics go
+to stderr without contaminating successful stdout. No config, key or literal is
+printed merely to diagnose a condition. Generic output exposes matching leaves
+only, not a resolved source root; use
+[`manifest platforms`](manifest.md#manifest-platforms) or the SDK for root pinning.
+
 ## Usage and options
 
 ```text
@@ -22,7 +59,8 @@ regshape artifact pull --artifact REGISTRY/REPOSITORY@DIGEST --output NEW_PATH [
 
 Capitalized values are placeholders. Both simple manifests and indexes are
 accepted. All platforms, nested indexes, configs, layers, and explicit subjects
-are required; no reverse referrers discovery, direct descriptor-URL fetching,
+are required by default; explicit selectors narrow one verified image closure.
+No reverse referrers discovery, direct descriptor-URL fetching,
 payload extraction, or resume is performed.
 
 | Option | Default / required | Contract |
@@ -35,6 +73,12 @@ payload extraction, or resume is performed.
 | `--max-objects` | `100000` | Distinct content addresses |
 | `--max-depth` | `64` | Root depth zero |
 | `--max-total-bytes` | `1099511627776` | Unique content bytes, excluding generated metadata |
+| `--platform` | None | One `OS/ARCH[/VARIANT]`; no host inference or aliases |
+| `--os-version` | None | Exact case-sensitive version; requires platform |
+| `--filter` | None | Repeatable per-occurrence AND conditions, compiled by the SDK |
+| `--metadata` | Inferred | Cumulative descriptors/manifests/configs filter ceiling |
+| `--max-config-bytes` | `16777216` | Selected config metadata cap; ignored for unfiltered pull |
+| `--max-metadata-bytes` | `67108864`, narrowed by whole pull when omitted | Selected examined metadata, separate from whole-pull content |
 | `--max-archive-bytes` | `2199023255552` | Expanded tar bytes |
 | `--max-archive-input-bytes` | `2199023255552` | Compressed gzip bytes |
 | `--json` | Off | One completed result on stdout; no animated progress |
@@ -48,7 +92,7 @@ payload extraction, or resume is performed.
 | `--scratch-dir` | Private artifact staging | Existing caller-trusted root for private bounded range scratch |
 | `--help` | — | Installed command help |
 
-All six limit options require positive integers. Library-only budgets are
+All byte/object/depth limit options require positive integers. Library-only budgets are
 listed in [ArtifactLimits](../operations/artifacts.md#limits). The same six
 options apply to [recursive validation](layout.md#layout-validate) and
 [layout push](layout-push.md#options), including dry-run.
@@ -108,7 +152,20 @@ are `-`, with `=`/`-` fallback. Other command displays keep their prior behavior
 No telemetry or report is needed for progress; detailed reports remain
 separately opt-in as described above.
 
-There are no `--platform`, `--part`, or `--raw` flags on this command.
+For selected pulls, text adds selected identity/platform/scope and JSON adds
+nullable-by-policy `selection` only when selection occurred. `source` and
+`resolved_reference` remain source-root identity; `root` is the published image.
+Source-only metadata counters are separate from stored content. Metadata
+receipt rows are not selected-content acceptance. Original image digests,
+source-tag annotation, both formats and recursive push are preserved; subjects
+must remain complete known same-platform image content before layers are read.
+
+There are no `--part` or `--raw` extraction flags on this command.
+Explicit selectors/filters require exactly one supported image; omitted selectors
+retain the original complete graph. Duplicate platform/version flags,
+comma-separated selectors, version without platform and selection-only metadata
+policy without a selector/filter fail before effects. See the
+[selected-image workflow](../../docs/guides/select-artifact-platform.md).
 Standalone manifest/blob commands retain their existing semantics;
 [config/layer component commands](components.md) select one registry blob from
 a simple manifest, rather than a complete graph. Their embedded-data policy

@@ -29,6 +29,8 @@ to build your own tools. The CLI tool is built on top of the libraries and uses
 - [Homebrew installation and verification boundaries](guides/homebrew-install.md)
 - [Developer build records and release recovery](../CONTRIBUTING.md#build-identity)
 - [Download, verify, and republish a complete artifact](guides/artifact-pull.md)
+- [Discover/filter remote metadata and pull one platform](guides/select-artifact-platform.md)
+- [Remote metadata and selected-image Python API](library/artifact-inspection.md)
 - [Download a config or zero-based layer](guides/artifact-components.md)
 - [Config/layer command reference](../specs/cli/components.md)
 - [Component download SDK](library/components.md)
