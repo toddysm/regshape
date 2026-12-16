@@ -76,8 +76,9 @@ for the distinction between absent credentials and a broken configured helper.
   registry access. See [pure filter conditions](#pure-filter-conditions).
   Registry scanning is exposed separately through
   [bounded metadata inspection](#bounded-registry-metadata-inspection).
-  New commands and selected pulls remain separate work under
-  [#291](https://github.com/toddysm/regshape/issues/291).
+  [Remote metadata and selected-image API reference](artifact-inspection.md)
+  documents the delivered inspection, platform selection and pure preflight APIs;
+  follow the [discovery-to-pull workflow](../guides/select-artifact-platform.md).
 - **Layout preparation and updates:** `prepare_layer_content` in
   `regshape.libs.layout` prepares bytes and media types for
   [staging layers](../guides/create-oci-layout.md#prepare-and-stage-a-layer-from-python);
@@ -211,7 +212,8 @@ explicit legacy download policy, artifact progress and opt-in request reporting.
 Status callbacks require pooled transport. Input policy/callback errors occur
 before effects. Existing auth/manifest/blob/transport exceptions retain their
 taxonomy; observer exceptions propagate unchanged after owned cleanup. This
-library slice adds no commands, selector or selected pull behavior.
+library slice is also exposed by the thin metadata commands and explicit
+selected-pull adapters; see the [full API contract](artifact-inspection.md).
 
 ## Pure filter conditions
 

@@ -5,9 +5,9 @@
 ## Overview
 
 The `manifest` command group manages OCI manifests and indexes for supported
-images and artifacts. It provides five
+images and artifacts. It provides six
 subcommands that map to the OCI Distribution Spec endpoints:
-`get`, `info`, `descriptor`, `put`, and `delete`.
+`get`, `info`, `platforms`, `descriptor`, `put`, and `delete`.
 
 `manifest get` can also extract individual fields from the parsed manifest
 model (`config`, `layers`, `subject`, `annotations`) using the `--part`
@@ -22,7 +22,7 @@ verification and publication contracts.
 All requests use the shared `RegistryClient` transport and its authentication
 and telemetry support.
 
-`get` and `put` accept `--request-report` (off by default) for detailed request
+`get`, `put` and `platforms` accept `--request-report` (off by default) for detailed request
 diagnostics on stderr. No report metadata/storage is collected without that
 opt-in; ordinary results, progress and independent telemetry are unchanged.
 `--telemetry-format` selects text/JSON diagnostics, not report enablement;
@@ -33,6 +33,7 @@ opt-in; ordinary results, progress and independent telemetry are unchanged.
 ```
 regshape manifest get        [OPTIONS]
 regshape manifest info       [OPTIONS]
+regshape manifest platforms  [OPTIONS]
 regshape manifest descriptor [OPTIONS]
 regshape manifest put        [OPTIONS]
 regshape manifest delete     [OPTIONS]
@@ -49,7 +50,8 @@ help before using it with an older package.
 `--image-ref` / `-i` remains supported with this help/documentation notice:
 **Deprecated in 0.2; use --artifact / -a. Retained for compatibility.**
 No runtime warning is emitted and no removal version is scheduled. Legacy
-spellings remain valid; examples below prefer the new option. Identical repeated values select one target;
+spellings remain valid for existing commands; the new `platforms` command
+accepts preferred names only. Examples below prefer the new option. Identical repeated values select one target;
 differing values fail with usage exit 2 before credential lookup or requests.
 See the [migration guide](../../docs/guides/artifact-options.md) and
 [artifact option design](artifact-options.md).
@@ -74,6 +76,49 @@ is present, the command exits with an error.
 ---
 
 ## Subcommands
+
+### `manifest platforms`
+
+```bash
+regshape manifest platforms -a registry.example/team/app:stable
+regshape manifest platforms -a registry.example/team/app:stable --json
+```
+
+Discover indexed platforms from descriptors without implicit sibling-config
+reads, or a direct image's platform from its verified recognized config.
+No layers, descriptor URLs, subjects or reverse referrers are fetched.
+`manifest info` remains HEAD-only and does not discover platforms.
+
+| Option | Default / contract |
+|---|---|
+| `--artifact`, `-a` | Required registry-qualified source; no new legacy aliases |
+| `--json` | Specialized schema version 1 object, not a reference array |
+| `--no-progress` | Disable interactive metadata receipt |
+| `--max-manifest-bytes`, `--max-config-bytes` | `16777216` each |
+| `--max-total-bytes` | `67108864` examined metadata bytes |
+| `--max-objects`, `--max-depth` | `100000`, `64` |
+
+Generic `--filter`/`--metadata` options are not accepted here; use
+[`artifact inspect`](artifact.md#artifact-inspect). Shared telemetry/report
+controls and auth-first credentials apply. Native receipt currently requires
+Linux/macOS storage. Full candidate digests and occurrence/provenance information
+are not truncated; missing optional fields remain unknown. Missing indexed
+OS/architecture makes the view incomplete without sibling-config fallback.
+
+JSON has `schema_version`, `source`, `resolved_reference`, OCI `root`,
+`complete`, `platforms`, `excluded`, `issues`. Each candidate has full
+`manifest`, `platform`, `evidence` and occurrence data; direct evidence is
+`config`, indexed evidence `index-descriptor`. Direct occurrence parent/ordinal/
+original platform are null and its path is empty. Exclusions/issues retain
+digest/path/reason context without raw configs. An incomplete diagnostic object
+may be emitted with `complete=false` and exit 1; complete views exit 0.
+Usage failures exit 2.
+
+Only a complete view supports selection. Copy `resolved_reference` for an
+immutable-root pull; separate mutable-tag invocations do not share a snapshot.
+See the [selection workflow](../../docs/guides/select-artifact-platform.md) for
+variant/version ambiguity, explicit config-query/direct-leaf recovery and both
+output formats.
 
 ### `manifest get`
 
