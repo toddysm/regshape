@@ -83,6 +83,8 @@ class ArtifactProgress:
     Identity survives root kind/digest discovery. Counts are absolute bytes for
     one attempt, and embedded/local counts are not network traffic. Role is the
     first encountered config/layer role, not a second content identity.
+    Scope distinguishes verified metadata receipt from published-graph content.
+    Reused metadata keeps its transfer ID when later accepted as content.
     """
 
     transfer_id: str
@@ -94,6 +96,7 @@ class ArtifactProgress:
     total_bytes: int | None
     attempt: int = 1
     source: str = "network"
+    scope: str = "content"
 
     def __post_init__(self) -> None:
         """Raise ValueError for unsupported states or inconsistent byte counters."""
@@ -112,6 +115,8 @@ class ArtifactProgress:
             raise ValueError("Invalid artifact role")
         if self.source not in ("network", "embedded", "local"):
             raise ValueError("Invalid artifact source")
+        if self.scope not in ("content", "metadata"):
+            raise ValueError("Invalid artifact scope")
         counters = [self.bytes_completed, self.attempt]
         if self.total_bytes is not None:
             counters.append(self.total_bytes)

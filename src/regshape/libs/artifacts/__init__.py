@@ -25,6 +25,7 @@ from regshape.libs.artifacts.inspection import (
     PlatformExclusion,
     discover_platforms,
     inspect_artifact,
+    preflight_artifact_inspection,
 )
 from regshape.libs.artifacts.models import (
     ArtifactFormat,
@@ -44,6 +45,7 @@ from regshape.libs.artifacts.operations import (
 from regshape.libs.artifacts.selection import (
     ArtifactSelectionResult,
     PlatformSelector,
+    preflight_artifact_selection,
     select_platform,
 )
 from regshape.libs.blobs.download import DownloadOptions, DownloadStats, DownloadStatus
@@ -84,7 +86,9 @@ __all__ = [
     "compile_filters",
     "discover_platforms",
     "inspect_artifact",
+    "preflight_artifact_inspection",
     "preflight_artifact_pull",
+    "preflight_artifact_selection",
     "pull_artifact",
     "select_platform",
     "snapshot_layout",

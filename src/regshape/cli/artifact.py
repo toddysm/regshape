@@ -19,6 +19,15 @@ from regshape.cli.downloads import (
     separate_log_output,
 )
 from regshape.cli.formatting import emit_error, emit_json, emit_text
+from regshape.cli.inspection import (
+    SelectionOptions,
+    inspect_command,
+    pull_selection_options,
+    selection_flags,
+)
+from regshape.cli.inspection import (
+    parse_source as _source,
+)
 from regshape.cli.options import artifact_option
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.request_report import request_reporting
@@ -29,6 +38,7 @@ from regshape.libs.artifacts import (
     ArtifactPhase,
     ArtifactProgress,
     ArtifactPullResult,
+    ArtifactSelectionError,
     preflight_artifact_pull,
     pull_artifact,
 )
@@ -40,9 +50,7 @@ from regshape.libs.errors import (
     AuthError,
     BlobError,
     ManifestError,
-    UnsafeReferenceError,
 )
-from regshape.libs.refs import parse_artifact_ref
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.validation import ValidationProgress
 
@@ -125,8 +133,15 @@ def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., N
         )
         selected_format = ArtifactFormat(kwargs["output_format"])
         try:
+            selection_kwargs = pull_selection_options(
+                platform_value=kwargs["platform_value"], os_version=kwargs["os_version"],
+                filter_conditions=kwargs["filter_conditions"], metadata=kwargs["metadata"],
+                max_config_bytes=kwargs["max_config_bytes"],
+                max_metadata_bytes=kwargs["max_metadata_bytes"], limits=limits,
+            )
             preflight_artifact_pull(
                 *source, kwargs["output"], output_format=selected_format, limits=limits,
+                **selection_kwargs,
             )
         except ValueError as error:
             raise click.BadParameter(str(error)) from error
@@ -140,15 +155,30 @@ def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., N
             result = func(
                 *args, **kwargs, download_warnings=warnings, parsed_source=source,
                 policy=policy, limits=limits, selected_format=selected_format,
+                selection_kwargs=selection_kwargs,
             )
             try:
                 if kwargs["json_output"]:
                     emit_json(_result_data(result))
                 else:
+                    selection = result.selection
+                    selected_text = ""
+                    if selection is not None:
+                        platform = selection.platform
+                        label = f"{platform.os}/{platform.architecture}" + (
+                            f"/{platform.variant}" if platform.variant else ""
+                        )
+                        selected_text = (
+                            f"Selected: {result.resolved_reference.rsplit('@', 1)[0]}@{result.root.digest}\n"
+                            f"Platform: {label}\n"
+                            "Scope: selected image closure; original index not retained\n"
+                        )
                     emit_text(
-                        "Downloaded complete artifact.\n"
+                        ("Downloaded selected platform image.\n" if selection is not None
+                         else "Downloaded complete artifact.\n") +
                         f"Source: {result.source}\n"
                         f"Resolved: {result.resolved_reference}\n"
+                        + selected_text +
                         f"Output: {result.output_path}\n"
                         f"Format: {result.output_format.value}\n"
                         f"Objects: {result.indexes} indexes, {result.manifests} manifests, {result.blobs} blobs\n"
@@ -160,25 +190,9 @@ def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., N
     return wrapper
 
 
-def _source(value: str) -> tuple[str, str, str]:
-    """Parse a shared selector without echoing URL/userinfo-like invalid inputs.
-
-    Shared parsing owns unsafe-input rejection; full tag/digest/repository/
-    authority validation belongs to library preflight.
-    """
-    try:
-        return parse_artifact_ref(value)
-    except UnsafeReferenceError as error:
-        raise click.BadParameter(str(error), param_hint="--artifact") from error
-    except ValueError as error:
-        raise click.BadParameter(
-            "Artifact must embed a registry and repository.", param_hint="--artifact",
-        ) from error
-
-
 @click.group()
 def artifact() -> None:
-    """Download complete OCI artifacts, including every platform and explicit subject."""
+    """Inspect metadata and download complete or explicitly selected OCI images."""
 
 
 @artifact.command("pull")
@@ -204,6 +218,7 @@ def artifact() -> None:
               show_default=True, help="Maximum compressed gzip bytes for archive output.")
 @click.option("--json", "json_output", is_flag=True, help="Print completed result JSON; disable progress.")
 @click.option("--no-progress", is_flag=True, help="Disable interactive transfer and local validation progress.")
+@selection_flags
 @download_options
 @click.pass_context
 def pull(
@@ -216,13 +231,17 @@ def pull(
     limits: ArtifactLimits, selected_format: ArtifactFormat,
     concurrency: int, ranges_per_blob: int, range_size: int, sequential: bool,
     legacy_transport: bool, download_retries: int | None, scratch_dir: str | None,
+    platform_value: str | None, os_version: str | None, filter_conditions: tuple[str, ...],
+    metadata: str | None, max_config_bytes: int, max_metadata_bytes: int | None,
+    selection_kwargs: SelectionOptions,
 ) -> ArtifactPullResult:
     """Pull all indexes, manifests, configs, layers and explicit subjects without extraction.
 
     Native safe publication supports Linux and macOS only and requires a trusted
     private namespace: exclude hostile same-user/privileged access. Windows fails
     closed. The destination must be new under an existing, safe, trusted parent.
-    Reverse referrer discovery and platform selection are not performed.
+    Reverse referrer discovery is not performed. Explicit selectors/filters
+    narrow one image through library-owned pinned selection.
 
     \f
     :param download_warnings: Invocation collector owned outside telemetry/result output.
@@ -237,6 +256,13 @@ def pull(
     :param legacy_transport: Original serial transport, incompatible with pooled controls.
     :param download_retries: Pooled retry override, including zero to disable.
     :param scratch_dir: Existing trusted range-scratch root; default uses private staging.
+    :param selection_kwargs: Library selection policy validated before telemetry/credentials.
+    :param platform_value: Optional explicit platform, parsed by the library before effects.
+    :param os_version: Optional exact platform OS version.
+    :param filter_conditions: Raw conditions compiled before telemetry; never printed.
+    :param metadata: Optional cumulative source ceiling.
+    :param max_config_bytes: Inspection-only cap, ignored for unfiltered pulls.
+    :param max_metadata_bytes: Optional explicit metadata total, distinct from whole-pull bytes.
     :returns: Complete publication for the outer post-telemetry result writer.
     """
     registry, repo, reference = parsed_source
@@ -249,6 +275,7 @@ def pull(
             result = _pull_with_progress(
                 ctx, registry, repo, reference, output, selected_format, limits, progress,
                 download_warnings, policy,
+                selection_kwargs=selection_kwargs,
             )
             flush_telemetry()
             progress.finish_preparation()
@@ -266,6 +293,7 @@ def _pull_with_progress(
     output_format: ArtifactFormat, limits: ArtifactLimits, progress: ProgressDisplay,
     download_warnings: DownloadWarnings,
     policy: DownloadOptions,
+    selection_kwargs: SelectionOptions | None = None,
 ) -> ArtifactPullResult:
     """Format expected operation failures while retaining callback/diagnostic error identity.
 
@@ -278,6 +306,7 @@ def _pull_with_progress(
 
     :param download_warnings: Safe status sink kept active even when redraws are suppressed.
     :param policy: Preflighted SDK transport/scheduling/retry/scratch controls.
+    :param selection_kwargs: Optional typed policy; omitted preserves existing full-graph calls.
     """
     observers = _ArtifactObservers(progress)
     try:
@@ -290,6 +319,7 @@ def _pull_with_progress(
             validation_callback=observers.validation,
             download_options=policy,
             download_status_callback=None if policy.transport == "legacy" else download_warnings.observe,
+            **(selection_kwargs or {}),
         )
     except (ArtifactError, AuthError, BlobError, ManifestError, OSError) as error:
         if observers.error is not None:
@@ -299,6 +329,13 @@ def _pull_with_progress(
             if isinstance(error, requests.RequestException)
             else str(error)
         )
+        if isinstance(error, ArtifactSelectionError):
+            if error.candidates:
+                message += "\nCandidates: " + ", ".join(error.candidates)
+            message += "\nRefine filters/platform, variant or OS version, or pull an exact image digest. No output was published."
         raise _ArtifactCommandFailure(message) from error
     progress.finish_preparation()
     return result
+
+
+artifact.add_command(inspect_command)

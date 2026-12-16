@@ -208,7 +208,7 @@ class _Observation:
         self.attempt = 1
 
     def emit(self, phase: str) -> None:
-        """Synchronously deliver a snapshot, permanently disabling a failed observer."""
+        """Deliver the active metadata/content scope with a stable ID; disable failed observers."""
         self.phase = phase
         self.owner.current = self
         callback = self.owner.callback
@@ -216,7 +216,7 @@ class _Observation:
             return
         event = ArtifactProgress(
             self.identity, self.kind, phase, self.digest, self.role,
-            self.count, self.total, self.attempt, self.source,
+            self.count, self.total, self.attempt, self.source, self.owner.scope,
         )
         delivered = False
         try:
@@ -252,6 +252,7 @@ class _Observers:
             raise TypeError("Artifact progress callback must be callable")
         self.callback = callback
         self.failed = False
+        self.scope: Literal["content", "metadata"] = "content"
         self.rows: dict[str, _Observation] = {}
         self.root = _Observation(self)
         self.current = self.root
@@ -488,9 +489,11 @@ def _pull_artifact(
                         output.parent / namespace.name / metadata_staging.name,
                         observers, report, download_options=blob_options, retain_files=True,
                     )
+                    observers.scope = "metadata"
                     root, selection, cached_sources, policy = _prepare_selection(
                         scanner, reference, platform, store, policy,
                     )
+                    observers.scope = "content"
                     parsed_root = scanner.cache[root.digest].parsed
                     if parsed_root is None:
                         raise ArtifactError("Selected image has no verified manifest")

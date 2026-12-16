@@ -159,6 +159,7 @@ jobs:
           src/regshape/tests/test_artifact_filters.py
           src/regshape/tests/test_artifact_inspection.py
           src/regshape/tests/test_artifact_selection.py
+          src/regshape/tests/test_artifact_inspection_cli.py
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_layout_operations.py
           src/regshape/tests/test_component_download.py
@@ -211,6 +212,7 @@ jobs:
           src/regshape/tests/test_artifact_filters.py
           src/regshape/tests/test_artifact_inspection.py
           src/regshape/tests/test_artifact_selection.py
+          src/regshape/tests/test_artifact_inspection_cli.py
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_artifact_archive.py
           src/regshape/tests/test_artifact_push.py
@@ -255,6 +257,7 @@ jobs:
           src/regshape/tests/test_layout_operations.py
           src/regshape/tests/test_artifact_download.py
           src/regshape/tests/test_artifact_selection.py
+          src/regshape/tests/test_artifact_inspection_cli.py
           src/regshape/tests/test_component_download.py
           src/regshape/tests/test_component_cli.py
           src/regshape/tests/test_artifact_namespace.py

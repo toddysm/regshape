@@ -7,7 +7,7 @@
 .. module:: regshape.cli.manifest
    :platform: Unix, Windows
    :synopsis: Click command group providing ``get``, ``info``, ``descriptor``,
-              ``put``, and ``delete`` subcommands for OCI artifact manifest
+              ``platforms``, ``put``, and ``delete`` subcommands for OCI artifact manifest
               operations.
 
 .. moduleauthor:: ToddySM <toddysm@gmail.com>
@@ -29,10 +29,11 @@ from regshape.cli.formatting import (
     format_key_value,
     reference_error_context,
 )
+from regshape.cli.inspection import platforms_command
 from regshape.cli.options import artifact_option
 from regshape.cli.progress import ProgressDisplay
-from regshape.cli.telemetry import telemetry_options
 from regshape.cli.request_report import request_reporting
+from regshape.cli.telemetry import telemetry_options
 from regshape.libs.decorators.output import flush_telemetry
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import (
@@ -73,8 +74,11 @@ class _ManifestCommandFailure(Exception):
 
 @click.group()
 def manifest():
-    """Manage OCI manifests (get, info, descriptor, put, delete)."""
+    """Manage OCI manifests (get, info, platforms, descriptor, put, delete)."""
     pass
+
+
+manifest.add_command(platforms_command)
 
 
 # ===========================================================================
