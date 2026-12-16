@@ -1032,7 +1032,8 @@ def test_registered_help_exposes_limits_and_honest_platform_boundary(runner: Cli
         assert option in result.stdout
     help_text = " ".join(result.stdout.split())
     assert "Deprecated in 0.2" in help_text and "Windows" in help_text and "fails closed" in help_text
-    assert "--part" not in result.stdout and "--platform" not in result.stdout and "--raw" not in result.stdout
+    assert "--part" not in result.stdout and "--raw" not in result.stdout
+    assert "--platform" in result.stdout and "--max-metadata-bytes" in result.stdout
     assert ":returns:" not in result.stdout
     assert "artifact" in runner.invoke(regshape, ["--help"]).stdout
 

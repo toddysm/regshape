@@ -639,8 +639,16 @@ class ProgressDisplay:
         Embedded/local observations never acquire network rate or percentage.
         Attempt changes reset only that object's rate state. Older-attempt
         observations are ignored; a full byte count never finalizes a row.
+        Metadata receipts use labeled receipt-only rows, not selected-content
+        acceptance rows; reused content retains its SDK transfer identity.
         """
-        self._observe_row(_row(event))
+        row = _row(event)
+        if isinstance(event, ArtifactProgress) and event.scope == "metadata":
+            row = replace(
+                row, key=("manifest", event.transfer_id), label=f"Metadata {row.label}",
+                phase=_ManifestStage.COMPLETED if row.phase == _ArtifactStage.STORED else row.phase,
+            )
+        self._observe_row(row)
 
     def observe_component(self, event: TransferProgress, *, component: Literal["config", "layer"]) -> None:
         """Render selected blob bytes as Config/Layer, preserving transfer identity and lifecycle.
@@ -1069,7 +1077,9 @@ class ProgressDisplay:
             _ManifestStage.RECEIVED: "Received",
             _ManifestStage.PROCESSING: "Processing",
             _ManifestStage.WRITING: "Writing",
-            _ManifestStage.COMPLETED: "Downloaded",
+            _ManifestStage.COMPLETED: (
+                "Downloaded" if event.source == "network" else f"Stored ({event.source})"
+            ),
             _ArtifactStage.STORED: (
                 "Downloaded" if event.source == "network" else f"Stored ({event.source})"
             ),

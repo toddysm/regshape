@@ -22,6 +22,14 @@ Import `ArtifactError`, `ArtifactFormat`, `ArtifactLimits`, `ArtifactProgress`,
 `DownloadStatus`, and `snapshot_layout`
 from `regshape.libs.artifacts`.
 
+The SDK also exports pure `preflight_artifact_inspection(registry, repo,
+reference, *, query=None, metadata=None, limits=None)` and
+`preflight_artifact_selection(*, limits=None, platform=None, filters=None,
+metadata=None, inspection_limits=None)`. The former returns normalized
+`InspectionLimits`; the latter returns `None`. Both validate policy/source
+inputs before credential lookup, telemetry, native probes or network receipt.
+They raise the same safe usage errors as the actual operations.
+
 ### Signatures and caller ownership
 
 ```text
@@ -377,6 +385,7 @@ role. `source` distinguishes network, embedded and local work.
 | `total_bytes` | `int \| None`, required | Nonnegative total or unknown; count cannot exceed a present total |
 | `attempt` | `int = 1` | At least one; boolean counters are invalid |
 | `source` | `str = "network"` | `network`, `embedded`, or `local` |
+| `scope` | `str = "content"` | `content` or `metadata`; metadata `stored` is verified receipt, not selected-content acceptance |
 
 `ArtifactProgressCallback = Callable[[ArtifactProgress], None]`.
 Invalid event values raise `ValueError`. Counters are not deltas or aggregate
@@ -440,7 +449,9 @@ cleanup, scenario diagnostics and owned telemetry-log close succeed. JSON uses
 the `ArtifactPullResult` field names, the format string and root descriptor wire
 form. A later stdout/diagnostic error exits nonzero and retains complete published
 output; it never rolls publication back. Usage errors exit 2; runtime failures
-and cancellation exit nonzero. No `--part`, `--raw` or `--platform` selector is added.
+and cancellation exit nonzero. No `--part` or `--raw` extraction is added.
+Explicit `--platform` and metadata filters expose the library selection policy;
+omitting them retains the original full-graph command behavior.
 Operation-owned filesystem failures use the normal `Error [source]: ...`
 diagnostic after incomplete-output cleanup. Transport failures report only
 `Transport failed (<exception type>)` alongside the source, not raw exception
@@ -463,6 +474,13 @@ The [exact field table](../cli/artifact.md#completed-output) includes all
 thirteen default serialized fields; the fourteenth SDK field, `selection`, is
 omitted from default serialization and added only for selected pulls. There is
 no partial result on failure.
+
+Artifact progress has additive `scope="content"` by default and
+`scope="metadata"` for inspection/selection scanning. A stored metadata event
+means verified metadata receipt, not acceptance into the selected output graph.
+When metadata is reused as selected content, its transfer identity remains
+stable across scopes. The CLI labels metadata separately and reserves
+acceptance/Completed content rows for the SDK's graph validation events.
 
 ## Safe storage and snapshot consumers
 

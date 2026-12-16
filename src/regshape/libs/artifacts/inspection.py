@@ -606,6 +606,28 @@ def _platform_result(result: ArtifactInspectionResult) -> PlatformDiscoveryResul
     )
 
 
+def preflight_artifact_inspection(
+    registry: str, repo: str, reference: str, *,
+    query: FilterQuery | None = None, metadata: MetadataLevel | None = None,
+    limits: InspectionLimits | None = None,
+) -> InspectionLimits:
+    """Validate metadata source/query/budgets without credentials, network or filesystem effects.
+
+    :returns: The supplied immutable inspection limits, or their default policy.
+    :raises ValueError: For invalid source, query, ceiling or policy types.
+    """
+    budget = InspectionLimits() if limits is None else limits
+    if not isinstance(budget, InspectionLimits):
+        raise ValueError("limits must be InspectionLimits")  # noqa: TRY004
+    if query is not None and not isinstance(query, FilterQuery):
+        raise ValueError("query must be FilterQuery")
+    (FilterQuery(()) if query is None else query).validate_metadata(metadata)
+    _registry(registry)
+    _validate_inputs(repo, reference, ACCEPT, None, None, budget.max_manifest_bytes)
+    reject_unsafe_reference(format_ref(registry, repo, reference))
+    return budget
+
+
 def _inspect(
     client: RegistryClient, repo: str, reference: str, *,
     query: FilterQuery | None, metadata: MetadataLevel | None, limits: InspectionLimits | None,
@@ -618,24 +640,21 @@ def _inspect(
     # Batch imports artifact models during package initialization.
     from regshape.libs.blobs.batch import _coordinated, _guard_observer
 
-    budget = InspectionLimits() if limits is None else limits
-    if not isinstance(budget, InspectionLimits):
-        raise ValueError("limits must be InspectionLimits")  # noqa: TRY004 - public validation contract
-    if query is not None and not isinstance(query, FilterQuery):
-        raise ValueError("query must be FilterQuery")
+    budget = preflight_artifact_inspection(
+        client.config.registry, repo, reference, query=query, metadata=metadata, limits=limits,
+    )
     query = FilterQuery(()) if query is None else query
     query.validate_metadata(metadata)
     for callback in (progress_callback, download_status_callback):
         if callback is not None and not callable(callback):
             raise TypeError("Inspection observers must be callable")
-    _registry(client.config.registry)
-    _validate_inputs(repo, reference, ACCEPT, None, None, budget.max_manifest_bytes)
     source = format_ref(client.config.registry, repo, reference)
     reject_unsafe_reference(source)
     policy = resolve_download_options(
         client, download_options, requires_pooled=download_status_callback is not None,
     )
     observers = _Observers(_guard_observer(progress_callback, set()))
+    observers.scope = "metadata"
     try:
         with (
             PullReport("manifest platforms" if platforms else "artifact inspect", client, repo, reference) as report,

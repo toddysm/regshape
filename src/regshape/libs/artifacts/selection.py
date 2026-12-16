@@ -198,6 +198,21 @@ def _selection_policy(
     })
 
 
+def preflight_artifact_selection(
+    *, limits: ArtifactLimits | None = None, platform: PlatformSelector | None = None,
+    filters: FilterQuery | None = None, metadata: MetadataLevel | None = None,
+    inspection_limits: InspectionLimits | None = None,
+) -> None:
+    """Validate selection-only policy without native-storage, credential or registry effects.
+
+    :raises ValueError: For invalid types, source ceilings or metadata/global budget conflicts.
+    """
+    policy = ArtifactLimits() if limits is None else limits
+    if not isinstance(policy, ArtifactLimits):
+        raise ValueError("limits must be ArtifactLimits")  # noqa: TRY004
+    _selection_policy(policy, platform, filters, metadata, inspection_limits)
+
+
 def _scan_result(scanner: _Scanner, root: _Content, reference: str) -> ArtifactInspectionResult:
     """Project image-eligible matches without another root resolution or opaque non-image blockers."""
     eligible = tuple(
