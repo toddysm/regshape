@@ -6,7 +6,6 @@ stdout is emitted only after the display and telemetry finish successfully.
 """
 
 from collections.abc import Callable
-from dataclasses import fields
 from functools import wraps
 from typing import Any
 
@@ -93,10 +92,7 @@ class _ArtifactObservers:
 
 def _result_data(result: ArtifactPullResult) -> dict[str, Any]:
     """Serialize only completed result fields, using the descriptor's wire representation."""
-    data = {field.name: getattr(result, field.name) for field in fields(result)}
-    data["root"] = result.root.to_dict()
-    data["output_format"] = result.output_format.value
-    return data
+    return result.to_dict()
 
 
 def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., None]:

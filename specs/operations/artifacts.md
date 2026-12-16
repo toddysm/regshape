@@ -34,12 +34,20 @@ pull_artifact(
     download_options: DownloadOptions | None = None,
     download_status_callback: Callable[[DownloadStatus], None] | None = None,
     validation_callback: ValidationProgressCallback | None = None,
+    platform: PlatformSelector | None = None,
+    filters: FilterQuery | None = None,
+    metadata: MetadataLevel | None = None,
+    inspection_limits: InspectionLimits | None = None,
 ) -> ArtifactPullResult
 
 preflight_artifact_pull(
     registry: str, repo: str, reference: str, output_path: str | Path, *,
     output_format: ArtifactFormat = ArtifactFormat.OCI,
     limits: ArtifactLimits | None = None,
+    platform: PlatformSelector | None = None,
+    filters: FilterQuery | None = None,
+    metadata: MetadataLevel | None = None,
+    inspection_limits: InspectionLimits | None = None,
 ) -> None
 
 snapshot_layout(
@@ -142,6 +150,80 @@ private (`0600`). SHA-512 paths and sizes above 8 GiB use bounded per-file POSIX
 byte-identical compression across Python/zlib versions is not promised.
 
 ### Identity and graph
+
+#### Explicit single-image selection
+
+Import `PlatformSelector`, `select_platform`, `ArtifactSelectionResult`,
+`ArtifactSelectionError`, `compile_filters`, `MetadataLevel` and `InspectionLimits`
+from `regshape.libs.artifacts`. Omit `platform` and nonempty `filters` to retain
+the full-graph behavior described below. Otherwise the library selects exactly
+one distinct supported image before scheduling layers:
+
+```python
+selector = PlatformSelector.parse("linux/arm64/v8")
+result = pull_artifact(
+    client, "team/app", "stable", output_path,
+    platform=selector,
+    filters=compile_filters(['config.os == "linux"']),
+)
+```
+
+The client and output prerequisites above still apply. The selector lowercases
+OS, architecture and variant tokens without aliases or host/default inference.
+An omitted variant is unconstrained. `os_version=` is optional, exact and
+case-sensitive. `select_platform(discovery, selector)` is a pure operation over
+`discover_platforms` results; incomplete metadata, absent matches and multiple
+distinct matches fail explicitly. Indexed platform-only selection never probes
+unselected sibling configs. Missing indexed platform data is not inferred from
+configs; explicitly query configs and pull a matching leaf digest instead.
+
+Selection runs inside the pull's single transport/report lifetime and pins its
+source tag once. The chosen manifest and recognized config must verify and
+agree with descriptor evidence. Optional config fields do not erase known
+descriptor fields. Required subject images must have the same complete known
+platform; index, different-platform, unknown and non-image subjects fail before
+layers/publication. No source index, unselected sibling or reverse referrer is
+included in the stored closure. The generated wrapper retains the source tag
+annotation and known selected platform, pointing to original, byte-identical
+image content. Directory/archive validation and recursive push preserve the
+selected image's digest rather than publishing an incomplete source index.
+
+`metadata` is a cumulative filter permission ceiling, not an instruction to fetch
+everything; chosen-config verification remains mandatory even at `descriptors`.
+`inspection_limits` defaults to 64 MiB total metadata and 16 MiB per config.
+The existing whole-pull default remains 1 TiB. Metadata policy is narrowed by
+whole-pull policy; an explicit metadata total above the whole-pull total raises
+`ValueError` before effects. Reused metadata is charged once. These additional
+policies require a selector or nonempty filter; preflight checks them locally
+without registry receipt.
+
+An explicitly supplied `InspectionLimits` is a complete policy, not a partial
+override: its default 64 MiB total still applies when only `max_config_bytes`
+was written in the constructor. With a 32 MiB whole-pull limit, pass
+`InspectionLimits(max_total_bytes=32*1024*1024, max_config_bytes=1024*1024)`
+to narrow the config cap to 1 MiB. The library cannot distinguish an omitted
+constructor argument from an explicitly chosen default value and never silently
+ignores a supplied total. Omitting the entire inspection policy narrows its
+default total automatically.
+
+On selection, `result.source` and `resolved_reference` identify the queried root,
+while `root` identifies the selected output image. Nullable `result.selection`
+records source/selected descriptors, requested selector, filter count, effective
+platform and per-field provenance. Its metadata counters include examined
+objects absent from the stored closure; ordinary object/byte counters cover
+published content only. Physical metadata/authentication/retry requests remain
+in opt-in request reports. `result.to_dict()` omits `selection` entirely for
+default pulls and adds its safe mapping only for selected pulls; no raw filter
+literals or config contents are serialized.
+
+`ArtifactSelectionError.reason` is `no-match`, `ambiguous`, `incomplete`,
+`config-mismatch`, `unsupported-image` or `subject-scope`. Malformed graph,
+integrity and budget errors retain `ArtifactError`; auth/transport/observer
+failures retain their existing types and observer exception identity.
+No failed selection publishes output. Later diagnostic failures retain the
+existing completed-output semantics.
+
+#### Default full graph
 
 The original tag/digest is fetched once, without a resolution HEAD request.
 All platforms, nested indexes, explicit subjects, configs and layers are
@@ -368,7 +450,9 @@ diagnostic/result sink exceptions retain their original identity.
 `ArtifactPullResult` is returned only after complete publication. Its frozen
 fields are `source`, `resolved_reference`, `root`, `output_path`, `output_format`,
 `indexes`, `manifests`, `blobs`, `downloaded_objects`, `embedded_objects`,
-`reused_references`, `bytes_downloaded`, and `bytes_stored`. `root` retains the
+`reused_references`, `bytes_downloaded`, `bytes_stored`, and nullable `selection`.
+`selection` is an `ArtifactSelectionResult` only for explicit selected pulls.
+`root` retains the
 existing mutable `Descriptor` value type. Counts are unique addresses except
 reused references. Byte counts exclude generated metadata and unsuccessful
 attempts; downloaded bytes also exclude embedded data.
@@ -376,7 +460,9 @@ attempts; downloaded bytes also exclude embedded data.
 `output_format` is `ArtifactFormat`; all counters are integers. JSON uses
 `root.to_dict()` (camel-case descriptor wire keys) and `output_format.value`.
 The [exact field table](../cli/artifact.md#completed-output) includes all
-thirteen fields; there is no partial result on failure.
+thirteen default serialized fields; the fourteenth SDK field, `selection`, is
+omitted from default serialization and added only for selected pulls. There is
+no partial result on failure.
 
 ## Safe storage and snapshot consumers
 

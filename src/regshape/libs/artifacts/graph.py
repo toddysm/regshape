@@ -311,6 +311,7 @@ def verify_graph(
     _validation: _ValidationProgress | None = None,
     _pass_id: str | None = None,
     _verified_blobs: bool = False,
+    _cached_objects: frozenset[str] = frozenset(),
 ) -> VerifiedGraph:
     """Iteratively verify the full closure, with unique reservations and per-edge checks.
 
@@ -331,6 +332,8 @@ def verify_graph(
         bytes already hashed in the owned store must retain identical file
         identity/mutation metadata. All edges and documents are still checked.
         Do not use for mutable external layouts or with a fresh acceptance pass.
+    :param _cached_objects: Previously received private objects; inline claims
+        still verify but must not overwrite those stored bytes.
     """
     if _verified_blobs and _validation is not None:
         raise ValueError("Retained blob proofs cannot start another acceptance pass")
@@ -340,6 +343,7 @@ def verify_graph(
         verified=verified,
         _validation=_validation, _pass_id=_pass_id,
         _verified_blobs=_verified_blobs,
+        _cached_blobs=_cached_objects,
     )
     return VerifiedGraph(graph.roots, graph.objects, graph.reused_references, graph.bytes_reserved)
 
@@ -350,6 +354,7 @@ def plan_graph(
     verified: Callable[[Edge], None] | None = None,
     _validation: _ValidationProgress | None = None,
     _pass_id: str | None = None,
+    _cached_blobs: frozenset[str] = frozenset(),
 ) -> GraphPlan:
     """Discover documents and reserve the complete closure before network blob receipt.
 
@@ -362,6 +367,8 @@ def plan_graph(
         parsing and embedded checks precede object success, not graph success.
         Deferred network blobs emit no local work.
     :param _pass_id: Opaque discovery identity bound to byte hooks.
+    :param _cached_blobs: Invocation-private metadata already present in the store;
+        accept it now rather than scheduling another receipt or overwriting inline content.
     :returns: An unverified plan; never suitable for publication without verify_graph.
     :raises ArtifactError: For the same structural, per-edge and budget violations
         as local verification. Acquisition and observer errors propagate unchanged.
@@ -371,6 +378,7 @@ def plan_graph(
         embedded_missing=True, defer_blobs=True, describe=describe, verified=verified,
         _validation=_validation, _pass_id=_pass_id,
         _verified_blobs=False,
+        _cached_blobs=_cached_blobs,
     )
 
 
@@ -381,6 +389,7 @@ def _walk_graph(
     verified: Callable[[Edge], None] | None,
     _validation: _ValidationProgress | None, _pass_id: str | None,
     _verified_blobs: bool,
+    _cached_blobs: frozenset[str] = frozenset(),
 ) -> GraphPlan:
     """Share iterative parsing, reservations, cycles, reuse heights and inline checks.
 
@@ -392,6 +401,7 @@ def _walk_graph(
     :param _pass_id: Bind hooks to this pass across interleaved copying.
     :param _verified_blobs: Final private-store blob metadata checks instead of
         rereading incrementally hashed bytes; document/edge checks never skip.
+    :param _cached_blobs: Private previously received blobs accepted during planning.
     :returns: Traversal records, not a claim that deferred content exists.
     """
     objects: dict[str, GraphObject] = {}
@@ -439,10 +449,13 @@ def _walk_graph(
         if inline is not None and verified is not None:
             verified(edge)
         source, header = "local", ""
-        deferred = defer_blobs and not edge.document and inline is None
+        deferred = (
+            defer_blobs and not edge.document and inline is None
+            and edge.digest not in _cached_blobs
+        )
         if deferred:
             source = "network"
-        elif inline is not None and embedded_missing:
+        elif inline is not None and embedded_missing and edge.digest not in _cached_blobs:
             store.put(edge.digest, inline)
             source = "embedded"
         elif acquire is not None:

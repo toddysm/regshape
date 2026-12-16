@@ -236,6 +236,27 @@ class ArtifactError(RegShapeError):
     """A graph, resource-budget, safe-storage or artifact-publication failure."""
 
 
+class ArtifactSelectionError(ArtifactError):
+    """Safe single-image selection failure; candidates contain only content digests."""
+
+    def __init__(self, reason: str, candidates: tuple[str, ...] = ()) -> None:
+        """Retain a closed reason code without exposing filter literals or config contents."""
+        messages = {
+            "no-match": "No image matches the requested selection",
+            "ambiguous": "More than one image matches the requested selection",
+            "incomplete": "Required image platform or filter metadata is incomplete",
+            "config-mismatch": "Verified image config conflicts with platform evidence",
+            "unsupported-image": "Selected content is not a supported image",
+            "subject-scope": "Required subject escapes the selected image platform scope",
+        }
+        if reason not in messages:
+            raise ValueError("Invalid artifact selection reason")
+        self.reason = reason
+        self.candidates = candidates
+        self.message = messages[reason]
+        Exception.__init__(self, self.message)
+
+
 class LayoutInspectionError(ArtifactError):
     """No-tree root/platform failure or refusal to materialize oversized output.
 

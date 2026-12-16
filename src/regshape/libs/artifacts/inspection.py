@@ -266,6 +266,10 @@ class _Content:
     parsed: ParsedDocument | None
 
 
+class _MetadataLimitError(ArtifactError):
+    """An exhausted scanner budget, distinct from caller/transport/observer errors."""
+
+
 def _document_number(value: str) -> float:
     """Keep structural extension numbers JSON-serializable or reject unsupported overflow safely."""
     number = float(value)
@@ -281,16 +285,23 @@ class _Scanner:
         self, client: RegistryClient, repo: str, limits: InspectionLimits,
         query: FilterQuery, platforms: bool, staging: SafeDirectory, staging_path: Path,
         observers: _Observers, report: PullReport, download_options: DownloadOptions | None = None,
+        *, retain_files: bool = False,
+        candidate_filter: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
-        """Borrow active contexts; initialize digest identities, byte charges and occurrence results."""
+        """Borrow contexts, optional retained files and a conclusive cheap candidate predicate."""
         self.client, self.repo, self.limits, self.query = client, repo, limits, query
         self.platforms, self.staging, self.staging_path = platforms, staging, staging_path
         self.observers, self.report = observers, report
         self.download_options = download_options
+        self.retain_files = retain_files
+        self.candidate_filter = candidate_filter
+        self.files: dict[str, tuple[str, str]] = {}
+        self.embedded: dict[str, Edge] = {}
         self.cache: dict[str, _Content] = {}
         self.addresses: dict[str, tuple[int, str]] = {}
         self.total_bytes = 0
         self.edges = 0
+        self.walked_documents: set[str] = set()
         self.occurrences: list[MetadataOccurrence] = []
         self.issues: list[InspectionIssue] = []
 
@@ -302,7 +313,7 @@ class _Scanner:
             raise ArtifactError("Conflicting descriptor declarations for one digest")
         if previous is None:
             if len(self.addresses) >= self.limits.max_objects:
-                raise ArtifactError("Inspection exceeds max_objects")
+                raise _MetadataLimitError("Inspection exceeds max_objects")
             self.addresses[edge.digest] = declaration
 
     def inline(self, edge: Edge) -> bytes | None:
@@ -313,7 +324,7 @@ class _Scanner:
         """
         cap = self.limits.max_config_bytes if edge.role == "config" else self.limits.max_manifest_bytes
         if edge.data is not None and (edge.document or edge.role == "config") and edge.size > cap:
-            raise ArtifactError("Embedded metadata exceeds individual byte cap")
+            raise _MetadataLimitError("Embedded metadata exceeds individual byte cap")
         encoded_cap = max(self.limits.max_manifest_bytes, self.limits.max_config_bytes) * 4 // 3 + 4
         return embedded_bytes(edge, replace(self.limits, max_manifest_bytes=encoded_cap))
 
@@ -328,7 +339,7 @@ class _Scanner:
             allow_unsupported_entries=True,
         ) if edge.document else None
         if edge.size > self.limits.max_total_bytes - self.total_bytes:
-            raise ArtifactError("Inspection exceeds max_total_bytes")
+            raise _MetadataLimitError("Inspection exceeds max_total_bytes")
         self.total_bytes += edge.size
         content = _Content(edge, value, parsed)
         self.cache[edge.digest] = content
@@ -341,6 +352,8 @@ class _Scanner:
             for child in parsed.children:
                 self.reserve(child)
                 self.inline(child)
+                if child.data is not None:
+                    self.embedded.setdefault(child.digest, child)
             for child in value.get("manifests", ()):
                 if "platform" in child:
                     _platform(child["platform"])
@@ -355,16 +368,22 @@ class _Scanner:
         """
         if edge.digest in self.cache:
             return self.cache[edge.digest]
+        if edge.data is None and edge.digest in self.embedded:
+            edge = replace(edge, data=self.embedded[edge.digest].data)
         inline = self.inline(edge)
         cap = self.limits.max_manifest_bytes if edge.document else self.limits.max_config_bytes
         if edge.size > cap:
-            raise ArtifactError("Inspection metadata exceeds individual byte cap")
+            raise _MetadataLimitError("Inspection metadata exceeds individual byte cap")
         if edge.size > self.limits.max_total_bytes - self.total_bytes:
-            raise ArtifactError("Inspection exceeds max_total_bytes")
+            raise _MetadataLimitError("Inspection exceeds max_total_bytes")
         source = "embedded" if inline is not None else "network"
         row = self.observers.row(edge, source)
         row.emit("preparing")
         if inline is not None:
+            if self.retain_files:
+                filename = "metadata-" + uuid4().hex
+                self.staging.write_bytes(filename, inline)
+                self.files[edge.digest] = (filename, source)
             self.observers.verified(edge)
             self.observers.observe(edge, source, "received")
             content = self.accept(edge, inline)
@@ -395,6 +414,8 @@ class _Scanner:
                 edge, self.staging.read_bytes(filename, cap),
                 header,
             )
+            if self.retain_files:
+                self.files[edge.digest] = (filename, source)
         self.observers.observe(edge, source, "stored")
         return content
 
@@ -421,6 +442,8 @@ class _Scanner:
         self.observers.rows[edge.digest] = self.observers.root
         self.report.manifest(edge.media_type, edge.digest, verified=True, size=edge.size)
         result = self.accept(edge, raw, received.media_type)
+        if self.retain_files:
+            self.files[edge.digest] = (filename, "network")
         self.observers.observe(edge, "network", "stored")
         return result
 
@@ -444,7 +467,7 @@ class _Scanner:
         while stack:
             edge, value, parent, path, ancestors = stack.pop()
             if len(path) > self.limits.max_depth:
-                raise ArtifactError("Inspection exceeds max_depth")
+                raise _MetadataLimitError("Inspection exceeds max_depth")
             if edge.digest in ancestors:
                 raise ArtifactError("Inspection index cycle")
             manifest = config = None
@@ -458,6 +481,8 @@ class _Scanner:
                 states["manifest"] = states["config"] = "not-applicable"
             elif edge.media_type in MANIFEST_TYPES:
                 match = self.query.evaluate(descriptor=value)
+                if self.candidate_filter is not None and not self.candidate_filter(value):
+                    match = FilterMatch.NO_MATCH
                 if match == FilterMatch.UNRESOLVED or not path:
                     content = self.receive(edge)
                     manifest = content.value
@@ -483,9 +508,10 @@ class _Scanner:
             )
             self.occurrences.append(occurrence)
             if content is not None and content.parsed is not None:
+                self.walked_documents.add(edge.digest)
                 self.edges += len(content.parsed.children)
                 if self.edges > self.limits.max_edges:
-                    raise ArtifactError("Inspection exceeds max_edges")
+                    raise _MetadataLimitError("Inspection exceeds max_edges")
                 if edge.media_type in INDEX_TYPES:
                     children = content.value["manifests"]
                     lineage = (*ancestors, edge.digest)
