@@ -129,8 +129,9 @@ Role-based stories illustrate the owner's request; they are not claimed customer
    - **Failure:** an `http` delegated origin (without `--insecure`) fails with
      "Insecure cross-origin upload Location"; a rotation to a third origin
      fails with "Upload Location changed to an untrusted origin"; a disallowed
-     token realm fails as in story 2. Each error names the rejected origin
-     (§11), and nothing is sent to it.
+     token realm fails as in story 2. The three `BlobError` origin errors name
+     the rejected origin when it passes §11's screening (the realm error names
+     none), and nothing is sent to the rejected origin.
    - A **library caller** using `enable_middleware=False` or a custom client
      gets "Cross-origin upload Location requires the middleware transport"
      instead of today's silent reduction to a registry path (§F).
@@ -318,7 +319,11 @@ that (out of scope). Instead:
   error.
 - **Rejected origins** are named in the error itself. The three `BlobError`
   origin errors marked † in §PM-5 end with ` (origin <scheme>://<host>[:<port>])`.
-  - The suffix is emitted only when the resolved URL first passes the same
+  - The suffix names the origin that was actually rejected: the final
+    response URL for the D2 trust check ("Upload Location changed to an
+    untrusted origin" after a redirect to a third origin), and the resolved
+    `Location` URL for the other † errors.
+  - The suffix is emitted only when that URL first passes the same
     character screening that `require_authentication_origin` and
     `resolve_registry_url` apply (no whitespace, control characters, DEL or
     backslash) and then `_url_origin`. Otherwise it is omitted, so the
@@ -784,7 +789,9 @@ These behavior changes are default-on:
   - with an `http` delegated location on a client that is not `--insecure`;
   - when a rotated `Location` moves to a third origin;
   - when the `Location` has userinfo, a Unicode authority or an invalid port;
-  - when the `Location` came from a response redirected to a third origin.
+  - when the `Location` came from a response redirected to a third origin;
+  - when the followed delegated host's challenge names a token realm outside
+    §12's allowed set (`AuthError`).
 
   This list is exhaustive for the origin changes in this design.
 - With `final_chunk_in_put=True` (opt-in), the caller's `content_type` is not
