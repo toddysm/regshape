@@ -351,9 +351,9 @@ def blob_upload(
     Both modes verify the confirmed digest returned by the registry against
     DIGEST before reporting success.  Credentials are resolved automatically.
     Credential-construction failures exit 1 without emitting an upload result.
-    --max-offset-recoveries is passed to the library unchanged and, even with
-    its default value, is a usage error without --chunked.
+    --max-offset-recoveries requires --chunked.
     """
+    # --max-offset-recoveries requires --chunked even when given as its default value.
     if (not chunked and ctx.get_parameter_source("max_offset_recoveries")
             == click.core.ParameterSource.COMMANDLINE):
         raise click.UsageError("--max-offset-recoveries requires --chunked", ctx=ctx)

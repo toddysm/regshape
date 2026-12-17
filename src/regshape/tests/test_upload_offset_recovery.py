@@ -10,6 +10,7 @@ Sources here are forward-only, so any seek would fail the test.
 import hashlib
 import io
 import logging
+import sys
 from dataclasses import asdict
 
 import pytest
@@ -226,8 +227,9 @@ def test_budget_is_per_session():
         return (416, {}, False) if index in (1, 3) else None
 
     with StrictUploadRegistry(on_patch=reject_second_and_fourth) as registry:
-        with pytest.raises(BlobError, match="^Offset mismatch during chunked upload after 1 offset recoveries") as err:
+        with pytest.raises(BlobError) as err:
             _push(registry, b"0123456789AB", chunk_size=4, max_offset_recoveries=1)
+    assert str(err.value) == "Offset mismatch during chunked upload after 1 offset recoveries : HTTP 416"
     assert err.value.status_code == 416 and len(registry.status_queries()) == 1
 
 
@@ -237,6 +239,45 @@ def test_mismatched_range_exhaustion_message():
         with pytest.raises(BlobError, match="^Registry reported an unexpected upload offset after 2 offset recoveries$") as err:
             _push(registry, b"0123456789", chunk_size=4, max_offset_recoveries=2)
     assert err.value.status_code == 202
+
+
+def test_416_location_is_adopted_before_status_query():
+    """A rotated Location on a recoverable 416 is used for the status GET and the resend."""
+    def rotate_on_second(session, index, _start, _end):
+        """Reject the second chunk once while rotating the session's live URL."""
+        if index != 1:
+            return None
+        return 416, {"Location": f"/v2/repo/blobs/uploads/{session.session_id}?_state=rotated-416"}, False
+
+    payload = b"0123456789"
+    with StrictUploadRegistry(on_patch=rotate_on_second) as registry:
+        result = _push(registry, payload, chunk_size=4)
+    assert registry.violations == [] and registry.blobs[result.digest] == payload
+    assert registry.status_queries()[0].path.endswith("_state=rotated-416")
+
+
+def test_416_location_is_ignored_when_failing_fast():
+    """At budget 0 a 416 is raised unchanged, even with an untrusted Location."""
+    hook = _once(0, (416, {"Location": "https://user:pw@elsewhere.example/v2/repo/blobs/uploads/x"}, False))
+    with StrictUploadRegistry(on_patch=hook) as registry, pytest.raises(BlobError) as err:
+        _push(registry, b"abc", chunk_size=4, max_offset_recoveries=0)
+    assert str(err.value) == "Offset mismatch during chunked upload : HTTP 416"
+
+
+def test_rejection_stays_primary_when_response_cleanup_fails(monkeypatch):
+    """A failing close of the rejected PATCH response never replaces the rejection."""
+    original_close = requests.Response.close
+
+    def failing_close(response):
+        """Fail cleanup for the rejected PATCH response only."""
+        original_close(response)
+        if response.request.method == "PATCH" and response.status_code == 416:
+            raise OSError("close failed")
+
+    monkeypatch.setattr(requests.Response, "close", failing_close)
+    with StrictUploadRegistry(on_patch=_once(0, (416, {}, False))) as registry, pytest.raises(BlobError) as err:
+        _push(registry, b"abc", chunk_size=4, max_offset_recoveries=0)
+    assert str(err.value) == "Offset mismatch during chunked upload : HTTP 416"
 
 
 @pytest.mark.parametrize("value", [-1, 101, True, 1.0, "3", None])
@@ -322,6 +363,8 @@ def test_reconciliation_outcomes_logged_without_session_urls(caplog):
     assert not any("uploads/" in record.getMessage() for record in caplog.records)
 
 
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"},
+                    reason="Request report spooling requires native private namespaces")
 def test_report_records_status_query_and_range_restart(tmp_path):
     """The status GET is its own call; the resend is a related range_restart with the same chunk index."""
     payload = b"0123456789"

@@ -384,7 +384,9 @@ before any request.
    - **Offset reconciliation.** With budget left, an offset rejection sends
      a streamed status `GET` to the current upload URL (bypassing
      `CachingMiddleware`), which must return `204` with a valid `Range`;
-     a `Location` on it rotates the session. With `A` = reported end + 1,
+     a `Location` on it rotates the session. A `Location` on the `416`
+     itself is adopted (with the same origin checks) before that query, and
+     ignored when the rejection is raised without recovery. With `A` = reported end + 1,
      `C` = confirmed offset and `L` = in-flight length, the first matching
      rule wins: **R5** (`0-0` with `C == 0`) guesses `A = 0`, then `A = 1`
      after a second rejection, and a third rejection raises

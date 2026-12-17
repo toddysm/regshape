@@ -851,21 +851,31 @@ def _upload_blob_chunks(
             digest, upload=True, chunk_index=chunk_index, start=start, end=end,
             restart_of=restart_of,
         )
-        with ClosingResponse(binding.send(
-            registry_request, client, "patch", session.upload_path, repository=repo, digest=digest,
-            data=pending,
-            headers={
-                "Content-Range": f"{start}-{end}",
-                "Content-Length": str(len(pending)),
-                "Content-Type": "application/octet-stream",
-            },
-            **_origin_kwargs(session),
-        )) as patch_response:
-            rejection = _chunk_rejection(client, patch_response, session, end)
-        patch_response = None
-        if rejection is None:
-            accepted = len(pending)
-        else:
+        recoverable = ambiguous_guesses < 2 and recoveries < max_offset_recoveries
+        rejection = None
+        accepted = len(pending)
+        try:
+            # Raising inside the block keeps the rejection primary if closing fails.
+            with ClosingResponse(binding.send(
+                registry_request, client, "patch", session.upload_path, repository=repo,
+                digest=digest, data=pending,
+                headers={
+                    "Content-Range": f"{start}-{end}",
+                    "Content-Length": str(len(pending)),
+                    "Content-Type": "application/octet-stream",
+                },
+                **_origin_kwargs(session),
+            )) as patch_response:
+                rejection = _chunk_rejection(
+                    client, patch_response, session, end, adopt_location=recoverable,
+                )
+                if rejection is not None:
+                    raise rejection
+        except BlobError as raised:
+            if raised is not rejection:
+                raise
+            # Recovery runs inside the handler so a transport error from the
+            # status GET carries the rejection as its __context__ (D3).
             if ambiguous_guesses == 2:
                 logger.debug("Chunked upload offset reconciliation: fatal")
                 raise BlobError(
@@ -873,13 +883,10 @@ def _upload_blob_chunks(
                 ) from rejection
             if recoveries >= max_offset_recoveries:
                 if recoveries == 0:
-                    raise rejection
-                raise _exhausted(rejection, recoveries)
+                    raise
+                raise _exhausted(rejection, recoveries) from rejection
             recoveries += 1
-            try:
-                raise rejection
-            except BlobError as cause:
-                reported_end = _query_upload_offset(client, repo, digest, report, session, cause)
+            reported_end = _query_upload_offset(client, repo, digest, report, session, rejection)
             if reported_end == 0 and start == 0:
                 # R5: "0-0" is either an empty session or one accepted byte.
                 ambiguous_guesses += 1
@@ -887,6 +894,7 @@ def _upload_blob_chunks(
             else:
                 acknowledged = reported_end + 1
             accepted = _apply_reconciled_offset(acknowledged, start, len(pending))
+        patch_response = None
         session.offset += accepted
         if accepted:
             progress.advance(accepted)
@@ -1286,15 +1294,22 @@ def _top_up(pending: bytes, source: BinaryIO, size: int) -> bytes:
 
 
 def _chunk_rejection(
-    client: RegistryClient, response: requests.Response, session: BlobUploadSession, end: int,
+    client: RegistryClient,
+    response: requests.Response,
+    session: BlobUploadSession,
+    end: int,
+    *,
+    adopt_location: bool,
 ) -> BlobError | None:
     """Classify a PATCH response, returning a reconcilable rejection or ``None`` on acceptance.
 
     A ``416`` yields today's "Offset mismatch" error and a ``202`` whose valid
     ``Range`` does not end at *end* yields "Registry reported an unexpected
     upload offset"; both are returned unraised so the caller can reconcile.
-    A present ``Location`` on a ``202`` rotates *session* first. Every other
-    failure raises immediately and is never reconciled.
+    A present ``Location`` on a ``202`` rotates *session* first; on a ``416``
+    it does so only when *adopt_location* is true (recovery will follow), so
+    a fail-fast ``416`` is raised unchanged. Every other failure raises
+    immediately and is never reconciled.
 
     :raises AuthError: On 401.
     :raises BlobError: On other non-2xx statuses, a 2xx other than 202, a
@@ -1302,6 +1317,8 @@ def _chunk_rejection(
     """
     registry = client.config.registry
     if response.status_code == 416:
+        if adopt_location:
+            _rotate_upload_session(client, response, session)
         return BlobError(
             "Offset mismatch during chunked upload",
             registry_error_detail(response), status_code=416,
@@ -1370,7 +1387,8 @@ def _query_upload_offset(
 
     :raises BlobError: "Upload status query failed during offset recovery"
         (with *cause* chained) unless the response is ``204`` with a valid
-        ``Range``.
+        ``Range``; or, from :func:`_rotate_upload_session`, when a present
+        ``Location`` is unusable or names an untrusted origin.
     """
     with ClosingResponse(report.blob(digest, upload=True).send(
         registry_request, client, "get", session.upload_path, repository=repo, digest=digest,
