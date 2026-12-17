@@ -1113,7 +1113,8 @@ def _resolve_upload_session(
 
     Uses the response's final URL and the client's registry base URL; when
     either is unavailable (for example on test doubles) it falls back to the
-    configured registry URL. A delegated origin is only accepted on a
+    configured registry authority (without any userinfo). A delegated origin
+    is only accepted on a
     middleware-pipeline :class:`RegistryClient`, which can dispatch to it.
 
     :param client: Client that issued the request carrying *location*.
@@ -1129,7 +1130,8 @@ def _resolve_upload_session(
     insecure = getattr(client.config, "insecure", False) is True
     base_url = getattr(client, "base_url", None)
     if not isinstance(base_url, str) or not base_url:
-        base_url = f"{'http' if insecure else 'https'}://{client.config.registry}"
+        authority = str(client.config.registry).rpartition("@")[2]
+        base_url = f"{'http' if insecure else 'https'}://{authority}"
     response_url = getattr(response, "url", None)
     if not isinstance(response_url, str) or not response_url:
         response_url = base_url

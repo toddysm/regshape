@@ -655,7 +655,7 @@ def test_docker_command_real_conversion_and_push(chunked: bool, tag: str | None)
 
 
 def test_invalid_rotated_upload_location_closes_without_commit(tmp_path: Path) -> None:
-    """A malformed PATCH session URL aborts explicitly rather than silently committing a stale session."""
+    """A PATCH session URL without a session ID aborts rather than silently committing a stale session."""
     source, root, objects = _local(tmp_path)
     registry = ObjectRegistry(root, objects)
 
@@ -663,7 +663,7 @@ def test_invalid_rotated_upload_location_closes_without_commit(tmp_path: Path) -
         """Corrupt only the rotated upload URL after accepting the first chunk."""
         response = registry.respond(method, url, **kwargs)
         if method == "PATCH":
-            response.headers["Location"] = "/not-an-upload-session"
+            response.headers["Location"] = "/"
         return response
 
     with (
