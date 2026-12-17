@@ -317,6 +317,7 @@ def upload_blob_chunked(
     *,
     progress_callback: ProgressCallback | None = None,
     total_size: int | None = None,
+    max_offset_recoveries: int = 3,
 ) -> str:
 ```
 
@@ -332,8 +333,14 @@ Uploads a blob using the chunked POST + N×PATCH + PUT protocol.
 | `chunk_size` | `int` | `65536` | Positive chunk size in bytes |
 | `progress_callback` | `Optional[ProgressCallback]` | `None` | Keyword-only observer of accepted-byte/lifecycle events |
 | `total_size` | `Optional[int]` | `None` | Keyword-only trusted bytes remaining from the current source offset |
+| `max_offset_recoveries` | `int` | `3` | Keyword-only offset reconciliations allowed per upload session, `0`–`100`; `0` keeps the fail-fast errors |
 
 **Returns:** `str` — confirmed digest (same logic as `upload_blob`).
+
+`max_offset_recoveries` must be an `int` (not `bool`) from `0` to
+`_MAX_OFFSET_RECOVERIES` (`100`); anything else raises
+`BlobError("Blob max_offset_recoveries must be an integer from 0 to 100")`
+before any request.
 
 **Behaviour (POST + N×PATCH + PUT):**
 
@@ -358,20 +365,42 @@ Uploads a blob using the chunked POST + N×PATCH + PUT protocol.
    - Send `PATCH session.upload_path` with `Content-Range: {start}-{end}`
      (inclusive bounds, no `/*`), `Content-Length` and
      `Content-Type: application/octet-stream`.
-   - Pass to `_raise_for_upload_error`, then require `202`; any other 2xx
-     raises `BlobError("Chunk upload requires HTTP 202")` with that status.
+   - A `416` is an offset rejection (see *Offset reconciliation* below).
+     Otherwise pass to `_raise_for_upload_error`, then require `202`; any
+     other 2xx raises `BlobError("Chunk upload requires HTTP 202")` with that
+     status.
    - If `Range` is present, parse it with `_parse_upload_range`, which accepts
      only `^0-[0-9]+$` within a signed 64-bit offset. A malformed value raises
-     `BlobError("Registry returned an invalid upload Range")`; a value other
-     than `0-{end}` raises
-     `BlobError("Registry reported an unexpected upload offset")`, both with
-     status `202`. An absent `Range` is accepted.
-   - Advance `session.offset += len(chunk)`.
+     `BlobError("Registry returned an invalid upload Range")` with status
+     `202`; a value other than `0-{end}` is an offset rejection carrying
+     `BlobError("Registry reported an unexpected upload offset")` (status
+     `202`). An absent `Range` is accepted.
+   - Advance `session.offset` and progress by the accepted bytes only.
    - If `Location` is nonempty in the PATCH response, update the upload path,
      session ID and origin using `BlobUploadSession.resolve` with
      `current_origin=session.origin`. Invalid or untrusted locations
      fail explicitly rather than silently reusing a stale session URL. An
      absent `Location` keeps the current URL.
+   - **Offset reconciliation.** With budget left, an offset rejection sends
+     a streamed status `GET` to the current upload URL (bypassing
+     `CachingMiddleware`), which must return `204` with a valid `Range`;
+     a `Location` on it rotates the session. With `A` = reported end + 1,
+     `C` = confirmed offset and `L` = in-flight length, the first matching
+     rule wins: **R5** (`0-0` with `C == 0`) guesses `A = 0`, then `A = 1`
+     after a second rejection, and a third rejection raises
+     `BlobError("Registry upload offset is ambiguous")`; **R1** (`A == C + L`)
+     advances; **R2** (`C <= A < C + L`) resends `pending[A-C:]` topped up to
+     `E`; **R3** (`A < C`) raises `BlobError("Registry regressed acknowledged
+     upload offset")`; **R4** (`A > C + L`) raises `BlobError("Registry
+     reported an upload offset beyond sent data")`. R3/R4 carry status `204`.
+     Each recovery consumes one unit of budget for the session. At budget
+     `0` the rejection is raised unchanged; when exhausted, the rejection's
+     message gains ` after <n> offset recoveries` and keeps its detail and
+     status. A failed status query raises `BlobError("Upload status query
+     failed during offset recovery")` with that response's status and the
+     rejection as `__cause__`. Transport exceptions, `KeyboardInterrupt`,
+     source and observer errors are never reconciled. Outcomes are logged at
+     `DEBUG` as `advanced`, `resent` or `fatal`, without URLs or session IDs.
 4. **PUT** (completing) — split `session.upload_path`, append `("digest", digest)`,
    send PUT with empty body and `Content-Length: 0`.
    Pass to `_raise_for_upload_error`.
@@ -572,6 +601,7 @@ upload_blob_stream_result(
 upload_blob_chunked_result(
     client, repo, source, digest, content_type="application/octet-stream",
     chunk_size=65536, *, progress_callback=None, total_size=None,
+    max_offset_recoveries=3,
 ) -> BlobUploadResult
 
 mount_blob_result(client, repo, digest, from_repo) -> BlobMountResult
@@ -740,10 +770,11 @@ screened URL and never include paths, queries, session IDs or userinfo.
 | `405` on content ops | `BlobError` "Operation not supported" | `_raise_for_blob_error` |
 | `400` during upload | `BlobError` "Invalid upload" | `_raise_for_upload_error` |
 | `404` during upload | `BlobError` "Upload session not found" | `_raise_for_upload_error` |
-| `416` during chunked upload | `BlobError` "Offset mismatch" | `_raise_for_upload_error` |
+| `416` during chunked upload (budget `0` or exhausted) | `BlobError` "Offset mismatch" (exhaustion appends " after <n> offset recoveries") | `_chunk_rejection` / `_exhausted` |
+| Offset reconciliation fatal outcomes | `BlobError` "Registry upload offset is ambiguous" / "Registry regressed acknowledged upload offset" / "Registry reported an upload offset beyond sent data" / "Upload status query failed during offset recovery" | `_upload_blob_chunks` / `_apply_reconciled_offset` / `_query_upload_offset` |
 | Chunked initiation not `202` with `Location` | `BlobError` "Upload initiation requires HTTP 202 with a Location" | `upload_blob_chunked` inline |
 | Chunked PATCH 2xx other than `202` | `BlobError` "Chunk upload requires HTTP 202" | `upload_blob_chunked` inline |
-| Malformed or mismatched PATCH `Range` | `BlobError` "Registry returned an invalid upload Range" / "Registry reported an unexpected upload offset" (status `202`) | `_parse_upload_range` / `upload_blob_chunked` inline |
+| Malformed or mismatched PATCH `Range` | `BlobError` "Registry returned an invalid upload Range" / "Registry reported an unexpected upload offset" (status `202`; mismatches are reconciled first) | `_parse_upload_range` / `_chunk_rejection` |
 | Upload `Location` (or the response carrying it) on an untrusted origin | `BlobError` "Upload Location changed to an untrusted origin" | `BlobUploadSession.resolve` |
 | Plain-HTTP cross-origin `Location` on a secure client | `BlobError` "Insecure cross-origin upload Location" | `BlobUploadSession.resolve` |
 | Cross-origin session without the middleware transport | `BlobError` "Cross-origin upload Location requires the middleware transport" | `_resolve_upload_session` |

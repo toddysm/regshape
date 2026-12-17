@@ -24,9 +24,12 @@ from regshape.libs.transport import RegistryClient, TransportConfig
 _CONTENT_RANGE = re.compile(r"[0-9]{1,19}-[0-9]{1,19}")
 
 # A hook returns None to keep the strict default, or (status, headers, accept).
-# ``accept`` controls whether the chunk is appended to the session.
-PatchHook = Callable[["UploadSession", int, int, int], "tuple[int, dict[str, str], bool] | None"]
+# ``accept`` is True/False to append the whole chunk or nothing, or an int
+# (not bool) to append only that many leading bytes.
+PatchHook = Callable[["UploadSession", int, int, int], "tuple[int, dict[str, str], bool | int] | None"]
 PostHook = Callable[[], "tuple[int, dict[str, str]] | None"]
+# A status hook returns None for the default 204 + Range, or (status, headers).
+StatusHook = Callable[["UploadSession"], "tuple[int, dict[str, str]] | None"]
 
 
 def _sha256(raw: bytes) -> str:
@@ -69,6 +72,9 @@ class StrictUploadRegistry:
     :param on_post: Optional override for the initiation response.
     :param on_patch: Optional override receiving the session, chunk index and
         inclusive bounds, evaluated after strict validation passes.
+    :param on_status: Optional override for the upload status ``GET``, which
+        otherwise answers ``204`` with ``Range: 0-<offset-1>`` (``0-0`` for an
+        empty session, as ``distribution`` does) and the current ``Location``.
 
     ``violations`` lists every strictness failure; conformant clients leave it
     empty. Instances are single-use context managers.
@@ -82,6 +88,7 @@ class StrictUploadRegistry:
         rotate_location: bool = True,
         on_post: PostHook | None = None,
         on_patch: PatchHook | None = None,
+        on_status: StatusHook | None = None,
     ) -> None:
         """Retain the scripted behavior without binding a socket."""
         self.min_chunk_length = min_chunk_length
@@ -89,6 +96,7 @@ class StrictUploadRegistry:
         self.rotate_location = rotate_location
         self.on_post = on_post
         self.on_patch = on_patch
+        self.on_status = on_status
         self.lock = threading.Lock()
         self.sessions: dict[str, UploadSession] = {}
         self.blobs: dict[str, bytes] = {}
@@ -163,11 +171,22 @@ class StrictUploadRegistry:
                 return f"/v2/repo/blobs/uploads/{session.session_id}{suffix}"
 
             def do_GET(self) -> None:
-                """Answer the API base probe and stored blob/manifest reads."""
+                """Answer the API base probe, upload status queries and stored blob reads."""
                 self._body()
                 path = urlsplit(self.path).path
                 if path == "/v2/":
                     return self._respond(200)
+                if "/blobs/uploads/" in path:
+                    session = self._session(self.path)
+                    if session is None:
+                        return self._reject(404, "status query to unknown session")
+                    override = owner.on_status(session) if owner.on_status else None
+                    if override is not None:
+                        return self._respond(*override)
+                    return self._respond(204, {
+                        "Range": f"0-{max(len(session.data) - 1, 0)}",
+                        "Location": self._location(session),
+                    })
                 raw = owner.blobs.get(path.rsplit("/", 1)[-1])
                 return self._respond(200 if raw is not None else 404, raw=raw or b"")
 
@@ -217,8 +236,8 @@ class StrictUploadRegistry:
                     owner.patch_count += 1
                 override = owner.on_patch(session, index, start, end) if owner.on_patch else None
                 status, headers, accept = override if override is not None else (202, None, True)
-                if accept:
-                    session.data += raw
+                if accept is not False:
+                    session.data += raw if accept is True else raw[:accept]
                     session.rotation += 1
                     with owner.lock:
                         owner.chunks.append((start, end))
@@ -282,3 +301,8 @@ class StrictUploadRegistry:
     def patches(self) -> list[ObservedRequest]:
         """Return the observed PATCH requests in order."""
         return [request for request in self.requests if request.method == "PATCH"]
+
+    def status_queries(self) -> list[ObservedRequest]:
+        """Return the observed upload status ``GET`` requests in order."""
+        return [request for request in self.requests
+                if request.method == "GET" and "/blobs/uploads/" in request.path]

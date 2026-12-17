@@ -68,12 +68,15 @@ class PushReport(AbstractContextManager["PushReport"]):
         self, digest: str, *, upload: bool = False, chunk_index: int | None = None,
         start: int | None = None, end: int | None = None,
         purpose: Literal["check", "mount"] | None = None, publication: bool = False,
+        restart_of: tuple[str, int] | None = None,
     ) -> AssetBinding:
         """Bind one actual blob request, reusing graph roles when the digest is known.
 
         All requests in this upload share its scope ID even when Location rotates.
         PATCH offsets are inclusive and chunk ordinals are zero-based. Unknown
         standalone blob roles remain Blob; no URL-derived config/layer labels.
+        *restart_of* records a ``range_restart`` related to an earlier
+        ``(call_id, attempt)``, as read from a prior binding's ``call``.
         """
         group = None
         if self.scope is not None:
@@ -90,7 +93,7 @@ class PushReport(AbstractContextManager["PushReport"]):
                 self.scope.record.id if upload and self.scope is not None else None
             ), chunk_index=chunk_index,
             byte_range=None if start is None else Range(start, end), purpose=purpose,
-            publication=publication,
+            publication=publication, restart_of=restart_of,
         )
 
     def manifest(

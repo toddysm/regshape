@@ -386,6 +386,7 @@ responsibilities; the CLI renders the completed SDK result.
 | `--media-type` | | `TEXT` | `application/octet-stream` | Content-Type for the blob |
 | `--chunked` | | `FLAG` | `False` | Use chunked (streaming) upload protocol |
 | `--chunk-size` | | `INT` | `65536` | Chunk size in bytes (chunked mode only) |
+| `--max-offset-recoveries` | | `INT` `0`–`100` | `3` | Offset reconciliations allowed per upload session; `0` fails fast (requires `--chunked`) |
 | `--no-progress` | | `FLAG` | `False` | Disable interactive stderr progress |
 
 #### Behavior (monolithic, default)
@@ -405,7 +406,10 @@ responsibilities; the CLI renders the completed SDK result.
 2. Open `--file` as a binary stream.
 3. Issue `POST /v2/{name}/blobs/uploads/` to initiate the session.
 4. Loop: read `--chunk-size` bytes, issue `PATCH <upload-url>` with
-   `Content-Range` header; advance the session offset.
+   `Content-Range` header; advance the session offset. A `416` or mismatched
+   `Range` is reconciled through an upload-status `GET` up to
+   `--max-offset-recoveries` times per session, as described for
+   `upload_blob_chunked` in [blobs.md](../operations/blobs.md).
 5. When the source is exhausted, issue `PUT <upload-url>?digest={digest}`
    with an empty body.
 6. Require a final PUT with `201 Created` and confirm the
@@ -422,6 +426,7 @@ responsibilities; the CLI renders the completed SDK result.
 | `1` | Upload session not found (chunked: session expired mid-upload) |
 | `1` | Authentication error |
 | `1` | Any other error |
+| `2` | `--max-offset-recoveries` outside `0`–`100`, or given (even as `3`) without `--chunked` |
 
 #### Examples
 

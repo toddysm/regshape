@@ -328,9 +328,20 @@ def blob_delete(ctx, repo, digest):
     metavar="BYTES",
     help="Chunk size in bytes (chunked mode only).",
 )
+@click.option(
+    "--max-offset-recoveries",
+    type=click.IntRange(0, 100),
+    default=3,
+    show_default=True,
+    metavar="INTEGER",
+    help="Offset reconciliations allowed per upload session; 0 fails fast (requires --chunked).",
+)
 @click.pass_context
 @track_scenario("blob upload")
-def blob_upload(ctx, repo, source_file, digest, media_type, chunked, chunk_size, no_progress):
+def blob_upload(
+    ctx, repo, source_file, digest, media_type, chunked, chunk_size, max_offset_recoveries,
+    no_progress,
+):
     """Upload a blob to a repository.
 
     By default streams a monolithic upload (POST + PUT) from the file.
@@ -340,7 +351,12 @@ def blob_upload(ctx, repo, source_file, digest, media_type, chunked, chunk_size,
     Both modes verify the confirmed digest returned by the registry against
     DIGEST before reporting success.  Credentials are resolved automatically.
     Credential-construction failures exit 1 without emitting an upload result.
+    --max-offset-recoveries is passed to the library unchanged and, even with
+    its default value, is a usage error without --chunked.
     """
+    if (not chunked and ctx.get_parameter_source("max_offset_recoveries")
+            == click.core.ParameterSource.COMMANDLINE):
+        raise click.UsageError("--max-offset-recoveries requires --chunked", ctx=ctx)
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
@@ -355,6 +371,7 @@ def blob_upload(ctx, repo, source_file, digest, media_type, chunked, chunk_size,
                     client=client, repo=repo_name, source=fh, digest=digest,
                     content_type=media_type, chunk_size=chunk_size,
                     progress_callback=progress.observe,
+                    max_offset_recoveries=max_offset_recoveries,
                 )
             else:
                 result = upload_blob_stream_result(

@@ -1043,6 +1043,52 @@ class TestBlobUpload:
             )
         mock_chunked.assert_not_called()
 
+    @pytest.mark.parametrize("args,expected", [([], 3), (["--max-offset-recoveries", "0"], 0),
+                                               (["--max-offset-recoveries", "100"], 100)])
+    def test_upload_chunked_passes_max_offset_recoveries(self, tmp_path, args, expected):
+        """The recovery budget reaches the library unchanged (default 3)."""
+        test_file = tmp_path / "layer.tar.gz"
+        test_file.write_bytes(b"content")
+        with patch("regshape.cli.blob.upload_blob_chunked_result", return_value=_UPLOAD_RESULT) as chunked:
+            result = _runner().invoke(
+                regshape,
+                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                 "--chunked", *args],
+            )
+        assert result.exit_code == 0, result.output
+        assert chunked.call_args.kwargs["max_offset_recoveries"] == expected
+
+    @pytest.mark.parametrize("value", ["-1", "101", "x"])
+    def test_upload_max_offset_recoveries_out_of_range_is_usage_error(self, tmp_path, value):
+        """Values outside 0-100 are rejected by Click before any upload."""
+        test_file = tmp_path / "layer.tar.gz"
+        test_file.write_bytes(b"content")
+        with patch("regshape.cli.blob.upload_blob_chunked_result") as chunked:
+            result = _runner().invoke(
+                regshape,
+                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                 "--chunked", "--max-offset-recoveries", value],
+            )
+        assert result.exit_code == 2
+        chunked.assert_not_called()
+
+    @pytest.mark.parametrize("value", ["3", "0"])
+    def test_upload_max_offset_recoveries_without_chunked_is_usage_error(self, tmp_path, value):
+        """Even the explicit default is rejected without --chunked; nothing is uploaded."""
+        test_file = tmp_path / "layer.tar.gz"
+        test_file.write_bytes(b"content")
+        with patch("regshape.cli.blob.upload_blob_stream_result") as mono, \
+             patch("regshape.cli.blob.upload_blob_chunked_result") as chunked:
+            result = _runner().invoke(
+                regshape,
+                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                 "--max-offset-recoveries", value],
+            )
+        assert result.exit_code == 2
+        assert "--max-offset-recoveries requires --chunked" in result.output
+        mono.assert_not_called()
+        chunked.assert_not_called()
+
     def test_upload_file_not_found_exits_2(self):
         # Click's Path(exists=True) raises UsageError (exit code 2) before the
         # command body runs when the file does not exist.

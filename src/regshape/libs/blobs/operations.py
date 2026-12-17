@@ -75,6 +75,9 @@ _CHUNK_MIN_LENGTH_HEADER = "OCI-Chunk-Min-Length"
 # caps significant digits before int() and then enforces the int64 maximum.
 _UPLOAD_RANGE_RE = re.compile(r"0-([0-9]+)")
 _MAX_UPLOAD_RANGE_END = 2**63 - 1
+# Offset reconciliations (status queries) allowed per chunked upload session.
+_DEFAULT_MAX_OFFSET_RECOVERIES = 3
+_MAX_OFFSET_RECOVERIES = 100
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -644,6 +647,7 @@ def upload_blob_chunked(
     *,
     progress_callback: ProgressCallback | None = None,
     total_size: int | None = None,
+    max_offset_recoveries: int = _DEFAULT_MAX_OFFSET_RECOVERIES,
 ) -> str:
     """Upload borrowed binary chunks and return the confirmed digest.
 
@@ -652,10 +656,13 @@ def upload_blob_chunked(
     performed, and omitted *total_size* remains unknown. Explicit trusted totals
     are still enforced. The source remains caller-owned and is never closed.
     Opt-in reporting uses the shared implementation's opaque upload identity.
+    *max_offset_recoveries* has the same meaning and validation as on
+    :func:`upload_blob_chunked_result`.
     """
     return _upload_blob_chunked_result(
         client, repo, source, digest, content_type, chunk_size,
         progress_callback=progress_callback, total_size=total_size, infer_size=False,
+        max_offset_recoveries=max_offset_recoveries,
     ).digest
 
 
@@ -670,6 +677,7 @@ def upload_blob_chunked_result(
     *,
     progress_callback: ProgressCallback | None = None,
     total_size: int | None = None,
+    max_offset_recoveries: int = _DEFAULT_MAX_OFFSET_RECOVERIES,
 ) -> BlobUploadResult:
     """Upload a blob using the chunked (POST + N×PATCH + PUT) protocol.
 
@@ -682,7 +690,12 @@ def upload_blob_chunked_result(
        (only the last may be shorter); each PATCH carries an inclusive
        ``Content-Range: <start>-<end>``. Each response must be ``202``; a
        present ``Range`` must acknowledge exactly the bytes sent, and a
-       present ``Location`` is used for the next request.
+       present ``Location`` is used for the next request. A ``416`` or a
+       mismatched ``Range`` triggers offset reconciliation: a streamed status
+       ``GET <upload-url>`` (``204`` with ``Range``) decides whether the chunk
+       was accepted (advance), partly accepted (resend the buffered
+       remainder, never seeking *source*) or is unrecoverable (fail), within
+       *max_offset_recoveries* status queries per session.
     3. ``PUT <upload-url>?digest={digest}`` — commits the upload with an
        empty body. Completion requires a final PUT with ``201 Created``.
 
@@ -703,23 +716,34 @@ def upload_blob_chunked_result(
     :param total_size: Trusted count of bytes remaining in source. When omitted,
         regular-file bounds are probed without changing the source position;
         unsupported/unverified bounds remain unknown. Keep source content stable.
+    :param max_offset_recoveries: Offset reconciliations allowed per upload
+        session, an ``int`` from ``0`` to ``100`` (default ``3``). ``0`` fails
+        fast with the ``416`` error exactly as before reconciliation existed.
     :returns: Confirmed digest (requested if omitted), accepted payload bytes
         counted once, and final Location header verbatim (canonical blob path
         if absent or empty). Empty payloads have size zero.
     :raises AuthError: On authentication failure at any step.
     :raises BlobError: On a non-2xx response, an offset mismatch (416), a
         confirmed digest mismatch, an initiation that is not HTTP 202 with a
-        ``Location``, a 2xx PATCH other than 202, a malformed or mismatched
-        upload ``Range``, or an ``OCI-Chunk-Min-Length`` above 256 MiB.
-    :raises requests.exceptions.RequestException: On transport errors.
+        ``Location``, a 2xx PATCH other than 202, a malformed upload ``Range``,
+        an ``OCI-Chunk-Min-Length`` above 256 MiB, an invalid
+        *max_offset_recoveries* (before network access), or a failed offset
+        reconciliation (budget exhausted, failed status query, regressed or
+        overreaching offset, or an ambiguous offset).
+    :raises requests.exceptions.RequestException: On transport errors,
+        including from a reconciliation status query; never reconciled.
     :raises OSError: On source/probe I/O errors or inability to restore position.
 
     Opt-in reporting retains a local upload ID across Location rotation,
-    zero-based PATCH chunk indices and inclusive accepted payload ranges.
+    zero-based PATCH chunk indices and inclusive accepted payload ranges. A
+    reconciliation status query is its own call without a chunk index, and
+    each resend is a new ``range_restart`` call with the same chunk index,
+    related to the rejected call.
     """
     return _upload_blob_chunked_result(
         client, repo, source, digest, content_type, chunk_size,
         progress_callback=progress_callback, total_size=total_size, infer_size=True,
+        max_offset_recoveries=max_offset_recoveries,
     )
 
 
@@ -734,6 +758,7 @@ def _upload_blob_chunked_result(
     progress_callback: ProgressCallback | None,
     total_size: int | None,
     infer_size: bool,
+    max_offset_recoveries: int,
 ) -> BlobUploadResult:
     """Own chunked progress/commit checks while preserving each facade's sizing policy.
 
@@ -743,6 +768,7 @@ def _upload_blob_chunked_result(
     """
     with PushReport("blob upload chunked", destination=lambda: f"{client.config.registry}/{repo}") as report:
         _validate_chunk_size(chunk_size)
+        _validate_max_offset_recoveries(max_offset_recoveries)
         if infer_size and total_size is None:
             total_size = _trusted_file_size(source)
         with _TransferProgress(
@@ -750,6 +776,7 @@ def _upload_blob_chunked_result(
         ) as progress:
             result = _upload_blob_chunks(
                 client, repo, source, digest, content_type, chunk_size, progress, report,
+                max_offset_recoveries,
             )
             progress.complete()
             return result
@@ -764,14 +791,18 @@ def _upload_blob_chunks(
     chunk_size: int,
     progress: _TransferProgress,
     report: PushReport,
+    max_offset_recoveries: int,
 ) -> BlobUploadResult:
     """Upload buffered chunks, advancing progress only after accepted responses.
 
     Applies the chunked conformance rules: an empty ``POST`` that must return
     ``202`` with a ``Location``, an effective chunk size raised by a valid
     ``OCI-Chunk-Min-Length``, inclusive ``Content-Range`` PATCHes that must
-    return ``202``, and verification of any acknowledged ``Range``.
-    The caller owns source and the observer lifecycle. This helper preserves
+    return ``202``, and verification of any acknowledged ``Range``. A ``416``
+    or mismatched ``Range`` is reconciled through :func:`_query_upload_offset` and
+    :func:`_apply_reconciled_offset` within *max_offset_recoveries* per session; a partly accepted chunk is
+    resent from the pending buffer (topped up to the effective size), never by
+    seeking the source. The caller owns source and the observer lifecycle. This helper preserves
     upload-session query values and returns final digest, location and accepted
     payload size after confirmation. Each response is closed before advancing
     success, without masking primary errors.
@@ -800,56 +831,74 @@ def _upload_blob_chunks(
     progress.emit(TransferPhase.TRANSFERRING)
 
     # --- Step 2: PATCH loop ---
-    # Every chunk except the final one is exactly effective_size bytes. At most
-    # one chunk plus one assembly buffer is alive at a time (2 x effective_size).
+    # Every chunk except the final one is exactly effective_size bytes. Pending
+    # holds the unacknowledged bytes; a partly accepted chunk keeps its
+    # remainder and is topped up from source, so at most one chunk plus one
+    # assembly buffer is alive at a time (2 x effective_size).
+    recoveries = 0
     chunk_index = 0
+    pending = b""
+    restart_of: tuple[str, int] | None = None
+    ambiguous_guesses = 0
     while True:
-        chunk = _read_chunk(source, effective_size)
-        if not chunk:
+        pending = _top_up(pending, source, effective_size)
+        if not pending:
             break
-        progress.check_increment(len(chunk))
+        progress.check_increment(len(pending))
         start = session.offset
-        end = start + len(chunk) - 1
-        with ClosingResponse(report.blob(
+        end = start + len(pending) - 1
+        binding = report.blob(
             digest, upload=True, chunk_index=chunk_index, start=start, end=end,
-        ).send(
+            restart_of=restart_of,
+        )
+        with ClosingResponse(binding.send(
             registry_request, client, "patch", session.upload_path, repository=repo, digest=digest,
-            data=chunk,
+            data=pending,
             headers={
                 "Content-Range": f"{start}-{end}",
-                "Content-Length": str(len(chunk)),
+                "Content-Length": str(len(pending)),
                 "Content-Type": "application/octet-stream",
             },
             **_origin_kwargs(session),
         )) as patch_response:
-            _raise_for_upload_error(
-                patch_response, registry, session_id=session.session_id
-            )
-            if patch_response.status_code != 202:
+            rejection = _chunk_rejection(client, patch_response, session, end)
+        patch_response = None
+        if rejection is None:
+            accepted = len(pending)
+        else:
+            if ambiguous_guesses == 2:
+                logger.debug("Chunked upload offset reconciliation: fatal")
                 raise BlobError(
-                    "Chunk upload requires HTTP 202",
-                    status_code=patch_response.status_code,
-                )
-            upload_range = patch_response.headers.get("Range")
-            if upload_range is not None and _parse_upload_range(upload_range) != end:
-                raise BlobError(
-                    "Registry reported an unexpected upload offset", status_code=202,
-                )
-            # A present rotated URL must be usable; an absent one keeps the current URL.
-            new_location = patch_response.headers.get("Location", "")
-            if new_location:
-                updated = _resolve_upload_session(
-                    client, patch_response, new_location, current_origin=session.origin,
-                )
-                session.upload_path = updated.upload_path
-                session.session_id = updated.session_id
-                session.origin = updated.origin
-        session.offset += len(chunk)
-        chunk_index += 1
-        progress.advance(len(chunk))
-        # Drop this chunk and its response (which references the request body)
-        # before reading the next one.
-        chunk = patch_response = None
+                    "Registry upload offset is ambiguous", status_code=rejection.status_code,
+                ) from rejection
+            if recoveries >= max_offset_recoveries:
+                if recoveries == 0:
+                    raise rejection
+                raise _exhausted(rejection, recoveries)
+            recoveries += 1
+            try:
+                raise rejection
+            except BlobError as cause:
+                reported_end = _query_upload_offset(client, repo, digest, report, session, cause)
+            if reported_end == 0 and start == 0:
+                # R5: "0-0" is either an empty session or one accepted byte.
+                ambiguous_guesses += 1
+                acknowledged = 0 if ambiguous_guesses == 1 else 1
+            else:
+                acknowledged = reported_end + 1
+            accepted = _apply_reconciled_offset(acknowledged, start, len(pending))
+        session.offset += accepted
+        if accepted:
+            progress.advance(accepted)
+        if accepted == len(pending):
+            pending = b""
+            chunk_index += 1
+            restart_of = None
+            ambiguous_guesses = 0
+        else:
+            pending = pending[accepted:]
+            restart_of = binding.call
+        binding = None
 
     progress.check_complete()
     progress.emit(TransferPhase.COMMITTING)
@@ -1220,6 +1269,157 @@ def _read_chunk(source: BinaryIO, size: int) -> bytes:
             break
         buffer += more
     return bytes(buffer)
+
+
+def _top_up(pending: bytes, source: BinaryIO, size: int) -> bytes:
+    """Fill *pending* up to *size* bytes from *source*, returning it unchanged when full.
+
+    An empty *pending* reads a fresh chunk via :func:`_read_chunk` (no copy for
+    a full read); a partial remainder from reconciliation is extended with
+    forward-only reads. Returns fewer than *size* bytes only at end of input.
+    """
+    if not pending:
+        return _read_chunk(source, size)
+    if len(pending) >= size:
+        return pending
+    return pending + _read_chunk(source, size - len(pending))
+
+
+def _chunk_rejection(
+    client: RegistryClient, response: requests.Response, session: BlobUploadSession, end: int,
+) -> BlobError | None:
+    """Classify a PATCH response, returning a reconcilable rejection or ``None`` on acceptance.
+
+    A ``416`` yields today's "Offset mismatch" error and a ``202`` whose valid
+    ``Range`` does not end at *end* yields "Registry reported an unexpected
+    upload offset"; both are returned unraised so the caller can reconcile.
+    A present ``Location`` on a ``202`` rotates *session* first. Every other
+    failure raises immediately and is never reconciled.
+
+    :raises AuthError: On 401.
+    :raises BlobError: On other non-2xx statuses, a 2xx other than 202, a
+        malformed ``Range`` or an unusable rotated ``Location``.
+    """
+    registry = client.config.registry
+    if response.status_code == 416:
+        return BlobError(
+            "Offset mismatch during chunked upload",
+            registry_error_detail(response), status_code=416,
+        )
+    _raise_for_upload_error(response, registry, session_id=session.session_id)
+    if response.status_code != 202:
+        raise BlobError("Chunk upload requires HTTP 202", status_code=response.status_code)
+    upload_range = response.headers.get("Range")
+    reported_end = None if upload_range is None else _parse_upload_range(upload_range)
+    # A present rotated URL must be usable; an absent one keeps the current URL.
+    _rotate_upload_session(client, response, session)
+    if reported_end is not None and reported_end != end:
+        return BlobError("Registry reported an unexpected upload offset", status_code=202)
+    return None
+
+
+def _rotate_upload_session(
+    client: RegistryClient, response: requests.Response, session: BlobUploadSession,
+) -> None:
+    """Adopt a present ``Location`` from *response* for *session*, keeping its origin trust.
+
+    :raises BlobError: When the ``Location`` is unusable or names an untrusted origin.
+    """
+    new_location = response.headers.get("Location", "")
+    if new_location:
+        updated = _resolve_upload_session(
+            client, response, new_location, current_origin=session.origin,
+        )
+        session.upload_path = updated.upload_path
+        session.session_id = updated.session_id
+        session.origin = updated.origin
+
+
+def _exhausted(rejection: BlobError, recoveries: int) -> BlobError:
+    """Return the budget-exhaustion error for *rejection* after *recoveries* reconciliations.
+
+    Extends the rejection's own message (the ``416`` or mismatched-``Range``
+    error) and keeps its status code and registry detail.
+    """
+    message = (
+        "Offset mismatch during chunked upload" if rejection.status_code == 416
+        else "Registry reported an unexpected upload offset"
+    )
+    detail = rejection.message.partition(" : ")[2] or None
+    error = BlobError(
+        f"{message} after {recoveries} offset recoveries", detail,
+        status_code=rejection.status_code,
+    )
+    error.__cause__ = rejection
+    return error
+
+
+def _query_upload_offset(
+    client: RegistryClient,
+    repo: str,
+    digest: str,
+    report: PushReport,
+    session: BlobUploadSession,
+    cause: BlobError,
+) -> int:
+    """Ask the registry for the session's acknowledged offset; return the reported ``Range`` end.
+
+    Sends a streamed ``GET <upload-url>`` (bypassing cached responses) to the
+    session's origin and closes it after the headers. A present ``Location``
+    rotates *session*. Transport exceptions propagate unchanged.
+
+    :raises BlobError: "Upload status query failed during offset recovery"
+        (with *cause* chained) unless the response is ``204`` with a valid
+        ``Range``.
+    """
+    with ClosingResponse(report.blob(digest, upload=True).send(
+        registry_request, client, "get", session.upload_path, repository=repo, digest=digest,
+        stream=True, **_origin_kwargs(session),
+    )) as response:
+        reported = response.headers.get("Range")
+        reported_end = None
+        if response.status_code == 204 and isinstance(reported, str):
+            try:
+                reported_end = _parse_upload_range(reported)
+            except BlobError:
+                reported_end = None
+        if reported_end is None:
+            logger.debug("Chunked upload offset reconciliation: fatal")
+            raise BlobError(
+                "Upload status query failed during offset recovery",
+                status_code=response.status_code,
+            ) from cause
+        _rotate_upload_session(client, response, session)
+    return reported_end
+
+
+def _apply_reconciled_offset(acknowledged: int, confirmed: int, length: int) -> int:
+    """Apply reconciliation rules R1–R4; return how many in-flight bytes were accepted.
+
+    *acknowledged* is the registry's accepted byte count, *confirmed* the
+    offset before the in-flight chunk and *length* its size. Returns *length*
+    when the chunk was fully accepted (R1) or the accepted prefix to resend
+    from (R2). Outcomes are logged at ``DEBUG`` without URLs or session IDs.
+
+    :raises BlobError: When the offset regressed (R3) or exceeds the sent data (R4), status 204.
+    """
+    if acknowledged == confirmed + length:
+        logger.debug("Chunked upload offset reconciliation: advanced")
+        return length
+    if confirmed <= acknowledged < confirmed + length:
+        logger.debug("Chunked upload offset reconciliation: resent")
+        return acknowledged - confirmed
+    logger.debug("Chunked upload offset reconciliation: fatal")
+    if acknowledged < confirmed:
+        raise BlobError("Registry regressed acknowledged upload offset", status_code=204)
+    raise BlobError("Registry reported an upload offset beyond sent data", status_code=204)
+
+
+def _validate_max_offset_recoveries(value: int) -> None:
+    """Reject a non-integer or out-of-range reconciliation budget before network access."""
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not 0 <= value <= _MAX_OFFSET_RECOVERIES):
+        raise BlobError("Blob max_offset_recoveries must be an integer from 0 to 100")
 
 
 def _validate_chunk_size(chunk_size: int) -> None:

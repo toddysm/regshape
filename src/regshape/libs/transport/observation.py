@@ -143,6 +143,7 @@ class AssetBinding(AbstractContextManager[None]):
         byte_range: Range | None = None,
         purpose: Literal["check", "mount"] | None = None,
         publication: bool = False,
+        restart_of: tuple[str, int] | None = None,
     ) -> None:
         """Retain an identity and optional explicit registry/repository/manifest selector.
 
@@ -151,11 +152,17 @@ class AssetBinding(AbstractContextManager[None]):
         no metadata; ordinary transport bindings need no selector. Upload IDs
         come from an operation scope, never a secret-bearing Location. Optional
         chunk ranges are caller-known inclusive payload offsets.
+
+        *restart_of* marks the bound call as an explicit ``range_restart`` of
+        the given ``(call_id, attempt)``. After dispatch, ``call`` holds the
+        bound call's latest ``(call_id, attempt)`` (``None`` when unreported).
         """
         self.value = None if scope is None or group_id is None else (scope, group_id, reference)
         self.upload_id, self.chunk_index = upload_id, chunk_index
         self.byte_range, self.purpose = byte_range, purpose
         self.publication = publication
+        self.restart_of = restart_of
+        self.call: tuple[str, int] | None = None
 
     def __enter__(self) -> None:
         """Bind this asset for logical calls in the current thread only."""
@@ -224,6 +231,9 @@ class _LogicalCall:
             if authentication and parent is not None and parent.scope is scope
             and parent.identity is not None else (None, None)
         )
+        if self.attribution is not None and self.attribution.restart_of is not None:
+            self.reason = "range_restart"
+            self.related = self.attribution.restart_of
 
     def begin(self, request: requests.PreparedRequest) -> _Attempt:
         """Allocate at dispatch; parse str/byte Range metadata without changing the original header."""
@@ -261,6 +271,8 @@ class _LogicalCall:
             url_context=_context_for_url(self.url_context, url),
         )
         self.reason = "retry"
+        if self.attribution is not None:
+            self.attribution.call = (self.identity, self.attempt)
         return _Attempt(self, self.identity, self.attempt)
 
 

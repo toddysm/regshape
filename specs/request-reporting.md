@@ -775,6 +775,11 @@ process-global spool or mutable default collector. Restore context tokens on exi
 A logical call owns an attempt sequence; authentication/transport resends retain
 its ID and increment the attempt. Each range job and explicit entity/range restart
 starts a new logical call, with `range_restart` marking the restart's first attempt.
+Chunked-upload offset reconciliation follows the same rule: the upload-status
+`GET` is its own `initial` call with the session's `upload_id` and no
+`chunk_index` or `range`, and each resend of an in-flight chunk is a new
+`range_restart` call keeping that chunk's `chunk_index` whose
+`related_call_id`/`related_call_attempt` name the rejected PATCH attempt.
 Each attempt owns physical
 hop records. Acquire its numbered record immediately before adapter dispatch.
 Observe headers in the adapter return path before existing response hooks/redirect
