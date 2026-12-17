@@ -123,6 +123,24 @@ def test_progress_counts_final_bytes_once_after_commit():
     ]
 
 
+@pytest.mark.parametrize("response,message", [
+    ((202, {}, True), "^Chunked upload completion requires HTTP 201 Created$"),
+    ((201, {"Docker-Content-Digest": "sha256:" + "0" * 64}, True), "^Digest mismatch: expected sha256:"),
+])
+def test_bodied_put_requires_201_and_digest_confirmation(response, message):
+    """A bodied closing PUT is held to the same 201 and digest checks; a non-201 never counts the final bytes."""
+    payload = b"0123456789"
+    events = []
+    with (
+        StrictUploadRegistry(on_put=_once(response)) as registry,
+        pytest.raises(BlobError, match=message),
+    ):
+        _push(registry, payload, chunk_size=4, progress_callback=events.append)
+    assert [header[0] for header in _put_headers(registry)] == ["8-9"]
+    completed = [event.bytes_completed for event in events if event.phase is TransferPhase.TRANSFERRING]
+    assert completed[-1] == (8 if response[0] != 201 else 10)
+
+
 @pytest.mark.parametrize("accept,patches,put_range", [
     (False, ["0-3", "0-3", "4-7"], "8-9"),
     (2, ["0-3", "2-5"], "6-9"),
