@@ -19,7 +19,11 @@ from unittest.mock import Mock, patch
 import pytest
 
 from regshape.libs.blobs import operations
-from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
+from regshape.libs.decorators import (
+    RequestReportCollector,
+    TelemetryConfig,
+    telemetry_session,
+)
 from regshape.libs.errors import AuthError, BlobError
 from regshape.libs.transport.client import RegistryClient, TransportConfig
 from regshape.libs.transport.middleware import AuthMiddleware, CachingMiddleware
