@@ -169,6 +169,8 @@ jobs:
           src/regshape/tests/test_transport_client.py
           src/regshape/tests/test_client_middleware_integration.py
           src/regshape/tests/test_auth_challenge_origin.py
+          src/regshape/tests/test_blob_model.py
+          src/regshape/tests/test_upload_cross_origin.py
           src/regshape/tests/test_tag_pagination.py
           src/regshape/tests/test_artifact_graph.py
           src/regshape/tests/test_artifact_filters.py

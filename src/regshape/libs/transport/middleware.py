@@ -413,6 +413,10 @@ class AuthMiddleware(BaseMiddleware):
         retry or redirected probe, requires the configured issuer; a registry-
         issued external token realm remains valid. Rejected responses are closed.
         Identity-aware requests/probes/retries suppress inherited HTTP credentials.
+        A request to a delegated upload origin validates its 401 against that
+        origin, keeps the origin on the retry, and accepts a Bearer realm only
+        when it is credential-free and on the registry or upload origin, or on
+        the realm origin advertised by the registry's own ``/v2/`` challenge.
         """
         processed_request = request
         try:
@@ -427,7 +431,7 @@ class AuthMiddleware(BaseMiddleware):
             return response
 
         # ---- 401 handling ------------------------------------------------
-        origin = self._base_url or processed_request.url
+        origin = processed_request.origin or self._base_url or processed_request.url
         require_authentication_origin(response.raw_response, origin)
         with ClosingResponse(response.raw_response):
             www_auth = _get_header_ci(response.headers, "WWW-Authenticate")
@@ -446,6 +450,8 @@ class AuthMiddleware(BaseMiddleware):
                 )
 
         auth_scheme = www_auth.split(" ", 1)[0]
+        if processed_request.origin is not None and auth_scheme.lower() == "bearer":
+            self._require_delegated_realm(next_handler, processed_request, www_auth)
         if auth_scheme.lower() == "basic" and (
             self._username is None or self._password is None
         ):
@@ -464,7 +470,8 @@ class AuthMiddleware(BaseMiddleware):
         else:
             auth_value = registryauth.authenticate(
                 normalized_www_auth, self._username, self._password,
-                identity_token=self._identity_token, base_url=origin,
+                identity_token=self._identity_token,
+                base_url=self._base_url or origin,
                 timeout=processed_request.timeout if processed_request.timeout is not None else 30,
             )
 
@@ -482,6 +489,7 @@ class AuthMiddleware(BaseMiddleware):
             allow_redirects=processed_request.allow_redirects,
             response_hook=processed_request.response_hook,
             suppress_implicit_auth=processed_request.suppress_implicit_auth,
+            origin=processed_request.origin,
         )
 
         authentication_retry()
@@ -491,6 +499,51 @@ class AuthMiddleware(BaseMiddleware):
         return retried
 
     # -- Private helpers ---------------------------------------------------
+
+    def _require_delegated_realm(
+        self,
+        next_handler: Callable[[RegistryRequest], RegistryResponse],
+        request: RegistryRequest,
+        www_auth: str,
+    ) -> None:
+        """Reject a delegated upload host's Bearer realm unless the registry vouches for it.
+
+        The realm must be credential-free HTTPS (HTTP only for an insecure
+        registry) and on the registry origin, the upload origin, or the realm
+        origin from the registry's own ``/v2/`` challenge, which is probed only
+        when needed. The rejected realm never appears in the error.
+
+        :raises AuthError: ``Upload origin requested an untrusted token realm``.
+        """
+        from regshape.libs.auth._token import _validate_token_realm
+        from regshape.libs.transport.urls import normalized_origin
+
+        def rejected() -> AuthError:
+            """Return the single, realm-free rejection error."""
+            return AuthError("Upload origin requested an untrusted token realm")
+
+        realm = registryauth._parse_auth_header(www_auth).get("realm", "")
+        try:
+            _validate_token_realm(realm, self._base_url)
+            realm_origin = normalized_origin(realm)
+        except (AuthError, ValueError):
+            raise rejected() from None
+        trusted = {request.origin}
+        if self._base_url:
+            trusted.add(normalized_origin(self._base_url))
+        if realm_origin in trusted:
+            return
+        registry_challenge = self._probe_v2_challenge(
+            next_handler, replace(request, origin=None), self._base_url,
+        )
+        if registry_challenge.split(" ", 1)[0].lower() == "bearer":
+            registry_realm = registryauth._parse_auth_header(registry_challenge).get("realm", "")
+            try:
+                if normalized_origin(registry_realm) == realm_origin:
+                    return
+            except ValueError:
+                pass
+        raise rejected()
 
     @staticmethod
     def _probe_v2_challenge(
@@ -882,9 +935,9 @@ class CachingMiddleware(BaseMiddleware):
         query parameters, and redirect policy to avoid collisions between
         requests that can yield different representations.
         """
-        # Base components
+        # Base components; a delegated origin distinguishes otherwise equal paths.
         method = getattr(request, "method", "")
-        url = getattr(request, "url", "")
+        url = (getattr(request, "origin", None) or "") + getattr(request, "url", "")
 
         # Include Accept header if headers are available
         accept = ""

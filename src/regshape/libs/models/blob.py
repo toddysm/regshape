@@ -139,11 +139,17 @@ class BlobUploadSession:
         *upload_path*; the final non-empty path segment before any ``?``.
     :param offset: Current byte offset into the upload. Starts at ``0`` and
         is advanced by the domain layer after each successful PATCH.
+    :param origin: ``None`` (the default) when requests go to the registry
+        origin; otherwise the normalized ``scheme://host[:port]`` origin of a
+        delegated upload host, with no path, query or userinfo. Requests are
+        then sent to ``origin + upload_path``. Set only by :meth:`resolve`, for
+        this session only.
     """
 
     upload_path: str
     session_id: str
     offset: int = field(default=0)
+    origin: str | None = field(default=None)
 
     def __post_init__(self) -> None:
         if not self.upload_path or not self.upload_path.startswith("/"):
@@ -159,6 +165,17 @@ class BlobUploadSession:
             raise ValueError(
                 f"BlobUploadSession.offset must be >= 0, got {self.offset}"
             )
+        if self.origin is not None:
+            from regshape.libs.transport.urls import normalized_origin
+
+            try:
+                valid = normalized_origin(self.origin) == self.origin
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError(
+                    "BlobUploadSession.origin must be a normalized scheme://host[:port] origin"
+                )
 
     # ------------------------------------------------------------------
     # Construction
@@ -210,3 +227,96 @@ class BlobUploadSession:
         clean_path = parsed.path.rstrip("/")
         upload_url = clean_path + ("?" + parsed.query if parsed.query else "")
         return cls(upload_path=upload_url, session_id=segment)
+
+    @classmethod
+    def resolve(
+        cls,
+        location: str,
+        *,
+        response_url: str,
+        registry_base_url: str,
+        insecure: bool,
+        current_origin: str | None = None,
+        status_code: int | None = None,
+    ) -> "BlobUploadSession":
+        """Resolve an upload ``Location`` into a session, recording any delegated origin.
+
+        Only a trusted response can establish where the upload continues:
+
+        * **Trust check:** the origin of *response_url* (the final URL after
+          redirects) must be the registry origin or *current_origin*.
+        * **Resolution:** *location* is resolved against *response_url*
+          (RFC 3986 section 5).
+        * **Registry hostname:** a result on the registry's hostname
+          (case-insensitive) keeps ``origin=None`` and accepts any non-empty
+          path, even when scheme or port differ.
+        * **Other hostname:** ``origin`` is recorded. It must use ``https``
+          unless *insecure*, and may not differ from an already delegated
+          *current_origin*.
+
+        The session-ID segment must be non-empty in every case. Origin errors
+        name only the screened ``scheme://host[:port]`` of the rejected URL.
+
+        :param location: Raw ``Location`` header value.
+        :param response_url: Final URL of the response carrying *location*.
+        :param registry_base_url: Configured registry base URL.
+        :param insecure: Whether plain-HTTP cross-origin locations are allowed.
+        :param current_origin: The session's current delegated origin, if any.
+        :param status_code: Response status recorded on raised errors.
+        :returns: A :class:`BlobUploadSession` with ``offset=0``.
+        :raises BlobError: For an empty or unparsable location, an untrusted
+            response or location origin, or an insecure cross-origin location.
+        """
+        from urllib.parse import urlsplit
+
+        from regshape.libs.transport.urls import (
+            _resolve_reference,
+            _screened,
+            _url_origin,
+            normalized_origin,
+            origin_suffix,
+        )
+
+        def untrusted(url: object, message: str = "Upload Location changed to an untrusted origin") -> BlobError:
+            """Build an origin error naming only the screened origin of *url*."""
+            return BlobError(message + origin_suffix(url), status_code=status_code)
+
+        try:
+            response_origin = normalized_origin(response_url)
+            registry_origin = normalized_origin(registry_base_url)
+        except ValueError:
+            raise untrusted(response_url) from None
+        if response_origin not in (registry_origin, current_origin):
+            raise untrusted(response_url)
+        if not location:
+            raise BlobError(
+                "Failed to parse upload session from Location header",
+                "Location header is empty", status_code=status_code,
+            )
+        if not _screened(location):
+            raise BlobError(
+                "Failed to parse upload session from Location header",
+                "Location header contains invalid characters", status_code=status_code,
+            )
+        resolved = _resolve_reference(response_url, location)
+        try:
+            _url_origin(resolved)
+        except ValueError:
+            raise untrusted(resolved) from None
+        parts = urlsplit(resolved)
+        origin = None
+        if parts.hostname.lower() != urlsplit(registry_base_url).hostname.lower():
+            if parts.scheme != "https" and not insecure:
+                raise untrusted(resolved, "Insecure cross-origin upload Location")
+            origin = normalized_origin(resolved)
+            if current_origin is not None and origin != current_origin:
+                raise untrusted(resolved)
+        path = parts.path.rstrip("/")
+        segments = [segment for segment in path.split("/") if segment]
+        if not segments:
+            raise BlobError(
+                "Failed to parse upload session from Location header",
+                "upload path has no session ID", status_code=status_code,
+            )
+        upload_path = path + ("?" + parts.query if parts.query else "")
+        return cls(upload_path=upload_path, session_id=segments[-1], origin=origin)

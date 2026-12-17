@@ -97,6 +97,44 @@ def _url_origin(url: str) -> tuple[str, str, int]:
     return parts.scheme, parts.hostname, port
 
 
+def _screened(url: object) -> bool:
+    """Return whether *url* is a string free of whitespace, control characters, DEL and backslash."""
+    return isinstance(url, str) and bool(url) and "\\" not in url and not any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url
+    )
+
+
+def normalized_origin(url: str) -> str:
+    """Render the screened HTTP origin of *url* as ``scheme://host[:port]``.
+
+    The hostname is lowercase, IPv6 hosts are bracketed, and the port appears
+    only when it differs from the scheme default. Path, query and userinfo are
+    never included.
+
+    :raises ValueError: If *url* fails character screening or ``_url_origin``.
+    """
+    if not _screened(url):
+        raise ValueError("Unscreened URL")
+    scheme, host, port = _url_origin(url)
+    host = host.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    default = 443 if scheme == "https" else 80
+    return f"{scheme}://{host}" + ("" if port == default else f":{port}")
+
+
+def origin_suffix(url: object) -> str:
+    """Return `` (origin scheme://host[:port])`` for a screened URL, else an empty string.
+
+    Used by upload-origin errors so that rejected origins are named only in a
+    printable, terminal-safe form.
+    """
+    try:
+        return f" (origin {normalized_origin(url)})"  # type: ignore[arg-type]
+    except ValueError:
+        return ""
+
+
 def _resolve_reference(context_url: str, target: str) -> str:
     """Resolve RFC 3986 references without collapsing empty path segments.
 

@@ -41,6 +41,15 @@ class RegistryRequest:
         retries/probes. Runs before Requests can consume redirect bodies.
     :param suppress_implicit_auth: Internal identity-aware request policy; retain explicit
         request Authorization but suppress Session.auth/netrc and inherited headers.
+    :param origin: Internal delegated upload origin (``scheme://host[:port]``).
+        When set, a relative ``url`` is dispatched to ``origin + url`` instead of
+        the registry base URL, and a 401 is validated against this origin.
+        ``None`` (default) keeps registry dispatch.
+
+    Authentication retries preserve ``body``, ``stream``, ``params``,
+    ``timeout``, ``allow_redirects``, ``response_hook``,
+    ``suppress_implicit_auth`` and ``origin``; ``GET /v2/`` probes always use
+    ``origin=None`` so they reach the registry.
     """
     method: str
     url: str
@@ -52,6 +61,7 @@ class RegistryRequest:
     allow_redirects: bool = True
     response_hook: Callable[..., requests.Response] | None = None
     suppress_implicit_auth: bool = False
+    origin: str | None = None
 
     def __post_init__(self) -> None:
         """Validate request fields."""
