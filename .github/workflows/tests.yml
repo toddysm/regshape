@@ -172,6 +172,7 @@ jobs:
           src/regshape/tests/test_blob_model.py
           src/regshape/tests/test_upload_cross_origin.py
           src/regshape/tests/test_upload_offset_recovery.py
+          src/regshape/tests/test_upload_final_chunk_put.py
           src/regshape/tests/test_tag_pagination.py
           src/regshape/tests/test_artifact_graph.py
           src/regshape/tests/test_artifact_filters.py

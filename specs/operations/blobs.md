@@ -318,6 +318,7 @@ def upload_blob_chunked(
     progress_callback: ProgressCallback | None = None,
     total_size: int | None = None,
     max_offset_recoveries: int = 3,
+    final_chunk_in_put: bool = False,
 ) -> str:
 ```
 
@@ -334,13 +335,16 @@ Uploads a blob using the chunked POST + N×PATCH + PUT protocol.
 | `progress_callback` | `Optional[ProgressCallback]` | `None` | Keyword-only observer of accepted-byte/lifecycle events |
 | `total_size` | `Optional[int]` | `None` | Keyword-only trusted bytes remaining from the current source offset |
 | `max_offset_recoveries` | `int` | `3` | Keyword-only offset reconciliations allowed per upload session, `0`–`100`; `0` keeps the fail-fast errors |
+| `final_chunk_in_put` | `bool` | `False` | Keyword-only; send the last non-empty chunk on the closing PUT instead of a PATCH |
 
 **Returns:** `str` — confirmed digest (same logic as `upload_blob`).
 
 `max_offset_recoveries` must be an `int` (not `bool`) from `0` to
 `_MAX_OFFSET_RECOVERIES` (`100`); anything else raises
 `BlobError("Blob max_offset_recoveries must be an integer from 0 to 100")`
-before any request.
+before any request. `final_chunk_in_put` must be a `bool`; anything else
+raises `BlobError("Blob final_chunk_in_put must be a boolean")` before any
+request.
 
 **Behaviour (POST + N×PATCH + PUT):**
 
@@ -404,8 +408,26 @@ before any request.
      source and observer errors are never reconciled. Outcomes are logged at
      `DEBUG` as `advanced`, `resent` or `fatal`, without URLs or session IDs.
 4. **PUT** (completing) — split `session.upload_path`, append `("digest", digest)`,
-   send PUT with empty body and `Content-Length: 0`.
-   Pass to `_raise_for_upload_error`.
+   send PUT with empty body, `Content-Length: 0` and `Content-Type:
+   {content_type}`. Pass to `_raise_for_upload_error`.
+
+   With `final_chunk_in_put=True`, whenever the pending buffer is full the
+   loop reads one byte ahead; when the source is exhausted the buffered
+   chunk becomes the final chunk and is not PATCHed. Before dispatch the
+   final bytes are checked against `total_size` (a long source raises
+   `Transfer byte count exceeds the trusted total_size`; a short one raises
+   `Transfer byte count does not match the trusted total_size`) so a size
+   mismatch never commits the blob. The completing PUT then carries the
+   chunk with `Content-Range: {start}-{end}`, `Content-Length` and
+   `Content-Type: application/octet-stream`. A blob of one chunk or less
+   sends POST plus a bodied PUT with no PATCH; a zero-byte blob still sends
+   the empty PUT with `content_type`. A `416` on the bodied PUT is reconciled
+   exactly like a chunk rejection: R1 closes with the empty digest PUT (no
+   `Content-Range`), R2 resends the remainder on a new bodied PUT, and budget
+   `0` raises `BlobError("Offset mismatch during chunked upload")`. Progress
+   reports `COMMITTING`, then advances the final bytes once after the `201`,
+   before `VERIFYING` and `COMPLETED`. The request report records the bodied
+   PUT as a publication call carrying the final chunk index and range.
 5. Compare and return confirmed digest (same as `upload_blob`).
 
 Every POST/PATCH/PUT response is owned and closed before reporting that stage
@@ -603,7 +625,7 @@ upload_blob_stream_result(
 upload_blob_chunked_result(
     client, repo, source, digest, content_type="application/octet-stream",
     chunk_size=65536, *, progress_callback=None, total_size=None,
-    max_offset_recoveries=3,
+    max_offset_recoveries=3, final_chunk_in_put=False,
 ) -> BlobUploadResult
 
 mount_blob_result(client, repo, digest, from_repo) -> BlobMountResult

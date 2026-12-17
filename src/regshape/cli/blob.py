@@ -336,11 +336,17 @@ def blob_delete(ctx, repo, digest):
     metavar="INTEGER",
     help="Offset reconciliations allowed per upload session; 0 fails fast (requires --chunked).",
 )
+@click.option(
+    "--final-chunk-in-put/--no-final-chunk-in-put",
+    default=False,
+    show_default=True,
+    help="Send the last chunk on the closing PUT instead of a PATCH (requires --chunked).",
+)
 @click.pass_context
 @track_scenario("blob upload")
 def blob_upload(
     ctx, repo, source_file, digest, media_type, chunked, chunk_size, max_offset_recoveries,
-    no_progress,
+    final_chunk_in_put, no_progress,
 ):
     """Upload a blob to a repository.
 
@@ -351,12 +357,16 @@ def blob_upload(
     Both modes verify the confirmed digest returned by the registry against
     DIGEST before reporting success.  Credentials are resolved automatically.
     Credential-construction failures exit 1 without emitting an upload result.
-    --max-offset-recoveries requires --chunked.
+    --max-offset-recoveries and --[no-]final-chunk-in-put require --chunked.
     """
-    # --max-offset-recoveries requires --chunked even when given as its default value.
-    if (not chunked and ctx.get_parameter_source("max_offset_recoveries")
-            == click.core.ParameterSource.COMMANDLINE):
-        raise click.UsageError("--max-offset-recoveries requires --chunked", ctx=ctx)
+    # Both options require --chunked even when given as their default values.
+    for name, flag in (
+        ("max_offset_recoveries", "--max-offset-recoveries"),
+        ("final_chunk_in_put",
+         "--final-chunk-in-put" if final_chunk_in_put else "--no-final-chunk-in-put"),
+    ):
+        if not chunked and ctx.get_parameter_source(name) == click.core.ParameterSource.COMMANDLINE:
+            raise click.UsageError(f"{flag} requires --chunked", ctx=ctx)
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
@@ -372,6 +382,7 @@ def blob_upload(
                     content_type=media_type, chunk_size=chunk_size,
                     progress_callback=progress.observe,
                     max_offset_recoveries=max_offset_recoveries,
+                    final_chunk_in_put=final_chunk_in_put,
                 )
             else:
                 result = upload_blob_stream_result(

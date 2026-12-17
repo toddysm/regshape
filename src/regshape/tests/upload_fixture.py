@@ -28,6 +28,9 @@ _CONTENT_RANGE = re.compile(r"[0-9]{1,19}-[0-9]{1,19}")
 # (not bool) to append only that many leading bytes.
 PatchHook = Callable[["UploadSession", int, int, int], "tuple[int, dict[str, str], bool | int] | None"]
 PostHook = Callable[[], "tuple[int, dict[str, str]] | None"]
+# A bodied-PUT hook receives the session and inclusive bounds and returns None
+# to commit normally, or (status, headers, accept) to answer without closing.
+PutHook = Callable[["UploadSession", int, int], "tuple[int, dict[str, str], bool | int] | None"]
 # A status hook returns None for the default 204 + Range, or (status, headers).
 StatusHook = Callable[["UploadSession"], "tuple[int, dict[str, str]] | None"]
 
@@ -75,6 +78,9 @@ class StrictUploadRegistry:
     :param on_status: Optional override for the upload status ``GET``, which
         otherwise answers ``204`` with ``Range: 0-<offset-1>`` (``0-0`` for an
         empty session, as ``distribution`` does) and the current ``Location``.
+    :param on_put: Optional override for a closing ``PUT`` carrying a chunk, evaluated
+        after strict validation; ``accept`` works as for *on_patch* and the
+        session stays open.
 
     ``violations`` lists every strictness failure; conformant clients leave it
     empty. Instances are single-use context managers.
@@ -89,6 +95,7 @@ class StrictUploadRegistry:
         on_post: PostHook | None = None,
         on_patch: PatchHook | None = None,
         on_status: StatusHook | None = None,
+        on_put: PutHook | None = None,
     ) -> None:
         """Retain the scripted behavior without binding a socket."""
         self.min_chunk_length = min_chunk_length
@@ -97,6 +104,7 @@ class StrictUploadRegistry:
         self.on_post = on_post
         self.on_patch = on_patch
         self.on_status = on_status
+        self.on_put = on_put
         self.lock = threading.Lock()
         self.sessions: dict[str, UploadSession] = {}
         self.blobs: dict[str, bytes] = {}
@@ -251,7 +259,11 @@ class StrictUploadRegistry:
                 self._respond(status, headers)
 
             def do_PUT(self) -> None:
-                """Close an upload with a matching digest, or store a manifest."""
+                """Close an upload with a matching digest, or store a manifest.
+
+                A closing ``PUT`` with ``Content-Range`` is validated like a
+                PATCH chunk first; an empty one must not carry it.
+                """
                 raw = self._body()
                 parsed = urlsplit(self.path)
                 if "/manifests/" in parsed.path:
@@ -262,6 +274,27 @@ class StrictUploadRegistry:
                 session = self._session(self.path)
                 if session is None:
                     return self._reject(404, "PUT to unknown session")
+                content_range = self.headers.get("Content-Range")
+                if not raw and content_range is not None:
+                    return self._reject(400, "empty closing PUT carries Content-Range")
+                # A bodied PUT without Content-Range is a monolithic upload.
+                if raw and content_range is not None:
+                    if not _CONTENT_RANGE.fullmatch(content_range):
+                        return self._reject(400, f"malformed PUT Content-Range {content_range!r}")
+                    if self.headers.get("Content-Type") != "application/octet-stream":
+                        return self._reject(400, "PUT chunk Content-Type is not application/octet-stream")
+                    start, end = (int(part) for part in content_range.split("-"))
+                    if start != len(session.data) or end - start + 1 != len(raw):
+                        return self._reject(416, f"out-of-order PUT Content-Range {content_range}")
+                    override = owner.on_put(session, start, end) if owner.on_put else None
+                    if override is not None:
+                        status, headers, accept = override
+                        if accept is not False:
+                            session.data += raw if accept is True else raw[:accept]
+                        if headers.get("Location"):
+                            # A scripted Location replaces the live URL state.
+                            session.state = parse_qs(urlsplit(headers["Location"]).query).get("_state", [None])[0]
+                        return self._respond(status, headers)
                 session.data += raw
                 # Echo only the server-computed digest, never the client's query value.
                 digest = _sha256(bytes(session.data))
@@ -301,6 +334,11 @@ class StrictUploadRegistry:
     def patches(self) -> list[ObservedRequest]:
         """Return the observed PATCH requests in order."""
         return [request for request in self.requests if request.method == "PATCH"]
+
+    def puts(self) -> list[ObservedRequest]:
+        """Return the observed upload ``PUT`` requests in order."""
+        return [request for request in self.requests
+                if request.method == "PUT" and "/blobs/uploads/" in request.path]
 
     def status_queries(self) -> list[ObservedRequest]:
         """Return the observed upload status ``GET`` requests in order."""

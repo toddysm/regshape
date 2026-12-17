@@ -63,7 +63,7 @@ from regshape.libs.progress import (
 from regshape.libs.transport import RegistryClient
 from regshape.libs.transport.body import _UploadBody
 from regshape.libs.transport.download import DownloadTransport
-from regshape.libs.transport.observation import registry_request
+from regshape.libs.transport.observation import AssetBinding, registry_request
 
 _DEFAULT_CHUNK_SIZE = 65_536
 _DEFAULT_CONTENT_TYPE = "application/octet-stream"
@@ -648,6 +648,7 @@ def upload_blob_chunked(
     progress_callback: ProgressCallback | None = None,
     total_size: int | None = None,
     max_offset_recoveries: int = _DEFAULT_MAX_OFFSET_RECOVERIES,
+    final_chunk_in_put: bool = False,
 ) -> str:
     """Upload borrowed binary chunks and return the confirmed digest.
 
@@ -656,13 +657,14 @@ def upload_blob_chunked(
     performed, and omitted *total_size* remains unknown. Explicit trusted totals
     are still enforced. The source remains caller-owned and is never closed.
     Opt-in reporting uses the shared implementation's opaque upload identity.
-    *max_offset_recoveries* has the same meaning and validation as on
-    :func:`upload_blob_chunked_result`.
+    *max_offset_recoveries* and *final_chunk_in_put* have the same meaning and
+    validation as on :func:`upload_blob_chunked_result`.
     """
     return _upload_blob_chunked_result(
         client, repo, source, digest, content_type, chunk_size,
         progress_callback=progress_callback, total_size=total_size, infer_size=False,
         max_offset_recoveries=max_offset_recoveries,
+        final_chunk_in_put=final_chunk_in_put,
     ).digest
 
 
@@ -678,6 +680,7 @@ def upload_blob_chunked_result(
     progress_callback: ProgressCallback | None = None,
     total_size: int | None = None,
     max_offset_recoveries: int = _DEFAULT_MAX_OFFSET_RECOVERIES,
+    final_chunk_in_put: bool = False,
 ) -> BlobUploadResult:
     """Upload a blob using the chunked (POST + N×PATCH + PUT) protocol.
 
@@ -698,6 +701,10 @@ def upload_blob_chunked_result(
        *max_offset_recoveries* status queries per session.
     3. ``PUT <upload-url>?digest={digest}`` — commits the upload with an
        empty body. Completion requires a final PUT with ``201 Created``.
+       With *final_chunk_in_put*, the last chunk travels on this ``PUT``
+       (``Content-Range``, ``Content-Type: application/octet-stream``) instead
+       of a PATCH; a ``416`` on it is reconciled the same way, closing an
+       already accepted chunk with an empty ``PUT``.
 
     If *source* is exhausted immediately (zero-byte blob), the PATCH loop
     is skipped and only the completing PUT is issued.
@@ -719,6 +726,11 @@ def upload_blob_chunked_result(
     :param max_offset_recoveries: Offset reconciliations allowed per upload
         session, an ``int`` from ``0`` to ``100`` (default ``3``). ``0`` fails
         fast with the ``416`` error exactly as before reconciliation existed.
+    :param final_chunk_in_put: Carry the final chunk on the closing ``PUT``
+        (default ``False``, an empty closing ``PUT``). Needs a one-byte
+        read-ahead; with a known total the size is checked before the ``PUT``.
+        The bodied ``PUT`` sends ``application/octet-stream``, not
+        *content_type*; empty closing ``PUT`` requests keep *content_type*.
     :returns: Confirmed digest (requested if omitted), accepted payload bytes
         counted once, and final Location header verbatim (canonical blob path
         if absent or empty). Empty payloads have size zero.
@@ -727,7 +739,8 @@ def upload_blob_chunked_result(
         confirmed digest mismatch, an initiation that is not HTTP 202 with a
         ``Location``, a 2xx PATCH other than 202, a malformed upload ``Range``,
         an ``OCI-Chunk-Min-Length`` above 256 MiB, an invalid
-        *max_offset_recoveries* (before network access), or a failed offset
+        *max_offset_recoveries* or *final_chunk_in_put* (before network
+        access), or a failed offset
         reconciliation (budget exhausted, failed status query, regressed or
         overreaching offset, or an ambiguous offset).
     :raises requests.exceptions.RequestException: On transport errors,
@@ -738,12 +751,14 @@ def upload_blob_chunked_result(
     zero-based PATCH chunk indices and inclusive accepted payload ranges. A
     reconciliation status query is its own call without a chunk index, and
     each resend is a new ``range_restart`` call with the same chunk index,
-    related to the rejected call.
+    related to the rejected call. A bodied closing ``PUT`` is a publication
+    call with the final chunk's index and range.
     """
     return _upload_blob_chunked_result(
         client, repo, source, digest, content_type, chunk_size,
         progress_callback=progress_callback, total_size=total_size, infer_size=True,
         max_offset_recoveries=max_offset_recoveries,
+        final_chunk_in_put=final_chunk_in_put,
     )
 
 
@@ -759,6 +774,7 @@ def _upload_blob_chunked_result(
     total_size: int | None,
     infer_size: bool,
     max_offset_recoveries: int,
+    final_chunk_in_put: bool,
 ) -> BlobUploadResult:
     """Own chunked progress/commit checks while preserving each facade's sizing policy.
 
@@ -769,6 +785,7 @@ def _upload_blob_chunked_result(
     with PushReport("blob upload chunked", destination=lambda: f"{client.config.registry}/{repo}") as report:
         _validate_chunk_size(chunk_size)
         _validate_max_offset_recoveries(max_offset_recoveries)
+        _validate_final_chunk_in_put(final_chunk_in_put)
         if infer_size and total_size is None:
             total_size = _trusted_file_size(source)
         with _TransferProgress(
@@ -776,7 +793,7 @@ def _upload_blob_chunked_result(
         ) as progress:
             result = _upload_blob_chunks(
                 client, repo, source, digest, content_type, chunk_size, progress, report,
-                max_offset_recoveries,
+                max_offset_recoveries, final_chunk_in_put,
             )
             progress.complete()
             return result
@@ -792,6 +809,7 @@ def _upload_blob_chunks(
     progress: _TransferProgress,
     report: PushReport,
     max_offset_recoveries: int,
+    final_chunk_in_put: bool,
 ) -> BlobUploadResult:
     """Upload buffered chunks, advancing progress only after accepted responses.
 
@@ -802,7 +820,9 @@ def _upload_blob_chunks(
     or mismatched ``Range`` is reconciled through :func:`_query_upload_offset` and
     :func:`_apply_reconciled_offset` within *max_offset_recoveries* per session; a partly accepted chunk is
     resent from the pending buffer (topped up to the effective size), never by
-    seeking the source. The caller owns source and the observer lifecycle. This helper preserves
+    seeking the source. With *final_chunk_in_put*, a one-byte read-ahead finds
+    the last chunk, which is size-checked and sent on the closing ``PUT``;
+    its bytes are counted once, after the ``201``. The caller owns source and the observer lifecycle. This helper preserves
     upload-session query values and returns final digest, location and accepted
     payload size after confirmation. Each response is closed before advancing
     success, without masking primary errors.
@@ -835,15 +855,27 @@ def _upload_blob_chunks(
     # holds the unacknowledged bytes; a partly accepted chunk keeps its
     # remainder and is topped up from source, so at most one chunk plus one
     # assembly buffer is alive at a time (2 x effective_size).
-    recoveries = 0
+    # With final_chunk_in_put, a one-byte read-ahead after each full chunk
+    # tells whether it is the last one; the read-ahead byte is carried forward,
+    # and kept apart while a fully rejected chunk is resent at full size.
+    reconciler = _OffsetReconciler(client, repo, digest, report, session, max_offset_recoveries)
     chunk_index = 0
     pending = b""
+    lookahead = b""
     restart_of: tuple[str, int] | None = None
-    ambiguous_guesses = 0
+    final = False
     while True:
+        if lookahead and len(pending) < effective_size:
+            pending, lookahead = pending + lookahead, b""
         pending = _top_up(pending, source, effective_size)
         if not pending:
             break
+        if final_chunk_in_put:
+            if len(pending) == effective_size and not lookahead:
+                lookahead = _read_chunk(source, 1)
+            final = not lookahead
+            if final:
+                break
         progress.check_increment(len(pending))
         start = session.offset
         end = start + len(pending) - 1
@@ -851,7 +883,6 @@ def _upload_blob_chunks(
             digest, upload=True, chunk_index=chunk_index, start=start, end=end,
             restart_of=restart_of,
         )
-        recoverable = ambiguous_guesses < 2 and recoveries < max_offset_recoveries
         rejection = None
         accepted = len(pending)
         try:
@@ -867,33 +898,14 @@ def _upload_blob_chunks(
                 **_origin_kwargs(session),
             )) as patch_response:
                 rejection = _chunk_rejection(
-                    client, patch_response, session, end, adopt_location=recoverable,
+                    client, patch_response, session, end, adopt_location=reconciler.recoverable,
                 )
                 if rejection is not None:
                     raise rejection
         except BlobError as raised:
             if raised is not rejection:
                 raise
-            # Recovery runs inside the handler so a transport error from the
-            # status GET carries the rejection as its __context__ (D3).
-            if ambiguous_guesses == 2:
-                logger.debug("Chunked upload offset reconciliation: fatal")
-                raise BlobError(
-                    "Registry upload offset is ambiguous", status_code=rejection.status_code,
-                ) from rejection
-            if recoveries >= max_offset_recoveries:
-                if recoveries == 0:
-                    raise
-                raise _exhausted(rejection, recoveries) from rejection
-            recoveries += 1
-            reported_end = _query_upload_offset(client, repo, digest, report, session, rejection)
-            if reported_end == 0 and start == 0:
-                # R5: "0-0" is either an empty session or one accepted byte.
-                ambiguous_guesses += 1
-                acknowledged = 0 if ambiguous_guesses == 1 else 1
-            else:
-                acknowledged = reported_end + 1
-            accepted = _apply_reconciled_offset(acknowledged, start, len(pending))
+            accepted = reconciler.accepted(rejection, start, len(pending))
         patch_response = None
         session.offset += accepted
         if accepted:
@@ -902,33 +914,72 @@ def _upload_blob_chunks(
             pending = b""
             chunk_index += 1
             restart_of = None
-            ambiguous_guesses = 0
+            reconciler.settled()
         else:
             pending = pending[accepted:]
             restart_of = binding.call
         binding = None
 
-    progress.check_complete()
-    progress.emit(TransferPhase.COMMITTING)
     # --- Step 3: completing PUT ---
-    _put_base, _put_params = _split_upload_path(session.upload_path)
-    _put_params.append(("digest", digest))
-    with ClosingResponse(report.blob(digest, upload=True, publication=True).send(
-        registry_request, client, "put", _put_base, repository=repo, digest=digest,
-        data=b"",
-        params=_put_params,
-        headers={
-            "Content-Type": content_type,
-            "Content-Length": "0",
-        },
-        **_origin_kwargs(session),
-    )) as put_response:
+    final_bytes = len(pending) if final else 0
+    if final_bytes:
+        # Size checks run before dispatch so a short or long source is never committed.
+        progress.check_increment(final_bytes)
+        progress.check_complete(pending=final_bytes)
+    else:
+        progress.check_complete()
+    progress.emit(TransferPhase.COMMITTING)
+    put_response = None
+    while pending and final:
+        start = session.offset
+        end = start + len(pending) - 1
+        binding = report.blob(
+            digest, upload=True, publication=True, chunk_index=chunk_index,
+            start=start, end=end, restart_of=restart_of,
+        )
+        response = _send_closing_put(
+            client, repo, digest, binding, session, pending, "application/octet-stream",
+            content_range=f"{start}-{end}",
+        )
+        if response.status_code != 416:
+            put_response = response
+            break
+        rejection = None
+        try:
+            with ClosingResponse(response):
+                rejection = _chunk_rejection(
+                    client, response, session, end, adopt_location=reconciler.recoverable,
+                )
+                raise rejection
+        except BlobError as raised:
+            if raised is not rejection:
+                raise
+            accepted = reconciler.accepted(rejection, start, len(pending))
+        response = None
+        session.offset += accepted
+        pending = pending[accepted:]
+        if pending:
+            restart_of = binding.call
+        # Otherwise (R1) every byte was accepted; the empty PUT below closes the session.
+        binding = None
+    if put_response is None:
+        put_response = _send_closing_put(
+            client, repo, digest, report.blob(digest, upload=True, publication=True),
+            session, b"", content_type,
+        )
+    with ClosingResponse(put_response):
         _raise_for_upload_error(put_response, registry, session_id=session.session_id)
         _require_upload_commit(put_response, "Chunked")
+        session.offset += len(pending)
         confirmed = put_response.headers.get("Docker-Content-Digest", "")
         if (report.scope is not None and (not confirmed or confirmed == digest)
                 and put_response.request is not None and put_response.request.method == "PUT"):
             report.acknowledge(digest, session.offset)
+        if final_bytes:
+            # Final-chunk bytes are counted once, only after the closing 201 is
+            # acknowledged, so an observer failure cannot erase the record.
+            progress.advance(final_bytes)
+            progress.check_complete()
         progress.emit(TransferPhase.VERIFYING)
         if confirmed and confirmed != digest:
             raise BlobError(
@@ -1279,6 +1330,111 @@ def _read_chunk(source: BinaryIO, size: int) -> bytes:
     return bytes(buffer)
 
 
+class _OffsetReconciler:
+    """Per-session offset reconciliation state: the recovery budget and R5 guesses (design D3).
+
+    One instance serves every PATCH and bodied closing ``PUT`` of an upload
+    session, so *budget* counts status queries across the whole session.
+    """
+
+    def __init__(
+        self, client: RegistryClient, repo: str, digest: str, report: PushReport,
+        session: BlobUploadSession, budget: int,
+    ) -> None:
+        """Bind the session's request context and its validated *budget*."""
+        self._client = client
+        self._repo = repo
+        self._digest = digest
+        self._report = report
+        self._session = session
+        self._budget = budget
+        self._recoveries = 0
+        self._ambiguous_guesses = 0
+
+    @property
+    def recoverable(self) -> bool:
+        """Whether the next rejection will be reconciled rather than raised.
+
+        Callers adopt a rejection's ``Location`` only when this is true, so a
+        fail-fast rejection is raised unchanged.
+        """
+        return self._ambiguous_guesses < 2 and self._recoveries < self._budget
+
+    def accepted(self, rejection: BlobError, start: int, length: int) -> int:
+        """Reconcile *rejection* of *length* bytes sent at *start*; return how many were accepted.
+
+        Applies R5 (``0-0`` with *start* ``0``: guess ``0``, then ``1``) and
+        R1–R4 via :func:`_apply_reconciled_offset` after a status query.
+        Call it from inside the handler for *rejection*, so a transport error
+        from the status ``GET`` carries the rejection as ``__context__`` (D3).
+
+        :raises BlobError: *rejection* unchanged at budget ``0``; the
+            exhaustion error; "Registry upload offset is ambiguous" when a
+            second R5 guess was rejected; or a status-query/R3/R4 failure.
+        """
+        if self._ambiguous_guesses == 2:
+            logger.debug("Chunked upload offset reconciliation: fatal")
+            raise BlobError(
+                "Registry upload offset is ambiguous", status_code=rejection.status_code,
+            ) from rejection
+        if self._recoveries >= self._budget:
+            if self._recoveries == 0:
+                raise rejection
+            raise _exhausted(rejection, self._recoveries) from rejection
+        self._recoveries += 1
+        reported_end = _query_upload_offset(
+            self._client, self._repo, self._digest, self._report, self._session, rejection,
+        )
+        if reported_end == 0 and start == 0:
+            # R5: "0-0" is either an empty session or one accepted byte.
+            self._ambiguous_guesses += 1
+            acknowledged = 0 if self._ambiguous_guesses == 1 else 1
+        else:
+            acknowledged = reported_end + 1
+        return _apply_reconciled_offset(acknowledged, start, length)
+
+    def settled(self) -> None:
+        """Forget R5 guesses once the in-flight bytes are fully accepted."""
+        self._ambiguous_guesses = 0
+
+
+def _send_closing_put(
+    client: RegistryClient,
+    repo: str,
+    digest: str,
+    binding: AssetBinding,
+    session: BlobUploadSession,
+    body: bytes,
+    content_type: str,
+    *,
+    content_range: str | None = None,
+) -> requests.Response:
+    """Send the closing ``PUT <upload-url>?digest=`` with *body*; the caller owns the response.
+
+    An empty *body* reproduces the default request exactly (caller's
+    *content_type*, ``Content-Length: 0``). A bodied final chunk also carries
+    *content_range*. Session query values are preserved.
+    """
+    put_base, put_params = _split_upload_path(session.upload_path)
+    put_params.append(("digest", digest))
+    headers = {"Content-Type": content_type, "Content-Length": str(len(body))}
+    if content_range is not None:
+        headers["Content-Range"] = content_range
+    return binding.send(
+        registry_request, client, "put", put_base, repository=repo, digest=digest,
+        data=body, params=put_params, headers=headers, **_origin_kwargs(session),
+    )
+
+
+def _validate_final_chunk_in_put(value: object) -> None:
+    """Require a real ``bool`` for *final_chunk_in_put* before any request.
+
+    :raises BlobError: "Blob final_chunk_in_put must be a boolean".
+    """
+    if not isinstance(value, bool):
+        raise BlobError("Blob final_chunk_in_put must be a boolean")
+
+
 def _top_up(pending: bytes, source: BinaryIO, size: int) -> bytes:
     """Fill *pending* up to *size* bytes from *source*, returning it unchanged when full.
 
@@ -1301,7 +1457,7 @@ def _chunk_rejection(
     *,
     adopt_location: bool,
 ) -> BlobError | None:
-    """Classify a PATCH response, returning a reconcilable rejection or ``None`` on acceptance.
+    """Classify a PATCH (or bodied closing PUT 416) response, returning a reconcilable rejection or ``None``.
 
     A ``416`` yields today's "Offset mismatch" error and a ``202`` whose valid
     ``Range`` does not end at *end* yields "Registry reported an unexpected
