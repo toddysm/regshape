@@ -281,6 +281,52 @@ regshape blob upload --repo registry.example.com/team/example \
   --file blob.bin --digest "$DIGEST" --chunked --chunk-size 65536
 ```
 
+#### What the chunked protocol sends and how it recovers
+
+Chunked uploads follow the OCI Distribution v1.1.1 rules:
+
+- Each PATCH carries `Content-Range: <start>-<end>` with inclusive bounds and
+  `Content-Type: application/octet-stream`. The initiating POST sends
+  `Content-Length: 0` and must answer `202` with a `Location`.
+- An `OCI-Chunk-Min-Length` from the registry raises the effective chunk size
+  to at least that value. A minimum above 256 MiB fails the upload with
+  `Registry minimum chunk length exceeds supported maximum`.
+- If the registry delegates the session to another host through an absolute
+  `Location`, the PATCH and PUT requests, and any recovery status GET, go to
+  that host. See
+  [delegated upload hosts](credential-setup.md#delegated-upload-hosts) for
+  how credentials are handled there.
+
+When a PATCH is answered with `416` or a `Range` that does not match the bytes
+sent, RegShape asks the upload host (normally the registry) for the session's acknowledged offset and
+either continues or resends only the unacknowledged bytes. The source is never
+seeked or re-read. Up to three recoveries are allowed per upload session by
+default; set the budget with `--max-offset-recoveries` (`0`–`100`), or use
+`0` to fail on the first mismatch as earlier releases did:
+
+```bash
+regshape blob upload --repo registry.example.com/team/example \
+  --file blob.bin --digest "$DIGEST" --chunked --max-offset-recoveries 0
+```
+
+An exhausted budget fails with the original message plus
+` after <n> offset recoveries`, for example
+`Offset mismatch during chunked upload after 3 offset recoveries`.
+
+Some registries expect the last chunk on the closing PUT instead of a final
+PATCH. Opt in with `--final-chunk-in-put`:
+
+```bash
+regshape blob upload --repo registry.example.com/team/example \
+  --file blob.bin --digest "$DIGEST" --chunked --final-chunk-in-put
+```
+
+The closing PUT then carries the last chunk with `Content-Range` and
+`Content-Type: application/octet-stream`, so `--media-type` is not sent on it.
+A blob of one chunk or less uploads as a POST plus a single PUT, and an empty
+blob still closes with an empty PUT. Both options are usage errors (exit `2`)
+without `--chunked`.
+
 Download and verify the same content:
 
 ```bash
@@ -446,7 +492,7 @@ cumulative received-byte statistics can grow. See
 | --- | --- |
 | Blob download | Unique accepted payload bytes for the current attempt, including verification-only downloads; retries/duplicate ranges are not added again |
 | Monolithic upload | Bytes consumed by the HTTP client from the source; not proof of registry acceptance |
-| Chunked upload | Bytes in chunks whose requests succeeded; buffered request retries count once |
+| Chunked upload | Bytes the registry acknowledged; buffered request retries and offset-recovery resends count once. With `--final-chunk-in-put`, the last chunk counts after the closing PUT's `201` |
 | Already present | Zero transferred bytes; a unique skipped blob |
 
 Hypertext Transfer Protocol (HTTP) upload completion requires a final PUT with
@@ -490,8 +536,8 @@ and rate, and increments the attempt on the same row:
 Blob 1/1 sha256:ab12... Retrying attempt 2 0 B/100.0 MiB
 ```
 
-Buffered chunk retries do not double-count accepted bytes and need not produce
-a separate retry label. Progress does not enable a new retry policy, resume a
+Buffered chunk retries and chunked offset recoveries do not double-count
+accepted bytes and need not produce a separate retry label. Progress does not enable a new retry policy, resume a
 failed upload, or repair authentication or transport errors.
 Pooled **downloads** separately default to three per-request retries, including
 429, and expose `--download-retries N` (zero disables). They can retry full streams

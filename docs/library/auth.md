@@ -574,6 +574,28 @@ The new Hub helper-read and preflight diagnostics omit raw helper output,
 helper suffixes and credential values. This is not a general guarantee that
 all legacy storage errors or debugging logs are safe to share.
 
+## Delegated upload hosts
+
+Registries can delegate a blob upload session to another host by returning an
+absolute `Location`. RegShape follows it only over HTTPS (HTTP only for an
+insecure registry) and never to a third host on a later rotation. A `401` from
+the delegated host is answered with **the registry's credentials**, so a
+delegated host is trusted with them. For a `Bearer` challenge, the password,
+identity token or Azure Container Registry (ACR) refresh token is sent only
+when the token realm is credential-free and on the registry, the upload host,
+or the realm the registry's own `GET /v2/` challenge names. This check limits
+which *other* hosts can receive credentials; it does not protect them from the
+upload host. A `Basic` challenge from the upload host receives the registry
+username and password directly, and because the upload host is itself an
+allowed realm it can name itself and receive the password or token. A
+disallowed realm fails the upload with
+`AuthError("Upload origin requested an untrusted token realm")`, which never
+names the realm. These token exchanges do not follow redirects, so a
+redirecting realm fails authentication instead of forwarding credentials.
+Delegation needs the default middleware transport: a library client with
+`enable_middleware=False`, or a custom client, fails before dispatch with
+`Cross-origin upload Location requires the middleware transport`.
+
 ## Related documentation
 
 - [Docker-free credentials, macOS Keychain and Podman sharing](../guides/credential-setup.md)

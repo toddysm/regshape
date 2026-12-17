@@ -46,7 +46,7 @@ linked below. New observer/total parameters are keyword-only.
 | --- | --- | --- |
 | `get_blob` | `progress_callback=None` | `total_size=None`; derives a usable response length when observing |
 | `upload_blob_stream` | `progress_callback=None` | `total_size=None`; seekable source length is inferred |
-| `upload_blob_chunked` | `progress_callback=None` | `total_size=None`; remains unknown without probing |
+| `upload_blob_chunked` | `progress_callback=None` | `total_size=None`; remains unknown without probing. Also takes `max_offset_recoveries=3` and `final_chunk_in_put=False` |
 | `push_layout` | `transfer_callback=None` | Per-blob descriptor sizes |
 | `push_image` | `transfer_callback=None` | Forwarded unchanged to layout push |
 
@@ -387,8 +387,18 @@ its content. Pipe-backed and virtual-file size hints are not reliable totals.
 - Chunked upload reads until EOF; its optional total is a validation bound,
   not a framing instruction. It does not seek the caller's source.
 - Buffered chunk retries count only once after success and retain logical
-  `attempt == 1`. Monolithic replays emit `RETRYING`, reset counts, and increment
-  the attempt. Progress does not enable retry policy or resumability.
+  `attempt == 1`. After a `416` or mismatched `Range`, chunked uploads query
+  the session's acknowledged offset and advance progress only by acknowledged
+  bytes, resending the rest from their own buffer (`max_offset_recoveries`,
+  default `3` per session, `0`–`100`; `0` keeps the fail-fast errors).
+  Monolithic replays emit `RETRYING`, reset counts, and increment the attempt.
+  Progress does not enable retry policy or resumability.
+- With `final_chunk_in_put=True`, the chunked path reads one byte ahead to find
+  the last chunk and sends it on the closing PUT. A trusted `total_size` is
+  checked before that PUT is sent, so a short or long source is never committed.
+  Progress emits `COMMITTING`, then advances the final bytes once after the
+  `201`, before `VERIFYING` and `COMPLETED`. Invalid values raise
+  `BlobError("Blob final_chunk_in_put must be a boolean")` before any request.
 - Downloads infer a total only from a valid length without transfer encoding
   and with identity content encoding. Otherwise it remains unknown.
 - Explicit total mismatches fail rather than clamp a counter or report success,

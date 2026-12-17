@@ -25,7 +25,7 @@ See the [workflow guide](../guides/request-reports.md) and
 | [`manifest put`](../../specs/cli/manifest.md) | `push_manifest` | PUT, authentication, configured retries and actual redirects. |
 | [`layout push`](../../specs/cli/layout-push.md) | `push_layout`, `execute_layout_push` | Directory/archive graph, existence HEADs, upload POST/PATCH/PUT and dependency/root publication. |
 | [`docker push`](../guides/docker-desktop-integration.md) | `push_image` | Registry traffic from shared layout execution; local daemon traffic is excluded. |
-| [`blob upload`](../../specs/cli/blob.md) | `upload_blob`, `upload_blob_stream`, `upload_blob_stream_result`, `upload_blob_chunked`, `upload_blob_chunked_result` | Initiation, data/chunks, commit and actual retries/redirects. |
+| [`blob upload`](../../specs/cli/blob.md) | `upload_blob`, `upload_blob_stream`, `upload_blob_stream_result`, `upload_blob_chunked`, `upload_blob_chunked_result` | Initiation, data/chunks, commit and actual retries/redirects, plus offset-recovery status GETs and `range_restart` resends. |
 | [`blob mount`](../../specs/cli/blob.md) | `mount_blob`, `mount_blob_result` | Mount POST; fallback only if actually performed by the caller. |
 
 All dispatched methods are retained verbatim, including GET/HEAD/POST/PUT/PATCH,

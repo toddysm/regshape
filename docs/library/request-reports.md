@@ -508,7 +508,10 @@ resolves through `(call_id, attempt, hop)`. Cause links use both
 `related_call_id` and `related_call_attempt`, either both null or both referring
 to a retained call attempt. Do not infer causality from URLs or nearby timestamps.
 `upload_id` identifies an invocation-local upload scope, **not a registry session
-token**; `chunk_index` is a PATCH ordinal. Actual response evidence supplies
+token**; `chunk_index` is a chunk ordinal on a PATCH, or on a closing PUT that
+carries the final chunk (`final_chunk_in_put=True`). A chunk resent after offset
+recovery is a `range_restart` call with the same `chunk_index`, linked to the
+rejected call; the upload-status GET used for recovery is its own call. Actual response evidence supplies
 `annotation`: `missing_blob`, `already_present`, `mounted`, `mount_not_accepted`,
 or null. An existence HEAD 404 is not necessarily a failed push.
 
