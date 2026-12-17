@@ -732,11 +732,11 @@ def test_patch_requires_202(anonymous, status):
     (416, "Offset mismatch during chunked upload"),
 ])
 def test_patch_error_mappings_unchanged(anonymous, status, message):
-    """Existing PATCH error mappings keep their messages and status codes."""
+    """Existing PATCH error mappings keep their messages and status codes (416 at budget 0)."""
     with StrictUploadRegistry(on_patch=lambda *_: (status, {}, False)) as registry:
         with pytest.raises(BlobError, match=message) as err:
-            _push(registry, b"abc")
-    assert err.value.status_code == status
+            _push(registry, b"abc", max_offset_recoveries=0)
+    assert err.value.status_code == status and registry.status_queries() == []
 
 
 @pytest.mark.parametrize("value", ["bytes=0-2", "1-2", "0-", "0--1", "0-1-2", "0-" + "9" * 20])
@@ -800,11 +800,11 @@ def test_strict_fixture_rejects_stale_upload_urls_and_reused_session_ids(anonymo
 
 
 def test_mismatched_upload_range_fails(anonymous):
-    """A well-formed Range that disagrees with the sent bytes fails with status 202."""
+    """At budget 0, a well-formed Range that disagrees with the sent bytes fails with status 202."""
     with StrictUploadRegistry(on_patch=lambda *_: (202, {"Range": "0-1"}, True)) as registry:
         with pytest.raises(BlobError, match="^Registry reported an unexpected upload offset$") as err:
-            _push(registry, b"abc")
-    assert err.value.status_code == 202
+            _push(registry, b"abc", max_offset_recoveries=0)
+    assert err.value.status_code == 202 and registry.status_queries() == []
 
 
 def test_absent_range_and_location_are_tolerated(anonymous):
