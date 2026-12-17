@@ -292,12 +292,13 @@ Chunked uploads follow the OCI Distribution v1.1.1 rules:
   to at least that value. A minimum above 256 MiB fails the upload with
   `Registry minimum chunk length exceeds supported maximum`.
 - If the registry delegates the session to another host through an absolute
-  `Location`, the PATCH and PUT requests go to that host. See
+  `Location`, the PATCH and PUT requests, and any recovery status GET, go to
+  that host. See
   [delegated upload hosts](credential-setup.md#delegated-upload-hosts) for
   how credentials are handled there.
 
 When a PATCH is answered with `416` or a `Range` that does not match the bytes
-sent, RegShape asks the registry for the session's acknowledged offset and
+sent, RegShape asks the upload host (normally the registry) for the session's acknowledged offset and
 either continues or resends only the unacknowledged bytes. The source is never
 seeked or re-read. Up to three recoveries are allowed per upload session by
 default; set the budget with `--max-offset-recoveries` (`0`–`100`), or use

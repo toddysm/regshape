@@ -391,13 +391,14 @@ its content. Pipe-backed and virtual-file size hints are not reliable totals.
   the session's acknowledged offset and advance progress only by acknowledged
   bytes, resending the rest from their own buffer (`max_offset_recoveries`,
   default `3` per session, `0`–`100`; `0` keeps the fail-fast errors).
+  Monolithic replays emit `RETRYING`, reset counts, and increment the attempt.
+  Progress does not enable retry policy or resumability.
 - With `final_chunk_in_put=True`, the chunked path reads one byte ahead to find
   the last chunk and sends it on the closing PUT. A trusted `total_size` is
   checked before that PUT is sent, so a short or long source is never committed.
   Progress emits `COMMITTING`, then advances the final bytes once after the
   `201`, before `VERIFYING` and `COMPLETED`. Invalid values raise
-  `BlobError("Blob final_chunk_in_put must be a boolean")` before any request. Monolithic replays emit `RETRYING`, reset counts, and increment
-  the attempt. Progress does not enable retry policy or resumability.
+  `BlobError("Blob final_chunk_in_put must be a boolean")` before any request.
 - Downloads infer a total only from a valid length without transfer encoding
   and with identity content encoding. Otherwise it remains unknown.
 - Explicit total mismatches fail rather than clamp a counter or report success,

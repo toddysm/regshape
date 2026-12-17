@@ -116,17 +116,19 @@ three bytes to `acknowledged_upload_bytes`; retries increase sent-body bytes,
 not unique acknowledged bytes. An already-present HEAD or successful mount
 instead contributes to `assets_already_present`, with no invented upload body.
 Nested layout indexes and root aliases preserve publication calls without
-duplicating shared assets.
+duplicating shared assets. Docker export is local preparation, not a registry
+request. DELETE, OPTIONS and custom methods are retained too when actually
+dispatched inside a supported scope; standalone delete commands are not
+automatically report-enabled.
 
 Chunked offset recovery adds rows of its own. The upload-status GET to the
 session path is a separate call. The resent remainder of a chunk is a new call
 with reason `range_restart`, the same `chunk_index`, its own range, and
-`related_call_id`/`related_call_attempt` pointing at the rejected PATCH.
-With `--final-chunk-in-put`, the closing PUT is the publication call and
-carries the final chunk's `chunk_index` and range. Docker export is local preparation, not a registry
-request. DELETE, OPTIONS and custom methods are retained too when actually
-dispatched inside a supported scope; standalone delete commands are not
-automatically report-enabled.
+`related_call_id`/`related_call_attempt` pointing at the rejected PATCH or
+bodied closing PUT. With `--final-chunk-in-put`, the closing PUT is the
+publication call and carries the final chunk's `chunk_index` and range. If
+recovery shows a rejected closing PUT's whole chunk was already accepted, the
+session is closed by an empty publication PUT with no `chunk_index` or range.
 
 ## Recognize retained and redacted URL components
 
