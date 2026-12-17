@@ -327,7 +327,7 @@ the first version of every operation in that row.
 | Local artifact/layout validation progress | Implemented | [#289](https://github.com/toddysm/regshape/issues/289), [profiling baseline #307](https://github.com/toddysm/regshape/issues/307), [usability correction #323](https://github.com/toddysm/regshape/issues/323), [scrolling refinement #325](https://github.com/toddysm/regshape/issues/325), [numeric ordering bug #327](https://github.com/toddysm/regshape/issues/327), [incremental single-row follow-up #328](https://github.com/toddysm/regshape/issues/328) and [final documentation #314](https://github.com/toddysm/regshape/issues/314) through [#344](https://github.com/toddysm/regshape/pull/344); all descendants target 0.2 | [Approved experience and engineering design](../specs/validation-progress.md) | [Library reference: typed observations, validation work and accepted evidence limits](library/validation-progress.md), [shared renderer contract](library/transfer-progress.md#shared-cli-renderer-contract) | [How-to: live transfer and validation progress](guides/live-transfer-progress.md), [artifact workflow](guides/artifact-pull.md), [artifact command](../specs/cli/artifact.md), [layout command](../specs/cli/layout.md) | 2026-12-14 |
 | Validation observation and progress-bar rendering performance improvements | Deferred | [Follow-up #330](https://github.com/toddysm/regshape/issues/330); target 0.2, explicitly outside the required #289 delivery gate | [Captured scope and retained measurement goals](https://github.com/toddysm/regshape/issues/330) | [Current evidence and accepted limitations](library/validation-progress.md) | [Current validation-cost guidance](guides/live-transfer-progress.md); improvement results not yet delivered | - |
 | Persistent resume for interrupted blob and artifact downloads | Deferred | [Follow-up #142](https://github.com/toddysm/regshape/issues/142); release unassigned | [Captured future scope](https://github.com/toddysm/regshape/issues/142) | - | - | - |
-| Chunked upload conformance review and follow-up improvements | Planned | [Epic #133](https://github.com/toddysm/regshape/issues/133); milestone 0.3 | [Design: chunked uploads](../specs/operations/chunked-uploads.md) | [Existing chunked upload API](../specs/operations/blobs.md#upload_blob_chunked) | [Existing blob upload command](../specs/cli/blob.md#blob-upload) | - |
+| Chunked upload conformance review and follow-up improvements | In progress | [Epic #133](https://github.com/toddysm/regshape/issues/133); milestone 0.2; build authorized 2026-12-17, work items [#360](https://github.com/toddysm/regshape/issues/360)–[#364](https://github.com/toddysm/regshape/issues/364) | [Design: chunked uploads](../specs/operations/chunked-uploads.md) | [Existing chunked upload API](../specs/operations/blobs.md#upload_blob_chunked) | [Existing blob upload command](../specs/cli/blob.md#blob-upload) | - |
 
 ## Completed parallel-download delivery
 
@@ -376,9 +376,11 @@ before the inventory close-out. This reconciliation in
 [#158](https://github.com/toddysm/regshape/pull/158) supplies that missing
 inventory record; it does not claim that closure originally followed the
 required ordering or that version 0.2 was released.
-The [deferred resume work](https://github.com/toddysm/regshape/issues/142) and
-[upload review](https://github.com/toddysm/regshape/issues/133) are separate,
-release-unassigned follow-ups, not prerequisites for this 0.2 delivery.
+The [deferred resume work](https://github.com/toddysm/regshape/issues/142)
+(release-unassigned) and the
+[upload review](https://github.com/toddysm/regshape/issues/133) (now milestone
+0.2, see the capability inventory) are separate follow-ups, not prerequisites
+for this download delivery.
 
 ### Tracking corrections
 
