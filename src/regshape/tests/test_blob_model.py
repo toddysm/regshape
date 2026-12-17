@@ -222,10 +222,10 @@ _UPLOADS = _REGISTRY + "/v2/myrepo/blobs/uploads/"
 
 def _resolve(location, **overrides):
     """Call :meth:`BlobUploadSession.resolve` with registry defaults."""
-    kwargs = dict(
-        response_url=_UPLOADS, registry_base_url=_REGISTRY,
-        insecure=False, status_code=202,
-    )
+    kwargs = {
+        "response_url": _UPLOADS, "registry_base_url": _REGISTRY,
+        "insecure": False, "status_code": 202,
+    }
     kwargs.update(overrides)
     return BlobUploadSession.resolve(location, **kwargs)
 
@@ -292,6 +292,7 @@ class TestBlobUploadSessionOrigin:
     @pytest.mark.parametrize("location", [
         "https://user:pw@up.example.com/u/a", "https://up.example.com\x1b[31m/u/a",
         "https://up.example.com\\u/a", "https://up.example.com/u a",
+        "https://\u00fcp.example.com/u/a", "https://up.example.com\uff0e/u/a",
     ])
     def test_unsafe_locations_rejected_without_echo(self, location):
         with pytest.raises(BlobError) as exc:

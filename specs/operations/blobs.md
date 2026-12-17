@@ -288,7 +288,8 @@ Uploads a blob using the monolithic POST + PUT protocol.
 
 1. **POST** `"/v2/{repo}/blobs/uploads/"` to initiate the upload session.
    Pass response to `_raise_for_upload_error(response, registry, session_id=None)`.
-2. Extract `Location` header → `BlobUploadSession.from_location(location)`.
+2. Extract `Location` header → `BlobUploadSession.resolve(...)` via
+   `_resolve_upload_session` (see *Delegated upload origins* below).
 3. Split `session.upload_path` via `_split_upload_path`; append
    `("digest", digest)` to the query params list.
 4. **PUT** `<bare_path>` with `params=<params_list>`,
@@ -342,7 +343,8 @@ Uploads a blob using the chunked POST + N×PATCH + PUT protocol.
    status `202` with a non-empty `Location`; otherwise raise
    `BlobError("Upload initiation requires HTTP 202 with a Location")` carrying
    the response status. This rule applies to the chunked path only.
-2. Extract `Location` → `BlobUploadSession.from_location(location)` and read
+2. Extract `Location` → `BlobUploadSession.resolve(...)` via
+   `_resolve_upload_session` and read
    `OCI-Chunk-Min-Length`. A positive decimal integer of at most
    `_MAX_CHUNK_MIN_LENGTH` (256 MiB) is honored; an absent, empty or invalid
    value is ignored and logged at `DEBUG`; a larger value raises
@@ -366,7 +368,8 @@ Uploads a blob using the chunked POST + N×PATCH + PUT protocol.
      status `202`. An absent `Range` is accepted.
    - Advance `session.offset += len(chunk)`.
    - If `Location` is nonempty in the PATCH response, update the upload path
-     and session ID using `BlobUploadSession.from_location`. Invalid locations
+     session ID and origin using `BlobUploadSession.resolve` with
+     `current_origin=session.origin`. Invalid or untrusted locations
      fail explicitly rather than silently reusing a stale session URL. An
      absent `Location` keeps the current URL.
 4. **PUT** (completing) — split `session.upload_path`, append `("digest", digest)`,
@@ -697,6 +700,33 @@ the monolithic and streamed facades keep accepting any 2xx initiation.
 
 ---
 
+## Delegated upload origins
+
+All three upload facades (`upload_blob`, `upload_blob_stream_result` and the
+chunked path) resolve every upload `Location` with
+`BlobUploadSession.resolve` (see `specs/models/blob.md`). The initiating POST
+always goes to the registry. When the registry delegates the session to
+another hostname, `session.origin` is set and the PATCH and PUT requests
+(and any later upload-status GET) are dispatched to `origin + upload_path`
+through the private `_upload_origin` request keyword, which sets
+`RegistryRequest.origin`. A rotated `Location` from the delegated host may
+stay on that host but may not move to a third origin.
+
+A `401` from the delegated host is negotiated with the registry's
+credentials. `AuthMiddleware` validates the challenge against the upload
+origin and keeps the origin (and body) on the authenticated retry. A Bearer
+realm must be credential-free HTTPS (HTTP only for an insecure registry) on
+the registry or upload origin, or on the realm origin from the registry's own
+`GET /v2/` challenge; otherwise `AuthError("Upload origin requested an
+untrusted token realm")` is raised before any credential is sent and without
+naming the realm. A `401` without `WWW-Authenticate` probes the registry,
+not the upload host.
+
+Delegation requires the middleware transport: a cross-origin session on a
+client with `enable_middleware=False` or a custom client fails before
+dispatch. Origin errors append ` (origin scheme://host[:port])` only for a
+screened URL and never include paths, queries, session IDs or userinfo.
+
 ## Error Handling Summary
 
 | Condition | Exception | Raised by |
@@ -710,6 +740,10 @@ the monolithic and streamed facades keep accepting any 2xx initiation.
 | Chunked initiation not `202` with `Location` | `BlobError` "Upload initiation requires HTTP 202 with a Location" | `upload_blob_chunked` inline |
 | Chunked PATCH 2xx other than `202` | `BlobError` "Chunk upload requires HTTP 202" | `upload_blob_chunked` inline |
 | Malformed or mismatched PATCH `Range` | `BlobError` "Registry returned an invalid upload Range" / "Registry reported an unexpected upload offset" (status `202`) | `_parse_upload_range` / `upload_blob_chunked` inline |
+| Upload `Location` (or the response carrying it) on an untrusted origin | `BlobError` "Upload Location changed to an untrusted origin" | `BlobUploadSession.resolve` |
+| Plain-HTTP cross-origin `Location` on a secure client | `BlobError` "Insecure cross-origin upload Location" | `BlobUploadSession.resolve` |
+| Cross-origin session without the middleware transport | `BlobError` "Cross-origin upload Location requires the middleware transport" | `_resolve_upload_session` |
+| Delegated host's Bearer realm not vouched for | `AuthError` "Upload origin requested an untrusted token realm" | `AuthMiddleware` |
 | `OCI-Chunk-Min-Length` above 256 MiB | `BlobError` "Registry minimum chunk length exceeds supported maximum" (status `202`) | `_chunk_min_length` |
 | `202` on mount | `BlobError` "Blob mount not accepted" | `mount_blob` inline |
 | Unsupported digest algorithm | `BlobError` | `get_blob` inline (before any I/O) |
