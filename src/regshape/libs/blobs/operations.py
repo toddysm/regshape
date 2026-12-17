@@ -28,7 +28,7 @@ import stat
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Optional
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl
 
 import requests
 
@@ -500,7 +500,7 @@ def upload_blob(
         )
         _raise_for_upload_error(init_response, registry, session_id=None)
         location = init_response.headers.get("Location", "")
-        session = BlobUploadSession.from_location(location)
+        session = _resolve_upload_session(client, init_response, location)
 
         _put_base, _put_params = _split_upload_path(session.upload_path)
         _put_params.append(("digest", digest))
@@ -508,6 +508,7 @@ def upload_blob(
             registry_request, client, "put", _put_base, repository=repo, digest=digest,
             data=data, params=_put_params,
             headers={"Content-Type": content_type, "Content-Length": str(len(data))},
+            **_origin_kwargs(session),
         )
         _raise_for_upload_error(put_response, registry, session_id=session.session_id)
         confirmed = put_response.headers.get("Docker-Content-Digest", "")
@@ -600,13 +601,16 @@ def upload_blob_stream_result(
                 repository=repo, digest=digest,
             )) as response:
                 _raise_for_upload_error(response, client.config.registry, session_id=None)
-                session = BlobUploadSession.from_location(response.headers.get("Location", ""))
+                session = _resolve_upload_session(
+                    client, response, response.headers.get("Location", ""),
+                )
             path, params = _split_upload_path(session.upload_path)
             params.append(("digest", digest))
             with ClosingResponse(report.blob(digest, upload=True, publication=True).send(
                 registry_request, client, "put", path, repository=repo, digest=digest,
                 data=body, params=params,
                 headers={"Content-Type": content_type, "Content-Length": str(len(body))},
+                **_origin_kwargs(session),
             )) as response:
                 body.raise_if_failed()
                 _raise_for_upload_error(response, client.config.registry, session_id=session.session_id)
@@ -790,7 +794,7 @@ def _upload_blob_chunks(
                 "Upload initiation requires HTTP 202 with a Location",
                 status_code=init_response.status_code,
             )
-        session = BlobUploadSession.from_location(location)
+        session = _resolve_upload_session(client, init_response, location)
         effective_size = max(chunk_size, _chunk_min_length(init_response.headers))
     logger.debug("Chunked upload effective chunk size: %d bytes", effective_size)
     progress.emit(TransferPhase.TRANSFERRING)
@@ -816,6 +820,7 @@ def _upload_blob_chunks(
                 "Content-Length": str(len(chunk)),
                 "Content-Type": "application/octet-stream",
             },
+            **_origin_kwargs(session),
         )) as patch_response:
             _raise_for_upload_error(
                 patch_response, registry, session_id=session.session_id
@@ -833,9 +838,12 @@ def _upload_blob_chunks(
             # A present rotated URL must be usable; an absent one keeps the current URL.
             new_location = patch_response.headers.get("Location", "")
             if new_location:
-                updated = BlobUploadSession.from_location(new_location)
+                updated = _resolve_upload_session(
+                    client, patch_response, new_location, current_origin=session.origin,
+                )
                 session.upload_path = updated.upload_path
                 session.session_id = updated.session_id
+                session.origin = updated.origin
         session.offset += len(chunk)
         chunk_index += 1
         progress.advance(len(chunk))
@@ -856,6 +864,7 @@ def _upload_blob_chunks(
             "Content-Type": content_type,
             "Content-Length": "0",
         },
+        **_origin_kwargs(session),
     )) as put_response:
         _raise_for_upload_error(put_response, registry, session_id=session.session_id)
         _require_upload_commit(put_response, "Chunked")
@@ -1040,9 +1049,13 @@ def _split_upload_path(upload_path: str) -> tuple[str, list[tuple[str, str]]]:
         optionally containing a query string.
     :returns: ``(bare_path, [(key, value), ...])`` pair; *params* preserves
         the original ordering and allows duplicate keys.
+
+    The path is split at the first ``?`` without URL parsing, so a delegated
+    path with leading empty segments (``//bucket/session``) is preserved
+    rather than read as an authority. Any ``#fragment`` is dropped.
     """
-    parsed = urlparse(upload_path)
-    return parsed.path, parse_qsl(parsed.query, keep_blank_values=True)
+    path, _, query = upload_path.partition("#")[0].partition("?")
+    return path, parse_qsl(query, keep_blank_values=True)
 
 
 def _blob_info_from_response(
@@ -1091,6 +1104,62 @@ def _stream_to_file(
         consumed = True
     finally:
         _close_download_resource(fh, failing=not consumed)
+
+
+def _resolve_upload_session(
+    client: RegistryClient,
+    response: requests.Response,
+    location: str,
+    *,
+    current_origin: str | None = None,
+) -> BlobUploadSession:
+    """Resolve an upload ``Location`` with the origin trust rules of design D2.
+
+    Uses the response's final URL and the client's registry base URL. Falls
+    back to the configured registry authority (without any userinfo) when the
+    client has no ``base_url``, and to the registry base URL when the response
+    has no ``url`` (for example on test doubles). A delegated origin is only
+    accepted on a middleware-pipeline :class:`RegistryClient`, which can
+    dispatch to it.
+
+    :param client: Client that issued the request carrying *location*.
+    :param response: Response whose ``Location`` header is being resolved.
+    :param location: Raw ``Location`` header value.
+    :param current_origin: The session's current delegated origin, if any.
+    :returns: The resolved :class:`BlobUploadSession`.
+    :raises BlobError: For an unparsable or untrusted location, or a delegated
+        origin on a transport that cannot dispatch to it.
+    """
+    from regshape.libs.transport.urls import origin_suffix
+
+    insecure = getattr(client.config, "insecure", False) is True
+    base_url = getattr(client, "base_url", None)
+    if not isinstance(base_url, str) or not base_url:
+        authority = str(client.config.registry).rpartition("@")[2]
+        base_url = f"{'http' if insecure else 'https'}://{authority}"
+    response_url = getattr(response, "url", None)
+    if not isinstance(response_url, str) or not response_url:
+        response_url = base_url
+    status = getattr(response, "status_code", None)
+    status = status if isinstance(status, int) else None
+    session = BlobUploadSession.resolve(
+        location, response_url=response_url, registry_base_url=base_url,
+        insecure=insecure, current_origin=current_origin, status_code=status,
+    )
+    if session.origin is not None and not (
+        isinstance(client, RegistryClient) and client._pipeline is not None
+    ):
+        raise BlobError(
+            "Cross-origin upload Location requires the middleware transport"
+            + origin_suffix(session.origin),
+            status_code=status,
+        )
+    return session
+
+
+def _origin_kwargs(session: BlobUploadSession) -> dict[str, str]:
+    """Return the private request keyword routing to a delegated origin, if any."""
+    return {"_upload_origin": session.origin} if session.origin is not None else {}
 
 
 def _chunk_min_length(headers: Mapping[str, str]) -> int:

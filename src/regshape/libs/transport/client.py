@@ -368,7 +368,8 @@ class RegistryClient:
         an explicit redirect opt-out before authentication sees the response.
         """
         # Convert RegistryRequest to requests parameters
-        url = f"{self.base_url}{request.url}" if request.url.startswith('/') else request.url
+        base = request.origin or self.base_url
+        url = f"{base}{request.url}" if request.url.startswith('/') else request.url
         
         # Use http_request for telemetry (--debug-calls)
         redirect_options: dict[str, Any] = {} if request.allow_redirects else {"allow_redirects": False}
@@ -541,6 +542,10 @@ class RegistryClient:
         """
         req_headers = dict(headers) if headers else {}
         timeout = kwargs.pop("timeout", self.config.timeout)
+        # Private: a delegated upload origin for this request only (blob uploads).
+        upload_origin = kwargs.pop("_upload_origin", None)
+        if upload_origin is not None and self._pipeline is None:
+            raise ValueError("A delegated upload origin requires the middleware transport")
         
         if self._pipeline is not None:
             # Use middleware pipeline
@@ -554,6 +559,7 @@ class RegistryClient:
                 timeout=timeout,
                 allow_redirects=kwargs.get("allow_redirects", True),
                 response_hook=kwargs.get("response_hook"),
+                origin=upload_origin,
             )
             
             try:

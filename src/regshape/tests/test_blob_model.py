@@ -209,3 +209,107 @@ class TestBlobUploadSession:
         session = BlobUploadSession.from_location(VALID_LOCATION_REL)
         session.offset += 65536
         assert session.offset == 65536
+
+
+# ===========================================================================
+# BlobUploadSession.origin and resolve (D2)
+# ===========================================================================
+
+
+_REGISTRY = "https://registry.example.com"
+_UPLOADS = _REGISTRY + "/v2/myrepo/blobs/uploads/"
+
+
+def _resolve(location, **overrides):
+    """Call :meth:`BlobUploadSession.resolve` with registry defaults."""
+    kwargs = {
+        "response_url": _UPLOADS, "registry_base_url": _REGISTRY,
+        "insecure": False, "status_code": 202,
+    }
+    kwargs.update(overrides)
+    return BlobUploadSession.resolve(location, **kwargs)
+
+
+class TestBlobUploadSessionOrigin:
+
+    @pytest.mark.parametrize("origin", [
+        "https://up.example.com", "http://up.example.com:5000", "https://[::1]:8443",
+    ])
+    def test_normalized_origin_accepted(self, origin):
+        assert BlobUploadSession("/u/a", "a", origin=origin).origin == origin
+
+    @pytest.mark.parametrize("origin", [
+        "https://Up.example.com", "https://up.example.com/", "https://up.example.com:443",
+        "https://u:p@up.example.com", "ftp://up.example.com", "up.example.com",
+        "https://up.example.com/path",
+    ])
+    def test_unnormalized_origin_rejected(self, origin):
+        with pytest.raises(ValueError, match="normalized"):
+            BlobUploadSession("/u/a", "a", origin=origin)
+
+    def test_relative_location_stays_on_registry(self):
+        session = _resolve("/v2/myrepo/blobs/uploads/abc?state=1")
+        assert session.origin is None
+        assert session.upload_path == "/v2/myrepo/blobs/uploads/abc?state=1"
+        assert session.session_id == "abc"
+
+    def test_registry_hostname_with_any_path_stays_on_registry(self):
+        session = _resolve("https://REGISTRY.example.com:8443/custom/xyz")
+        assert session.origin is None
+        assert session.upload_path == "/custom/xyz"
+
+    def test_cross_origin_location_records_normalized_origin(self):
+        session = _resolve("https://Up.Example.com:443/u/s1?sig=abc")
+        assert session.origin == "https://up.example.com"
+        assert session.upload_path == "/u/s1?sig=abc"
+        assert session.session_id == "s1"
+
+    def test_cross_origin_rotation_within_same_origin(self):
+        session = _resolve(
+            "s2", response_url="https://up.example.com/u/s1",
+            current_origin="https://up.example.com",
+        )
+        assert session.origin == "https://up.example.com"
+        assert session.upload_path == "/u/s2"
+
+    def test_third_origin_rejected(self):
+        with pytest.raises(BlobError, match=r"untrusted origin \(origin https://evil\.example\)") as exc:
+            _resolve(
+                "https://evil.example/u/s2", response_url="https://up.example.com/u/s1",
+                current_origin="https://up.example.com",
+            )
+        assert exc.value.status_code == 202
+
+    def test_untrusted_response_url_rejected(self):
+        with pytest.raises(BlobError, match="untrusted origin"):
+            _resolve("/v2/myrepo/blobs/uploads/a", response_url="https://evil.example/x")
+
+    def test_plain_http_cross_origin_requires_insecure(self):
+        with pytest.raises(BlobError, match=r"Insecure cross-origin upload Location \(origin http://up\.example\.com\)"):
+            _resolve("http://up.example.com/u/a")
+        assert _resolve("http://up.example.com/u/a", insecure=True).origin == "http://up.example.com"
+
+    @pytest.mark.parametrize("location", [
+        "https://user:pw@up.example.com/u/a", "https://up.example.com\x1b[31m/u/a",
+        "https://up.example.com\\u/a", "https://up.example.com/u a",
+        "https://\u00fcp.example.com/u/a", "https://up.example.com\uff0e/u/a",
+    ])
+    def test_unsafe_locations_rejected_without_echo(self, location):
+        with pytest.raises(BlobError) as exc:
+            _resolve(location)
+        assert "user" not in str(exc.value) and "\x1b" not in str(exc.value)
+
+    @pytest.mark.parametrize("location", [
+        "https://user:secret@up\uff1aexample.com/u/id", "https://user:secret@[::1/u/id",
+    ])
+    def test_unparsable_locations_raise_sanitized_origin_error(self, location):
+        """Parser failures become the origin error with the status, never echoing credentials."""
+        with pytest.raises(BlobError, match="untrusted origin") as exc:
+            _resolve(location)
+        assert exc.value.status_code == 202
+        assert "secret" not in str(exc.value) and exc.value.__cause__ is None
+
+    @pytest.mark.parametrize("location", ["", "https://up.example.com/", "/"])
+    def test_missing_session_id_rejected(self, location):
+        with pytest.raises(BlobError, match="Location"):
+            _resolve(location)

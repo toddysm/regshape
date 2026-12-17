@@ -110,6 +110,7 @@ class BlobUploadSession:
                       # e.g. /v2/.../uploads/<uuid> or /v2/.../uploads/<uuid>?_state=tok
     session_id: str   # UUID: the final path segment of upload_path (before any '?')
     offset: int = 0   # Current byte offset; advanced after each PATCH
+    origin: str | None = None  # Delegated upload origin, or None for the registry
 ```
 
 #### Field notes
@@ -132,6 +133,12 @@ class BlobUploadSession:
 - **`offset`** starts at 0 and is advanced by the domain layer after each
   successful PATCH. It is sent as the start of the `Content-Range` header on
   the next PATCH and as the final byte count on the completing PUT.
+- **`origin`** is `None` when the session continues on the registry origin.
+  When the registry delegates the upload to another host, it holds that
+  host's normalized origin `scheme://host[:port]` (lowercase host, IPv6 in
+  brackets, port only when not the scheme default; no path, query or
+  userinfo). Requests then go to `origin + upload_path`. It is set only by
+  `resolve` and applies to this session only.
 
 #### Validation rules (`__post_init__`)
 
@@ -140,6 +147,35 @@ class BlobUploadSession:
 | `upload_path` | Must be non-empty string starting with `/` | `ValueError` |
 | `session_id` | Must be non-empty string | `ValueError` |
 | `offset` | Must be >= 0 | `ValueError` |
+| `origin` | `None` or already-normalized `scheme://host[:port]` (http/https) | `ValueError` |
+
+#### Class method: `resolve`
+
+```python
+@classmethod
+def resolve(cls, location: str, *, response_url: str, registry_base_url: str,
+            insecure: bool, current_origin: str | None = None,
+            status_code: int | None = None) -> "BlobUploadSession": ...
+```
+
+Used by every upload facade for the initiation and every rotated `Location`:
+
+1. The origin of `response_url` (final URL after redirects) must be the
+   registry origin or `current_origin`; otherwise
+   `BlobError("Upload Location changed to an untrusted origin")`.
+2. `location` is screened (no whitespace, control characters, DEL or
+   backslash) and resolved against `response_url` (RFC 3986 §5).
+3. A result on the registry hostname (case-insensitive) keeps
+   `origin=None` and accepts any non-empty path.
+4. A result on another hostname records `origin`. It must be `https` unless
+   `insecure` (`BlobError("Insecure cross-origin upload Location")`), and a
+   different origin than an existing `current_origin` is rejected as untrusted.
+5. The final path segment (the session ID) must be non-empty.
+
+Origin errors carry `status_code` and append ` (origin scheme://host[:port])`
+only when the rejected URL passes screening, so userinfo, paths, queries and
+control characters are never echoed. `from_location` is unchanged and remains
+available for callers that do not need delegation.
 
 #### Class method: `from_location`
 
@@ -177,6 +213,7 @@ def from_location(cls, location: str) -> "BlobUploadSession":
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `from_location` | `(cls, location: str) -> BlobUploadSession` | Parse from a `Location` header value |
+| `resolve` | `(cls, location, *, response_url, registry_base_url, insecure, current_origin=None, status_code=None) -> BlobUploadSession` | Resolve a `Location` with origin trust rules, recording a delegated origin |
 
 There are no serialization methods — `BlobUploadSession` is a transient
 in-process object that is never written to disk or sent over the wire.
@@ -196,6 +233,9 @@ in-process object that is never written to disk or sent over the wire.
 | `location` is empty in `from_location` | `BlobError` | Raised before parsing |
 | `location` path does not start with `/v2/` | `BlobError` | Raised after parsing |
 | `location` path too shallow to contain a session-ID segment | `BlobError` | Raised after parsing |
+| `origin` not normalized | `ValueError` | Raised in `BlobUploadSession.__post_init__` |
+| Untrusted response or `Location` origin in `resolve` | `BlobError` | `Upload Location changed to an untrusted origin` |
+| Plain-HTTP cross-origin `Location` without `insecure` | `BlobError` | `Insecure cross-origin upload Location` |
 
 `BlobError` is a subclass of `RegShapeError` added to `libs/errors.py`,
 parallel to `ManifestError` and `TagError`.
