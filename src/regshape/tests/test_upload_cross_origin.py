@@ -11,11 +11,15 @@ upload host.
 
 import hashlib
 import io
+import logging
+import sys
+from dataclasses import asdict
 from unittest.mock import Mock, patch
 
 import pytest
 
 from regshape.libs.blobs import operations
+from regshape.libs.decorators import RequestReportCollector, TelemetryConfig, telemetry_session
 from regshape.libs.errors import AuthError, BlobError
 from regshape.libs.transport.client import RegistryClient, TransportConfig
 from regshape.libs.transport.middleware import AuthMiddleware, CachingMiddleware
@@ -346,3 +350,36 @@ class TestResolveUploadSessionClients:
             client, SimpleNamespace(), "/v2/repo/blobs/uploads/abc",
         )
         assert session.origin is None and session.upload_path == "/v2/repo/blobs/uploads/abc"
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"},
+                    reason="Request report spooling requires native private namespaces")
+def test_delegated_session_identity_stays_out_of_reports_and_logs(tmp_path, caplog):
+    secret = "sess-secret-77"
+    with StrictUploadRegistry() as upload_host:
+        port = upload_host.server.server_port
+
+        def delegate():
+            """Open a secret-named session on the upload host."""
+            upload_host.sessions[secret] = UploadSession(secret)
+            return 202, {"Location": f"http://localhost:{port}/v2/repo/blobs/uploads/{secret}?sig=tok-secret"}
+
+        with (
+            StrictUploadRegistry(on_post=delegate, rotate_location=False) as registry,
+            RequestReportCollector(spool_dir=tmp_path) as reports,
+            caplog.at_level(logging.DEBUG),
+        ):
+            with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+                operations.upload_blob_chunked_result(
+                    _client(registry), "repo", io.BytesIO(_DATA), _DIGEST, chunk_size=300,
+                )
+            [report] = reports.iter_reports()
+            rendered = repr([asdict(row) for row in report.iter_requests()])
+    assert upload_host.blobs[_DIGEST] == _DATA
+    assert "PATCH" in rendered
+    regshape_logs = "\n".join(
+        record.getMessage() for record in caplog.records if record.name.startswith("regshape")
+    )
+    for private in (secret, "tok-secret"):
+        assert private not in rendered
+        assert private not in regshape_logs
