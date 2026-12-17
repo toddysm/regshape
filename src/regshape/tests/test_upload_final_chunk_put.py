@@ -3,7 +3,8 @@
 """Verify the opt-in final chunk on the closing ``PUT`` (design D4) against the strict fixture.
 
 Covers the read-ahead that finds the last chunk, the pre-dispatch size check,
-progress ordering, ``416`` reconciliation on a bodied ``PUT`` and reporting.
+progress ordering, ``201`` and digest confirmation, ``416`` reconciliation on a
+bodied ``PUT`` and reporting.
 """
 
 from dataclasses import asdict
@@ -123,12 +124,20 @@ def test_progress_counts_final_bytes_once_after_commit():
     ]
 
 
-@pytest.mark.parametrize("response,message", [
-    ((202, {}, True), "^Chunked upload completion requires HTTP 201 Created$"),
-    ((201, {"Docker-Content-Digest": "sha256:" + "0" * 64}, True), "^Digest mismatch: expected sha256:"),
+@pytest.mark.parametrize("response,message,counted", [
+    ((202, {}, True), "^Chunked upload completion requires HTTP 201 Created$", 8),
+    (
+        (201, {"Docker-Content-Digest": "sha256:" + "0" * 64}, True),
+        r"^Digest mismatch: expected sha256:[0-9a-f]{64}, registry confirmed sha256:0{64} : registry=127\.0\.0\.1:[0-9]+ repo=repo$",
+        10,
+    ),
 ])
-def test_bodied_put_requires_201_and_digest_confirmation(response, message):
-    """A bodied closing PUT is held to the same 201 and digest checks; a non-201 never counts the final bytes."""
+def test_bodied_put_requires_201_and_digest_confirmation(response, message, counted):
+    """A bodied closing PUT is held to the same 201 and digest checks.
+
+    A non-201 never counts the final bytes; a 201 with a mismatched digest
+    counts them (D4) before verification fails.
+    """
     payload = b"0123456789"
     events = []
     with (
@@ -138,7 +147,7 @@ def test_bodied_put_requires_201_and_digest_confirmation(response, message):
         _push(registry, payload, chunk_size=4, progress_callback=events.append)
     assert [header[0] for header in _put_headers(registry)] == ["8-9"]
     completed = [event.bytes_completed for event in events if event.phase is TransferPhase.TRANSFERRING]
-    assert completed[-1] == (8 if response[0] != 201 else 10)
+    assert completed[-1] == counted
 
 
 @pytest.mark.parametrize("accept,patches,put_range", [
