@@ -1,0 +1,257 @@
+"""Serve a strict loopback OCI registry for chunked-upload conformance tests.
+
+The registry validates every upload request the way a conformant server may:
+``Content-Range`` must be ``<start>-<end>`` with inclusive bounds that continue
+the session's offset, chunk bodies must be ``application/octet-stream`` and the
+closing ``PUT`` digest must match the received bytes. Violations are recorded
+and answered with an error status so the client under test fails loudly.
+Only an ephemeral ``127.0.0.1`` listener is used; no credentials are involved.
+"""
+
+import hashlib
+import json
+import re
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import TracebackType
+from urllib.parse import parse_qs, urlsplit
+
+from regshape.libs.transport import RegistryClient, TransportConfig
+
+_CONTENT_RANGE = re.compile(r"[0-9]+-[0-9]+")
+
+# A hook returns None to keep the strict default, or (status, headers, accept).
+# ``accept`` controls whether the chunk is appended to the session.
+PatchHook = Callable[["UploadSession", int, int, int], "tuple[int, dict[str, str], bool] | None"]
+PostHook = Callable[[], "tuple[int, dict[str, str]] | None"]
+
+
+def _sha256(raw: bytes) -> str:
+    """Return the OCI ``sha256:`` digest of *raw*."""
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+@dataclass
+class UploadSession:
+    """Track one upload session's received bytes and rotation counter."""
+
+    session_id: str
+    data: bytearray = field(default_factory=bytearray)
+    rotation: int = 0
+
+
+@dataclass
+class ObservedRequest:
+    """Record one parsed request without credentials or bodies."""
+
+    method: str
+    path: str
+    headers: dict[str, str]
+    body_length: int
+
+
+class StrictUploadRegistry:
+    """Own a strict loopback registry whose upload handling can be scripted per test.
+
+    :param min_chunk_length: Raw ``OCI-Chunk-Min-Length`` value returned on
+        ``POST``; ``None`` omits the header.
+    :param report_range: Return ``Range: 0-<offset-1>`` on accepted chunks.
+    :param rotate_location: Return a rotated ``Location`` on each accepted chunk.
+    :param on_post: Optional override for the initiation response.
+    :param on_patch: Optional override receiving the session, chunk index and
+        inclusive bounds, evaluated after strict validation passes.
+
+    ``violations`` lists every strictness failure; conformant clients leave it
+    empty. Instances are single-use context managers.
+    """
+
+    def __init__(
+        self,
+        *,
+        min_chunk_length: str | None = None,
+        report_range: bool = True,
+        rotate_location: bool = True,
+        on_post: PostHook | None = None,
+        on_patch: PatchHook | None = None,
+    ) -> None:
+        """Retain the scripted behavior without binding a socket."""
+        self.min_chunk_length = min_chunk_length
+        self.report_range = report_range
+        self.rotate_location = rotate_location
+        self.on_post = on_post
+        self.on_patch = on_patch
+        self.lock = threading.Lock()
+        self.sessions: dict[str, UploadSession] = {}
+        self.blobs: dict[str, bytes] = {}
+        self.manifests: dict[str, bytes] = {}
+        self.requests: list[ObservedRequest] = []
+        self.violations: list[str] = []
+        self.chunks: list[tuple[int, int]] = []
+        self.patch_count = 0
+
+    def __enter__(self) -> "StrictUploadRegistry":  # noqa: PYI034 - Python 3.10 has no typing.Self.
+        """Start the listener thread and expose ``registry`` as ``127.0.0.1:<port>``."""
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            """Dispatch strict upload, blob and manifest requests to the owner."""
+
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, _format: str, *_args: object) -> None:
+                """Suppress access logs; observations are asserted explicitly."""
+
+            def _body(self) -> bytes:
+                """Read exactly the declared request body."""
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0") or 0))
+                with owner.lock:
+                    owner.requests.append(ObservedRequest(
+                        self.command, self.path,
+                        {name: value for name, value in self.headers.items()
+                         if name.lower() != "authorization"},
+                        len(raw),
+                    ))
+                return raw
+
+            def _respond(self, status: int, headers: dict[str, str] | None = None,
+                         raw: bytes = b"") -> None:
+                """Write a framed response; HEAD responses omit the body."""
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(raw)))
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(raw)
+
+            def _reject(self, status: int, reason: str) -> None:
+                """Record a strictness violation and answer with an OCI error body."""
+                with owner.lock:
+                    owner.violations.append(reason)
+                self._respond(status, {"Content-Type": "application/json"},
+                              json.dumps({"errors": [{"code": "BLOB_UPLOAD_INVALID"}]}).encode())
+
+            def _session(self, path: str) -> UploadSession | None:
+                """Return the session addressed by an upload URL path."""
+                return owner.sessions.get(path.rsplit("/", 1)[-1])
+
+            def _location(self, session: UploadSession) -> str:
+                """Build the session's current (optionally rotated) relative Location."""
+                suffix = f"?_state={session.rotation}" if owner.rotate_location else ""
+                return f"/v2/repo/blobs/uploads/{session.session_id}{suffix}"
+
+            def do_GET(self) -> None:
+                """Answer the API base probe and stored blob/manifest reads."""
+                self._body()
+                path = urlsplit(self.path).path
+                if path == "/v2/":
+                    return self._respond(200)
+                raw = owner.blobs.get(path.rsplit("/", 1)[-1])
+                return self._respond(200 if raw is not None else 404, raw=raw or b"")
+
+            def do_HEAD(self) -> None:
+                """Report whether a blob or manifest already exists."""
+                self._body()
+                reference = urlsplit(self.path).path.rsplit("/", 1)[-1]
+                raw = owner.blobs.get(reference) or owner.manifests.get(reference)
+                headers = {"Docker-Content-Digest": _sha256(raw)} if raw is not None else None
+                self._respond(200 if raw is not None else 404, headers)
+
+            def do_POST(self) -> None:
+                """Create an upload session, validating the empty initiation body."""
+                raw = self._body()
+                if raw or self.headers.get("Content-Length") != "0":
+                    return self._reject(400, "POST without Content-Length: 0")
+                override = owner.on_post() if owner.on_post else None
+                if override is not None:
+                    return self._respond(*override)
+                with owner.lock:
+                    session = UploadSession(str(len(owner.sessions) + 1))
+                    owner.sessions[session.session_id] = session
+                headers = {"Location": self._location(session)}
+                if owner.min_chunk_length is not None:
+                    headers["OCI-Chunk-Min-Length"] = owner.min_chunk_length
+                self._respond(202, headers)
+
+            def do_PATCH(self) -> None:
+                """Append one strictly validated, in-order octet-stream chunk."""
+                raw = self._body()
+                session = self._session(urlsplit(self.path).path)
+                if session is None:
+                    return self._reject(404, "PATCH to unknown session")
+                content_range = self.headers.get("Content-Range", "")
+                if not _CONTENT_RANGE.fullmatch(content_range):
+                    return self._reject(400, f"malformed Content-Range {content_range!r}")
+                if self.headers.get("Content-Type") != "application/octet-stream":
+                    return self._reject(400, "chunk Content-Type is not application/octet-stream")
+                start, end = (int(part) for part in content_range.split("-"))
+                if start != len(session.data) or end - start + 1 != len(raw):
+                    return self._reject(416, f"out-of-order Content-Range {content_range}")
+                with owner.lock:
+                    index = owner.patch_count
+                    owner.patch_count += 1
+                override = owner.on_patch(session, index, start, end) if owner.on_patch else None
+                status, headers, accept = override if override is not None else (202, None, True)
+                if accept:
+                    session.data += raw
+                    session.rotation += 1
+                    with owner.lock:
+                        owner.chunks.append((start, end))
+                if headers is None:
+                    headers = {"Location": self._location(session)}
+                    if owner.report_range:
+                        headers["Range"] = f"0-{len(session.data) - 1}"
+                self._respond(status, headers)
+
+            def do_PUT(self) -> None:
+                """Close an upload with a matching digest, or store a manifest."""
+                raw = self._body()
+                parsed = urlsplit(self.path)
+                if "/manifests/" in parsed.path:
+                    digest = _sha256(raw)
+                    owner.manifests[digest] = raw
+                    owner.manifests[parsed.path.rsplit("/", 1)[-1]] = raw
+                    return self._respond(201, {"Docker-Content-Digest": digest})
+                session = self._session(parsed.path)
+                if session is None:
+                    return self._reject(404, "PUT to unknown session")
+                session.data += raw
+                digest = parse_qs(parsed.query).get("digest", [""])[0]
+                if _sha256(bytes(session.data)) != digest:
+                    return self._reject(400, "closing PUT digest mismatch")
+                owner.blobs[digest] = bytes(session.data)
+                del owner.sessions[session.session_id]
+                self._respond(201, {
+                    "Docker-Content-Digest": digest,
+                    "Location": f"/v2/repo/blobs/{digest}",
+                })
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(
+            target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True,
+        )
+        self.thread.start()
+        self.registry = f"127.0.0.1:{self.server.server_port}"
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Stop and join the owned listener."""
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def client(self) -> RegistryClient:
+        """Return an anonymous insecure client bound to this registry."""
+        return RegistryClient(TransportConfig(registry=self.registry, insecure=True))
+
+    def patches(self) -> list[ObservedRequest]:
+        """Return the observed PATCH requests in order."""
+        return [request for request in self.requests if request.method == "PATCH"]

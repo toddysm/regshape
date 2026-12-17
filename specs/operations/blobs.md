@@ -336,17 +336,39 @@ Uploads a blob using the chunked POST + N×PATCH + PUT protocol.
 
 **Behaviour (POST + N×PATCH + PUT):**
 
-1. **POST** `"/v2/{repo}/blobs/uploads/"` to initiate session.
-   Pass to `_raise_for_upload_error(response, registry, session_id=None)`.
-2. Extract `Location` header → `BlobUploadSession.from_location(location)`.
-3. **PATCH loop** — while `source.read(chunk_size)` yields non-empty bytes:
-   - Send `PATCH session.upload_path` with `Content-Range: {start}-{end}/*`,
-     `Content-Length`, `Content-Type: application/octet-stream`.
-   - Pass to `_raise_for_upload_error`.
+1. **POST** `"/v2/{repo}/blobs/uploads/"` with `Content-Length: 0` to
+   initiate the session. Pass to
+   `_raise_for_upload_error(response, registry, session_id=None)`, then require
+   status `202` with a non-empty `Location`; otherwise raise
+   `BlobError("Upload initiation requires HTTP 202 with a Location")` carrying
+   the response status. This rule applies to the chunked path only.
+2. Extract `Location` → `BlobUploadSession.from_location(location)` and read
+   `OCI-Chunk-Min-Length`. A positive decimal integer of at most
+   `_MAX_CHUNK_MIN_LENGTH` (256 MiB) is honored; an absent, empty or invalid
+   value is ignored and logged at `DEBUG`; a larger value raises
+   `BlobError("Registry minimum chunk length exceeds supported maximum")`
+   (status `202`) before any chunk is buffered. The effective chunk size is
+   `E = max(chunk_size, minimum)` and is logged at `DEBUG`.
+3. **PATCH loop** — top up one pending buffer to `E` bytes with forward-only
+   `source.read(n)` calls, so every chunk except the final one is exactly `E`
+   bytes even when the source returns short reads. The source is never
+   seeked, closed or re-read. For each non-empty chunk:
+   - Send `PATCH session.upload_path` with `Content-Range: {start}-{end}`
+     (inclusive bounds, no `/*`), `Content-Length` and
+     `Content-Type: application/octet-stream`.
+   - Pass to `_raise_for_upload_error`, then require `202`; any other 2xx
+     raises `BlobError("Chunk upload requires HTTP 202")` with that status.
+   - If `Range` is present, parse it with `_parse_upload_range`, which accepts
+     only `^0-[0-9]+$` within a signed 64-bit offset. A malformed value raises
+     `BlobError("Registry returned an invalid upload Range")`; a value other
+     than `0-{end}` raises
+     `BlobError("Registry reported an unexpected upload offset")`, both with
+     status `202`. An absent `Range` is accepted.
    - Advance `session.offset += len(chunk)`.
    - If `Location` is nonempty in the PATCH response, update the upload path
      and session ID using `BlobUploadSession.from_location`. Invalid locations
-     fail explicitly rather than silently reusing a stale session URL.
+     fail explicitly rather than silently reusing a stale session URL. An
+     absent `Location` keeps the current URL.
 4. **PUT** (completing) — split `session.upload_path`, append `("digest", digest)`,
    send PUT with empty body and `Content-Length: 0`.
    Pass to `_raise_for_upload_error`.
@@ -659,6 +681,10 @@ stages.
 | `416` | `BlobError` | `"Offset mismatch during chunked upload"` |
 | other non-2xx | `BlobError` | `"Registry error during blob upload: HTTP {status}"` |
 
+The chunked path adds the 2xx checks above (`202` on `POST` and `PATCH`,
+`Range` validation and the minimum-chunk-length ceiling) after this mapping;
+the monolithic and streamed facades keep accepting any 2xx initiation.
+
 ---
 
 ## Telemetry
@@ -681,6 +707,10 @@ stages.
 | `400` during upload | `BlobError` "Invalid upload" | `_raise_for_upload_error` |
 | `404` during upload | `BlobError` "Upload session not found" | `_raise_for_upload_error` |
 | `416` during chunked upload | `BlobError` "Offset mismatch" | `_raise_for_upload_error` |
+| Chunked initiation not `202` with `Location` | `BlobError` "Upload initiation requires HTTP 202 with a Location" | `upload_blob_chunked` inline |
+| Chunked PATCH 2xx other than `202` | `BlobError` "Chunk upload requires HTTP 202" | `upload_blob_chunked` inline |
+| Malformed or mismatched PATCH `Range` | `BlobError` "Registry returned an invalid upload Range" / "Registry reported an unexpected upload offset" (status `202`) | `_parse_upload_range` / `upload_blob_chunked` inline |
+| `OCI-Chunk-Min-Length` above 256 MiB | `BlobError` "Registry minimum chunk length exceeds supported maximum" (status `202`) | `_chunk_min_length` |
 | `202` on mount | `BlobError` "Blob mount not accepted" | `mount_blob` inline |
 | Unsupported digest algorithm | `BlobError` | `get_blob` inline (before any I/O) |
 | Digest mismatch after download | `BlobError` "Digest mismatch" | `get_blob` inline (output file deleted) |
