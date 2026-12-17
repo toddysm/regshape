@@ -101,6 +101,7 @@ def _get_auth_token(
         identity_token: str | None = None,
         base_url: str | None = None,
         timeout: float | tuple[float, float] = 30,
+        restrict_redirects: bool = False,
         ) -> str:
     """
     Signs into an OCI registry using the token authentication method. See
@@ -115,6 +116,10 @@ def _get_auth_token(
     :param identity_token: Separate Docker identity token; takes Bearer precedence.
     :param base_url: Trusted registry origin; absent it, identity realms must use HTTPS.
     :param timeout: Positive finite seconds or a (connect, read) timeout pair.
+    :param restrict_redirects: Disable automatic redirects on the password GET
+        and ACR refresh POST, so a redirect fails the exchange instead of
+        forwarding credentials to another origin (used for realms vouched for
+        by a delegated upload origin). Identity exchanges never redirect.
     :return: The bearer token string
     :rtype: str
 
@@ -174,14 +179,18 @@ def _get_auth_token(
         ))
 
     # Make a request to the `realm` with `service` and `scope` endpoint to get the token
+    redirect_policy = {"allow_redirects": False} if restrict_redirects else {}
     response = _token_request(
         realm, params=query_params,
         **({"auth": (username, password)} if username and password else {}),
+        **redirect_policy,
     )
 
     if response.status_code == 401 and username == _ACR_REFRESH_TOKEN_USERNAME and password:
         try:
-            refreshed = _try_refresh_token_exchange(realm, query_params, password)
+            refreshed = _try_refresh_token_exchange(
+                realm, query_params, password, **redirect_policy,
+            )
         except AuthError:
             log.warning("ACR refresh-token exchange failed; retaining original token rejection")
         else:
@@ -225,6 +234,7 @@ def _try_refresh_token_exchange(
         realm: str,
         query_params: dict,
         refresh_token: str,
+        **kwargs: object,
 ) -> requests.Response:
     """Attempt an OAuth2 ``refresh_token`` grant against *realm*.
 
@@ -239,6 +249,7 @@ def _try_refresh_token_exchange(
     :param query_params: ``service`` and optional ``scope`` parameters.
     :param refresh_token: The refresh token (password value from the
         credential store).
+    :param kwargs: Extra request options, e.g. ``allow_redirects=False``.
     :returns: The :class:`requests.Response` from the POST.
         The shared HTTP wrapper observes the exchange in the enclosing
         Authentication context only for this dispatch, without changing redirect policy.
@@ -252,7 +263,7 @@ def _try_refresh_token_exchange(
     post_data.update(query_params)
 
     log.debug("Attempting OAuth2 refresh-token exchange")
-    return _token_request(realm, method="POST", data=post_data)
+    return _token_request(realm, method="POST", data=post_data, **kwargs)
 
 
 def _token_request(realm: str, **kwargs: object) -> requests.Response:
@@ -281,6 +292,7 @@ def authenticate(
         identity_token: str | None = None,
         base_url: str | None = None,
         timeout: float | tuple[float, float] = 30,
+        restrict_redirects: bool = False,
         ) -> str:
     """
     Return Basic credentials or a Bearer access token from a registry challenge.
@@ -295,6 +307,9 @@ def authenticate(
     :param identity_token: Separate identity material, never sent as Basic.
     :param base_url: Trusted origin for identity realm TLS policy; HTTPS required if absent.
     :param timeout: Positive finite seconds or a (connect, read) timeout pair.
+    :param restrict_redirects: Refuse token-endpoint redirects (see
+        :func:`_get_auth_token`); off by default so registry-origin
+        authentication keeps its existing redirect behavior.
     :return: The authentication string to use in the request
     :rtype: str
     """
@@ -311,6 +326,8 @@ def authenticate(
                 parsed, username, password,
                 identity_token=identity_token, base_url=base_url, timeout=timeout,
             )
+        if restrict_redirects:
+            return _get_auth_token(parsed, username, password, restrict_redirects=True)
         return _get_auth_token(parsed, username, password)
     else:
         log.error("Unknown authentication method")

@@ -298,7 +298,11 @@ class BlobUploadSession:
                 "Failed to parse upload session from Location header",
                 "Location header contains invalid characters", status_code=status_code,
             )
-        resolved = _resolve_reference(response_url, location)
+        try:
+            resolved = _resolve_reference(response_url, location)
+        except ValueError:
+            # Parser errors can echo the authority (including userinfo); never surface them.
+            raise untrusted(location) from None
         try:
             _url_origin(resolved)
         except ValueError:

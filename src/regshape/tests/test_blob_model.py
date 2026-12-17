@@ -299,6 +299,16 @@ class TestBlobUploadSessionOrigin:
             _resolve(location)
         assert "user" not in str(exc.value) and "\x1b" not in str(exc.value)
 
+    @pytest.mark.parametrize("location", [
+        "https://user:secret@up\uff1aexample.com/u/id", "https://user:secret@[::1/u/id",
+    ])
+    def test_unparsable_locations_raise_sanitized_origin_error(self, location):
+        """Parser failures become the origin error with the status, never echoing credentials."""
+        with pytest.raises(BlobError, match="untrusted origin") as exc:
+            _resolve(location)
+        assert exc.value.status_code == 202
+        assert "secret" not in str(exc.value) and exc.value.__cause__ is None
+
     @pytest.mark.parametrize("location", ["", "https://up.example.com/", "/"])
     def test_missing_session_id_rejected(self, location):
         with pytest.raises(BlobError, match="Location"):

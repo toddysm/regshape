@@ -719,8 +719,12 @@ realm must be credential-free HTTPS (HTTP only for an insecure registry) on
 the registry or upload origin, or on the realm origin from the registry's own
 `GET /v2/` challenge; otherwise `AuthError("Upload origin requested an
 untrusted token realm")` is raised before any credential is sent and without
-naming the realm. A `401` without `WWW-Authenticate` probes the registry,
-not the upload host.
+naming the realm. The resulting password and ACR refresh-token exchanges
+do not follow redirects (`registryauth.authenticate(...,
+restrict_redirects=True)`), so a redirecting realm fails authentication
+instead of forwarding credentials. A `401` without `WWW-Authenticate` probes
+the registry once, not the upload host, and that challenge is reused for the
+realm check.
 
 Delegation requires the middleware transport: a cross-origin session on a
 client with `enable_middleware=False` or a custom client fails before

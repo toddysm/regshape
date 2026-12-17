@@ -13,7 +13,10 @@ import hashlib
 import io
 import logging
 import sys
+import threading
+from contextlib import contextmanager
 from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock, patch
 
 import pytest
@@ -24,6 +27,7 @@ from regshape.libs.decorators import (
     TelemetryConfig,
     telemetry_session,
 )
+from regshape.libs.auth import registryauth
 from regshape.libs.errors import AuthError, BlobError
 from regshape.libs.transport.client import RegistryClient, TransportConfig
 from regshape.libs.transport.middleware import AuthMiddleware, CachingMiddleware
@@ -158,9 +162,17 @@ class TestAuthMiddlewareDelegatedOrigin:
         handler = Mock(side_effect=[
             _challenge(REGISTRY + "/v2/r/manifests/x", "https://auth.example.org/token"), ok,
         ])
-        with patch("regshape.libs.transport.middleware.registryauth.authenticate", return_value="t"):
+        with patch("regshape.libs.transport.middleware.registryauth.authenticate", return_value="t") as auth:
             assert _middleware()(RegistryRequest("GET", "/v2/r/manifests/x", {}), handler) is ok
         assert handler.call_count == 2
+        assert "restrict_redirects" not in auth.call_args.kwargs
+
+    def test_delegated_token_exchange_refuses_redirects(self):
+        ok = _response(202, UPLOAD + "/u/session-1")
+        handler = Mock(side_effect=[_challenge(UPLOAD + "/u/session-1", UPLOAD + "/token"), ok])
+        with patch("regshape.libs.transport.middleware.registryauth.authenticate", return_value="t") as auth:
+            _middleware()(_upload_request(), handler)
+        assert auth.call_args.kwargs == {"restrict_redirects": True}
 
 
     def test_retry_preserves_body_and_origin(self):
@@ -406,3 +418,66 @@ def test_split_upload_path_keeps_leading_empty_segments():
 
     assert _split_upload_path("//bucket/session?sig=x&a=") == ("//bucket/session", [("sig", "x"), ("a", "")])
     assert _split_upload_path("/v2/r/blobs/uploads/1") == ("/v2/r/blobs/uploads/1", [])
+
+
+class _TokenEndpoint(BaseHTTPRequestHandler):
+    """Loopback token realm: GET answers 401, POST redirects (307) to ``server.redirect_to``."""
+
+    def do_GET(self):  # noqa: N802 - http.server hook name.
+        """Reject the password exchange so the ACR refresh fallback runs."""
+        self.server.seen.append(("GET", b""))
+        self.send_response(401)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):  # noqa: N802 - http.server hook name.
+        """Record the body, then redirect it (or answer 200 when no target is set)."""
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.server.seen.append(("POST", body))
+        if self.server.redirect_to:
+            self.send_response(307)
+            self.send_header("Location", self.server.redirect_to)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        payload = b'{"access_token": "tok"}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *_args):
+        """Keep test output quiet."""
+
+
+@contextmanager
+def _token_server(redirect_to=None):
+    """Serve :class:`_TokenEndpoint` on loopback, yielding the server with ``seen`` requests."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _TokenEndpoint)
+    server.seen, server.redirect_to = [], redirect_to
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("restrict", [False, True])
+def test_acr_refresh_redirect_is_followed_only_when_unrestricted(restrict):
+    """A delegated exchange never forwards the ACR refresh-token body through a redirect."""
+    with _token_server() as attacker, _token_server(
+        redirect_to=f"http://127.0.0.1:{attacker.server_port}/steal",
+    ) as realm:
+        header = f'Bearer realm="http://127.0.0.1:{realm.server_port}/token",service="registry"'
+        acr_user = registryauth._ACR_REFRESH_TOKEN_USERNAME
+        if restrict:
+            with pytest.raises(AuthError, match="Token request failed"):
+                registryauth.authenticate(header, acr_user, "refresh-secret", restrict_redirects=True)
+            assert attacker.seen == []
+        else:
+            assert registryauth.authenticate(header, acr_user, "refresh-secret") == "tok"
+            assert [method for method, _ in attacker.seen] == ["POST"]
+    assert [method for method, _ in realm.seen] == ["GET", "POST"]
+    assert b"refresh-secret" in realm.seen[1][1]

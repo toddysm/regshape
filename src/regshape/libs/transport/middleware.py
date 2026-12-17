@@ -417,6 +417,7 @@ class AuthMiddleware(BaseMiddleware):
         origin, keeps the origin on the retry, and accepts a Bearer realm only
         when it is credential-free and on the registry or upload origin, or on
         the realm origin advertised by the registry's own ``/v2/`` challenge.
+        Its password/ACR token exchanges do not follow redirects.
         """
         processed_request = request
         try:
@@ -452,7 +453,8 @@ class AuthMiddleware(BaseMiddleware):
                 )
 
         auth_scheme = www_auth.split(" ", 1)[0]
-        if processed_request.origin is not None and auth_scheme.lower() == "bearer":
+        delegated_bearer = processed_request.origin is not None and auth_scheme.lower() == "bearer"
+        if delegated_bearer:
             self._require_delegated_realm(
                 next_handler, processed_request, www_auth,
                 registry_challenge=probed_registry_challenge,
@@ -470,7 +472,13 @@ class AuthMiddleware(BaseMiddleware):
         normalized_www_auth, normalized_scheme = _normalize_www_authenticate(
             www_auth
         )
-        if self._identity_token is None:
+        if self._identity_token is None and delegated_bearer:
+            # The realm was vouched for above; a redirect could still carry
+            # credentials (or an ACR refresh token body) to another origin.
+            auth_value = registryauth.authenticate(
+                normalized_www_auth, self._username, self._password, restrict_redirects=True,
+            )
+        elif self._identity_token is None:
             auth_value = registryauth.authenticate(normalized_www_auth, self._username, self._password)
         else:
             auth_value = registryauth.authenticate(
