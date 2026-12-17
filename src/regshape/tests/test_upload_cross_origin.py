@@ -31,6 +31,7 @@ from regshape.libs.transport.models import RegistryRequest, RegistryResponse
 from regshape.tests.upload_fixture import StrictUploadRegistry, UploadSession
 
 REGISTRY = "https://registry.example.com"
+UPLOAD = "https://upload.example.net"
 
 
 class _Recorder:
@@ -72,7 +73,6 @@ class _Recorder:
         """Stop and close the listener."""
         self._server.shutdown()
         self._server.server_close()
-UPLOAD = "https://upload.example.net"
 
 
 def _response(status: int, url: str, headers: dict | None = None) -> RegistryResponse:
@@ -184,6 +184,17 @@ class TestAuthMiddlewareDelegatedOrigin:
             assert _middleware()(_upload_request(), handler) is ok
         probe = handler.call_args_list[1][0][0]
         assert probe.url == "/v2/" and probe.origin is None
+
+    def test_missing_challenge_with_external_realm_probes_registry_once(self):
+        ok = _response(202, UPLOAD + "/u/session-1")
+        handler = Mock(side_effect=[
+            _response(401, UPLOAD + "/u/session-1"),
+            _challenge(REGISTRY + "/v2/", "https://auth.example.org/token"),
+            ok,
+        ])
+        with patch("regshape.libs.transport.middleware.registryauth.authenticate", return_value="t"):
+            assert _middleware()(_upload_request(), handler) is ok
+        assert handler.call_count == 3
 
     def test_probe_answered_by_upload_origin_rejected(self):
         handler = Mock(side_effect=[
@@ -387,3 +398,11 @@ def test_delegated_session_identity_stays_out_of_reports_and_logs(tmp_path, capl
     for private in (secret, "tok-secret"):
         assert private not in rendered
         assert private not in regshape_logs
+
+
+def test_split_upload_path_keeps_leading_empty_segments():
+    """A delegated ``//bucket/...`` path is not reinterpreted as an authority."""
+    from regshape.libs.blobs.operations import _split_upload_path
+
+    assert _split_upload_path("//bucket/session?sig=x&a=") == ("//bucket/session", [("sig", "x"), ("a", "")])
+    assert _split_upload_path("/v2/r/blobs/uploads/1") == ("/v2/r/blobs/uploads/1", [])

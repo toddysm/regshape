@@ -431,6 +431,7 @@ class AuthMiddleware(BaseMiddleware):
             return response
 
         # ---- 401 handling ------------------------------------------------
+        probed_registry_challenge: str | None = None
         origin = processed_request.origin or self._base_url or processed_request.url
         require_authentication_origin(response.raw_response, origin)
         with ClosingResponse(response.raw_response):
@@ -442,6 +443,7 @@ class AuthMiddleware(BaseMiddleware):
             www_auth = self._probe_v2_challenge(
                 next_handler, processed_request, self._base_url,
             )
+            probed_registry_challenge = www_auth
             if not www_auth:
                 raise AuthError(
                     "Authentication failed",
@@ -451,7 +453,10 @@ class AuthMiddleware(BaseMiddleware):
 
         auth_scheme = www_auth.split(" ", 1)[0]
         if processed_request.origin is not None and auth_scheme.lower() == "bearer":
-            self._require_delegated_realm(next_handler, processed_request, www_auth)
+            self._require_delegated_realm(
+                next_handler, processed_request, www_auth,
+                registry_challenge=probed_registry_challenge,
+            )
         if auth_scheme.lower() == "basic" and (
             self._username is None or self._password is None
         ):
@@ -505,13 +510,17 @@ class AuthMiddleware(BaseMiddleware):
         next_handler: Callable[[RegistryRequest], RegistryResponse],
         request: RegistryRequest,
         www_auth: str,
+        *,
+        registry_challenge: str | None = None,
     ) -> None:
         """Reject a delegated upload host's Bearer realm unless the registry vouches for it.
 
         The realm must be credential-free HTTPS (HTTP only for an insecure
         registry) and on the registry origin, the upload origin, or the realm
-        origin from the registry's own ``/v2/`` challenge, which is probed only
-        when needed. The rejected realm never appears in the error.
+        origin from the registry's own ``/v2/`` challenge. *registry_challenge*
+        is that challenge when the caller already probed it (so it is not
+        fetched again); otherwise it is probed only when needed. The rejected
+        realm never appears in the error.
 
         :raises AuthError: ``Upload origin requested an untrusted token realm``.
         """
@@ -533,9 +542,10 @@ class AuthMiddleware(BaseMiddleware):
             trusted.add(normalized_origin(self._base_url))
         if realm_origin in trusted:
             return
-        registry_challenge = self._probe_v2_challenge(
-            next_handler, replace(request, origin=None), self._base_url,
-        )
+        if registry_challenge is None:
+            registry_challenge = self._probe_v2_challenge(
+                next_handler, replace(request, origin=None), self._base_url,
+            )
         if registry_challenge.split(" ", 1)[0].lower() == "bearer":
             registry_realm = registryauth._parse_auth_header(registry_challenge).get("realm", "")
             try:

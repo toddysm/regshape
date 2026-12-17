@@ -367,7 +367,7 @@ Uploads a blob using the chunked POST + N×PATCH + PUT protocol.
      `BlobError("Registry reported an unexpected upload offset")`, both with
      status `202`. An absent `Range` is accepted.
    - Advance `session.offset += len(chunk)`.
-   - If `Location` is nonempty in the PATCH response, update the upload path
+   - If `Location` is nonempty in the PATCH response, update the upload path,
      session ID and origin using `BlobUploadSession.resolve` with
      `current_origin=session.origin`. Invalid or untrusted locations
      fail explicitly rather than silently reusing a stale session URL. An

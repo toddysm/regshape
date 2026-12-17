@@ -28,7 +28,7 @@ import stat
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Optional
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl
 
 import requests
 
@@ -1049,9 +1049,13 @@ def _split_upload_path(upload_path: str) -> tuple[str, list[tuple[str, str]]]:
         optionally containing a query string.
     :returns: ``(bare_path, [(key, value), ...])`` pair; *params* preserves
         the original ordering and allows duplicate keys.
+
+    The path is split at the first ``?`` without URL parsing, so a delegated
+    path with leading empty segments (``//bucket/session``) is preserved
+    rather than read as an authority. Any ``#fragment`` is dropped.
     """
-    parsed = urlparse(upload_path)
-    return parsed.path, parse_qsl(parsed.query, keep_blank_values=True)
+    path, _, query = upload_path.partition("#")[0].partition("?")
+    return path, parse_qsl(query, keep_blank_values=True)
 
 
 def _blob_info_from_response(
@@ -1111,11 +1115,12 @@ def _resolve_upload_session(
 ) -> BlobUploadSession:
     """Resolve an upload ``Location`` with the origin trust rules of design D2.
 
-    Uses the response's final URL and the client's registry base URL; when
-    either is unavailable (for example on test doubles) it falls back to the
-    configured registry authority (without any userinfo). A delegated origin
-    is only accepted on a
-    middleware-pipeline :class:`RegistryClient`, which can dispatch to it.
+    Uses the response's final URL and the client's registry base URL. Falls
+    back to the configured registry authority (without any userinfo) when the
+    client has no ``base_url``, and to the registry base URL when the response
+    has no ``url`` (for example on test doubles). A delegated origin is only
+    accepted on a middleware-pipeline :class:`RegistryClient`, which can
+    dispatch to it.
 
     :param client: Client that issued the request carrying *location*.
     :param response: Response whose ``Location`` header is being resolved.
