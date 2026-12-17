@@ -20,6 +20,7 @@ from regshape.libs.decorators import (
 from regshape.libs.errors import BlobError
 from regshape.libs.progress import TransferPhase
 from regshape.tests.test_upload_offset_recovery import _digest, _ForwardOnly
+from regshape.tests.test_upload_offset_recovery import _once as _patch_once
 from regshape.tests.upload_fixture import StrictUploadRegistry
 
 
@@ -120,6 +121,21 @@ def test_progress_counts_final_bytes_once_after_commit():
     assert trail[committing + 1:] == [
         (TransferPhase.TRANSFERRING, 10), (TransferPhase.VERIFYING, 10), (TransferPhase.COMPLETED, 10),
     ]
+
+
+@pytest.mark.parametrize("accept,patches,put_range", [
+    (False, ["0-3", "0-3", "4-7"], "8-9"),
+    (2, ["0-3", "2-5"], "6-9"),
+])
+def test_patch_rejection_keeps_read_ahead_byte(accept, patches, put_range):
+    """A rejected PATCH resends at full size and keeps the read-ahead byte for the next chunk."""
+    payload = bytes(range(10))
+    with StrictUploadRegistry(on_patch=_patch_once(0, (416, {}, accept))) as registry:
+        result = _push(registry, payload, chunk_size=4, total_size=len(payload))
+    assert registry.violations == []
+    assert registry.blobs[result.digest] == payload and result.size == len(payload)
+    assert [patch.headers["Content-Range"] for patch in registry.patches()] == patches
+    assert [header[0] for header in _put_headers(registry)] == [put_range]
 
 
 def test_put_416_with_accepted_chunk_closes_with_empty_put():
@@ -230,4 +246,26 @@ def test_report_records_bodied_put_as_final_chunk(tmp_path):
     assert [row["method"] for row in rows] == ["POST", "PATCH", "PATCH", "PUT"]
     put = calls[-1]
     assert put.chunk_index == 2 and (put.range.start, put.range.end) == (8, 9)
+    assert acknowledged == len(payload)
+
+
+def test_report_keeps_acknowledgement_when_final_observer_fails(tmp_path):
+    """An observer failure on the final-byte event propagates without erasing the committed upload."""
+    payload = b"0123456789"
+
+    def observer(event):
+        """Fail on the post-commit TRANSFERRING event."""
+        if event.phase is TransferPhase.TRANSFERRING and event.bytes_completed == len(payload):
+            raise RuntimeError("observer failed")
+
+    with (
+        StrictUploadRegistry() as registry,
+        RequestReportCollector(spool_dir=tmp_path) as reports,
+    ):
+        with telemetry_session(TelemetryConfig(request_report_collector=reports)):
+            with pytest.raises(RuntimeError, match="^observer failed$"):
+                _push(registry, payload, chunk_size=4, progress_callback=observer)
+        [report] = reports.iter_reports()
+        acknowledged = report.summary.acknowledged_upload_bytes
+    assert registry.blobs[_digest(payload)] == payload
     assert acknowledged == len(payload)

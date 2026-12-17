@@ -856,7 +856,8 @@ def _upload_blob_chunks(
     # remainder and is topped up from source, so at most one chunk plus one
     # assembly buffer is alive at a time (2 x effective_size).
     # With final_chunk_in_put, a one-byte read-ahead after each full chunk
-    # tells whether it is the last one; the read-ahead byte is carried forward.
+    # tells whether it is the last one; the read-ahead byte is carried forward,
+    # and kept apart while a fully rejected chunk is resent at full size.
     reconciler = _OffsetReconciler(client, repo, digest, report, session, max_offset_recoveries)
     chunk_index = 0
     pending = b""
@@ -864,13 +865,13 @@ def _upload_blob_chunks(
     restart_of: tuple[str, int] | None = None
     final = False
     while True:
-        if lookahead:
+        if lookahead and len(pending) < effective_size:
             pending, lookahead = pending + lookahead, b""
         pending = _top_up(pending, source, effective_size)
         if not pending:
             break
         if final_chunk_in_put:
-            if len(pending) == effective_size:
+            if len(pending) == effective_size and not lookahead:
                 lookahead = _read_chunk(source, 1)
             final = not lookahead
             if final:
@@ -946,11 +947,8 @@ def _upload_blob_chunks(
         rejection = None
         try:
             with ClosingResponse(response):
-                if reconciler.recoverable:
-                    _rotate_upload_session(client, response, session)
-                rejection = BlobError(
-                    "Offset mismatch during chunked upload",
-                    registry_error_detail(response), status_code=416,
+                rejection = _chunk_rejection(
+                    client, response, session, end, adopt_location=reconciler.recoverable,
                 )
                 raise rejection
         except BlobError as raised:
@@ -972,15 +970,16 @@ def _upload_blob_chunks(
     with ClosingResponse(put_response):
         _raise_for_upload_error(put_response, registry, session_id=session.session_id)
         _require_upload_commit(put_response, "Chunked")
-        if final_bytes:
-            # Final-chunk bytes are counted once, only after the closing 201.
-            session.offset += len(pending)
-            progress.advance(final_bytes)
-            progress.check_complete()
+        session.offset += len(pending)
         confirmed = put_response.headers.get("Docker-Content-Digest", "")
         if (report.scope is not None and (not confirmed or confirmed == digest)
                 and put_response.request is not None and put_response.request.method == "PUT"):
             report.acknowledge(digest, session.offset)
+        if final_bytes:
+            # Final-chunk bytes are counted once, only after the closing 201 is
+            # acknowledged, so an observer failure cannot erase the record.
+            progress.advance(final_bytes)
+            progress.check_complete()
         progress.emit(TransferPhase.VERIFYING)
         if confirmed and confirmed != digest:
             raise BlobError(
@@ -1458,7 +1457,7 @@ def _chunk_rejection(
     *,
     adopt_location: bool,
 ) -> BlobError | None:
-    """Classify a PATCH response, returning a reconcilable rejection or ``None`` on acceptance.
+    """Classify a PATCH (or bodied closing PUT 416) response, returning a reconcilable rejection or ``None``.
 
     A ``416`` yields today's "Offset mismatch" error and a ``202`` whose valid
     ``Range`` does not end at *end* yields "Registry reported an unexpected

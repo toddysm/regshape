@@ -362,7 +362,8 @@ def blob_upload(
     # Both options require --chunked even when given as their default values.
     for name, flag in (
         ("max_offset_recoveries", "--max-offset-recoveries"),
-        ("final_chunk_in_put", "--final-chunk-in-put/--no-final-chunk-in-put"),
+        ("final_chunk_in_put",
+         "--final-chunk-in-put" if final_chunk_in_put else "--no-final-chunk-in-put"),
     ):
         if not chunked and ctx.get_parameter_source(name) == click.core.ParameterSource.COMMANDLINE:
             raise click.UsageError(f"{flag} requires --chunked", ctx=ctx)

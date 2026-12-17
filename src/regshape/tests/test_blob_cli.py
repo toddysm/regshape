@@ -1116,7 +1116,7 @@ class TestBlobUpload:
                 ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST, flag],
             )
         assert result.exit_code == 2
-        assert "--final-chunk-in-put/--no-final-chunk-in-put requires --chunked" in result.output
+        assert f"{flag} requires --chunked" in result.output
         mono.assert_not_called()
 
     def test_upload_file_not_found_exits_2(self):
