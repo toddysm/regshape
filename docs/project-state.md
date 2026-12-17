@@ -376,9 +376,11 @@ before the inventory close-out. This reconciliation in
 [#158](https://github.com/toddysm/regshape/pull/158) supplies that missing
 inventory record; it does not claim that closure originally followed the
 required ordering or that version 0.2 was released.
-The [deferred resume work](https://github.com/toddysm/regshape/issues/142) and
-[upload review](https://github.com/toddysm/regshape/issues/133) are separate,
-release-unassigned follow-ups, not prerequisites for this 0.2 delivery.
+The [deferred resume work](https://github.com/toddysm/regshape/issues/142)
+(release-unassigned) and the
+[upload review](https://github.com/toddysm/regshape/issues/133) (now milestone
+0.2, see the capability inventory) are separate follow-ups, not prerequisites
+for this download delivery.
 
 ### Tracking corrections
 
