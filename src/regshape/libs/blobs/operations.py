@@ -71,8 +71,9 @@ _SUPPORTED_ALGORITHMS = {"sha256", "sha512"}
 # Largest registry OCI-Chunk-Min-Length honored; bounds the pending chunk buffer.
 _MAX_CHUNK_MIN_LENGTH = 256 * 1024 * 1024
 _CHUNK_MIN_LENGTH_HEADER = "OCI-Chunk-Min-Length"
-# An upload Range is "0-<inclusive end>"; 19 digits keeps the end within int64.
-_UPLOAD_RANGE_RE = re.compile(r"0-([0-9]{1,19})")
+# An upload Range is "0-<inclusive end>". Leading zeros are allowed; the parser
+# caps significant digits before int() and then enforces the int64 maximum.
+_UPLOAD_RANGE_RE = re.compile(r"0-([0-9]+)")
 _MAX_UPLOAD_RANGE_END = 2**63 - 1
 logger = logging.getLogger(__name__)
 
@@ -702,8 +703,10 @@ def upload_blob_chunked_result(
         counted once, and final Location header verbatim (canonical blob path
         if absent or empty). Empty payloads have size zero.
     :raises AuthError: On authentication failure at any step.
-    :raises BlobError: On a non-2xx response, an offset mismatch (416), or
-        a confirmed digest mismatch.
+    :raises BlobError: On a non-2xx response, an offset mismatch (416), a
+        confirmed digest mismatch, an initiation that is not HTTP 202 with a
+        ``Location``, a 2xx PATCH other than 202, a malformed or mismatched
+        upload ``Range``, or an ``OCI-Chunk-Min-Length`` above 256 MiB.
     :raises requests.exceptions.RequestException: On transport errors.
     :raises OSError: On source/probe I/O errors or inability to restore position.
 
@@ -793,14 +796,13 @@ def _upload_blob_chunks(
     progress.emit(TransferPhase.TRANSFERRING)
 
     # --- Step 2: PATCH loop ---
-    # Every chunk except the final one is exactly effective_size bytes.
-    pending = bytearray()
+    # Every chunk except the final one is exactly effective_size bytes. At most
+    # one chunk plus one assembly buffer is alive at a time (2 x effective_size).
     chunk_index = 0
     while True:
-        _fill_pending(pending, source, effective_size)
-        if not pending:
+        chunk = _read_chunk(source, effective_size)
+        if not chunk:
             break
-        chunk = bytes(pending)
         progress.check_increment(len(chunk))
         start = session.offset
         end = start + len(chunk) - 1
@@ -835,9 +837,11 @@ def _upload_blob_chunks(
                 session.upload_path = updated.upload_path
                 session.session_id = updated.session_id
         session.offset += len(chunk)
-        del pending[:]
         chunk_index += 1
         progress.advance(len(chunk))
+        # Drop this chunk and its response (which references the request body)
+        # before reading the next one.
+        chunk = patch_response = None
 
     progress.check_complete()
     progress.emit(TransferPhase.COMMITTING)
@@ -1100,41 +1104,53 @@ def _chunk_min_length(headers: Mapping[str, str]) -> int:
     """
     raw = headers.get(_CHUNK_MIN_LENGTH_HEADER)
     value = raw.strip() if isinstance(raw, str) else ""
-    if not (value.isascii() and value.isdigit()) or not value.strip("0"):
+    significant = value.lstrip("0")
+    if not (value.isascii() and value.isdigit()) or not significant:
         logger.debug("Ignoring invalid or absent %s header", _CHUNK_MIN_LENGTH_HEADER)
         return 0
-    # Bound the digit count before int() so oversized values cannot exhaust it.
-    if len(value.lstrip("0")) > 19 or int(value) > _MAX_CHUNK_MIN_LENGTH:
+    # Convert only significant digits, bounded first, so padding cannot exhaust int().
+    if len(significant) > 19 or int(significant) > _MAX_CHUNK_MIN_LENGTH:
         raise BlobError(
             "Registry minimum chunk length exceeds supported maximum", status_code=202,
         )
-    return int(value)
+    return int(significant)
 
 
 def _parse_upload_range(value: str) -> int:
     """Return the inclusive end of an upload ``Range`` of the form ``0-<end>``.
 
-    Only ``^0-[0-9]+$`` is accepted; surrounding whitespace, a ``bytes=``
-    prefix, other starts and values beyond a signed 64-bit offset are rejected.
+    Only ``^0-[0-9]+$`` is accepted, including leading zeros in the end;
+    surrounding whitespace, a ``bytes=`` prefix, other starts and values beyond
+    a signed 64-bit offset are rejected.
 
     :raises BlobError: When the value is malformed (status 202).
     """
     match = _UPLOAD_RANGE_RE.fullmatch(value) if isinstance(value, str) else None
-    if match is None or int(match.group(1)) > _MAX_UPLOAD_RANGE_END:
+    significant = match.group(1).lstrip("0") or "0" if match is not None else ""
+    if match is None or len(significant) > 19 or int(significant) > _MAX_UPLOAD_RANGE_END:
         raise BlobError("Registry returned an invalid upload Range", status_code=202)
-    return int(match.group(1))
+    return int(significant)
 
 
-def _fill_pending(pending: bytearray, source: BinaryIO, size: int) -> None:
-    """Top up *pending* to *size* bytes using forward-only ``source.read(n)`` calls.
+def _read_chunk(source: BinaryIO, size: int) -> bytes:
+    """Read the next chunk of up to *size* bytes with forward-only ``source.read(n)`` calls.
 
-    Stops early only at end of input; the source is never seeked or closed.
+    A full first read is returned as-is without copying. Short reads are
+    assembled in one buffer, so at most the buffer and its final copy are
+    alive (2 x *size*). Returns fewer than *size* bytes only at end of input
+    and ``b""`` when the source is exhausted; the source is never seeked or closed.
     """
-    while len(pending) < size:
-        data = source.read(size - len(pending))
-        if not data:
-            return
-        pending += data
+    data = source.read(size)
+    if not data or len(data) >= size:
+        return data if isinstance(data, bytes) else bytes(data or b"")
+    buffer = bytearray(data)
+    del data
+    while len(buffer) < size:
+        more = source.read(size - len(buffer))
+        if not more:
+            break
+        buffer += more
+    return bytes(buffer)
 
 
 def _validate_chunk_size(chunk_size: int) -> None:

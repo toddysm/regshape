@@ -9,6 +9,7 @@ Only an ephemeral ``127.0.0.1`` listener is used; no credentials are involved.
 """
 
 import hashlib
+import itertools
 import json
 import re
 import threading
@@ -20,7 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from regshape.libs.transport import RegistryClient, TransportConfig
 
-_CONTENT_RANGE = re.compile(r"[0-9]+-[0-9]+")
+_CONTENT_RANGE = re.compile(r"[0-9]{1,19}-[0-9]{1,19}")
 
 # A hook returns None to keep the strict default, or (status, headers, accept).
 # ``accept`` controls whether the chunk is appended to the session.
@@ -35,11 +36,17 @@ def _sha256(raw: bytes) -> str:
 
 @dataclass
 class UploadSession:
-    """Track one upload session's received bytes and rotation counter."""
+    """Track one upload session's received bytes, rotation counter and live URL state.
+
+    ``state`` is the ``_state`` query value of the most recently issued
+    ``Location``; when set, requests carrying any other value are rejected as
+    stale. ``None`` (the default) accepts any query.
+    """
 
     session_id: str
     data: bytearray = field(default_factory=bytearray)
     rotation: int = 0
+    state: str | None = None
 
 
 @dataclass
@@ -90,6 +97,7 @@ class StrictUploadRegistry:
         self.violations: list[str] = []
         self.chunks: list[tuple[int, int]] = []
         self.patch_count = 0
+        self._session_ids = itertools.count(1)
 
     def __enter__(self) -> "StrictUploadRegistry":  # noqa: PYI034 - Python 3.10 has no typing.Self.
         """Start the listener thread and expose ``registry`` as ``127.0.0.1:<port>``."""
@@ -133,13 +141,25 @@ class StrictUploadRegistry:
                 self._respond(status, {"Content-Type": "application/json"},
                               json.dumps({"errors": [{"code": "BLOB_UPLOAD_INVALID"}]}).encode())
 
-            def _session(self, path: str) -> UploadSession | None:
-                """Return the session addressed by an upload URL path."""
-                return owner.sessions.get(path.rsplit("/", 1)[-1])
+            def _session(self, target: str) -> UploadSession | None:
+                """Return the session addressed by an upload URL, or ``None`` if unknown or stale.
+
+                A request whose ``_state`` differs from the last issued
+                ``Location`` is recorded as a violation and treated as unknown.
+                """
+                parsed = urlsplit(target)
+                session = owner.sessions.get(parsed.path.rsplit("/", 1)[-1])
+                if session is not None and session.state is not None:
+                    if parse_qs(parsed.query).get("_state", [None])[0] != session.state:
+                        with owner.lock:
+                            owner.violations.append("request to a stale upload URL")
+                        return None
+                return session
 
             def _location(self, session: UploadSession) -> str:
-                """Build the session's current (optionally rotated) relative Location."""
-                suffix = f"?_state={session.rotation}" if owner.rotate_location else ""
+                """Build and record the session's current (optionally rotated) relative Location."""
+                session.state = str(session.rotation) if owner.rotate_location else None
+                suffix = f"?_state={session.state}" if session.state is not None else ""
                 return f"/v2/repo/blobs/uploads/{session.session_id}{suffix}"
 
             def do_GET(self) -> None:
@@ -155,9 +175,12 @@ class StrictUploadRegistry:
                 """Report whether a blob or manifest already exists."""
                 self._body()
                 reference = urlsplit(self.path).path.rsplit("/", 1)[-1]
-                raw = owner.blobs.get(reference) or owner.manifests.get(reference)
+                raw = owner.blobs.get(reference)
+                if raw is None:
+                    raw = owner.manifests.get(reference)
                 headers = {"Docker-Content-Digest": _sha256(raw)} if raw is not None else None
-                self._respond(200 if raw is not None else 404, headers)
+                # _respond derives Content-Length from raw and omits the body for HEAD.
+                self._respond(200 if raw is not None else 404, headers, raw=raw or b"")
 
             def do_POST(self) -> None:
                 """Create an upload session, validating the empty initiation body."""
@@ -168,7 +191,7 @@ class StrictUploadRegistry:
                 if override is not None:
                     return self._respond(*override)
                 with owner.lock:
-                    session = UploadSession(str(len(owner.sessions) + 1))
+                    session = UploadSession(str(next(owner._session_ids)))
                     owner.sessions[session.session_id] = session
                 headers = {"Location": self._location(session)}
                 if owner.min_chunk_length is not None:
@@ -178,7 +201,7 @@ class StrictUploadRegistry:
             def do_PATCH(self) -> None:
                 """Append one strictly validated, in-order octet-stream chunk."""
                 raw = self._body()
-                session = self._session(urlsplit(self.path).path)
+                session = self._session(self.path)
                 if session is None:
                     return self._reject(404, "PATCH to unknown session")
                 content_range = self.headers.get("Content-Range", "")
@@ -199,6 +222,9 @@ class StrictUploadRegistry:
                     session.rotation += 1
                     with owner.lock:
                         owner.chunks.append((start, end))
+                if headers is not None and headers.get("Location"):
+                    # A scripted Location replaces the live URL state.
+                    session.state = parse_qs(urlsplit(headers["Location"]).query).get("_state", [None])[0]
                 if headers is None:
                     headers = {"Location": self._location(session)}
                     if owner.report_range:
@@ -214,12 +240,13 @@ class StrictUploadRegistry:
                     owner.manifests[digest] = raw
                     owner.manifests[parsed.path.rsplit("/", 1)[-1]] = raw
                     return self._respond(201, {"Docker-Content-Digest": digest})
-                session = self._session(parsed.path)
+                session = self._session(self.path)
                 if session is None:
                     return self._reject(404, "PUT to unknown session")
                 session.data += raw
-                digest = parse_qs(parsed.query).get("digest", [""])[0]
-                if _sha256(bytes(session.data)) != digest:
+                # Echo only the server-computed digest, never the client's query value.
+                digest = _sha256(bytes(session.data))
+                if parse_qs(parsed.query).get("digest", [""])[0] != digest:
                     return self._reject(400, "closing PUT digest mismatch")
                 owner.blobs[digest] = bytes(session.data)
                 del owner.sessions[session.session_id]
