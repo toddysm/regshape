@@ -1089,6 +1089,36 @@ class TestBlobUpload:
         mono.assert_not_called()
         chunked.assert_not_called()
 
+    @pytest.mark.parametrize("args,expected", [
+        ([], False), (["--final-chunk-in-put"], True), (["--no-final-chunk-in-put"], False),
+    ])
+    def test_upload_chunked_passes_final_chunk_in_put(self, tmp_path, args, expected):
+        """The final-chunk flag reaches the library unchanged (default off)."""
+        test_file = tmp_path / "layer.tar.gz"
+        test_file.write_bytes(b"content")
+        with patch("regshape.cli.blob.upload_blob_chunked_result", return_value=_UPLOAD_RESULT) as chunked:
+            result = _runner().invoke(
+                regshape,
+                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                 "--chunked", *args],
+            )
+        assert result.exit_code == 0, result.output
+        assert chunked.call_args.kwargs["final_chunk_in_put"] is expected
+
+    @pytest.mark.parametrize("flag", ["--final-chunk-in-put", "--no-final-chunk-in-put"])
+    def test_upload_final_chunk_in_put_without_chunked_is_usage_error(self, tmp_path, flag):
+        """Either spelling (even the default) is rejected without --chunked; nothing is uploaded."""
+        test_file = tmp_path / "layer.tar.gz"
+        test_file.write_bytes(b"content")
+        with patch("regshape.cli.blob.upload_blob_stream_result") as mono:
+            result = _runner().invoke(
+                regshape,
+                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST, flag],
+            )
+        assert result.exit_code == 2
+        assert "--final-chunk-in-put/--no-final-chunk-in-put requires --chunked" in result.output
+        mono.assert_not_called()
+
     def test_upload_file_not_found_exits_2(self):
         # Click's Path(exists=True) raises UsageError (exit code 2) before the
         # command body runs when the file does not exist.

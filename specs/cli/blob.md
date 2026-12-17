@@ -387,6 +387,7 @@ responsibilities; the CLI renders the completed SDK result.
 | `--chunked` | | `FLAG` | `False` | Use chunked (streaming) upload protocol |
 | `--chunk-size` | | `INT` | `65536` | Chunk size in bytes (chunked mode only) |
 | `--max-offset-recoveries` | | `INT` `0`–`100` | `3` | Offset reconciliations allowed per upload session; `0` fails fast (requires `--chunked`) |
+| `--final-chunk-in-put/--no-final-chunk-in-put` | | `FLAG` | `False` | Send the last chunk on the closing PUT instead of a PATCH (requires `--chunked`) |
 | `--no-progress` | | `FLAG` | `False` | Disable interactive stderr progress |
 
 #### Behavior (monolithic, default)
@@ -411,7 +412,8 @@ responsibilities; the CLI renders the completed SDK result.
    `--max-offset-recoveries` times per session, as described for
    `upload_blob_chunked` in [blobs.md](../operations/blobs.md).
 5. When the source is exhausted, issue `PUT <upload-url>?digest={digest}`
-   with an empty body.
+   with an empty body. With `--final-chunk-in-put`, the last chunk is sent
+   on this PUT with `Content-Range` instead of a final PATCH.
 6. Require a final PUT with `201 Created` and confirm the
    `Docker-Content-Digest` response header matches `--digest`.
 7. Print a JSON summary to stdout and exit `0`.
@@ -427,6 +429,7 @@ responsibilities; the CLI renders the completed SDK result.
 | `1` | Authentication error |
 | `1` | Any other error |
 | `2` | `--max-offset-recoveries` outside `0`–`100`, or given (even as `3`) without `--chunked` |
+| `2` | `--final-chunk-in-put` or `--no-final-chunk-in-put` given without `--chunked` |
 
 #### Examples
 

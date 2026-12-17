@@ -326,9 +326,13 @@ class _TransferProgress:
         self.attempt += 1
         self.emit(TransferPhase.RETRYING)
 
-    def check_complete(self) -> None:
-        """Reject a short transfer before verification/commit is reported successful."""
-        if self.total_bytes is not None and self.bytes_completed != self.total_bytes:
+    def check_complete(self, pending: int = 0) -> None:
+        """Reject a short transfer before verification/commit is reported successful.
+
+        *pending* counts bytes about to be committed but not yet accepted (a
+        final chunk carried on the closing ``PUT``).
+        """
+        if self.total_bytes is not None and self.bytes_completed + pending != self.total_bytes:
             raise BlobError("Transfer byte count does not match the trusted total_size")
 
     def complete(self) -> None:
