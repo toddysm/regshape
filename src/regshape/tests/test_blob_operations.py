@@ -25,6 +25,8 @@ from regshape.libs.blobs import (
     upload_blob_stream,
     upload_blob_stream_result,
 )
+from regshape.libs.auth.credentials import RegistryCredentials
+from regshape.libs.blobs import operations
 from regshape.libs.blobs.operations import (
     _trusted_file_size,
     get_blob,
@@ -38,6 +40,7 @@ from regshape.libs.decorators import (
 )
 from regshape.libs.errors import BlobError
 from regshape.libs.models.blob import BlobInfo
+from regshape.tests.upload_fixture import StrictUploadRegistry
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -581,3 +584,234 @@ def test_mount_result_rejects_fallback_and_closes_response():
     with pytest.raises(BlobError, match="Blob mount not accepted"):
         mount_blob_result(client, REPO, DIGEST, "source/repo")
     response.close.assert_called_once()
+
+
+# ===========================================================================
+# Chunked upload conformance against a strict registry (#361)
+# ===========================================================================
+
+
+@pytest.fixture
+def anonymous():
+    """Keep stored credentials out of loopback strict-registry clients."""
+    with patch(
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        return_value=RegistryCredentials(None, None),
+    ):
+        yield
+
+
+def _push(registry: StrictUploadRegistry, payload: bytes, source: BinaryIO | None = None,
+          **kwargs: object) -> BlobUploadResult:
+    """Upload *payload* in chunks to the strict registry's ``repo`` repository."""
+    return upload_blob_chunked_result(
+        registry.client(), "repo", source or io.BytesIO(payload), _sha256_of(payload), **kwargs,
+    )
+
+
+class _TrickleSource(io.RawIOBase):
+    """Return at most one byte per read to exercise pending-buffer top-up."""
+
+    def __init__(self, payload: bytes) -> None:
+        """Serve *payload* one byte at a time."""
+        self._payload = payload
+        self._offset = 0
+
+    def readable(self) -> bool:
+        """Advertise forward reads."""
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        """Return the next single byte, or ``b""`` at end of input."""
+        data = self._payload[self._offset:self._offset + 1]
+        self._offset += len(data)
+        return data
+
+
+def test_strict_fixture_rejects_nonconformant_chunks(anonymous):
+    """The fixture itself fails open-ended, out-of-order and mistyped chunks."""
+    import requests
+
+    with StrictUploadRegistry() as registry:
+        base = f"http://{registry.registry}"
+        location = requests.post(
+            f"{base}/v2/repo/blobs/uploads/", headers={"Content-Length": "0"}, timeout=5,
+        ).headers["Location"]
+        cases = [
+            ({"Content-Range": "0-3/*", "Content-Type": "application/octet-stream"}, 400),
+            ({"Content-Range": "1-4", "Content-Type": "application/octet-stream"}, 416),
+            ({"Content-Range": "0-3", "Content-Type": "text/plain"}, 400),
+        ]
+        for headers, status in cases:
+            assert requests.patch(f"{base}{location}", data=b"abcd", headers=headers,
+                                  timeout=5).status_code == status
+        assert len(registry.violations) == 3
+
+
+def test_chunked_upload_conforms_to_strict_registry(anonymous):
+    """POST sends an empty body and PATCH ranges are inclusive without ``/*``."""
+    payload = b"0123456789"
+    with StrictUploadRegistry() as registry:
+        result = _push(registry, payload, chunk_size=4)
+    assert registry.violations == []
+    assert result.size == len(payload) and registry.blobs[result.digest] == payload
+    post = next(request for request in registry.requests if request.method == "POST")
+    assert post.headers["Content-Length"] == "0"
+    assert [p.headers["Content-Range"] for p in registry.patches()] == ["0-3", "4-7", "8-9"]
+    assert all(p.headers["Content-Type"] == "application/octet-stream" for p in registry.patches())
+
+
+def test_minimum_chunk_length_raises_effective_size(anonymous, caplog):
+    """Every chunk except the last is exactly the effective size, even from short reads."""
+    payload = bytes(range(20))
+    caplog.set_level("DEBUG", logger="regshape.libs.blobs.operations")
+    with StrictUploadRegistry(min_chunk_length="6") as registry:
+        _push(registry, payload, source=_TrickleSource(payload), chunk_size=4)
+    assert registry.violations == []
+    assert [p.body_length for p in registry.patches()] == [6, 6, 6, 2]
+    assert "effective chunk size: 6 bytes" in caplog.text
+
+
+@pytest.mark.parametrize("value", ["", "abc", "0", "000", "-5", "7x", "\u00b2"])
+def test_invalid_minimum_chunk_length_is_ignored(anonymous, caplog, value):
+    """Advisory minimums that are not positive decimal integers leave the size unchanged."""
+    payload = b"0123456789"
+    caplog.set_level("DEBUG", logger="regshape.libs.blobs.operations")
+    with patch("regshape.libs.blobs.operations._chunk_min_length",
+               wraps=operations._chunk_min_length) as parse:
+        with StrictUploadRegistry(min_chunk_length=value) as registry:
+            _push(registry, payload, chunk_size=4)
+    parse.assert_called_once()
+    assert [p.body_length for p in registry.patches()] == [4, 4, 2]
+    assert "Ignoring invalid or absent OCI-Chunk-Min-Length" in caplog.text
+
+
+def test_zero_padded_minimum_chunk_length_is_honored(anonymous):
+    """Leading zeros do not count toward the digit bound or reach int() unbounded."""
+    payload = b"0123456789"
+    with StrictUploadRegistry(min_chunk_length="0" * 5000 + "6") as registry:
+        _push(registry, payload, chunk_size=4)
+    assert [p.body_length for p in registry.patches()] == [6, 4]
+
+
+@pytest.mark.parametrize("value", [
+    str(256 * 1024 * 1024 + 1), "9" * 5000, "0" * 5000 + "9" * 20,
+    "0" * 5000 + str(256 * 1024 * 1024 + 1),
+])
+def test_minimum_chunk_length_above_ceiling_fails_before_patch(anonymous, value):
+    """An unsupported minimum fails with status 202 before buffering any chunk."""
+    with StrictUploadRegistry(min_chunk_length=value) as registry:
+        with pytest.raises(BlobError, match="minimum chunk length exceeds supported maximum") as err:
+            _push(registry, b"abc")
+    assert err.value.status_code == 202 and registry.patches() == []
+
+
+@pytest.mark.parametrize("response", [
+    (201, {"Location": "/v2/repo/blobs/uploads/x"}),
+    (202, {}),
+])
+def test_initiation_requires_202_with_location(anonymous, response):
+    """A non-202 2xx or a missing Location fails with the response status."""
+    with StrictUploadRegistry(on_post=lambda: response) as registry:
+        with pytest.raises(BlobError, match="Upload initiation requires HTTP 202 with a Location") as err:
+            _push(registry, b"abc")
+    assert err.value.status_code == response[0]
+
+
+@pytest.mark.parametrize("status", [200, 201, 204])
+def test_patch_requires_202(anonymous, status):
+    """A successful but non-202 PATCH status is not an accepted chunk."""
+    with StrictUploadRegistry(on_patch=lambda *_: (status, {}, True)) as registry:
+        with pytest.raises(BlobError, match="Chunk upload requires HTTP 202") as err:
+            _push(registry, b"abc")
+    assert err.value.status_code == status
+
+
+@pytest.mark.parametrize("status,message", [
+    (400, "Invalid upload"), (404, "Upload session not found"),
+    (416, "Offset mismatch during chunked upload"),
+])
+def test_patch_error_mappings_unchanged(anonymous, status, message):
+    """Existing PATCH error mappings keep their messages and status codes."""
+    with StrictUploadRegistry(on_patch=lambda *_: (status, {}, False)) as registry:
+        with pytest.raises(BlobError, match=message) as err:
+            _push(registry, b"abc")
+    assert err.value.status_code == status
+
+
+@pytest.mark.parametrize("value", ["bytes=0-2", "1-2", "0-", "0--1", "0-1-2", "0-" + "9" * 20])
+def test_malformed_upload_range_fails(anonymous, value):
+    """Only ``0-<end>`` is a valid upload Range."""
+    hook = lambda *_: (202, {"Range": value}, True)  # noqa: E731 - concise per-case hook.
+    with StrictUploadRegistry(on_patch=hook) as registry:
+        with pytest.raises(BlobError, match="Registry returned an invalid upload Range") as err:
+            _push(registry, b"abc")
+    assert err.value.status_code == 202
+
+
+def test_zero_padded_upload_range_is_accepted(anonymous):
+    """A matching Range whose end has leading zeros is valid ``0-<end>`` syntax."""
+    payload = b"0123456789"
+    hook = lambda _session, _index, _start, end: (202, {"Range": f"0-{end:025d}"}, True)  # noqa: E731
+    with StrictUploadRegistry(on_patch=hook) as registry:
+        result = _push(registry, payload, chunk_size=4)
+    assert registry.blobs[result.digest] == payload
+
+
+def test_read_chunk_passes_full_reads_through_and_assembles_short_reads():
+    """A full read is returned without a copy; short reads are joined to the full size."""
+    block = b"x" * 8
+    full = MagicMock()
+    full.read.return_value = block
+    assert operations._read_chunk(full, 8) is block
+    payload = b"abcdefghij"
+    trickle = _TrickleSource(payload)
+    assert operations._read_chunk(trickle, 4) == b"abcd"
+    assert operations._read_chunk(io.BytesIO(b""), 4) == b""
+
+
+def test_strict_fixture_reports_empty_and_sized_blobs_on_head(anonymous):
+    """HEAD finds a committed empty blob and reports each blob's stored size."""
+    for payload in (b"", b"0123456789"):
+        with StrictUploadRegistry() as registry:
+            result = _push(registry, payload, chunk_size=4)
+            info = operations.head_blob(registry.client(), "repo", result.digest)
+        assert info.size == len(payload)
+
+
+def test_strict_fixture_rejects_stale_upload_urls_and_reused_session_ids(anonymous):
+    """Requests to a superseded Location fail, and closed sessions never free their ID."""
+    import requests
+
+    with StrictUploadRegistry() as registry:
+        base = f"http://{registry.registry}"
+        first = requests.post(base + "/v2/repo/blobs/uploads/", headers={"Content-Length": "0"}, timeout=5)
+        second = requests.post(base + "/v2/repo/blobs/uploads/", headers={"Content-Length": "0"}, timeout=5)
+        headers = {"Content-Range": "0-0", "Content-Type": "application/octet-stream"}
+        assert requests.patch(base + first.headers["Location"], data=b"a", headers=headers, timeout=5).status_code == 202
+        stale = requests.patch(base + first.headers["Location"], data=b"b",
+                               headers={**headers, "Content-Range": "1-1"}, timeout=5)
+        assert stale.status_code == 404 and "request to a stale upload URL" in registry.violations
+        empty = _sha256_of(b"")
+        assert requests.put(base + second.headers["Location"] + "&digest=" + empty, timeout=5).status_code == 201
+        third = requests.post(base + "/v2/repo/blobs/uploads/", headers={"Content-Length": "0"}, timeout=5)
+    ids = [response.headers["Location"].split("?")[0].rsplit("/", 1)[-1] for response in (first, second, third)]
+    assert len(set(ids)) == 3
+
+
+def test_mismatched_upload_range_fails(anonymous):
+    """A well-formed Range that disagrees with the sent bytes fails with status 202."""
+    with StrictUploadRegistry(on_patch=lambda *_: (202, {"Range": "0-1"}, True)) as registry:
+        with pytest.raises(BlobError, match="^Registry reported an unexpected upload offset$") as err:
+            _push(registry, b"abc")
+    assert err.value.status_code == 202
+
+
+def test_absent_range_and_location_are_tolerated(anonymous):
+    """Without Range or Location the chunk is accepted and the current URL is reused."""
+    payload = b"0123456789"
+    with StrictUploadRegistry(on_patch=lambda *_: (202, {}, True)) as registry:
+        result = _push(registry, payload, chunk_size=4)
+    assert registry.violations == [] and registry.blobs[result.digest] == payload
+    assert len({p.path for p in registry.patches()}) == 1
+

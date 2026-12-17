@@ -19,6 +19,7 @@ import pytest
 from click.testing import CliRunner
 
 from regshape.cli.main import regshape
+from regshape.libs.auth.credentials import RegistryCredentials
 from regshape.libs.errors import BlobError, LayoutError
 from regshape.libs.layout.operations import (
     PushResult,
@@ -30,6 +31,7 @@ from regshape.libs.layout.operations import (
     validate_layout,
 )
 from regshape.libs.models.mediatype import OCI_IMAGE_LAYER_TAR_GZIP
+from regshape.tests.upload_fixture import StrictUploadRegistry
 
 pytestmark = pytest.mark.skipif(
     sys.platform not in ("linux", "darwin"), reason="Push requires native safe artifact snapshots",
@@ -521,3 +523,23 @@ class TestPushCLI:
         ])
         assert result.exit_code != 0
         assert "tag override" in result.stderr.lower()
+
+
+def test_layout_push_chunked_against_strict_registry(tmp_path):
+    """``layout push --chunked`` publishes every blob through the strict upload fixture."""
+    layout_dir = tmp_path / "layout"
+    init_layout(layout_dir)
+    stage_layer(layout_dir, _make_gzip(b"strict chunked layer content" * 20), OCI_IMAGE_LAYER_TAR_GZIP)
+    generate_config(layout_dir)
+    generate_manifest(layout_dir, ref_name="latest")
+    with patch(
+        "regshape.libs.transport.client.resolve_auth_credentials",
+        return_value=RegistryCredentials(None, None),
+    ), StrictUploadRegistry() as registry:
+        result = _runner().invoke(regshape, [
+            "--insecure", "layout", "push", "--path", str(layout_dir),
+            "--dest", f"{registry.registry}/repo:latest", "--chunked", "--chunk-size", "16",
+        ])
+    assert result.exit_code == 0, result.output
+    assert registry.violations == []
+    assert len(registry.patches()) > 2 and len(registry.blobs) == 2

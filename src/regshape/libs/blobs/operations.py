@@ -23,8 +23,9 @@ import hashlib
 import io
 import logging
 import os
+import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Optional
 from urllib.parse import parse_qsl, urlparse
@@ -67,6 +68,13 @@ from regshape.libs.transport.observation import registry_request
 _DEFAULT_CHUNK_SIZE = 65_536
 _DEFAULT_CONTENT_TYPE = "application/octet-stream"
 _SUPPORTED_ALGORITHMS = {"sha256", "sha512"}
+# Largest registry OCI-Chunk-Min-Length honored; bounds the pending chunk buffer.
+_MAX_CHUNK_MIN_LENGTH = 256 * 1024 * 1024
+_CHUNK_MIN_LENGTH_HEADER = "OCI-Chunk-Min-Length"
+# An upload Range is "0-<inclusive end>". Leading zeros are allowed; the parser
+# caps significant digits before int() and then enforces the int64 maximum.
+_UPLOAD_RANGE_RE = re.compile(r"0-([0-9]+)")
+_MAX_UPLOAD_RANGE_END = 2**63 - 1
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
@@ -663,11 +671,14 @@ def upload_blob_chunked_result(
 
     Three or more HTTP calls are made:
 
-    1. ``POST /v2/{repo}/blobs/uploads/`` — initiates the upload session.
-    2. N × ``PATCH <upload-url>`` — streams content in *chunk_size*-byte
-       increments; each PATCH carries a ``Content-Range`` header. On
-       each ``202`` response the session offset is advanced and the
-       ``Location`` header (if present) is used for the next PATCH.
+    1. ``POST /v2/{repo}/blobs/uploads/`` with ``Content-Length: 0`` —
+       initiates the upload session; ``202`` with a ``Location`` is required.
+       A registry ``OCI-Chunk-Min-Length`` raises the effective chunk size.
+    2. N × ``PATCH <upload-url>`` — streams content in effective-size chunks
+       (only the last may be shorter); each PATCH carries an inclusive
+       ``Content-Range: <start>-<end>``. Each response must be ``202``; a
+       present ``Range`` must acknowledge exactly the bytes sent, and a
+       present ``Location`` is used for the next request.
     3. ``PUT <upload-url>?digest={digest}`` — commits the upload with an
        empty body. Completion requires a final PUT with ``201 Created``.
 
@@ -692,8 +703,10 @@ def upload_blob_chunked_result(
         counted once, and final Location header verbatim (canonical blob path
         if absent or empty). Empty payloads have size zero.
     :raises AuthError: On authentication failure at any step.
-    :raises BlobError: On a non-2xx response, an offset mismatch (416), or
-        a confirmed digest mismatch.
+    :raises BlobError: On a non-2xx response, an offset mismatch (416), a
+        confirmed digest mismatch, an initiation that is not HTTP 202 with a
+        ``Location``, a 2xx PATCH other than 202, a malformed or mismatched
+        upload ``Range``, or an ``OCI-Chunk-Min-Length`` above 256 MiB.
     :raises requests.exceptions.RequestException: On transport errors.
     :raises OSError: On source/probe I/O errors or inability to restore position.
 
@@ -750,6 +763,10 @@ def _upload_blob_chunks(
 ) -> BlobUploadResult:
     """Upload buffered chunks, advancing progress only after accepted responses.
 
+    Applies the chunked conformance rules: an empty ``POST`` that must return
+    ``202`` with a ``Location``, an effective chunk size raised by a valid
+    ``OCI-Chunk-Min-Length``, inclusive ``Content-Range`` PATCHes that must
+    return ``202``, and verification of any acknowledged ``Range``.
     The caller owns source and the observer lifecycle. This helper preserves
     upload-session query values and returns final digest, location and accepted
     payload size after confirmation. Each response is closed before advancing
@@ -764,16 +781,26 @@ def _upload_blob_chunks(
     init_path = f"/v2/{repo}/blobs/uploads/"
     with ClosingResponse(report.blob(digest, upload=True).send(
         registry_request, client, "post", init_path, repository=repo, digest=digest,
+        headers={"Content-Length": "0"},
     )) as init_response:
         _raise_for_upload_error(init_response, registry, session_id=None)
         location = init_response.headers.get("Location", "")
+        if init_response.status_code != 202 or not location:
+            raise BlobError(
+                "Upload initiation requires HTTP 202 with a Location",
+                status_code=init_response.status_code,
+            )
         session = BlobUploadSession.from_location(location)
+        effective_size = max(chunk_size, _chunk_min_length(init_response.headers))
+    logger.debug("Chunked upload effective chunk size: %d bytes", effective_size)
     progress.emit(TransferPhase.TRANSFERRING)
 
     # --- Step 2: PATCH loop ---
+    # Every chunk except the final one is exactly effective_size bytes. At most
+    # one chunk plus one assembly buffer is alive at a time (2 x effective_size).
     chunk_index = 0
     while True:
-        chunk = source.read(chunk_size)
+        chunk = _read_chunk(source, effective_size)
         if not chunk:
             break
         progress.check_increment(len(chunk))
@@ -785,7 +812,7 @@ def _upload_blob_chunks(
             registry_request, client, "patch", session.upload_path, repository=repo, digest=digest,
             data=chunk,
             headers={
-                "Content-Range": f"{start}-{end}/*",
+                "Content-Range": f"{start}-{end}",
                 "Content-Length": str(len(chunk)),
                 "Content-Type": "application/octet-stream",
             },
@@ -793,7 +820,17 @@ def _upload_blob_chunks(
             _raise_for_upload_error(
                 patch_response, registry, session_id=session.session_id
             )
-            # A present rotated URL must be usable; do not silently reuse a stale one.
+            if patch_response.status_code != 202:
+                raise BlobError(
+                    "Chunk upload requires HTTP 202",
+                    status_code=patch_response.status_code,
+                )
+            upload_range = patch_response.headers.get("Range")
+            if upload_range is not None and _parse_upload_range(upload_range) != end:
+                raise BlobError(
+                    "Registry reported an unexpected upload offset", status_code=202,
+                )
+            # A present rotated URL must be usable; an absent one keeps the current URL.
             new_location = patch_response.headers.get("Location", "")
             if new_location:
                 updated = BlobUploadSession.from_location(new_location)
@@ -802,6 +839,9 @@ def _upload_blob_chunks(
         session.offset += len(chunk)
         chunk_index += 1
         progress.advance(len(chunk))
+        # Drop this chunk and its response (which references the request body)
+        # before reading the next one.
+        chunk = patch_response = None
 
     progress.check_complete()
     progress.emit(TransferPhase.COMMITTING)
@@ -1051,6 +1091,66 @@ def _stream_to_file(
         consumed = True
     finally:
         _close_download_resource(fh, failing=not consumed)
+
+
+def _chunk_min_length(headers: Mapping[str, str]) -> int:
+    """Return the registry's honored ``OCI-Chunk-Min-Length``, or ``0`` when ignored.
+
+    A positive decimal integer up to ``_MAX_CHUNK_MIN_LENGTH`` is honored. An
+    absent, empty or otherwise invalid value is advisory, so it is ignored and
+    logged at DEBUG without its raw text.
+
+    :raises BlobError: When the minimum exceeds the supported maximum (status 202).
+    """
+    raw = headers.get(_CHUNK_MIN_LENGTH_HEADER)
+    value = raw.strip() if isinstance(raw, str) else ""
+    significant = value.lstrip("0")
+    if not (value.isascii() and value.isdigit()) or not significant:
+        logger.debug("Ignoring invalid or absent %s header", _CHUNK_MIN_LENGTH_HEADER)
+        return 0
+    # Convert only significant digits, bounded first, so padding cannot exhaust int().
+    if len(significant) > 19 or int(significant) > _MAX_CHUNK_MIN_LENGTH:
+        raise BlobError(
+            "Registry minimum chunk length exceeds supported maximum", status_code=202,
+        )
+    return int(significant)
+
+
+def _parse_upload_range(value: str) -> int:
+    """Return the inclusive end of an upload ``Range`` of the form ``0-<end>``.
+
+    Only ``^0-[0-9]+$`` is accepted, including leading zeros in the end;
+    surrounding whitespace, a ``bytes=`` prefix, other starts and values beyond
+    a signed 64-bit offset are rejected.
+
+    :raises BlobError: When the value is malformed (status 202).
+    """
+    match = _UPLOAD_RANGE_RE.fullmatch(value) if isinstance(value, str) else None
+    significant = match.group(1).lstrip("0") or "0" if match is not None else ""
+    if match is None or len(significant) > 19 or int(significant) > _MAX_UPLOAD_RANGE_END:
+        raise BlobError("Registry returned an invalid upload Range", status_code=202)
+    return int(significant)
+
+
+def _read_chunk(source: BinaryIO, size: int) -> bytes:
+    """Read the next chunk of up to *size* bytes with forward-only ``source.read(n)`` calls.
+
+    A full first read is returned as-is without copying. Short reads are
+    assembled in one buffer, so at most the buffer and its final copy are
+    alive (2 x *size*). Returns fewer than *size* bytes only at end of input
+    and ``b""`` when the source is exhausted; the source is never seeked or closed.
+    """
+    data = source.read(size)
+    if not data or len(data) >= size:
+        return data if isinstance(data, bytes) else bytes(data or b"")
+    buffer = bytearray(data)
+    del data
+    while len(buffer) < size:
+        more = source.read(size - len(buffer))
+        if not more:
+            break
+        buffer += more
+    return bytes(buffer)
 
 
 def _validate_chunk_size(chunk_size: int) -> None:
