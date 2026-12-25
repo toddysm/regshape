@@ -788,10 +788,10 @@ def sanitize_report_location(
     try:
         if label.startswith((".", "~")):
             raise ValueError("Local path")
-        registry, repository, reference = parse_artifact_ref(label)
+        parsed = parse_artifact_ref(label)
         from regshape.libs.components import validate_component_source
 
-        validate_component_source(registry, repository, reference)
+        validate_component_source(parsed.registry, parsed.repository, parsed.reference)
     except ValueError:
         label = "/<redacted-path>"
     return sanitize_report_text(label) + (

@@ -67,7 +67,7 @@ from regshape.libs.progress import (
     TransferPhase,
     TransferProgress,
 )
-from regshape.libs.refs import parse_image_ref
+from regshape.libs.refs import ArtifactReference, parse_artifact_ref
 from regshape.libs.transport import RegistryClient
 from regshape.libs.validation import ValidationProgressCallback
 
@@ -1069,11 +1069,12 @@ class PushPublication:
     root_reference: bool = False
 
 
-def parse_push_destination(destination: str) -> tuple[str, str, str | None]:
-    """Resolve registry/repository/optional tag without credentials or URL normalization.
+def parse_push_destination(destination: str) -> ArtifactReference:
+    """Resolve a push destination without credentials or URL normalization.
 
-    Digest destinations are rejected. An omitted tag returns None, not latest;
-    callers that historically default to latest (Docker push) can do so explicitly.
+    Digest destinations, including a tag combined with a digest, are rejected.
+    An omitted tag is reported by ``tag_defaulted``: layout push then keeps the
+    names recorded in the layout, while Docker push uses the default ``latest``.
     A port delimiter requires a nonempty numeric port; bracketed IPv6 literals
     with no port remain valid, including literals ending in compressed zeroes.
     Invalid input raises ValueError without echoing untrusted reference text.
@@ -1083,8 +1084,8 @@ def parse_push_destination(destination: str) -> tuple[str, str, str | None]:
     ) or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in destination):
         raise ValueError("Push destination must be registry/repository[:tag], not a digest or URL")
     try:
-        registry, repo, reference = parse_image_ref(destination)
-        authority = urlsplit("//" + registry)
+        target = parse_artifact_ref(destination)
+        authority = urlsplit("//" + target.registry)
         if (
             not authority.hostname or authority.username is not None
             or authority.password is not None or authority.path
@@ -1092,11 +1093,10 @@ def parse_push_destination(destination: str) -> tuple[str, str, str | None]:
         ):
             raise ValueError("Invalid registry authority")
         _ = authority.port
-        _validate_inputs(repo, reference, "application/json", None, None, 1)
+        _validate_inputs(target.repository, target.reference, "application/json", None, None, 1)
     except ValueError as error:
         raise ValueError("Invalid push destination registry, repository or ASCII tag") from error
-    tag = reference if ":" in destination.rsplit("/", 1)[-1] else None
-    return registry, repo, tag
+    return target
 
 
 @final

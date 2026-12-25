@@ -566,9 +566,9 @@ from regshape.libs.components import download_layer
 from regshape.libs.refs import parse_artifact_ref
 from regshape.libs.transport import RegistryClient, TransportConfig
 
-registry, repo, reference = parse_artifact_ref("registry.example/team/package:stable")
-client = RegistryClient(TransportConfig(registry=registry))
-result = download_layer(client, repo, reference, "./layer.bin", layer_index=0)
+source = parse_artifact_ref("registry.example/team/package:stable")
+client = RegistryClient(TransportConfig(registry=source.registry))
+result = download_layer(client, source.repository, source.reference, "./layer.bin", layer_index=0)
 ```
 
 The proposed API borrows the client; the caller retains its normal transport

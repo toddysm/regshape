@@ -895,9 +895,12 @@ def push_cmd(
     are rejected before telemetry acquisition, including in dry-run mode.
     """
     try:
-        registry, repo, tag_override = parse_push_destination(dest)
+        target = parse_push_destination(dest)
     except ValueError as exc:
         raise click.BadParameter(str(exc), param_hint="--dest") from exc
+    registry, repo = target.registry, target.repository
+    # Without an explicit tag, publish under the names recorded in the layout.
+    tag_override = None if target.tag_defaulted else target.tag
     values = {
         "max_manifest_bytes": max_manifest_bytes, "max_objects": max_objects,
         "max_depth": max_depth, "max_total_bytes": max_total_bytes,

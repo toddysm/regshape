@@ -68,7 +68,9 @@ accidental write/delete against whichever value appeared last.
 
 **S4: Python integrator updating names.** A library consumer adopts
 `parse_artifact_ref(artifact_ref=...)`; their older callers using
-`parse_image_ref(image_ref=...)` still behave identically. This does not change
+`parse_image_ref(image_ref=...)` still behaved identically when this design was
+delivered. [Canonical references](canonical-references.md) later replaced the
+artifact parser's tuple with a typed object and deprecated the image parser. This does not change
 the reference grammar, returned tuple or downstream authentication.
 
 ### 4. Outcomes, requirements and scope

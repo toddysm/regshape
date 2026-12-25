@@ -76,17 +76,17 @@ def _make_response(
 @pytest.mark.parametrize("operation", [list_referrers, list_referrers_all])
 def test_documented_tag_resolution_composes_with_referrer_apis(operation):
     """SDK-only callers can resolve a full tagged reference and retain referrer filtering."""
-    registry, repo, reference = parse_artifact_ref(f"{REGISTRY}/{REPO}:v1")
+    target = parse_artifact_ref(f"{REGISTRY}/{REPO}:v1")
     client = _mock_client()
-    client.config.registry = registry
+    client.config.registry = target.registry
     client.head.return_value = _make_response(200, headers={"Docker-Content-Digest": DIGEST})
     response = _make_response(200, body=_referrer_response_json([
         _descriptor_dict(), _descriptor_dict("sha256:" + "b" * 64, SIG_TYPE),
     ]))
     client.get.return_value = response
     client.last_response = response
-    digest = resolve_digest(client, repo, reference)
-    result = operation(client, repo, digest, artifact_type=SBOM_TYPE)
+    digest = resolve_digest(client, target.repository, target.reference)
+    result = operation(client, target.repository, digest, artifact_type=SBOM_TYPE)
     assert [manifest.digest for manifest in result.manifests] == [DIGEST]
     client.head.assert_called_once_with(
         f"/v2/{REPO}/manifests/v1", headers={"Accept": DEFAULT_MANIFEST_ACCEPT},
