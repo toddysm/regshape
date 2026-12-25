@@ -187,6 +187,38 @@ def _split_reference(value: str) -> tuple[str, str, str | None, str | None]:
     return registry, repository, tag, digest if marker else None
 
 
+def _reject_malformed_pin(value: str) -> None:
+    """Classify a tag followed by an empty or bare-algorithm digest as malformed, not unsafe.
+
+    The safety guard alone would report a truncated ``repo:tag@sha256`` as URL-like
+    input. Everything else, including possible user information, is left to it.
+
+    :raises ReferenceValidationError: For an otherwise safe tagged reference whose
+        digest is missing its value.
+    """
+    if not isinstance(value, str):
+        return
+    target, marker, digest = value.rpartition("@")
+    if not marker or digest not in ("", "sha256", "sha512"):
+        return
+    try:
+        reject_unsafe_reference(target)
+        tag = _split_reference(target)[2]
+    except ValueError:
+        return
+    if tag is not None:
+        validate_digest(digest)
+
+
+def _validate_repository_separator(repository: str) -> None:
+    """Reject a colon left in the repository of a digest reference, such as a second tag.
+
+    :raises ReferenceValidationError: If the repository contains a colon.
+    """
+    if ":" in repository:
+        raise ReferenceValidationError("Repository must not contain a colon; use one tag after the repository")
+
+
 def parse_artifact_ref(artifact_ref: str, *, strict: bool = True) -> ArtifactReference:
     """Parse a manifest or index reference with an embedded registry.
 
@@ -212,12 +244,16 @@ def parse_artifact_ref(artifact_ref: str, *, strict: bool = True) -> ArtifactRef
     :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
         without echoing it.
     :raises ReferenceValidationError: If a strict combined reference has a
-        malformed tag or digest, without echoing it.
+        malformed tag or digest, or a strict digest reference has a colon left in
+        its repository, without echoing it.
     :raises ValueError: If the registry or repository cannot be determined.
     """
     if strict:
+        _reject_malformed_pin(artifact_ref)
         reject_unsafe_reference(artifact_ref)
     registry, repository, tag, digest = _split_reference(artifact_ref)
+    if strict and digest is not None:
+        _validate_repository_separator(repository)
     if strict and tag is not None and digest is not None:
         if _TAG.fullmatch(tag) is None:
             raise ReferenceValidationError("Tag must be a valid OCI tag of at most 128 characters")
@@ -297,6 +333,7 @@ def parse_blob_ref(value: str, *, strict: bool = True) -> BlobReference:
             "Blob reference must be registry/repository@digest, without a tag"
         )
     if strict:
+        _validate_repository_separator(repository)
         validate_digest(digest)
     return BlobReference(registry, repository, digest)
 

@@ -86,7 +86,7 @@ def test_reads_request_only_the_pinned_digest(
 @pytest.mark.parametrize("command", [
     *READS, ("manifest", "put"), ("manifest", "delete"), ("tag", "delete"), ("tag", "list"),
 ])
-@pytest.mark.parametrize("suffix", [":v1@sha256:abc", f":-bad@{DIGEST}"])
+@pytest.mark.parametrize("suffix", [":v1@sha256:abc", f":-bad@{DIGEST}", ":v1@sha256", f":v1:bad@{DIGEST}"])
 def test_malformed_pin_is_a_usage_error_before_any_request(
     command: tuple[str, str], suffix: str, tmp_path: Path, requested: list[tuple[str, str]],
 ) -> None:
