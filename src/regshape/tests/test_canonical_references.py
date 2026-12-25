@@ -86,13 +86,26 @@ def test_reads_request_only_the_pinned_digest(
 @pytest.mark.parametrize("command", [
     *READS, ("manifest", "put"), ("manifest", "delete"), ("tag", "delete"), ("tag", "list"),
 ])
-@pytest.mark.parametrize("suffix", [":v1@sha256:abc", f":-bad@{DIGEST}", ":v1@sha256", f":v1:bad@{DIGEST}"])
+@pytest.mark.parametrize("suffix", [":v1@sha256:abc", f":-bad@{DIGEST}", ":v1@sha256", f":v1:bad@{DIGEST}", "@sha256"])
 def test_malformed_pin_is_a_usage_error_before_any_request(
     command: tuple[str, str], suffix: str, tmp_path: Path, requested: list[tuple[str, str]],
 ) -> None:
     """A typo in either half fails; it never falls back to the other half."""
     result = invoke(tmp_path.resolve(), command, REPOSITORY + suffix)
     assert (result.exit_code, result.stdout, requested) == (2, "", [])
+
+
+@pytest.mark.parametrize("command", [
+    ("manifest", "get"), ("manifest", "info"), ("manifest", "put"), ("manifest", "delete"),
+    ("tag", "list"), ("tag", "delete"), ("referrer", "list"),
+])
+@pytest.mark.parametrize("suffix", ["@sha256", "@", f"@{DIGEST}"])
+def test_credentials_beside_a_digest_are_never_printed(
+    command: tuple[str, str], suffix: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A second @ is unsafe input even when the rest resembles a truncated or valid pin."""
+    result = invoke(tmp_path, command, f"{REPOSITORY}:v1@synthetic-user:synthetic-secret{suffix}")
+    assert result.exit_code != 0 and requested == [] and "synthetic" not in result.output
 
 
 @pytest.mark.parametrize("command", [("manifest", "put"), ("manifest", "delete"), ("tag", "delete")])
