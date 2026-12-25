@@ -575,16 +575,48 @@ def test_migration_guide_matches_the_implementation() -> None:
         assert warning in text
 
 
+def deprecated_invocations(text: str) -> list[str]:
+    """Find shell or argv-style Python examples using options scheduled for removal.
+
+    Text between a ``# Before`` comment and the next ``# After`` comment is skipped,
+    so a migration example may show what it replaces and nothing else.
+    """
+    found = []
+    for language, block in re.findall(r"```(bash|sh|console|python)\n(.*?)```", text, re.DOTALL):
+        block = re.sub(r"^# Before\b.*?(?=^# After\b|\Z)", "", block, flags=re.DOTALL | re.MULTILINE)
+        if language == "python":
+            commands = [
+                " ".join(re.findall(r"""["']([^"']*)["']""", arguments))
+                for arguments in re.findall(r"\[([^\[\]]*)\]", block)
+            ]
+        else:
+            commands = block.replace("\\\n", " ").splitlines()
+        found += [command.strip() for command in commands if re.search(
+            r"\b(?:layout|docker) push\b.* (?:--dest|-d)\b|\bblob \w+ .*(?:--repo|--digest|-r|-d)\b", command,
+        )]
+    return found
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("```bash\nregshape layout push -p a \\\n  --dest r/a\n```", 1),
+    ("```bash\nregshape docker push -i a -d r/a\n```", 1),
+    ("```bash\nregshape blob get -r r/a -d x\n```", 1),
+    ('```python\nrun([\n    "layout", "push", "--path", path,\n    "--dest", "r/a",\n])\n```', 1),
+    ("```bash\n# Before\nregshape blob get --repo r/a --digest x\n\n# After\nregshape blob get -a r/a@x\n```", 0),
+    ("```bash\n# Before\nregshape blob get --repo r/a --digest x\n\n# After\nregshape blob get --repo r/a\n```", 1),
+    ("```bash\nregshape layout push -p a -a r/a\n```", 0),
+])
+def test_deprecated_example_detection(text: str, expected: int) -> None:
+    """The documentation check sees every example style and exempts only Before sections."""
+    assert len(deprecated_invocations(text)) == expected
+
+
 @documented
 def test_user_documentation_does_not_teach_deprecated_options() -> None:
-    """Only the migration guide's Before examples may invoke an option scheduled for removal."""
+    """Only a migration example's Before section may use an option scheduled for removal."""
     pages = [ROOT / "README.md", *(ROOT / "docs").rglob("*.md")]
-    stale = []
-    for page in pages:
-        for block in re.findall(r"```(?:bash|sh|console|python)\n(.*?)```", page.read_text(encoding="utf-8"), re.DOTALL):
-            for command in block.replace("\\\n", " ").splitlines():
-                old_push = re.search(r"\b(?:layout|docker) push\b.* (?:--dest|-d)\b", command)
-                old_blob = re.search(r"\bblob \w+ .*(?:--repo|--digest|-r|-d)\b", command)
-                if (old_push or old_blob) and page != GUIDE:
-                    stale.append(f"{page.relative_to(ROOT)}: {command.strip()}")
-    assert stale == []
+    stale = {
+        str(page.relative_to(ROOT)): found for page in pages
+        if (found := deprecated_invocations(page.read_text(encoding="utf-8")))
+    }
+    assert stale == {}
