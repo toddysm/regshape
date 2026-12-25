@@ -362,7 +362,8 @@ regshape docker push [OPTIONS]
 | Option | Short | Type | Default | Description |
 |---|---|---|---|---|
 | `--image` | `-i` | string | required | Docker image reference (name:tag or ID) |
-| `--dest` | `-d` | string | required | Destination registry reference (`registry/repo[:tag]`) |
+| `--artifact` | `-a` | string | required | Destination registry reference (`registry/repo[:tag]`). Without a tag, `latest` is used with a warning; digests are rejected |
+| `--dest` | `-d` | string | | Deprecated in 0.2 and removed in 0.3; use `--artifact`. Different values for the two options exit 2 |
 | `--platform` | | string | `None` | Export platform filter (`os/architecture`); select one when export would contain multiple manifest entries |
 | `--force` | | flag | `false` | Skip blob existence checks |
 | `--chunked` | | flag | `false` | Use chunked upload |

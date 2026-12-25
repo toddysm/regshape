@@ -64,8 +64,8 @@ CONFIG_DIGEST = "sha256:" + "c" * 64
     (["artifact", "pull", "-a", "docker.io/repo:tag", "-o", "OUTPUT"], "docker.io/repo:tag", True),
     (["config", "get", "-a", "docker.io/repo:tag", "-o", "OUTPUT"], "docker.io/repo:tag", True),
     (["layer", "get", "-a", "docker.io/repo:tag", "-o", "OUTPUT", "--index", "0"], "docker.io/repo:tag", True),
-    (["layout", "push", "--path", "INPUT", "--dest", "docker.io/repo:tag"], "docker.io/repo:tag", False),
-    (["docker", "push", "--image", "local:tag", "--dest", "docker.io/repo:tag"], "docker push", True),
+    (["layout", "push", "--path", "INPUT", "--artifact", "docker.io/repo:tag"], "docker.io/repo:tag", False),
+    (["docker", "push", "--image", "local:tag", "--artifact", "docker.io/repo:tag"], "docker push", True),
 ])
 def test_registry_constructor_auth_faults_use_command_boundaries(
     runner, tmp_path, monkeypatch, arguments, context, has_progress,

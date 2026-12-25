@@ -36,6 +36,7 @@ from regshape.cli.layout_inspect import (
     emit_inspection_diagnostics,
     write_inspection,
 )
+from regshape.cli.options import push_destination_options
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.request_report import request_reporting
 from regshape.cli.telemetry import telemetry_options
@@ -834,6 +835,7 @@ def _format_size(size: int) -> str:
 
 
 @layout.command("push")
+@push_destination_options(default_tag=False)
 @request_reporting
 @separate_file_log("layout_path", source=True)
 @telemetry_options
@@ -850,12 +852,6 @@ def _format_size(size: int) -> str:
     type=click.Path(exists=True),
     metavar="PATH",
     help="Complete OCI layout directory or supported gzip-tar archive.",
-)
-@click.option(
-    "--dest", "-d", "dest",
-    required=True,
-    metavar="ARTIFACT",
-    help="Destination artifact reference (registry/repo or registry/repo:tag).",
 )
 @click.option(
     "--force", is_flag=True, default=False,
@@ -897,7 +893,7 @@ def push_cmd(
     try:
         target = parse_push_destination(dest)
     except ValueError as exc:
-        raise click.BadParameter(str(exc), param_hint="--dest") from exc
+        raise click.BadParameter(str(exc), param_hint="--artifact") from exc
     registry, repo = target.registry, target.repository
     # Without an explicit tag, publish under the names recorded in the layout.
     tag_override = None if target.tag_defaulted else target.tag
