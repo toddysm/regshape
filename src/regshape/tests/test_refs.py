@@ -299,7 +299,7 @@ def test_defaulted_tag_is_reported_but_names_the_same_target(repository):
 
 @pytest.mark.parametrize("suffix", [
     ":v1@sha256:abc", ":v1@sha384:" + "a" * 96, ":v1@sha256:" + "A" * 64,
-    f":@{SHA256}", f":-v1@{SHA256}", f":{'t' * 129}@{SHA256}",
+    f":@{SHA256}", f":-v1@{SHA256}", f":{'t' * 129}@{SHA256}", ":v1@", ":v1@sha256", ":v1@sha512",
 ])
 def test_combined_reference_rejects_a_malformed_part_without_echoing_it(suffix):
     """A typo in a pin is an error, never a fallback to its other half."""
@@ -308,6 +308,27 @@ def test_combined_reference_rejects_a_malformed_part_without_echoing_it(suffix):
     assert "acr.io" not in str(caught.value) and suffix not in str(caught.value)
     lenient = parse_artifact_ref("acr.io/app" + suffix, strict=False)
     assert str(lenient) == "acr.io/app" + suffix and lenient.repository == "app"
+
+
+@pytest.mark.parametrize("path", ["app:v1:bad", "app:v1/extra", "a:1/app:v1"])
+def test_digest_reference_rejects_a_second_tag_separator(path):
+    """A leftover colon is never sent as part of a repository or accepted for a blob."""
+    value = f"acr.io/{path}@{SHA256}"
+    for parser in (parse_artifact_ref, parse_blob_ref):
+        with pytest.raises(ReferenceValidationError):
+            parser(value)
+    assert str(parse_artifact_ref(value, strict=False)) == value
+
+
+@pytest.mark.parametrize("value", [
+    "synthetic-user:synthetic-secret@", "synthetic-user:synthetic-secret@sha256",
+    "https://synthetic-user:synthetic-secret@sha256", "acr.io/app@", "acr.io/app@sha256",
+])
+def test_truncated_digest_without_a_safe_tagged_target_stays_unsafe(value):
+    """Reclassifying truncated pins neither echoes credentials nor changes single-qualifier errors."""
+    with pytest.raises(UnsafeReferenceError) as caught:
+        parse_artifact_ref(value)
+    assert "synthetic" not in str(caught.value)
 
 
 def test_typed_references_are_immutable_and_do_not_unpack():
