@@ -99,12 +99,17 @@ def test_malformed_pin_is_a_usage_error_before_any_request(
     ("manifest", "get"), ("manifest", "info"), ("manifest", "put"), ("manifest", "delete"),
     ("tag", "list"), ("tag", "delete"), ("referrer", "list"),
 ])
-@pytest.mark.parametrize("suffix", ["@sha256", "@", f"@{DIGEST}"])
-def test_credentials_beside_a_digest_are_never_printed(
-    command: tuple[str, str], suffix: str, tmp_path: Path, requested: list[tuple[str, str]],
+@pytest.mark.parametrize("path", [
+    ":v1@synthetic-user:synthetic-secret@sha256", ":v1@synthetic-user:synthetic-secret@",
+    f":v1@synthetic-user:synthetic-secret@{DIGEST}", ":v1@synthetic-user:synthetic-secret",
+    "/synthetic-user:synthetic-secret@", "/synthetic-user:synthetic-secret@sha256",
+    "/synthetic-user:synthetic-secret@sha256:abc", "/synthetic-user:synthetic-secret@SHA384",
+])
+def test_rejected_references_are_never_printed(
+    command: tuple[str, str], path: str, tmp_path: Path, requested: list[tuple[str, str]],
 ) -> None:
-    """A second @ is unsafe input even when the rest resembles a truncated or valid pin."""
-    result = invoke(tmp_path, command, f"{REPOSITORY}:v1@synthetic-user:synthetic-secret{suffix}")
+    """Input the parser refuses may hold credentials, so diagnostics name the option instead."""
+    result = invoke(tmp_path, command, REPOSITORY + path)
     assert result.exit_code != 0 and requested == [] and "synthetic" not in result.output
 
 
