@@ -87,10 +87,11 @@ def reference_error_context(reference: str, error: BaseException, *, option: str
     :param reference: Raw reference whose parsing produced *error*.
     :param error: Original parsing failure; pass the cause when a command wraps it.
     :param option: Trusted option label to display instead of an unsafe reference.
-    :returns: The option label for ``UnsafeReferenceError``, otherwise the raw
-        reference so ordinary usage/operation errors retain their context.
+    :returns: The option label for unsafe or malformed input, which may hold
+        credentials, otherwise the raw reference so ordinary usage/operation
+        errors retain their context.
     """
-    return option if isinstance(error, UnsafeReferenceError) else reference
+    return option if isinstance(error, (UnsafeReferenceError, ReferenceValidationError)) else reference
 
 
 def reference_error_exit_code(error: BaseException) -> int:

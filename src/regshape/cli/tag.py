@@ -188,12 +188,16 @@ def delete(ctx, image_ref):
 
     try:
         target = parse_artifact_ref(image_ref)
+    except ValueError as exc:
+        emit_error(
+            reference_error_context(image_ref, exc, option="--artifact"), str(exc),
+            exit_code=reference_error_exit_code(exc),
+        )
+    try:
         reject_tag_and_digest(target, "tag delete")
         validate_tag_reference(target.reference)
     except ReferenceValidationError as exc:
         emit_error(image_ref, str(exc), exit_code=2)
-    except ValueError as exc:
-        emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
     registry, repo, reference = target.registry, target.repository, target.reference
 
     try:
