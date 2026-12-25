@@ -1,20 +1,23 @@
 """Shared artifact-reference options; resolve aliases and warn before command side effects."""
 
 from collections.abc import Callable
-from functools import partial
-from typing import TypeVar
+from functools import partial, wraps
+from typing import Any, TypeVar
 
 import click
 
 from regshape.cli.formatting import emit_warning
-from regshape.libs.refs import parse_artifact_ref
+from regshape.libs.refs import parse_artifact_ref, parse_blob_ref
 
 _F = TypeVar("_F", bound=Callable[..., object])
+_R = TypeVar("_R")
 _DEFAULT_TAG_NOTICE = "Without a tag or digest, 'latest' is used with a warning."
 _LEGACY_NOTICE = (
     "Legacy --image-ref / -i: Deprecated in 0.2; use --artifact / -a. "
     "Retained for compatibility."
 )
+_CONFLICT = "Conflicting reference options. Supply one artifact reference."
+_BLOB_FORM = "--artifact registry/repository@digest"
 
 
 def _warn_defaulted_tag(reference: str) -> None:
@@ -50,10 +53,7 @@ def _resolve_artifact_reference(
         raise click.MissingParameter(ctx=ctx, param=param)
     reference = values[0]
     if any(value != reference for value in values):
-        raise click.UsageError(
-            "Conflicting reference options. Supply one artifact reference.",
-            ctx=ctx,
-        )
+        raise click.UsageError(_CONFLICT, ctx=ctx)
     if default_tag and not ctx.resilient_parsing:
         _warn_defaulted_tag(reference)
     return reference
@@ -100,3 +100,62 @@ def artifact_option(
         metavar=metavar,
         help=" ".join(notices),
     )
+
+
+def _resolve_blob_target(
+    artifacts: tuple[str, ...], repo: str | None, digest: str | None,
+) -> tuple[str, str]:
+    """Reduce the preferred or deprecated blob spelling to a repository and digest.
+
+    Values given through the deprecated options pass through without new
+    validation, so existing scripts keep their behavior and diagnostics.
+
+    :param artifacts: Every ``--artifact`` value, in order.
+    :param repo: Deprecated ``registry/repository`` value.
+    :param digest: Deprecated digest value.
+    :returns: ``registry/repository`` and the blob digest.
+    :raises click.UsageError: For a missing, incomplete, mixed, conflicting or
+        malformed target.
+    """
+    if artifacts:
+        if repo is not None or digest is not None:
+            raise click.UsageError("--artifact cannot be combined with --repo or --digest.")
+        if any(value != artifacts[0] for value in artifacts):
+            raise click.UsageError(_CONFLICT)
+        try:
+            target = parse_blob_ref(artifacts[0])
+        except ValueError as error:
+            raise click.BadParameter(str(error), param_hint="--artifact") from error
+        return f"{target.registry}/{target.repository}", target.digest
+    if repo is None and digest is None:
+        raise click.UsageError("Missing option '--artifact' / '-a'.")
+    if repo is None or digest is None:
+        raise click.UsageError(f"--repo and --digest must be used together. Prefer {_BLOB_FORM}.")
+    emit_warning(f"--repo and --digest are deprecated in 0.2 and will be removed in 0.4; use {_BLOB_FORM}.")
+    return repo, digest
+
+
+def blob_target_options(function: Callable[..., _R]) -> Callable[..., _R]:
+    """Declare one blob target as ``--artifact`` or the deprecated ``--repo`` with ``--digest``.
+
+    Apply directly below the command decorator, so an unusable target fails
+    before request reporting, telemetry, credentials or registry access.
+
+    :param function: Command callback receiving ``repo`` as
+        ``registry/repository`` and ``digest``.
+    :returns: Callback with the three options, preserving the original result.
+    """
+    @click.option("--artifact", "-a", "artifacts", multiple=True, metavar="ARTIFACT",
+                  help="Blob reference with embedded registry and digest (registry/repo@sha256:...).")
+    @click.option("--repo", "-r", metavar="REPO",
+                  help="Deprecated in 0.2, removed in 0.4; use --artifact. Repository as 'registry/name'.")
+    @click.option("--digest", "-d", metavar="DIGEST",
+                  help="Deprecated in 0.2, removed in 0.4; use --artifact. Blob digest.")
+    @wraps(function)
+    def wrapper(
+        *args: Any, artifacts: tuple[str, ...], repo: str | None, digest: str | None, **kwargs: Any,
+    ) -> _R:
+        """Resolve the target once, then run the unchanged command."""
+        repo, digest = _resolve_blob_target(artifacts, repo, digest)
+        return function(*args, repo=repo, digest=digest, **kwargs)
+    return wrapper

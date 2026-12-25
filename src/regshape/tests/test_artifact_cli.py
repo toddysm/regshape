@@ -468,12 +468,11 @@ def test_operational_errors_are_identical_for_new_and_legacy_aliases(
 
 
 def test_unaffected_option_surfaces(runner: CliRunner) -> None:
-    """Local Docker/image/index selectors and split blob targets keep their existing meanings."""
+    """Local Docker/image/index selectors keep their existing meanings."""
     for args, required in [
         (["docker", "export"], ("--image", "-i")),
         (["docker", "push"], ("--image", "-i", "--dest")),
         (["layout", "annotate", "layer"], ("--index", "-i")),
-        (["blob", "get"], ("--repo", "--digest", "--no-progress")),
         (["layout", "push"], ("--dest", "--no-progress")),
     ]:
         result = runner.invoke(regshape, [*args, "--help"])

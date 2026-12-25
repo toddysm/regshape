@@ -341,3 +341,98 @@ def test_warning_is_yellow_only_on_a_color_terminal(
     emit_warning("fixed text.")
     expected = "Warning: fixed text."
     assert stream.getvalue() == (f"\x1b[33m{expected}\x1b[0m\n" if colored else f"{expected}\n")
+
+
+BLOB_COMMANDS = ["head", "get", "delete", "upload", "mount"]
+SPLIT_WARNING = (
+    "Warning: --repo and --digest are deprecated in 0.2 and will be removed in 0.4; "
+    "use --artifact registry/repository@digest.\n"
+)
+BLOB = b"blob content"
+BLOB_DIGEST = "sha256:" + hashlib.sha256(BLOB).hexdigest()
+
+
+@pytest.fixture
+def blob_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[tuple[str, str]]]:
+    """Answer every blob operation successfully, recording each method and URL suffix."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    seen: list[tuple[str, str]] = []
+
+    def send(_adapter: object, request: requests.PreparedRequest, **_kwargs: object) -> requests.Response:
+        """Model the smallest conforming response for each blob method."""
+        url = urlsplit(str(request.url))
+        if hasattr(request.body, "read"):
+            while request.body.read(65536):
+                pass
+        seen.append((str(request.method), f"{url.netloc}{url.path}?{url.query}"))
+        location = f"/v2/team/app/blobs/{BLOB_DIGEST}"
+        if request.method == "POST":
+            mounted = "mount=" in url.query
+            return respond(request, 201 if mounted else 202, headers={
+                "Location": location if mounted else "/v2/team/app/blobs/uploads/session",
+                "Docker-Content-Digest": BLOB_DIGEST,
+            })
+        status = {"PUT": 201, "DELETE": 202}.get(str(request.method), 200)
+        body = BLOB if request.method in ("GET", "HEAD") else b""
+        return respond(request, status, body, {
+            "Location": location, "Docker-Content-Digest": BLOB_DIGEST, "Content-Length": str(len(body)),
+            "Content-Type": "application/octet-stream",
+        })
+
+    with patch("requests.adapters.HTTPAdapter.send", send):
+        yield seen
+
+
+def invoke_blob(tmp_path: Path, command: str, target: list[str]) -> Result:
+    """Run one blob command with the supplied target options."""
+    source = tmp_path / "source"
+    source.write_bytes(BLOB)
+    extra = {"upload": ["--file", str(source)], "mount": ["--from-repo", "team/base"]}.get(command, [])
+    return _runner().invoke(regshape, ["blob", command, *target, *extra])
+
+
+@pytest.mark.parametrize("command", BLOB_COMMANDS)
+@pytest.mark.parametrize("option", ["--artifact", "-a"])
+@pytest.mark.parametrize("split", [("--repo", "--digest"), ("-r", "-d")])
+def test_blob_reference_matches_the_deprecated_options(
+    command: str, option: str, split: tuple[str, str], tmp_path: Path, blob_registry: list[tuple[str, str]],
+) -> None:
+    """Both spellings make the same requests and results; only the old one warns, once, on stderr."""
+    new = invoke_blob(tmp_path, command, [option, f"{REPOSITORY}@{BLOB_DIGEST}"])
+    requests_seen = list(blob_registry)
+    blob_registry.clear()
+    old = invoke_blob(tmp_path, command, [split[0], REPOSITORY, split[1], BLOB_DIGEST])
+    assert new.exit_code == old.exit_code == 0, new.output + old.output
+    assert new.stdout_bytes == old.stdout_bytes and json.loads(new.stdout)
+    assert requests_seen and requests_seen == blob_registry
+    assert old.stderr.count(SPLIT_WARNING) == 1 and "Warning" not in new.stderr
+
+
+@pytest.mark.parametrize("command", BLOB_COMMANDS)
+@pytest.mark.parametrize("target,message", [
+    ([], "Missing option '--artifact' / '-a'."),
+    (["--repo", REPOSITORY], "--repo and --digest must be used together."),
+    (["--digest", DIGEST], "--repo and --digest must be used together."),
+    (["-a", f"{REPOSITORY}@{DIGEST}", "--repo", REPOSITORY], "cannot be combined"),
+    (["-a", f"{REPOSITORY}@{DIGEST}", "--digest", DIGEST], "cannot be combined"),
+    (["-a", f"{REPOSITORY}@{DIGEST}", "--repo", REPOSITORY, "--digest", DIGEST], "cannot be combined"),
+    (["-a", f"{REPOSITORY}@{DIGEST}", "-a", f"{REPOSITORY}@{BLOB_DIGEST}"], "Conflicting reference options."),
+    (["-a", REPOSITORY], "without a tag"), (["-a", f"{REPOSITORY}:v1"], "without a tag"),
+    (["-a", PINNED], "without a tag"), (["-a", f"{REPOSITORY}@sha256:abc"], "64-hex"),
+    (["-a", f"team/app@{DIGEST}"], "Cannot determine registry"),
+])
+def test_unusable_blob_target_is_a_usage_error_before_any_effect(
+    command: str, target: list[str], message: str, tmp_path: Path, blob_registry: list[tuple[str, str]],
+) -> None:
+    """Every ambiguous or incomplete target exits 2 with no request, result or deprecation notice."""
+    with patch("regshape.cli.blob.RegistryClient") as client:
+        result = invoke_blob(tmp_path, command, target)
+    client.assert_not_called()  # Constructing the client is what resolves credentials.
+    assert (result.exit_code, result.stdout, blob_registry) == (2, "", [])
+    assert message in result.stderr and "Warning" not in result.stderr
+
+
+def test_unsafe_blob_reference_is_never_echoed(tmp_path: Path, blob_registry: list[tuple[str, str]]) -> None:
+    """URL credentials do not reach diagnostics through the new option."""
+    result = invoke_blob(tmp_path, "get", ["-a", f"https://user:secret@registry.example.invalid/app@{DIGEST}"])
+    assert (result.exit_code, blob_registry) == (2, []) and "secret" not in result.output
