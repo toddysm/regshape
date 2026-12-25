@@ -583,8 +583,8 @@ def test_user_documentation_does_not_teach_deprecated_options() -> None:
     for page in pages:
         for block in re.findall(r"```(?:bash|sh|console|python)\n(.*?)```", page.read_text(encoding="utf-8"), re.DOTALL):
             for command in block.replace("\\\n", " ").splitlines():
-                old_push = re.search(r"\bpush\b.*--dest\b", command)
-                old_blob = re.search(r"\bblob \w+ .*--(?:repo|digest)\b", command)
+                old_push = re.search(r"\b(?:layout|docker) push\b.* (?:--dest|-d)\b", command)
+                old_blob = re.search(r"\bblob \w+ .*(?:--repo|--digest|-r|-d)\b", command)
                 if (old_push or old_blob) and page != GUIDE:
                     stale.append(f"{page.relative_to(ROOT)}: {command.strip()}")
     assert stale == []
