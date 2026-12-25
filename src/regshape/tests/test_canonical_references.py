@@ -1,0 +1,120 @@
+"""Command-level contracts for canonical references; every request is intercepted.
+
+Requests stop at the HTTP adapter, so no test contacts a registry. RegShape's own
+use of the deprecated tuple parser is an error throughout this module.
+"""
+
+from collections.abc import Iterator
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+import pytest
+import requests
+from click.testing import CliRunner, Result
+from urllib3 import HTTPResponse
+
+from regshape.cli.main import regshape
+
+pytestmark = pytest.mark.filterwarnings("error:parse_image_ref is deprecated:DeprecationWarning")
+REPOSITORY = "registry.example.invalid:5000/team/app"
+DIGEST = "sha256:" + "a" * 64
+PINNED = f"{REPOSITORY}:v1@{DIGEST}"
+READS = [
+    ("artifact", "pull"), ("artifact", "inspect"), ("manifest", "get"), ("manifest", "info"),
+    ("manifest", "descriptor"), ("manifest", "platforms"), ("config", "get"), ("layer", "get"),
+    ("referrer", "list"),
+]
+
+
+@pytest.fixture
+def requested(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[tuple[str, str]]]:
+    """Record each method and path, answering 404 without any network access."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    seen: list[tuple[str, str]] = []
+
+    def send(_adapter: object, request: requests.PreparedRequest, **_kwargs: object) -> requests.Response:
+        """Record the outgoing target; a definitive status avoids transport retries."""
+        seen.append((str(request.method), urlsplit(str(request.url)).path))
+        response = requests.Response()
+        response.status_code, response.request, response.url = 404, request, str(request.url)
+        response.raw = HTTPResponse(body=BytesIO(b""), status=404, preload_content=False)
+        return response
+
+    with patch("requests.adapters.HTTPAdapter.send", send):
+        yield seen
+
+
+def invoke(tmp_path: Path, command: tuple[str, str], reference: str) -> Result:
+    """Run one artifact-targeted command with only its otherwise required options."""
+    extra: dict[tuple[str, str], list[str]] = {
+        ("artifact", "pull"): ["--output", str(tmp_path / "layout")],
+        ("config", "get"): ["--output", str(tmp_path / "config")],
+        ("layer", "get"): ["--output", str(tmp_path / "layer"), "--index", "0"],
+    }
+    if command == ("manifest", "put"):
+        body = tmp_path / "manifest.json"
+        body.write_text("{}", encoding="utf-8")
+        extra[command] = ["--file", str(body)]
+    return CliRunner().invoke(regshape, [*command, "--artifact", reference, *extra.get(command, [])])
+
+
+@pytest.mark.parametrize("command", READS)
+def test_reads_request_only_the_pinned_digest(
+    command: tuple[str, str], tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A tag beside a digest is a label: it is neither requested nor left in the repository path."""
+    invoke(tmp_path.resolve(), command, PINNED)
+    pinned = list(requested)
+    requested.clear()
+    invoke(tmp_path.resolve(), command, f"{REPOSITORY}@{DIGEST}")
+    endpoint = "referrers" if command[0] == "referrer" else "manifests"
+    assert pinned and {path for _, path in pinned} == {f"/v2/team/app/{endpoint}/{DIGEST}"}
+    assert pinned == requested
+
+
+@pytest.mark.parametrize("command", [
+    *READS, ("manifest", "put"), ("manifest", "delete"), ("tag", "delete"), ("tag", "list"),
+])
+@pytest.mark.parametrize("suffix", [":v1@sha256:abc", f":-bad@{DIGEST}"])
+def test_malformed_pin_is_a_usage_error_before_any_request(
+    command: tuple[str, str], suffix: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A typo in either half fails; it never falls back to the other half."""
+    result = invoke(tmp_path.resolve(), command, REPOSITORY + suffix)
+    assert (result.exit_code, result.stdout, requested) == (2, "", [])
+
+
+@pytest.mark.parametrize("command", [("manifest", "put"), ("manifest", "delete"), ("tag", "delete")])
+def test_writes_and_deletes_reject_a_tag_with_a_digest(
+    command: tuple[str, str], tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A combined target is ambiguous for a mutation and is refused before any request."""
+    result = invoke(tmp_path, command, PINNED)
+    assert (result.exit_code, result.stdout, requested) == (2, "", [])
+    assert f"{' '.join(command)} accepts a tag or a digest, not both" in result.stderr
+
+
+@pytest.mark.parametrize("command,suffix,token", [
+    (("manifest", "delete"), f"@{DIGEST}", DIGEST), (("tag", "delete"), ":v1", "v1"),
+])
+def test_deletes_accept_their_single_qualifier(
+    command: tuple[str, str], suffix: str, token: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """Rejecting the combined form leaves each supported delete unchanged."""
+    invoke(tmp_path, command, REPOSITORY + suffix)
+    assert set(requested) == {("DELETE", f"/v2/team/app/manifests/{token}")}
+
+
+def test_manifest_delete_directs_tags_to_tag_delete(tmp_path: Path, requested: list[tuple[str, str]]) -> None:
+    """OCI defines deletion by tag, so the diagnostic names the command that does it."""
+    result = invoke(tmp_path, ("manifest", "delete"), f"{REPOSITORY}:v1")
+    assert (result.exit_code, requested) == (2, [])
+    assert "use 'tag delete' to delete a tag" in result.stderr
+
+
+def test_tag_list_ignores_the_whole_suffix(tmp_path: Path, requested: list[tuple[str, str]]) -> None:
+    """A pinned reference still names its repository for a tag listing."""
+    invoke(tmp_path, ("tag", "list"), PINNED)
+    assert {path for _, path in requested} == {"/v2/team/app/tags/list"}

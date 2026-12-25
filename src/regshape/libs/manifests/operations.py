@@ -352,8 +352,9 @@ def delete_manifest(
 ) -> None:
     """Delete the manifest identified by *digest* from *repo*.
 
-    Issues a DELETE request to ``/v2/{repo}/manifests/{digest}``.  The OCI
-    Distribution Spec requires deletion by digest, not by tag.
+    Issues a DELETE request to ``/v2/{repo}/manifests/{digest}``. Per the OCI
+    Distribution Spec, every tag pointing to the manifest stops resolving. Use
+    :func:`~regshape.libs.tags.delete_tag` to delete by tag.
 
     :param client: Authenticated transport client for the target registry.
     :param repo: Repository name.
@@ -388,7 +389,7 @@ def validate_manifest_digest(digest: str) -> str:
     except ReferenceValidationError as exc:
         raise ReferenceValidationError(
             "manifest delete requires a digest reference (@sha256:...); "
-            "tag references are not supported by the OCI spec for delete operations"
+            "use 'tag delete' to delete a tag"
         ) from exc
 
 

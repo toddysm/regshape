@@ -2,18 +2,31 @@
 
 """Tests for :mod:`regshape.libs.refs`."""
 
+import warnings
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from regshape.libs.errors import ReferenceValidationError, UnsafeReferenceError
 from regshape.libs.refs import (
+    ArtifactReference,
+    BlobReference,
+    RepositoryReference,
     format_ref,
     is_digest,
     parse_artifact_ref,
+    parse_blob_ref,
     parse_image_ref,
     parse_repository_ref,
+    reject_tag_and_digest,
     reject_unsafe_reference,
     validate_digest,
 )
+
+# The deprecated tuple parser stays covered until its 0.3 removal.
+pytestmark = pytest.mark.filterwarnings("ignore:parse_image_ref is deprecated:DeprecationWarning")
+SHA256 = "sha256:" + "a" * 64
+SHA512 = "sha512:" + "b" * 128
 
 
 @pytest.mark.parametrize("reference,digest_shaped", [
@@ -150,8 +163,8 @@ class TestParseArtifactRef:
         self, reference: str, expected: tuple[str, str, str],
     ) -> None:
         """Keep exact results for safe inputs, including unvalidated digest/tag payloads."""
-        assert parse_artifact_ref(reference) == expected
-        assert parse_artifact_ref(artifact_ref=reference) == expected
+        for parsed in (parse_artifact_ref(reference), parse_artifact_ref(artifact_ref=reference)):
+            assert (parsed.registry, parsed.repository, parsed.reference) == expected
         assert parse_image_ref(reference) == expected
         assert parse_image_ref(image_ref=reference) == expected
 
@@ -175,7 +188,8 @@ class TestParseArtifactRef:
 ])
 def test_repository_ref_preserves_registry_and_nested_path(value, expected):
     """Plain repository parsing keeps ports/nesting and does not invent a tag."""
-    assert parse_repository_ref(value) == expected
+    assert parse_repository_ref(value) == RepositoryReference(*expected)
+    assert str(parse_repository_ref(value)) == value
 
 
 @pytest.mark.parametrize("suffix", [
@@ -198,7 +212,7 @@ def test_repository_ref_requires_registry_and_repository(value):
 
 
 @pytest.mark.parametrize("parser", [
-    reject_unsafe_reference, parse_image_ref, parse_artifact_ref, parse_repository_ref,
+    reject_unsafe_reference, parse_image_ref, parse_artifact_ref, parse_repository_ref, parse_blob_ref,
 ])
 @pytest.mark.parametrize("value", [
     "", None,
@@ -238,14 +252,116 @@ def test_parser_safety_optout_is_explicit_and_preserves_legacy_tokens(parser, va
     """Only explicit SDK strict=False restores unsafe legacy parsing for conformance tests."""
     with pytest.raises(UnsafeReferenceError):
         parser(value)
-    assert parser(value, strict=False) == expected
+    parsed = parser(value, strict=False)
+    if isinstance(parsed, ArtifactReference):
+        parsed = (parsed.registry, parsed.repository, parsed.reference)
+    assert parsed == expected
 
 
 def test_repository_safety_optout_does_not_disable_plain_repository_check():
     """Conformance callers can bypass safety, but cannot turn qualifiers into repository names."""
-    assert parse_repository_ref("acr.io/pkg%2fchild", strict=False) == ("acr.io", "pkg%2fchild")
+    assert parse_repository_ref("acr.io/pkg%2fchild", strict=False) == RepositoryReference(
+        "acr.io", "pkg%2fchild",
+    )
     with pytest.raises(ValueError, match="plain"):
         parse_repository_ref("acr.io/pkg:latest", strict=False)
+
+
+# ===========================================================================
+# Typed references
+# ===========================================================================
+
+@pytest.mark.parametrize("authority", ["acr.io", "acr.io:443", "localhost", "localhost:5000", "[::1]:5000"])
+@pytest.mark.parametrize("repository", ["app", "team/nested/app"])
+@pytest.mark.parametrize("suffix,tag,digest", [
+    (":v1", "v1", None), (":latest", "latest", None),
+    (f"@{SHA256}", None, SHA256), (f"@{SHA512}", None, SHA512),
+    (f":v1@{SHA256}", "v1", SHA256), (f":v1.2-rc_1@{SHA512}", "v1.2-rc_1", SHA512),
+])
+def test_artifact_reference_round_trips_every_explicit_form(authority, repository, suffix, tag, digest):
+    """Ports and nesting never leak into the tag, and a digest always selects the content."""
+    value = f"{authority}/{repository}{suffix}"
+    parsed = parse_artifact_ref(value)
+    assert (parsed.registry, parsed.repository, parsed.tag, parsed.digest) == (authority, repository, tag, digest)
+    assert parsed.reference == (digest or tag)
+    assert parsed.tag_defaulted is False
+    assert str(parsed) == value
+
+
+@pytest.mark.parametrize("repository", ["acr.io/app", "localhost:5000/team/app"])
+def test_defaulted_tag_is_reported_but_names_the_same_target(repository):
+    """An omitted tag is distinguishable from an explicit latest without changing equality."""
+    omitted, explicit = parse_artifact_ref(repository), parse_artifact_ref(repository + ":latest")
+    assert omitted.tag == explicit.tag == "latest"
+    assert (omitted.tag_defaulted, explicit.tag_defaulted) == (True, False)
+    assert omitted == explicit and hash(omitted) == hash(explicit)
+
+
+@pytest.mark.parametrize("suffix", [
+    ":v1@sha256:abc", ":v1@sha384:" + "a" * 96, ":v1@sha256:" + "A" * 64,
+    f":@{SHA256}", f":-v1@{SHA256}", f":{'t' * 129}@{SHA256}",
+])
+def test_combined_reference_rejects_a_malformed_part_without_echoing_it(suffix):
+    """A typo in a pin is an error, never a fallback to its other half."""
+    with pytest.raises(ReferenceValidationError) as caught:
+        parse_artifact_ref("acr.io/app" + suffix)
+    assert "acr.io" not in str(caught.value) and suffix not in str(caught.value)
+    lenient = parse_artifact_ref("acr.io/app" + suffix, strict=False)
+    assert str(lenient) == "acr.io/app" + suffix and lenient.repository == "app"
+
+
+def test_typed_references_are_immutable_and_do_not_unpack():
+    """Old tuple unpacking fails loudly instead of returning a different shape."""
+    parsed = parse_artifact_ref("acr.io/app:v1")
+    with pytest.raises(FrozenInstanceError):
+        parsed.tag = "v2"
+    with pytest.raises(TypeError):
+        _registry, _repository, _reference = parsed
+    with pytest.raises(ValueError, match="neither"):
+        _ = ArtifactReference("acr.io", "app", None, None).reference
+
+
+@pytest.mark.parametrize("digest", [SHA256, SHA512])
+def test_blob_reference_round_trips(digest):
+    """Blob references keep ports and nested repositories."""
+    value = f"localhost:5000/team/app@{digest}"
+    assert parse_blob_ref(value) == BlobReference("localhost:5000", "team/app", digest)
+    assert str(parse_blob_ref(value)) == value
+
+
+@pytest.mark.parametrize("suffix", ["", ":v1", f":v1@{SHA256}", "@sha256:abc", "@sha384:" + "a" * 96])
+def test_blob_reference_requires_a_supported_digest_and_no_tag(suffix):
+    """A blob is never selected by a tag or by a defaulted value."""
+    with pytest.raises(ReferenceValidationError) as caught:
+        parse_blob_ref("acr.io/app" + suffix)
+    assert "acr.io" not in str(caught.value)
+
+
+def test_blob_reference_conformance_optout_still_requires_a_digest():
+    """The opt-out permits an invalid digest, not a different kind of target."""
+    assert parse_blob_ref("acr.io/app@sha256:abc", strict=False).digest == "sha256:abc"
+    for value in ("acr.io/app", "acr.io/app:v1", "acr.io/app@"):
+        with pytest.raises(ReferenceValidationError):
+            parse_blob_ref(value, strict=False)
+
+
+def test_reject_tag_and_digest_names_only_the_operation():
+    """Only the combined form is ambiguous for a write or delete."""
+    for suffix in ("", ":v1", f"@{SHA256}"):
+        reject_tag_and_digest(parse_artifact_ref("acr.io/app" + suffix), "manifest put")
+    with pytest.raises(ReferenceValidationError, match="^manifest put accepts a tag or a digest, not both$"):
+        reject_tag_and_digest(parse_artifact_ref(f"acr.io/app:v1@{SHA256}"), "manifest put")
+
+
+def test_image_parser_warns_its_caller_once_and_uses_the_pinned_digest():
+    """The deprecated tuple parser names its replacement and no longer corrupts the repository."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert parse_image_ref(f"acr.io/app:v1@{SHA256}") == ("acr.io", "app", SHA256)
+    assert [(item.category, item.filename) for item in caught] == [(DeprecationWarning, __file__)]
+    assert str(caught[0].message) == (
+        "parse_image_ref is deprecated in 0.2 and will be removed in 0.3; use parse_artifact_ref"
+    )
 
 
 # ===========================================================================

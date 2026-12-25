@@ -394,7 +394,8 @@ def delete_manifest(
 ```
 
 Deletes the manifest identified by digest. Per the OCI Distribution Spec,
-deletion must be by digest, not by tag.
+every tag pointing to that manifest stops resolving. To delete by tag, use
+[`delete_tag`](tags.md#delete_tag).
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|

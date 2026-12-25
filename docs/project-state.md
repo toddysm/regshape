@@ -590,9 +590,8 @@ Identical repeated targets execute once; different raw values fail with a
 generic usage error before credentials or registry requests.
 
 The shared [option helper](../src/regshape/cli/options.py) preserves existing
-command parameter names, result schemas and operation semantics. The additive
-`parse_artifact_ref` entry point preserves the old
-`parse_image_ref(image_ref=...)` interface and parser grammar.
+command parameter names, result schemas and operation semantics. #88 later made
+`parse_artifact_ref` return a typed reference and deprecated `parse_image_ref`.
 Docker's local-image `--image / -i`, layout layer `--index / -i`, destination
 option names, and blob split target flags remain unchanged.
 
