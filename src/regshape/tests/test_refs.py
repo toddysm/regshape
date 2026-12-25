@@ -311,6 +311,13 @@ def test_combined_reference_rejects_a_malformed_part_without_echoing_it(suffix):
     assert str(lenient) == "acr.io/app" + suffix and lenient.repository == "app"
 
 
+@pytest.mark.parametrize("digest", ["", "sha256", "SHA512"])
+def test_digest_without_a_value_is_malformed_rather_than_unsafe(digest):
+    """A truncated digest-only reference is a typing error, like a truncated pin."""
+    with pytest.raises(ReferenceValidationError):
+        parse_artifact_ref("acr.io/app@" + digest)
+
+
 @pytest.mark.parametrize("path", ["app:v1:bad", "app:v1/extra", "a:1/app:v1"])
 def test_digest_reference_rejects_a_second_tag_separator(path):
     """A leftover colon is never sent as part of a repository or accepted for a blob."""
@@ -323,11 +330,12 @@ def test_digest_reference_rejects_a_second_tag_separator(path):
 
 @pytest.mark.parametrize("value", [
     "synthetic-user:synthetic-secret@", "synthetic-user:synthetic-secret@sha256",
-    "https://synthetic-user:synthetic-secret@sha256", "acr.io/app@", "acr.io/app@sha256",
+    "https://synthetic-user:synthetic-secret@sha256", "acr.io/app:v1@synthetic-user:synthetic-secret@sha256",
+    "acr.io/app@synthetic-user:synthetic-secret@", "synthetic-user:synthetic-secret@acr.io/app:v1@sha256",
     "acr.io/synthetic-user:synthetic-secret@registry", "synthetic-user:synthetic-secret@SHA384",
 ])
-def test_truncated_digest_without_a_safe_tagged_target_stays_unsafe(value):
-    """Reclassifying truncated pins neither echoes credentials nor changes single-qualifier errors."""
+def test_truncated_digest_without_a_safe_target_stays_unsafe(value):
+    """Reclassifying truncated digests never makes possible credentials echoable."""
     with pytest.raises(UnsafeReferenceError) as caught:
         parse_artifact_ref(value)
     assert "synthetic" not in str(caught.value)

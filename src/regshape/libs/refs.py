@@ -189,27 +189,27 @@ def _split_reference(value: str) -> tuple[str, str, str | None, str | None]:
 
 
 def _reject_malformed_pin(value: str) -> None:
-    """Classify a tag followed by an empty or bare-algorithm digest as malformed, not unsafe.
+    """Classify an empty or bare-algorithm digest as malformed, not unsafe.
 
-    The safety guard alone would report a truncated ``repo:tag@sha256`` as URL-like
-    input. Only SHA-style algorithm names qualify: any other token could be a host
-    after user information, so it is left to the guard and never echoed.
+    The safety guard alone would report a truncated ``repo@sha256`` as URL-like
+    input. Callers may echo a malformed reference but never an unsafe one, so this
+    applies only to a single ``@`` after an otherwise safe target, and only to
+    SHA-style names: any other token could be a host after user information.
 
-    :raises ReferenceValidationError: For an otherwise safe tagged reference whose
-        digest is missing its value.
+    :raises ReferenceValidationError: For an otherwise safe reference whose digest
+        is missing its value.
     """
     if not isinstance(value, str):
         return
     target, marker, digest = value.rpartition("@")
-    if not marker or _BARE_ALGORITHM.fullmatch(digest) is None:
+    if not marker or "@" in target or _BARE_ALGORITHM.fullmatch(digest) is None:
         return
     try:
         reject_unsafe_reference(target)
-        tag = _split_reference(target)[2]
+        _split_reference(target)
     except ValueError:
         return
-    if tag is not None:
-        validate_digest(digest)
+    validate_digest(digest)
 
 
 def _validate_repository_separator(repository: str) -> None:
