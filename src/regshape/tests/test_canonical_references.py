@@ -425,7 +425,9 @@ def test_unusable_blob_target_is_a_usage_error_before_any_effect(
     command: str, target: list[str], message: str, tmp_path: Path, blob_registry: list[tuple[str, str]],
 ) -> None:
     """Every ambiguous or incomplete target exits 2 with no request, result or deprecation notice."""
-    result = invoke_blob(tmp_path, command, target)
+    with patch("regshape.cli.blob.RegistryClient") as client:
+        result = invoke_blob(tmp_path, command, target)
+    client.assert_not_called()  # Constructing the client is what resolves credentials.
     assert (result.exit_code, result.stdout, blob_registry) == (2, "", [])
     assert message in result.stderr and "Warning" not in result.stderr
 
