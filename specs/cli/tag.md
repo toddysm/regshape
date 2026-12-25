@@ -196,8 +196,15 @@ v2.0
 Delete a tag from a repository.
 
 > **Note:** The OCI Distribution Spec routes tag deletion through the manifest
-> endpoint (`DELETE /v2/<name>/manifests/<tag>`). Deleting a tag does **not**
-> delete the underlying manifest, which remains addressable by digest.
+> endpoint (`DELETE /v2/<name>/manifests/<tag>`). It defines only that the tag
+> stops resolving. Whether the manifest stays addressable by digest, and whether
+> tag deletion is supported at all, depends on the registry.
+
+Without a tag, `latest` is deleted, and this warning is printed on stderr:
+
+```text
+Warning: no tag given; using 'latest'.
+```
 
 #### Options
 
@@ -211,8 +218,8 @@ Delete a tag from a repository.
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag.
-2. Reject digest references (`@sha256:...`) with exit code 2 — deleting by
-   digest targets the manifest, not the tag.
+2. Reject digest references, including a tag combined with a digest, with exit
+   code 2 — deleting by digest targets the manifest, not the tag.
 3. Resolve credentials from the Docker credential store for the extracted
    registry.
 4. Issue `DELETE /v2/<name>/manifests/<tag>`.
@@ -224,7 +231,7 @@ Delete a tag from a repository.
 |---|---|
 | 0 | Tag deleted |
 | 1 | HTTP error (tag not found, auth failure, connection error) |
-| 2 | The target is a digest reference (use `manifest delete` instead) |
+| 2 | The target contains a digest (use `manifest delete` to delete by digest) |
 
 #### Examples
 

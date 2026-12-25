@@ -13,6 +13,7 @@
 """
 
 import json
+import os
 import sys
 from typing import Optional
 
@@ -79,6 +80,18 @@ def emit_error(reference: str, reason: str | BaseException, exit_code: int = 1) 
     except SystemExit as error:
         error.__context__ = None
         raise
+
+
+def emit_warning(message: str) -> None:
+    """Write one ``Warning:`` line to stderr without affecting stdout or the exit code.
+
+    The line is yellow only when stderr is a terminal and ``NO_COLOR`` is unset or
+    empty, so redirected diagnostics never contain control sequences.
+
+    :param message: Trusted fixed text; never include a user-supplied reference.
+    """
+    color = click.get_text_stream("stderr").isatty() and not os.environ.get("NO_COLOR")
+    click.echo(click.style(f"Warning: {message}", fg="yellow"), err=True, color=color)
 
 
 def reference_error_context(reference: str, error: BaseException, *, option: str) -> str:

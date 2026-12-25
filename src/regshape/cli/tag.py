@@ -62,6 +62,7 @@ def tag():
         "(e.g. registry/repo or registry/repo:tag). "
         "Any tag or digest suffix is ignored for list operations."
     ),
+    default_tag=False,
 )
 @click.option(
     "--n",
@@ -178,8 +179,8 @@ def delete(ctx, image_ref):
     ARTIFACT must be a tag reference (``registry/repo:tag``). Digest
     references, including a tag combined with a digest, are rejected with exit
     code 2 before credential lookup; to delete a manifest by digest
-    use ``manifest delete``.  Deleting a tag does **not** delete the
-    underlying manifest, which remains addressable by digest.  Credentials
+    use ``manifest delete``.  Whether the manifest stays addressable by
+    digest afterwards depends on the registry.  Credentials
     are resolved automatically from the credential store populated by
     ``auth login``.
     Credential-construction failures exit 1 through the formatted boundary.
