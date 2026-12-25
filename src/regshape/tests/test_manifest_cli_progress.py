@@ -1,6 +1,7 @@
 """Visible manifest frames and real command/library flows with synthetic HTTP and terminals."""
 
 import gzip
+import hashlib
 import io
 import json
 import logging
@@ -416,7 +417,7 @@ def test_large_index_has_live_frames_before_eof(runner: CliRunner) -> None:
         runner,
         console,
         response,
-        reference=f"registry.example.invalid/team/package@{DIGEST}",
+        reference=f"registry.example.invalid/team/package@sha256:{hashlib.sha256(payload).hexdigest()}",
     )
     assert result.exit_code == 0, result.exception
     frames = ["\n".join(frame) for frame in console.terminal.frames]

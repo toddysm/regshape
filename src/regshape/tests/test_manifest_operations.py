@@ -64,6 +64,63 @@ def _make_response(
 
 
 # ===========================================================================
+# Pinned digest reads
+# ===========================================================================
+
+EMPTY_DIGEST = "sha256:" + hashlib.sha256(b"{}").hexdigest()
+
+
+@pytest.mark.parametrize("algorithm", ["sha256", "sha512"])
+@pytest.mark.parametrize("observed", [False, True])
+@pytest.mark.parametrize("header", ["", "sha256:" + "a" * 64])
+def test_get_manifest_trusts_content_rather_than_the_reported_digest(algorithm, observed, header):
+    """Matching bytes succeed and other bytes fail, whatever the registry claims."""
+    client = _mock_client()
+    response = _make_response(200, digest=header)
+    response.content = b"{}"
+    response.encoding = "utf-8"
+    response.iter_content.return_value = iter([b"{", b"}"])
+    client.get.return_value = response
+    options = {"progress_callback": lambda _event: None} if observed else {}
+    matching = f"{algorithm}:{hashlib.new(algorithm, b'{}').hexdigest()}"
+    assert get_manifest(client, REPO, matching, **options)[2] == header
+
+    response.iter_content.return_value = iter([b"{", b"}"])
+    other = f"{algorithm}:{hashlib.new(algorithm, b'other').hexdigest()}"
+    with pytest.raises(ManifestError, match="^Manifest digest verification failed"):
+        get_manifest(client, REPO, other, **options)
+
+
+@pytest.mark.parametrize("reported", ["sha256:" + "a" * 64, "sha512:" + "a" * 128, "not-a-digest"])
+def test_head_manifest_rejects_any_other_reported_digest(reported):
+    """HEAD has no content, so an unconfirmed pin fails even when only the algorithm differs."""
+    client = _mock_client()
+    client.head.return_value = _make_response(200, digest=reported)
+    with pytest.raises(ManifestError, match="different manifest digest"):
+        head_manifest(client, REPO, EMPTY_DIGEST)
+    assert head_manifest(client, REPO, EMPTY_DIGEST, strict=False)[0] == reported
+    assert head_manifest(client, REPO, TAG)[0] == reported
+
+
+def test_head_manifest_returns_the_requested_digest_when_none_is_reported():
+    """An absent header is not a mismatch."""
+    client = _mock_client()
+    client.head.return_value = _make_response(200)
+    assert head_manifest(client, REPO, EMPTY_DIGEST)[0] == EMPTY_DIGEST
+
+
+@pytest.mark.parametrize("operation", [get_manifest, head_manifest])
+@pytest.mark.parametrize("reference", ["sha384:" + "b" * 96, "sha256:short"])
+def test_strict_reads_reject_an_unverifiable_digest_before_http(operation, reference):
+    """A pin that cannot be verified is an input error, not an unverified success."""
+    client = _mock_client()
+    with pytest.raises(ReferenceValidationError):
+        operation(client, REPO, reference)
+    client.get.assert_not_called()
+    client.head.assert_not_called()
+
+
+# ===========================================================================
 # get_manifest
 # ===========================================================================
 
@@ -86,7 +143,8 @@ def test_disabled_reporting_does_not_warn_about_manifest_digest_evidence(
     else:
         method = client.get if operation is get_manifest else client.head
         method.return_value = response
-        assert operation(client, REPO, reference)[-1 if operation is get_manifest else 0] == reference
+        result = operation(client, REPO, reference, strict=False)
+        assert result[-1 if operation is get_manifest else 0] == reference
     method.assert_called_once()
     assert method.call_args.args[0] == f"/v2/{REPO}/manifests/{reference}"
     assert caplog.records == []
@@ -217,9 +275,11 @@ class TestGetManifest:
 
     def test_digest_reference(self):
         client = _mock_client()
-        client.get.return_value = _make_response(200, digest=DIGEST)
-        _, _, dig = get_manifest(client, REPO, DIGEST, CONTENT_TYPE)
-        assert dig == DIGEST
+        response = _make_response(200, digest=EMPTY_DIGEST)
+        response.content = b"{}"
+        client.get.return_value = response
+        _, _, dig = get_manifest(client, REPO, EMPTY_DIGEST, CONTENT_TYPE)
+        assert dig == EMPTY_DIGEST
 
     def test_404_raises_manifest_error(self):
         client = _mock_client()
