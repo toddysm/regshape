@@ -113,8 +113,9 @@ GET. Observer errors propagate unchanged and disable further notifications.
 Transport/domain errors and interruption retain their existing exceptions;
 secondary cleanup/observer errors do not replace the primary failure. The fetch
 owns and closes its response, not the caller's client. `RECEIVED` means the body
-was consumed, decoded and closed; parsing, digest validation, storage and output
-are not performed by this operation. A `RECEIVED` callback can still raise, in
+was consumed, verified against a strict digest reference, decoded and closed. A
+mismatch raises before `RECEIVED`. Tag references and `strict=False` are not
+verified; parsing, storage and output are not performed by this operation. A `RECEIVED` callback can still raise, in
 which case no tuple is returned.
 
 Streamed request debug retains its existing schema: absent body preview and

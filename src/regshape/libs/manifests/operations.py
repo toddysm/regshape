@@ -115,8 +115,8 @@ def get_manifest(
     :param accept: ``Accept`` header override, sent verbatim (including empty
         strings). Omitted/``None`` uses :data:`DEFAULT_MANIFEST_ACCEPT`.
     :param progress_callback: Optional synchronous byte observer. Enables streaming
-        in 64 KiB reads; RECEIVED follows decoding and response cleanup, not
-        digest verification but not model validation or caller output. Omission
+        in 64 KiB reads; RECEIVED follows strict digest verification, decoding and
+        response cleanup, but not model validation or caller output. Omission
         retains buffered decoding.
     :param strict: Validate a digest reference before HTTP and verify the received
         content against it. ``False`` returns the response unverified, for
