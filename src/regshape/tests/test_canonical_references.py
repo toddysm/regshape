@@ -535,16 +535,14 @@ def test_missing_or_conflicting_push_destination_is_a_usage_error(
     assert message in result.stderr and "Warning" not in result.stderr
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="native layout snapshots require Linux or macOS")
 @pytest.mark.parametrize("group", ["layout", "docker"])
-def test_matching_push_destinations_are_one_target(
-    group: str, tmp_path: Path, requested: list[tuple[str, str]],
-) -> None:
-    """Identical values pass option checks, as with the older reference aliases."""
-    source = ["--image", "local:dev"] if group == "docker" else ["--path", str(tmp_path)]
-    target = f"{REPOSITORY}@{DIGEST}"
-    result = _runner().invoke(regshape, [group, "push", *source, "-a", target, "-d", target])
-    assert "Conflicting" not in result.stderr and result.stderr.count(DEST_WARNING) == 1
-    assert result.exit_code != 0 and requested == []
+def test_matching_push_destinations_publish_once(group: str, tmp_path: Path, pushed: list[str]) -> None:
+    """Identical values through both spellings are one target, as with the older reference aliases."""
+    target = f"{REPOSITORY}:v1"
+    result = push(tmp_path, group, ["-a", target, "-d", target])
+    assert result.exit_code == 0, result.output
+    assert pushed == ["/v2/team/app/manifests/v1"] and result.stderr.count(DEST_WARNING) == 1
 
 
 @pytest.mark.parametrize("group", ["layout", "docker"])
