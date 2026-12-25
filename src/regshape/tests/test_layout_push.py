@@ -352,7 +352,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:latest",
+            "--artifact", "registry.io/myrepo:latest",
         ])
         assert result.exit_code == 0, result.output
         assert "Push complete" in result.stderr
@@ -387,7 +387,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:latest",
+            "--artifact", "registry.io/myrepo:latest",
             "--json",
         ])
         assert result.exit_code == 0, result.output
@@ -402,7 +402,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:latest",
+            "--artifact", "registry.io/myrepo:latest",
             "--dry-run",
         ])
         assert result.exit_code == 0, result.output
@@ -426,7 +426,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:latest",
+            "--artifact", "registry.io/myrepo:latest",
             "--dry-run",
             "--json",
         ])
@@ -442,7 +442,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "nope",
+            "--artifact", "nope",
         ])
         assert result.exit_code != 0
 
@@ -456,7 +456,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:latest",
+            "--artifact", "registry.io/myrepo:latest",
         ])
         assert result.exit_code == 1
 
@@ -477,7 +477,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:latest",
+            "--artifact", "registry.io/myrepo:latest",
             "--force",
         ])
         assert result.exit_code == 0, result.output
@@ -502,7 +502,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:latest",
+            "--artifact", "registry.io/myrepo:latest",
             "--chunked",
             "--chunk-size", "1048576",
         ])
@@ -518,7 +518,7 @@ class TestPushCLI:
         result = _runner().invoke(regshape, [
             "layout", "push",
             "--path", str(layout_dir),
-            "--dest", "registry.io/myrepo:custom_tag",
+            "--artifact", "registry.io/myrepo:custom_tag",
             "--dry-run",
         ])
         assert result.exit_code != 0
@@ -538,7 +538,7 @@ def test_layout_push_chunked_against_strict_registry(tmp_path):
     ), StrictUploadRegistry() as registry:
         result = _runner().invoke(regshape, [
             "--insecure", "layout", "push", "--path", str(layout_dir),
-            "--dest", f"{registry.registry}/repo:latest", "--chunked", "--chunk-size", "16",
+            "--artifact", f"{registry.registry}/repo:latest", "--chunked", "--chunk-size", "16",
         ])
     assert result.exit_code == 0, result.output
     assert registry.violations == []

@@ -12,6 +12,7 @@ from regshape.libs.refs import parse_artifact_ref, parse_blob_ref
 _F = TypeVar("_F", bound=Callable[..., object])
 _R = TypeVar("_R")
 _DEFAULT_TAG_NOTICE = "Without a tag or digest, 'latest' is used with a warning."
+_DEFAULT_PUSH_TAG_NOTICE = "Without a tag, 'latest' is used with a warning."
 _LEGACY_NOTICE = (
     "Legacy --image-ref / -i: Deprecated in 0.2; use --artifact / -a. "
     "Retained for compatibility."
@@ -159,3 +160,43 @@ def blob_target_options(function: Callable[..., _R]) -> Callable[..., _R]:
         repo, digest = _resolve_blob_target(artifacts, repo, digest)
         return function(*args, repo=repo, digest=digest, **kwargs)
     return wrapper
+
+
+def push_destination_options(
+    *, default_tag: bool,
+) -> Callable[[Callable[..., _R]], Callable[..., _R]]:
+    """Declare one push destination as ``--artifact`` or the deprecated ``--dest``.
+
+    Apply directly below the command decorator, so a missing or conflicting
+    destination fails before Docker, layout, credential or registry access. The
+    destination's own syntax is still checked by the command.
+
+    :param default_tag: Warn when the destination has no tag and the command uses
+        ``latest``. Layout push passes ``False``: it keeps the layout's own tag.
+    :returns: Decorator passing the destination to the command as ``dest``.
+    """
+    def decorate(function: Callable[..., _R]) -> Callable[..., _R]:
+        """Add both options while preserving the command's result."""
+        @click.option("--artifact", "-a", "artifacts", multiple=True, metavar="ARTIFACT",
+                      help="Destination with embedded registry (registry/repo or registry/repo:tag)."
+                      + (f" {_DEFAULT_PUSH_TAG_NOTICE}" if default_tag else
+                         " Without a tag, the tag recorded in the layout is used."))
+        @click.option("--dest", "-d", "destinations", multiple=True, metavar="ARTIFACT",
+                      help="Deprecated in 0.2, removed in 0.3; use --artifact.")
+        @wraps(function)
+        def wrapper(
+            *args: Any, artifacts: tuple[str, ...], destinations: tuple[str, ...], **kwargs: Any,
+        ) -> _R:
+            """Accept matching repeats of either spelling, then run the unchanged command."""
+            values = artifacts + destinations
+            if not values:
+                raise click.UsageError("Missing option '--artifact' / '-a'.")
+            if any(value != values[0] for value in values):
+                raise click.UsageError(_CONFLICT)
+            if destinations:
+                emit_warning("--dest is deprecated in 0.2 and will be removed in 0.3; use --artifact.")
+            if default_tag:
+                _warn_defaulted_tag(values[0])
+            return function(*args, dest=values[0], **kwargs)
+        return wrapper
+    return decorate

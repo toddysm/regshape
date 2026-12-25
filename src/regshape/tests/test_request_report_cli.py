@@ -180,14 +180,14 @@ def test_push_leaves_log_equivalent_report_without_changing_results(
     elif command == "layout":
         layout = tmp_path / "layout"
         write_layout(layout, root, objects, root_type=OCI_IMAGE_MANIFEST)
-        args = ["layout", "push", "--path", str(layout), "--dest", SOURCE, "--json", "--no-progress"]
+        args = ["layout", "push", "--path", str(layout), "--artifact", SOURCE, "--json", "--no-progress"]
     else:
         def export(image, output, **kwargs):
             """Replace only the local Docker export, leaving registry push entirely real."""
             network.now += 13
             write_layout(output, root, objects, root_type=OCI_IMAGE_MANIFEST)
         monkeypatch.setattr("regshape.libs.docker.operations.export_image", export)
-        args = ["docker", "push", "-i", "local:latest", "--dest", SOURCE, "--json", "--no-progress"]
+        args = ["docker", "push", "-i", "local:latest", "--artifact", SOURCE, "--json", "--no-progress"]
     log = tmp_path / "requests.log"
     log.write_text("existing\n")
     if requested:
@@ -260,14 +260,14 @@ def test_transfer_errors_remain_visible_with_and_without_report(
     elif command == "layout":
         layout = tmp_path / "layout"
         write_layout(layout, root, objects, root_type=OCI_IMAGE_MANIFEST)
-        args = ["layout", "push", "--path", str(layout), "--dest", SOURCE, "--no-progress"]
+        args = ["layout", "push", "--path", str(layout), "--artifact", SOURCE, "--no-progress"]
     else:
         def export(image, output, **kwargs):
             """Keep Docker preparation local while exercising the real registry error path."""
             write_layout(output, root, objects, root_type=OCI_IMAGE_MANIFEST)
 
         monkeypatch.setattr("regshape.libs.docker.operations.export_image", export)
-        args = ["docker", "push", "-i", "local:latest", "--dest", SOURCE, "--no-progress"]
+        args = ["docker", "push", "-i", "local:latest", "--artifact", SOURCE, "--no-progress"]
     if requested:
         args += ["--request-report"]
     else:
@@ -445,7 +445,7 @@ def test_dry_run_gets_library_owned_empty_report_without_a_client(tmp_path, monk
 
     monkeypatch.setattr("regshape.cli.layout.RegistryClient", forbidden)
     result = runner.invoke(regshape, [
-        "layout", "push", "--path", str(layout), "--dest", SOURCE, "--dry-run",
+        "layout", "push", "--path", str(layout), "--artifact", SOURCE, "--dry-run",
         "--json", "--telemetry-format", "json", "--request-report",
     ])
     assert result.exit_code == 0, result.stderr
@@ -804,7 +804,7 @@ def test_invalid_destination_precedes_unavailable_report_storage(monkeypatch, ru
         raise AssertionError("invalid input acquired report storage")
 
     monkeypatch.setattr("regshape.cli.request_report.RequestReportCollector", unavailable)
-    args = [command, "push", "--dest", "registry.example:/repo"]
+    args = [command, "push", "--artifact", "registry.example:/repo"]
     args += ["--path", str(tmp_path)] if command == "layout" else ["--image", "unused"]
     result = runner.invoke(regshape, [*args, "--request-report"])
     assert result.exit_code == (2 if command == "layout" else 1)
@@ -881,7 +881,7 @@ def test_layout_source_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_path
     monkeypatch.setattr("regshape.libs.transport.client.resolve_auth_credentials", forbidden)
     result = runner.invoke(regshape, [
         "--log-file", str(log), "layout", "push", "--path", str(layout),
-        "--dest", SOURCE, "--dry-run", "--json", "--request-report",
+        "--artifact", SOURCE, "--dry-run", "--json", "--request-report",
     ])
     assert result.exit_code == 2 and not result.stdout
     assert "--log-file" in result.stderr

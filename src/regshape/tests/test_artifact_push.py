@@ -193,7 +193,7 @@ def test_pull_push_command_round_trip(
             _client(), "source", "moving" if tagged else address(root, algorithm), source,
             output_format=ArtifactFormat.OCI_TAR_GZIP if archive else ArtifactFormat.OCI,
         )
-        command = ["layout", "push", "--path", str(source), "--dest", "registry.example/dest", "--json"]
+        command = ["layout", "push", "--path", str(source), "--artifact", "registry.example/dest", "--json"]
         if chunked:
             command += ["--chunked", "--chunk-size", "13"]
         credentials.reset_mock()
@@ -247,7 +247,7 @@ def test_local_damage_precedes_all_credentials_and_network(tmp_path: Path, damag
         patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
         patch("regshape.libs.decorators.call_details.requests.request") as network,
     ):
-        command = ["layout", "push", "--path", str(source), "--dest", "registry.example/dest", "--json"]
+        command = ["layout", "push", "--path", str(source), "--artifact", "registry.example/dest", "--json"]
         result = _runner().invoke(regshape, command + (["--dry-run"] if dry else []))
     assert result.exit_code == 1
     assert not result.stdout
@@ -282,7 +282,7 @@ def test_invalid_destinations_precede_client(tmp_path: Path, destination: str, d
     source, _, _ = _local(tmp_path)
     with patch("regshape.cli.layout.RegistryClient") as client:
         result = _runner().invoke(regshape, [
-            "layout", "push", "--path", str(source), "--dest", destination,
+            "layout", "push", "--path", str(source), "--artifact", destination,
             *(["--dry-run"] if dry else []),
         ])
     assert result.exit_code == 2
@@ -332,7 +332,7 @@ def test_destination_empty_port_commands_precede_credentials(
             ["layout", "push", "--path", str(tmp_path)]
         )
         result = _runner().invoke(regshape, [
-            *args, "--dest", destination, "--no-progress",
+            *args, "--artifact", destination, "--no-progress",
             *(["--dry-run"] if command == "dry-run" else []),
         ])
     assert result.exit_code == (1 if command == "docker" else 2)
@@ -472,7 +472,7 @@ def test_cli_limit_types_precede_client(tmp_path: Path, name: str) -> None:
     source, _, _ = _local(tmp_path)
     with patch("regshape.cli.layout.RegistryClient") as client:
         result = _runner().invoke(regshape, [
-            "layout", "push", "--path", str(source), "--dest", "registry.example/dest",
+            "layout", "push", "--path", str(source), "--artifact", "registry.example/dest",
             "--" + name, "0",
         ])
     assert result.exit_code == 2
@@ -485,7 +485,7 @@ def test_manifest_limit_used_by_real_and_dry_run(tmp_path: Path, dry: bool) -> N
     source, _, _ = _local(tmp_path)
     with patch("regshape.cli.layout.RegistryClient") as client:
         result = _runner().invoke(regshape, [
-            "layout", "push", "--path", str(source), "--dest", "registry.example/dest",
+            "layout", "push", "--path", str(source), "--artifact", "registry.example/dest",
             "--max-manifest-bytes", "1", *(["--dry-run"] if dry else []),
         ])
     assert result.exit_code == 1
@@ -502,7 +502,7 @@ def test_unsupported_platform_guard(tmp_path: Path) -> None:
     ):
         for dry in (False, True):
             result = _runner().invoke(regshape, [
-                "layout", "push", "--path", str(source), "--dest", "registry.example/dest",
+                "layout", "push", "--path", str(source), "--artifact", "registry.example/dest",
                 "--telemetry-verbosity", "0",
                 *(["--dry-run"] if dry else []),
             ])
@@ -605,7 +605,7 @@ def test_archive_cli_limits_precede_credentials(tmp_path: Path, name: str, dry: 
         pull_artifact(_client(), "source", "moving", source, output_format=ArtifactFormat.OCI_TAR_GZIP)
     with patch("regshape.cli.layout.RegistryClient") as client:
         result = _runner().invoke(regshape, [
-            "layout", "push", "--path", str(source), "--dest", "registry.example/dest",
+            "layout", "push", "--path", str(source), "--artifact", "registry.example/dest",
             "--" + name, "1", *(["--dry-run"] if dry else []),
         ])
     assert result.exit_code == 1 and name.replace("-", "_") in result.stderr
@@ -624,7 +624,7 @@ def test_invalid_annotation_command_override_has_no_client(tmp_path: Path, dry: 
         patch("regshape.libs.transport.client.resolve_auth_credentials") as credentials,
     ):
         result = _runner().invoke(regshape, [
-            "layout", "push", "--path", str(source), "--dest", "registry.example/dest:valid",
+            "layout", "push", "--path", str(source), "--artifact", "registry.example/dest:valid",
             *(["--dry-run"] if dry else []),
         ])
     assert result.exit_code == 1
@@ -647,7 +647,7 @@ def test_docker_command_real_conversion_and_push(chunked: bool, tag: str | None)
         docker.from_env.return_value.images.get.return_value.save.return_value = iter([tar_bytes])
         result = _runner().invoke(regshape, [
             "docker", "push", "--image", "testimage:latest",
-            "--dest", "registry.example/dest" + (f":{tag}" if tag else ""),
+            "--artifact", "registry.example/dest" + (f":{tag}" if tag else ""),
             "--json", *(["--chunked", "--chunk-size", "13"] if chunked else []),
         ])
     assert result.exit_code == 0, (result.output, result.exception)
