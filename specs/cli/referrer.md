@@ -45,7 +45,7 @@ access. `--artifact-type` remains an independent filter. See the
 |---|---|---|
 | `list` | `registry/repo:tag` | Resolve the tag using `Docker-Content-Digest` |
 | `list` | `registry/repo@sha256:...`, `registry/repo@sha512:...` | Use the digest directly |
-| `list` | `registry/repo` | Resolve the default tag, `latest` |
+| `list` | `registry/repo` | Resolve the default tag, `latest`, and warn on stderr |
 
 > **Authentication:** Run `regshape auth login` before using referrer commands
 > against authenticated registries. Credentials are resolved automatically

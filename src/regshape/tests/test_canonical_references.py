@@ -7,8 +7,10 @@ use of the deprecated tuple parser is an error throughout this module.
 import hashlib
 import inspect
 import json
+import shutil
+import sys
 from collections.abc import Callable, Iterator
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -18,8 +20,9 @@ import requests
 from click.testing import CliRunner, Result
 from urllib3 import HTTPResponse
 
+from regshape.cli.formatting import emit_warning
 from regshape.cli.main import regshape
-from regshape.libs.models.mediatype import OCI_IMAGE_MANIFEST
+from regshape.libs.models.mediatype import OCI_IMAGE_INDEX, OCI_IMAGE_MANIFEST
 
 pytestmark = pytest.mark.filterwarnings("error:parse_image_ref is deprecated:DeprecationWarning")
 REPOSITORY = "registry.example.invalid:5000/team/app"
@@ -163,18 +166,25 @@ def test_tag_list_ignores_the_whole_suffix(tmp_path: Path, requested: list[tuple
 
 @pytest.fixture
 def manifest_body(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[bytes]:
-    """Serve one valid manifest and its true digest for every request."""
+    """Serve one complete artifact with an empty config and no referrers."""
     monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    config = b"{}"
     body = json.dumps({
-        "schemaVersion": 2, "mediaType": OCI_IMAGE_MANIFEST,
-        "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": DIGEST, "size": 2}, "layers": [],
+        "schemaVersion": 2, "mediaType": OCI_IMAGE_MANIFEST, "layers": [], "config": {
+            "mediaType": "application/vnd.oci.empty.v1+json", "size": len(config),
+            "digest": "sha256:" + hashlib.sha256(config).hexdigest(),
+        },
     }).encode()
+    referrers = json.dumps({"schemaVersion": 2, "mediaType": OCI_IMAGE_INDEX, "manifests": []}).encode()
 
     def send(_adapter: object, request: requests.PreparedRequest, **_kwargs: object) -> requests.Response:
-        """Return the same content whichever digest was requested."""
-        return respond(request, 200, body, {
-            "Content-Type": OCI_IMAGE_MANIFEST, "Content-Length": str(len(body)),
-            "Docker-Content-Digest": "sha256:" + hashlib.sha256(body).hexdigest(),
+        """Return the same content for an endpoint whichever digest was requested."""
+        content, media_type = {
+            "blobs": (config, "application/octet-stream"), "referrers": (referrers, OCI_IMAGE_INDEX),
+        }.get(urlsplit(str(request.url)).path.split("/")[-2], (body, OCI_IMAGE_MANIFEST))
+        return respond(request, 200, content, {
+            "Content-Type": media_type, "Content-Length": str(len(content)),
+            "Docker-Content-Digest": "sha256:" + hashlib.sha256(content).hexdigest(),
         })
 
     with patch("requests.adapters.HTTPAdapter.send", send):
@@ -211,3 +221,123 @@ def test_manifest_reads_reject_a_malformed_digest_before_any_request(
     """A digest that cannot be verified is a usage error."""
     result = invoke(tmp_path, ("manifest", command), f"{REPOSITORY}@{digest}")
     assert (result.exit_code, result.stdout, requested) == (2, "", [])
+
+
+DEFAULTED = "Warning: no tag given; using 'latest'.\n"
+DEFAULTS_TAG = [*READS, ("manifest", "put"), ("tag", "delete")]
+
+
+@pytest.mark.parametrize("command", DEFAULTS_TAG)
+def test_missing_tag_warns_once_and_changes_nothing_else(
+    command: tuple[str, str], tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A defaulted tag differs from an explicit latest only by one plain stderr line."""
+    root = tmp_path.resolve()
+    defaulted = invoke(root, command, REPOSITORY)
+    requests_seen = list(requested)
+    requested.clear()
+    explicit = invoke(root, command, f"{REPOSITORY}:latest")
+    assert defaulted.stderr.count(DEFAULTED) == 1 and "\x1b" not in defaulted.stderr
+    assert "no tag given" not in explicit.stderr
+    assert (defaulted.exit_code, defaulted.stdout) == (explicit.exit_code, explicit.stdout)
+    assert requests_seen and requests_seen == requested
+
+
+@pytest.mark.parametrize("command", DEFAULTS_TAG)
+@pytest.mark.parametrize("suffix", [":v1", f"@{DIGEST}", f":v1@{DIGEST}"])
+def test_named_target_never_warns(
+    command: tuple[str, str], suffix: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A tag, a digest or both leaves nothing to default."""
+    assert "no tag given" not in invoke(tmp_path.resolve(), command, REPOSITORY + suffix).stderr
+
+
+@pytest.mark.parametrize("command", [("tag", "list"), ("manifest", "delete")])
+def test_commands_that_never_default_a_tag_do_not_warn(
+    command: tuple[str, str], tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A repository listing needs no tag, and a manifest delete requires a digest."""
+    assert "no tag given" not in invoke(tmp_path, command, REPOSITORY).stderr
+
+
+@pytest.mark.parametrize("arguments", [["info"], ["descriptor"], ["get"], ["get", "--raw"]])
+def test_missing_tag_leaves_successful_output_byte_identical(arguments: list[str], manifest_body: bytes) -> None:
+    """Pipelines reading stdout cannot observe the warning."""
+    command = ["manifest", *arguments, "--artifact"]
+    defaulted = _runner().invoke(regshape, [*command, REPOSITORY])
+    explicit = _runner().invoke(regshape, [*command, f"{REPOSITORY}:latest"])
+    assert defaulted.exit_code == explicit.exit_code == 0
+    assert defaulted.stdout_bytes == explicit.stdout_bytes and defaulted.stdout
+    assert defaulted.stderr.count(DEFAULTED) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="native verified downloads require Linux or macOS")
+@pytest.mark.parametrize("arguments,output", [
+    (["artifact", "inspect"], None), (["artifact", "pull"], "layout"),
+    (["config", "get"], "config"), (["referrer", "list"], None),
+])
+def test_missing_tag_leaves_successful_json_byte_identical(
+    arguments: list[str], output: str | None, manifest_body: bytes, tmp_path: Path,
+) -> None:
+    """A completed --json result is unchanged, with the warning kept on stderr."""
+    results = []
+    for reference in (REPOSITORY, f"{REPOSITORY}:latest"):
+        target = tmp_path.resolve() / (output or "unused")
+        extra = ["--output", str(target)] if output else []
+        results.append(_runner().invoke(regshape, [*arguments, "--artifact", reference, "--json", *extra]))
+        if target.is_dir():
+            shutil.rmtree(target)
+        target.unlink(missing_ok=True)
+    defaulted, explicit = results
+    assert defaulted.exit_code == explicit.exit_code == 0, defaulted.output + explicit.output
+    assert defaulted.stdout_bytes == explicit.stdout_bytes
+    json.loads(defaulted.stdout)
+    assert defaulted.stderr.count(DEFAULTED) == 1 and "no tag given" not in explicit.stderr
+
+
+def test_shell_completion_does_not_warn(capsys: pytest.CaptureFixture[str]) -> None:
+    """Resilient parsing collects options without running a command, so it stays silent."""
+    command = regshape.commands["manifest"].commands["get"]
+    command.make_context("get", ["--artifact", REPOSITORY], resilient_parsing=True)
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "")
+
+
+@pytest.mark.parametrize("reference", ["app", "https://user:secret@registry.example.invalid/app"])
+def test_unusable_reference_keeps_only_the_command_error(
+    reference: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """The warning check neither hides nor repeats a parse failure."""
+    result = invoke(tmp_path, ("manifest", "get"), reference)
+    assert result.exit_code == 1 and result.stderr.count("Error") == 1
+    assert "Warning" not in result.stderr and "secret" not in result.stderr
+
+
+class Terminal(StringIO):
+    """Capture stderr while reporting whether it is an interactive terminal."""
+
+    def __init__(self, interactive: bool) -> None:
+        """Start empty with a fixed terminal state."""
+        super().__init__()
+        self.interactive = interactive
+
+    def isatty(self) -> bool:
+        """Report the configured terminal state."""
+        return self.interactive
+
+
+@pytest.mark.parametrize("interactive,no_color,colored", [
+    (True, None, True), (True, "", True), (True, "1", False), (False, None, False),
+])
+def test_warning_is_yellow_only_on_a_color_terminal(
+    interactive: bool, no_color: str | None, colored: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Redirected or NO_COLOR stderr receives the same text without control sequences."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    if no_color is not None:
+        monkeypatch.setenv("NO_COLOR", no_color)
+    stream = Terminal(interactive)
+    monkeypatch.setattr("sys.stderr", stream)
+    emit_warning("fixed text.")
+    expected = "Warning: fixed text."
+    assert stream.getvalue() == (f"\x1b[33m{expected}\x1b[0m\n" if colored else f"{expected}\n")
