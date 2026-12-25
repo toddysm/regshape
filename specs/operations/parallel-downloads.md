@@ -224,8 +224,8 @@ Shared references reused: 0
 ```
 
 ```text
-$ regshape blob get --repo registry.example/team/app \
-    --digest sha256:facb58ac139bf9fc0e1f8b1f147003236b1b69e84f3a4c94166fa66f18f89932 \
+$ regshape blob get \
+    --artifact registry.example/team/app@sha256:facb58ac139bf9fc0e1f8b1f147003236b1b69e84f3a4c94166fa66f18f89932 \
     --output ./layer.bin --concurrency 4 --ranges-per-blob 2 --range-size 8388608
 ```
 

@@ -350,7 +350,7 @@ regshape layout validate --path ./my-image
 After validation, publish a single-manifest layout to a registry:
 
 ```bash
-regshape layout push --path ./my-image --dest registry.example.com/team/example:v1
+regshape layout push --path ./my-image --artifact registry.example.com/team/example:v1
 ```
 
 On interactive stderr, preparation is followed by one live row per unique

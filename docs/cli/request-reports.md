@@ -74,7 +74,7 @@ regshape --log-file requests.jsonl artifact pull \
 regshape layout push -p ./app-layout -d registry.example/team/app:latest \
   --chunked --request-report --telemetry-format json
 
-regshape docker push --image app:latest --dest registry.example/team/app:latest \
+regshape docker push --image app:latest --artifact registry.example/team/app:latest \
   --request-report --time-methods --time-scenarios --metrics --debug-calls
 ```
 

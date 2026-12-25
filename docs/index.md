@@ -59,6 +59,7 @@ to build your own tools. The CLI tool is built on top of the libraries and uses
 - [Manifest defaults and tag-to-digest resolution](library/manifests.md) (unreleased 0.2 development API)
 - [Registry ping SDK and authentication-required results](library/ping.md) (unreleased 0.2 development API)
 - [Manifest receive observations](library/transfer-progress.md#manifest-receive-observations)
+- [Canonical references and migration to 0.2](guides/canonical-references.md)
 - [Artifact options and legacy-flag migration](guides/artifact-options.md)
 - [Implemented capabilities and remaining work](project-state.md)
 

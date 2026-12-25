@@ -34,7 +34,7 @@ REPO='registry.example.com/team/package'
 DIGEST='sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03'
 
 regshape artifact pull -a "$ARTIFACT" -o ./package-layout
-regshape blob get --repo "$REPO" --digest "$DIGEST" --output ./layer.blob
+regshape blob get --artifact "$REPO@$DIGEST" --output ./layer.blob
 ```
 
 Default **C=4** means at most four simultaneous physical HTTP requests in this
@@ -60,7 +60,7 @@ throttling than earlier serial downloads.
 regshape artifact pull -a "$ARTIFACT" -o ./ranged-layout \
   --concurrency 4 --ranges-per-blob 2 --range-size 8388608
 
-regshape blob get --repo "$REPO" --digest "$DIGEST" --output ./ranged.blob \
+regshape blob get --artifact "$REPO@$DIGEST" --output ./ranged.blob \
   --concurrency 4 --ranges-per-blob 2 --range-size 8388608
 ```
 
@@ -117,11 +117,11 @@ For artifact output, also budget the separate
 ```bash
 # Serialize on the modern pooled transport; retain its retries and observations.
 regshape artifact pull -a "$ARTIFACT" -o ./serial-layout --sequential
-regshape blob get --repo "$REPO" --digest "$DIGEST" --sequential
+regshape blob get --artifact "$REPO@$DIGEST" --sequential
 
 # Genuine compatibility rollback to the original borrowed-client transport.
 regshape artifact pull -a "$ARTIFACT" -o ./legacy-layout --legacy-transport
-regshape blob get --repo "$REPO" --digest "$DIGEST" --legacy-transport
+regshape blob get --artifact "$REPO@$DIGEST" --legacy-transport
 ```
 
 `--sequential` selects pooled C=W=1. It conflicts with explicitly supplied
@@ -202,11 +202,11 @@ does not print this CLI warning.
 ```bash
 regshape artifact pull -a "$ARTIFACT" -o ./retry-layout \
   --sequential --download-retries 5
-regshape blob get --repo "$REPO" --digest "$DIGEST" \
+regshape blob get --artifact "$REPO@$DIGEST" \
   --concurrency 2 --ranges-per-blob 1 --download-retries 5
 
 # Deliberately disable pooled transport retries, not integrity checks.
-regshape blob get --repo "$REPO" --digest "$DIGEST" --download-retries 0
+regshape blob get --artifact "$REPO@$DIGEST" --download-retries 0
 ```
 
 `blob get` adds a throttling diagnostic identifying `--download-retries`,
