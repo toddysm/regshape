@@ -22,6 +22,7 @@ from regshape.libs.errors import ReferenceValidationError, UnsafeReferenceError
 
 _DIGEST = re.compile(r"(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})")
 _TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_BARE_ALGORITHM = re.compile(r"(?:sha[0-9]{1,3})?", re.IGNORECASE)
 _DEFAULT_TAG = "latest"
 
 
@@ -191,7 +192,8 @@ def _reject_malformed_pin(value: str) -> None:
     """Classify a tag followed by an empty or bare-algorithm digest as malformed, not unsafe.
 
     The safety guard alone would report a truncated ``repo:tag@sha256`` as URL-like
-    input. Everything else, including possible user information, is left to it.
+    input. Only SHA-style algorithm names qualify: any other token could be a host
+    after user information, so it is left to the guard and never echoed.
 
     :raises ReferenceValidationError: For an otherwise safe tagged reference whose
         digest is missing its value.
@@ -199,7 +201,7 @@ def _reject_malformed_pin(value: str) -> None:
     if not isinstance(value, str):
         return
     target, marker, digest = value.rpartition("@")
-    if not marker or digest not in ("", "sha256", "sha512"):
+    if not marker or _BARE_ALGORITHM.fullmatch(digest) is None:
         return
     try:
         reject_unsafe_reference(target)
