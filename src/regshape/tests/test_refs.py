@@ -314,8 +314,11 @@ def test_combined_reference_rejects_a_malformed_part_without_echoing_it(suffix):
 @pytest.mark.parametrize("digest", ["", "sha256", "SHA512"])
 def test_digest_without_a_value_is_malformed_rather_than_unsafe(digest):
     """A truncated digest-only reference is a typing error, like a truncated pin."""
-    with pytest.raises(ReferenceValidationError):
-        parse_artifact_ref("acr.io/app@" + digest)
+    for parser in (parse_artifact_ref, parse_blob_ref):
+        with pytest.raises(ReferenceValidationError):
+            parser("acr.io/app@" + digest)
+        with pytest.raises(UnsafeReferenceError):
+            parser("synthetic-user:synthetic-secret@" + digest)
 
 
 @pytest.mark.parametrize("path", ["app:v1:bad", "app:v1/extra", "a:1/app:v1"])

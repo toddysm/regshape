@@ -328,6 +328,7 @@ def parse_blob_ref(value: str, *, strict: bool = True) -> BlobReference:
     :raises ValueError: If the registry or repository cannot be determined.
     """
     if strict:
+        _reject_malformed_pin(value)
         reject_unsafe_reference(value)
     registry, repository, tag, digest = _split_reference(value)
     if tag is not None or not digest:
