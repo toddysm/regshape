@@ -60,7 +60,7 @@ def test_head_request_failure_does_not_survive_in_cli_exit_context(runner):
         patch("regshape.cli.blob.RegistryClient"),
         patch("regshape.cli.blob.head_blob", side_effect=raw),
     ):
-        result = runner.invoke(regshape, ["blob", "head", "--repo", REPO, "--digest", DIGEST])
+        result = runner.invoke(regshape, ["blob", "head", "--artifact", f"{REPO}@{DIGEST}"])
     assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
     assert result.exception.__cause__ is result.exception.__context__ is None
     assert "connection error" in result.stderr and "canary" not in result.stderr
@@ -100,8 +100,8 @@ def test_upload_404_actual_diagnostics_hide_session_and_echoed_urls(runner, tmp_
         patch("requests.adapters.HTTPAdapter.send", side_effect=send),
     ):
         result = runner.invoke(regshape, [
-            "--log-file", str(log), "blob", "upload", "--repo", REPO,
-            "--digest", DIGEST, "--file", str(source), "--no-progress",
+            "--log-file", str(log), "blob", "upload", "--artifact", f"{REPO}@{DIGEST}",
+            "--file", str(source), "--no-progress",
             "--debug-calls", "--telemetry-format", output_format, "--request-report",
         ])
     assert result.exit_code == 1 and not result.stdout
@@ -113,6 +113,12 @@ def test_upload_404_actual_diagnostics_hide_session_and_echoed_urls(runner, tmp_
         events = [json.loads(line) for line in log.read_text().splitlines() if line.startswith("{")]
         assert len([event for event in events if event["type"] == "debug_call"]) == 2
         assert any(event["type"] == "request_report" for event in events)
+
+
+SPLIT_WARNING = (
+    "Warning: --repo and --digest are deprecated in 0.2 and will be removed in 0.4; "
+    "use --artifact registry/repository@digest.\n"
+)
 
 
 @pytest.mark.parametrize("command", ["head", "get", "delete", "upload", "mount"])
@@ -130,7 +136,7 @@ def test_blob_commands_share_plain_repository_errors(runner, tmp_path, command, 
     with patch("regshape.cli.blob.RegistryClient") as client:
         result = runner.invoke(regshape, arguments)
     assert result.exit_code == 1 and not result.stdout
-    assert result.stderr == (
+    assert result.stderr == SPLIT_WARNING + (
         f"Error [{reference}]: Repository must be a plain 'registry/repository' "
         "without a tag or digest\n"
     )
@@ -157,7 +163,9 @@ def test_blob_commands_never_echo_unsafe_repository_input(runner, tmp_path, comm
     with patch("regshape.cli.blob.RegistryClient") as client:
         result = runner.invoke(regshape, arguments)
     assert result.exit_code == 1 and not result.stdout
-    assert result.stderr == "Error [--repo]: Use a registry/repository tag or digest, not a URL.\n"
+    assert result.stderr == SPLIT_WARNING + (
+        "Error [--repo]: Use a registry/repository tag or digest, not a URL.\n"
+    )
     assert "synthetic-" not in result.output
     client.assert_not_called()
 
@@ -181,7 +189,7 @@ def test_blob_get_download_controls_reach_sdk(runner, arguments, expected):
         patch("regshape.cli.blob.get_blob", return_value=_BLOB_INFO) as download,
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, "--chunk-size", "1234",
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", "--chunk-size", "1234",
             *arguments,
         ])
     assert result.exit_code == 0, result.output
@@ -209,7 +217,7 @@ def test_blob_get_invalid_download_controls_have_no_credential_or_file_effects(r
     """Explicit default-valued flags still conflict, and invalid bounds fail before client creation."""
     with patch("regshape.cli.blob.RegistryClient") as client:
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, *arguments,
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", *arguments,
         ])
     assert result.exit_code == 2 and not result.stdout
     client.assert_not_called()
@@ -222,13 +230,13 @@ def test_blob_get_scratch_and_legacy_conflict(runner, tmp_path):
         patch("regshape.cli.blob.get_blob", return_value=_BLOB_INFO) as download,
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, "--scratch-dir", str(tmp_path),
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", "--scratch-dir", str(tmp_path),
         ])
     assert result.exit_code == 0
     assert download.call_args.kwargs["download_options"].scratch_dir == tmp_path
     with patch("regshape.cli.blob.RegistryClient") as client:
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, "--scratch-dir", str(tmp_path),
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", "--scratch-dir", str(tmp_path),
             "--legacy-transport",
         ])
     assert result.exit_code == 2
@@ -242,7 +250,7 @@ def test_blob_get_exhausted_429_explains_download_controls(runner):
         patch("regshape.cli.blob.get_blob", side_effect=BlobError("throttled", status_code=429)),
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, "--download-retries", "0",
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", "--download-retries", "0",
         ])
     assert result.exit_code == 1 and not result.stdout
     assert "--download-retries" in result.stderr and "--sequential" in result.stderr
@@ -265,7 +273,7 @@ def test_blob_get_real_range_fallback_warns_after_verified_json(runner, tmp_path
         patch("regshape.libs.transport.RegistryClient.get", autospec=True, side_effect=get),
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", address(PAYLOAD),
+            "blob", "get", "--artifact", f"{REPO}@{address(PAYLOAD)}",
             "--ranges-per-blob", "3", "--range-size", str(R), "--download-retries", "0",
             "--scratch-dir", str(tmp_path), "--no-progress",
         ])
@@ -293,7 +301,7 @@ def test_blob_get_legacy_never_constructs_pooled_transport(runner):
               side_effect=AssertionError("legacy must bypass the new context")),
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", address(payload), "--legacy-transport",
+            "blob", "get", "--artifact", f"{REPO}@{address(payload)}", "--legacy-transport",
         ])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["size"] == len(payload)
@@ -355,7 +363,7 @@ def test_changed_etag_warning_follows_result_or_error(
         patch.object(DownloadWarnings, "_message", autospec=True, side_effect=message),
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST,
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}",
             *(["--no-progress"] if no_progress else []),
         ])
     assert order == ["workers-cleaned", "progress-closed", "warning"]
@@ -451,7 +459,7 @@ def test_changed_etag_shared_result_sink_failure_is_not_retried(
         patch.object(console.out, "flush", side_effect=flush),
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, "--no-progress",
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", "--no-progress",
         ])
     assert failed and result.exception is primary
     assert not after_failure and "Warning:" not in console.err.text
@@ -568,7 +576,7 @@ def test_changed_etag_failed_sink_cancellation_does_not_reenter_click(
         patch.object(console.out, "flush", side_effect=flush),
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, "--no-progress",
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", "--no-progress",
         ])
     assert result.exit_code == getattr(primary, "exit_code", 1)
     if boundary == "healthy-unaffected":
@@ -638,7 +646,7 @@ def test_changed_etag_post_display_stderr_failure_is_not_retried(
         patch.object(console.err, "flush", side_effect=flush),
     ):
         result = runner.invoke(regshape, [
-            "blob", "get", "--repo", REPO, "--digest", DIGEST, *options,
+            "blob", "get", "--artifact", f"{REPO}@{DIGEST}", *options,
         ])
     assert failed and result.exception is primary
     assert not after_failure and not console.out.text
@@ -703,7 +711,7 @@ class TestBlobHead:
         with patch("regshape.cli.blob.head_blob", return_value=_BLOB_INFO):
             result = _runner().invoke(
                 regshape,
-                ["blob", "head", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "head", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)
@@ -726,7 +734,7 @@ class TestBlobHead:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "head", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "head", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -737,7 +745,7 @@ class TestBlobHead:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "head", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "head", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -748,7 +756,7 @@ class TestBlobHead:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "head", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "head", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -756,7 +764,7 @@ class TestBlobHead:
         with patch("regshape.cli.blob.head_blob", return_value=_BLOB_INFO):
             result = _runner().invoke(
                 regshape,
-                ["blob", "head", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "head", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 0
         # Must parse without error
@@ -804,7 +812,7 @@ class TestBlobGet:
         with patch("regshape.cli.blob.get_blob", return_value=_BLOB_INFO) as mock_get:
             result = _runner().invoke(
                 regshape,
-                ["blob", "get", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "get", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)
@@ -817,7 +825,7 @@ class TestBlobGet:
         with patch("regshape.cli.blob.get_blob", return_value=_BLOB_INFO) as mock_get:
             result = _runner().invoke(
                 regshape,
-                ["blob", "get", "--repo", REPO, "--digest", DIGEST, "--output", output_file],
+                ["blob", "get", "--artifact", f"{REPO}@{DIGEST}", "--output", output_file],
             )
         assert result.exit_code == 0, result.output
         # Check that the domain function was called with the output path
@@ -830,7 +838,7 @@ class TestBlobGet:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "get", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "get", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -841,7 +849,7 @@ class TestBlobGet:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "get", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "get", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -852,7 +860,7 @@ class TestBlobGet:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "get", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "get", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -860,7 +868,7 @@ class TestBlobGet:
         with patch("regshape.cli.blob.get_blob", return_value=_BLOB_INFO) as mock_get:
             _runner().invoke(
                 regshape,
-                ["blob", "get", "--repo", REPO, "--digest", DIGEST,
+                ["blob", "get", "--artifact", f"{REPO}@{DIGEST}",
                  "--chunk-size", "131072"],
             )
         assert mock_get.call_args.kwargs["chunk_size"] == 131072
@@ -877,7 +885,7 @@ class TestBlobDelete:
         with patch("regshape.cli.blob.delete_blob", return_value=None):
             result = _runner().invoke(
                 regshape,
-                ["blob", "delete", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "delete", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)
@@ -891,7 +899,7 @@ class TestBlobDelete:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "delete", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "delete", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -902,7 +910,7 @@ class TestBlobDelete:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "delete", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "delete", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -913,7 +921,7 @@ class TestBlobDelete:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "delete", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "delete", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 1
 
@@ -921,7 +929,7 @@ class TestBlobDelete:
         with patch("regshape.cli.blob.delete_blob", return_value=None):
             result = _runner().invoke(
                 regshape,
-                ["blob", "delete", "--repo", REPO, "--digest", DIGEST],
+                ["blob", "delete", "--artifact", f"{REPO}@{DIGEST}"],
             )
         assert result.exit_code == 0
         json.loads(result.output)
@@ -974,9 +982,8 @@ class TestBlobUpload:
                 regshape,
                 [
                     "blob", "upload",
-                    "--repo", REPO,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--file", str(test_file),
-                    "--digest", DIGEST,
                 ],
             )
         assert result.exit_code == 0, result.output
@@ -991,7 +998,7 @@ class TestBlobUpload:
         with patch("regshape.cli.blob.upload_blob_stream_result", return_value=_UPLOAD_RESULT):
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST],
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file)],
             )
         data = json.loads(result.output)
         assert data["location"] == _RESULT_LOCATION
@@ -1006,9 +1013,8 @@ class TestBlobUpload:
                 regshape,
                 [
                     "blob", "upload",
-                    "--repo", REPO,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--file", str(test_file),
-                    "--digest", DIGEST,
                     "--chunked",
                 ],
             )
@@ -1025,8 +1031,7 @@ class TestBlobUpload:
              patch("regshape.cli.blob.upload_blob_chunked_result", return_value=_UPLOAD_RESULT):
             _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file),
-                 "--digest", DIGEST, "--chunked"],
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file), "--chunked"],
             )
         mock_mono.assert_not_called()
 
@@ -1039,7 +1044,7 @@ class TestBlobUpload:
              patch("regshape.cli.blob.upload_blob_chunked_result") as mock_chunked:
             _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST],
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file)],
             )
         mock_chunked.assert_not_called()
 
@@ -1052,7 +1057,7 @@ class TestBlobUpload:
         with patch("regshape.cli.blob.upload_blob_chunked_result", return_value=_UPLOAD_RESULT) as chunked:
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file),
                  "--chunked", *args],
             )
         assert result.exit_code == 0, result.output
@@ -1066,7 +1071,7 @@ class TestBlobUpload:
         with patch("regshape.cli.blob.upload_blob_chunked_result") as chunked:
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file),
                  "--chunked", "--max-offset-recoveries", value],
             )
         assert result.exit_code == 2
@@ -1081,7 +1086,7 @@ class TestBlobUpload:
              patch("regshape.cli.blob.upload_blob_chunked_result") as chunked:
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file),
                  "--max-offset-recoveries", value],
             )
         assert result.exit_code == 2
@@ -1099,7 +1104,7 @@ class TestBlobUpload:
         with patch("regshape.cli.blob.upload_blob_chunked_result", return_value=_UPLOAD_RESULT) as chunked:
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST,
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file),
                  "--chunked", *args],
             )
         assert result.exit_code == 0, result.output
@@ -1113,7 +1118,7 @@ class TestBlobUpload:
         with patch("regshape.cli.blob.upload_blob_stream_result") as mono:
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST, flag],
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file), flag],
             )
         assert result.exit_code == 2
         assert f"{flag} requires --chunked" in result.output
@@ -1124,7 +1129,7 @@ class TestBlobUpload:
         # command body runs when the file does not exist.
         result = _runner().invoke(
             regshape,
-            ["blob", "upload", "--repo", REPO, "--file", "/nonexistent", "--digest", DIGEST],
+            ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", "/nonexistent"],
         )
         assert result.exit_code == 2
 
@@ -1139,7 +1144,7 @@ class TestBlobUpload:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST],
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file)],
             )
         assert result.exit_code == 1
 
@@ -1154,7 +1159,7 @@ class TestBlobUpload:
         ):
             result = _runner().invoke(
                 regshape,
-                ["blob", "upload", "--repo", REPO, "--file", str(test_file), "--digest", DIGEST],
+                ["blob", "upload", "--artifact", f"{REPO}@{DIGEST}", "--file", str(test_file)],
             )
         assert result.exit_code == 1
 
@@ -1169,9 +1174,8 @@ class TestBlobUpload:
                 regshape,
                 [
                     "blob", "upload",
-                    "--repo", REPO,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--file", str(test_file),
-                    "--digest", DIGEST,
                     "--media-type", custom_type,
                 ],
             )
@@ -1195,8 +1199,7 @@ class TestBlobMount:
                 regshape,
                 [
                     "blob", "mount",
-                    "--repo", REPO,
-                    "--digest", DIGEST,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--from-repo", self.FROM_REPO,
                 ],
             )
@@ -1218,8 +1221,7 @@ class TestBlobMount:
                 regshape,
                 [
                     "blob", "mount",
-                    "--repo", REPO,
-                    "--digest", DIGEST,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--from-repo", self.FROM_REPO,
                 ],
             )
@@ -1235,8 +1237,7 @@ class TestBlobMount:
                 regshape,
                 [
                     "blob", "mount",
-                    "--repo", REPO,
-                    "--digest", DIGEST,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--from-repo", self.FROM_REPO,
                 ],
             )
@@ -1252,8 +1253,7 @@ class TestBlobMount:
                 regshape,
                 [
                     "blob", "mount",
-                    "--repo", REPO,
-                    "--digest", DIGEST,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--from-repo", self.FROM_REPO,
                 ],
             )
@@ -1266,8 +1266,7 @@ class TestBlobMount:
                 regshape,
                 [
                     "blob", "mount",
-                    "--repo", REPO,
-                    "--digest", DIGEST,
+                    "--artifact", f"{REPO}@{DIGEST}",
                     "--from-repo", self.FROM_REPO,
                 ],
             )
@@ -1277,6 +1276,6 @@ class TestBlobMount:
     def test_mount_from_repo_required(self):
         result = _runner().invoke(
             regshape,
-            ["blob", "mount", "--repo", REPO, "--digest", DIGEST],
+            ["blob", "mount", "--artifact", f"{REPO}@{DIGEST}"],
         )
         assert result.exit_code != 0

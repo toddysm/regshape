@@ -86,7 +86,7 @@ def test_pull_leaves_keep_stdout_and_report_actual_requests(
         if command == "layer":
             args += ["--index", "0"]
     elif command == "blob":
-        args = ["blob", "get", "--repo", "registry.example/repo", "-d", address(layer),
+        args = ["blob", "get", "--artifact", f"registry.example/repo@{address(layer)}",
                 "-o", str(output), "--sequential"]
     else:
         args = ["manifest", "get", "-a", SOURCE, "--raw"]
@@ -171,12 +171,12 @@ def test_push_leaves_log_equivalent_report_without_changing_results(
     if command == "manifest":
         args = ["manifest", "put", "-a", SOURCE, "-f", str(source)]
     elif command in {"blob", "chunked"}:
-        args = ["blob", "upload", "--repo", "registry.example/repo", "-d", address(layer),
+        args = ["blob", "upload", "--artifact", f"registry.example/repo@{address(layer)}",
                 "-f", str(source), "--no-progress"]
         if command == "chunked":
             args += ["--chunked", "--chunk-size", "3"]
     elif command == "mount":
-        args = ["blob", "mount", "--repo", "registry.example/repo", "-d", address(layer), "--from-repo", "source"]
+        args = ["blob", "mount", "--artifact", f"registry.example/repo@{address(layer)}", "--from-repo", "source"]
     elif command == "layout":
         layout = tmp_path / "layout"
         write_layout(layout, root, objects, root_type=OCI_IMAGE_MANIFEST)
@@ -248,7 +248,7 @@ def test_transfer_errors_remain_visible_with_and_without_report(
         args = ["manifest", "put", "-a", SOURCE, "-f", str(source)]
     elif command in {"blob", "upload", "chunked", "mount"}:
         leaf = "get" if command == "blob" else "mount" if command == "mount" else "upload"
-        args = ["blob", leaf, "--repo", "registry.example/repo", "-d", address(layer)]
+        args = ["blob", leaf, "--artifact", f"registry.example/repo@{address(layer)}"]
         if leaf == "mount":
             args += ["--from-repo", "source"]
         elif leaf == "get":
@@ -764,7 +764,7 @@ def test_real_deferred_download_warning_precedes_report(monkeypatch, runner):
 
     monkeypatch.setattr("regshape.cli.blob.get_blob", download)
     result = runner.invoke(regshape, [
-        "blob", "get", "--repo", "registry.example/repo", "-d", DIGEST, "--no-progress",
+        "blob", "get", "--artifact", f"registry.example/repo@{DIGEST}", "--no-progress",
         "--request-report",
     ])
     assert result.exit_code == 0, result.stderr
@@ -835,11 +835,11 @@ def test_transfer_files_cannot_alias_diagnostic_log(monkeypatch, runner, tmp_pat
     if command == "manifest_put":
         args = ["manifest", "put", "-a", SOURCE, "--file", str(output)]
     elif command == "blob_upload":
-        args = ["blob", "upload", "--repo", "registry.example/repo", "-d", DIGEST,
+        args = ["blob", "upload", "--artifact", f"registry.example/repo@{DIGEST}",
                 "--file", str(output)]
     else:
         args = ["manifest", "get", "-a", SOURCE] if command == "manifest" else [
-            "blob", "get", "--repo", "registry.example/repo", "-d", DIGEST,
+            "blob", "get", "--artifact", f"registry.example/repo@{DIGEST}",
         ]
         args += ["--output", str(output), "--no-progress"]
     result = runner.invoke(regshape, ["--log-file", str(log), *args])
