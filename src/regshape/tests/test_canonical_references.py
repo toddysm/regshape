@@ -4,7 +4,8 @@ Requests stop at the HTTP adapter, so no test contacts a registry. RegShape's ow
 use of the deprecated tuple parser is an error throughout this module.
 """
 
-from collections.abc import Iterator
+import inspect
+from collections.abc import Callable, Iterator
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -46,6 +47,14 @@ def requested(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[
         yield seen
 
 
+def _runner() -> CliRunner:
+    """Capture stderr separately on both minimum Click 8.1 and newer releases."""
+    factory: Callable[..., CliRunner] = CliRunner
+    if "mix_stderr" in inspect.signature(CliRunner).parameters:
+        return factory(mix_stderr=False)
+    return factory()
+
+
 def invoke(tmp_path: Path, command: tuple[str, str], reference: str) -> Result:
     """Run one artifact-targeted command with only its otherwise required options."""
     extra: dict[tuple[str, str], list[str]] = {
@@ -57,7 +66,7 @@ def invoke(tmp_path: Path, command: tuple[str, str], reference: str) -> Result:
         body = tmp_path / "manifest.json"
         body.write_text("{}", encoding="utf-8")
         extra[command] = ["--file", str(body)]
-    return CliRunner().invoke(regshape, [*command, "--artifact", reference, *extra.get(command, [])])
+    return _runner().invoke(regshape, [*command, "--artifact", reference, *extra.get(command, [])])
 
 
 @pytest.mark.parametrize("command", READS)
