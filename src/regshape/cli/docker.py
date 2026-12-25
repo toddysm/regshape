@@ -15,6 +15,7 @@
 import click
 
 from regshape.cli.formatting import emit_error, emit_json, format_size, short_digest
+from regshape.cli.options import push_destination_options
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.request_report import request_reporting
 from regshape.cli.telemetry import telemetry_options
@@ -155,6 +156,7 @@ def export_cmd(ctx, image, output, platform, as_json):
 
 
 @docker.command("push")
+@push_destination_options(default_tag=True)
 @request_reporting
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
@@ -163,12 +165,6 @@ def export_cmd(ctx, image, output, platform, as_json):
     required=True,
     metavar="IMAGE",
     help="Docker image reference (name:tag or ID).",
-)
-@click.option(
-    "--dest", "-d",
-    required=True,
-    metavar="REFERENCE",
-    help="Destination artifact reference in the registry (registry/repo[:tag]).",
 )
 @click.option(
     "--platform",

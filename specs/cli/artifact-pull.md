@@ -200,10 +200,10 @@ regshape artifact pull -a registry.example.com/team/example:v1 \
 regshape layout validate --path ./downloaded-artifact --recursive
 
 regshape layout push --path ./downloaded-artifact \
-  --dest registry.example.com/team/copy:v1
+  --artifact registry.example.com/team/copy:v1
 
 regshape layout push --path ./downloaded-artifact.tar.gz \
-  --dest registry.example.com/team/copy:v1 --dry-run --json
+  --artifact registry.example.com/team/copy:v1 --dry-run --json
 ```
 
 `--output/-o` is required. `--format` is `oci` (default directory) or
@@ -215,7 +215,8 @@ than invent a different policy. `--raw`, `--part` and `--platform` do not apply.
 
 `layout push --path/-p` retains directory support and additionally accepts a
 regular gzip-tar file. File content must match the supported archive profile;
-suffix alone is not validation. Destination remains `--dest/-d registry/repo[:tag]`.
+suffix alone is not validation. The destination is `--artifact/-a registry/repo[:tag]`
+(`--dest/-d` until 0.3).
 An explicit tag applies to the single top-level root descriptor, even when that
 root is an index with many descendants. A multi-root layout still rejects a
 single tag override. A digest-qualified **destination** is rejected before

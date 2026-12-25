@@ -22,6 +22,7 @@ from urllib3 import HTTPResponse
 
 from regshape.cli.formatting import emit_warning
 from regshape.cli.main import regshape
+from regshape.libs.layout import add_blob, add_manifest, init_layout
 from regshape.libs.models.mediatype import OCI_IMAGE_INDEX, OCI_IMAGE_MANIFEST
 
 pytestmark = pytest.mark.filterwarnings("error:parse_image_ref is deprecated:DeprecationWarning")
@@ -436,3 +437,123 @@ def test_unsafe_blob_reference_is_never_echoed(tmp_path: Path, blob_registry: li
     """URL credentials do not reach diagnostics through the new option."""
     result = invoke_blob(tmp_path, "get", ["-a", f"https://user:secret@registry.example.invalid/app@{DIGEST}"])
     assert (result.exit_code, blob_registry) == (2, []) and "secret" not in result.output
+
+
+DEST_WARNING = "Warning: --dest is deprecated in 0.2 and will be removed in 0.3; use --artifact.\n"
+
+
+@pytest.fixture
+def pushed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[str]]:
+    """Export an empty-config image from a stand-in daemon and record each published manifest path."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    seen: list[str] = []
+
+    def export(_image: str, path: Path, **_kwargs: object) -> None:
+        """Write a one-manifest layout named v9 instead of contacting Docker."""
+        make_layout(path)
+
+    def send(_adapter: object, request: requests.PreparedRequest, **_kwargs: object) -> requests.Response:
+        """Report every blob as present and accept each manifest."""
+        path = urlsplit(str(request.url)).path
+        if request.method == "PUT":
+            seen.append(path)
+            body = request.body if isinstance(request.body, bytes) else str(request.body).encode()
+            digest = "sha256:" + hashlib.sha256(body).hexdigest()
+            return respond(request, 201, headers={"Docker-Content-Digest": digest, "Location": path})
+        return respond(request, 200, headers={"Docker-Content-Digest": path.rsplit("/", 1)[-1], "Content-Length": "2"})
+
+    with patch("requests.adapters.HTTPAdapter.send", send), \
+            patch("regshape.libs.docker.operations.export_image", export):
+        yield seen
+
+
+def make_layout(path: Path) -> None:
+    """Create a complete OCI layout whose only manifest is tagged v9."""
+    init_layout(path)
+    digest, size = add_blob(path, b"{}")
+    body = json.dumps({
+        "schemaVersion": 2, "mediaType": OCI_IMAGE_MANIFEST, "layers": [],
+        "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": digest, "size": size},
+    }).encode()
+    add_manifest(path, body, OCI_IMAGE_MANIFEST, ref_name="v9")
+
+
+def push(tmp_path: Path, group: str, target: list[str], *extra: str) -> Result:
+    """Run one push command against the stand-in sources."""
+    if group == "docker":
+        return _runner().invoke(regshape, ["docker", "push", "--image", "local:dev", *target, *extra])
+    layout = tmp_path.resolve() / "source-layout"
+    if not layout.exists():
+        make_layout(layout)
+    return _runner().invoke(regshape, ["layout", "push", "--path", str(layout), *target, *extra])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="native layout snapshots require Linux or macOS")
+@pytest.mark.parametrize("group", ["layout", "docker"])
+@pytest.mark.parametrize("json_output", [False, True])
+def test_push_artifact_matches_the_deprecated_destination(
+    group: str, json_output: bool, tmp_path: Path, pushed: list[str],
+) -> None:
+    """Both spellings publish and report the same result; only --dest warns, once, on stderr."""
+    extra = ["--json"] if json_output else []
+    new = push(tmp_path, group, ["--artifact", f"{REPOSITORY}:v1"], *extra)
+    published = list(pushed)
+    pushed.clear()
+    old = push(tmp_path, group, ["--dest", f"{REPOSITORY}:v1"], *extra)
+    assert new.exit_code == old.exit_code == 0, new.output + old.output
+    assert new.stdout_bytes == old.stdout_bytes
+    assert new.stderr == old.stderr.replace(DEST_WARNING, "") and new.stdout + new.stderr
+    assert published == pushed == ["/v2/team/app/manifests/v1"]
+    assert old.stderr.count(DEST_WARNING) == 1 and "Warning" not in new.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="native layout snapshots require Linux or macOS")
+@pytest.mark.parametrize("group,tag,warned", [("docker", "latest", True), ("layout", "v9", False)])
+def test_untagged_push_uses_and_reports_the_right_default(
+    group: str, tag: str, warned: bool, tmp_path: Path, pushed: list[str],
+) -> None:
+    """Docker push defaults to latest and says so; layout push keeps the layout's own tag."""
+    result = push(tmp_path, group, ["-a", REPOSITORY])
+    assert result.exit_code == 0, result.output
+    assert pushed == [f"/v2/team/app/manifests/{tag}"]
+    assert result.stderr.count(DEFAULTED) == int(warned)
+
+
+@pytest.mark.parametrize("group", ["layout", "docker"])
+@pytest.mark.parametrize("target,message", [
+    ([], "Missing option '--artifact' / '-a'."),
+    (["-a", f"{REPOSITORY}:v1", "-d", f"{REPOSITORY}:v2"], "Conflicting reference options."),
+    (["-a", f"{REPOSITORY}:v1", "-a", f"{REPOSITORY}:v2"], "Conflicting reference options."),
+])
+def test_missing_or_conflicting_push_destination_is_a_usage_error(
+    group: str, target: list[str], message: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """No spelling silently wins over another."""
+    source = ["--image", "local:dev"] if group == "docker" else ["--path", str(tmp_path)]
+    result = _runner().invoke(regshape, [group, "push", *source, *target])
+    assert (result.exit_code, result.stdout, requested) == (2, "", [])
+    assert message in result.stderr and "Warning" not in result.stderr
+
+
+@pytest.mark.parametrize("group", ["layout", "docker"])
+def test_matching_push_destinations_are_one_target(
+    group: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """Identical values pass option checks, as with the older reference aliases."""
+    source = ["--image", "local:dev"] if group == "docker" else ["--path", str(tmp_path)]
+    target = f"{REPOSITORY}@{DIGEST}"
+    result = _runner().invoke(regshape, [group, "push", *source, "-a", target, "-d", target])
+    assert "Conflicting" not in result.stderr and result.stderr.count(DEST_WARNING) == 1
+    assert result.exit_code != 0 and requested == []
+
+
+@pytest.mark.parametrize("group", ["layout", "docker"])
+@pytest.mark.parametrize("suffix", [f"@{DIGEST}", f":v1@{DIGEST}"])
+def test_push_rejects_every_digest_destination(
+    group: str, suffix: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A push names a tag, so a digest, alone or beside a tag, is refused before any request."""
+    source = ["--image", "local:dev"] if group == "docker" else ["--path", str(tmp_path)]
+    result = _runner().invoke(regshape, [group, "push", *source, "-a", REPOSITORY + suffix])
+    assert result.exit_code != 0 and (result.stdout, requested) == ("", [])
+    assert "not a digest" in result.stderr

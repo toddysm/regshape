@@ -200,7 +200,7 @@ class TestDockerPushCLI:
         result = _runner().invoke(
             regshape,
             ["docker", "push", "--image", "nginx:latest",
-             "--dest", "registry.io/myrepo/nginx:v1"],
+             "--artifact", "registry.io/myrepo/nginx:v1"],
         )
         assert result.exit_code == 0, result.output
         assert "Pushed" in result.output
@@ -227,7 +227,7 @@ class TestDockerPushCLI:
         result = _runner().invoke(
             regshape,
             ["docker", "push", "--image", "nginx:latest",
-             "--dest", "registry.io/myrepo/nginx:v1", "--json"],
+             "--artifact", "registry.io/myrepo/nginx:v1", "--json"],
         )
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)
@@ -247,7 +247,7 @@ class TestDockerPushCLI:
         result = _runner().invoke(
             regshape,
             ["docker", "push", "--image", "nginx:latest",
-             "--dest", "registry.io/myrepo/nginx:v1",
+             "--artifact", "registry.io/myrepo/nginx:v1",
              "--platform", "linux/arm64", "--json"],
         )
         assert result.exit_code == 0, result.output
@@ -270,7 +270,7 @@ class TestDockerPushCLI:
         result = _runner().invoke(
             regshape,
             ["docker", "push", "--image", "nginx:latest",
-             "--dest", "registry.io/myrepo/nginx:v1"],
+             "--artifact", "registry.io/myrepo/nginx:v1"],
         )
         assert result.exit_code != 0
         assert "Error" in result.output
@@ -283,7 +283,7 @@ class TestDockerPushCLI:
         result = _runner().invoke(
             regshape,
             ["docker", "push", "--image", "nginx:latest",
-             "--dest", "registry.io/myrepo/nginx:v1",
+             "--artifact", "registry.io/myrepo/nginx:v1",
              "--force", "--chunked", "--chunk-size", "131072"],
         )
         assert result.exit_code == 0, result.output

@@ -471,9 +471,7 @@ def test_unaffected_option_surfaces(runner: CliRunner) -> None:
     """Local Docker/image/index selectors keep their existing meanings."""
     for args, required in [
         (["docker", "export"], ("--image", "-i")),
-        (["docker", "push"], ("--image", "-i", "--dest")),
         (["layout", "annotate", "layer"], ("--index", "-i")),
-        (["layout", "push"], ("--dest", "--no-progress")),
     ]:
         result = runner.invoke(regshape, [*args, "--help"])
         assert result.exit_code == 0
