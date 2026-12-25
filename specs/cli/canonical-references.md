@@ -227,22 +227,42 @@ class BlobReference:
 
 | Function | Result | Rules |
 | --- | --- | --- |
-| `parse_artifact_ref(value, *, strict=True)` | `ArtifactReference` | Missing tag becomes `latest` with `tag_defaulted=True`. |
+| `parse_artifact_ref(artifact_ref, *, strict=True)` | `ArtifactReference` | Missing tag becomes `latest` with `tag_defaulted=True`. |
 | `parse_repository_ref(value, *, strict=True)` | `RepositoryReference` | Rejects any tag, digest or trailing slash, as today. |
 | `parse_blob_ref(value, *, strict=True)` | `BlobReference` | New. Requires a digest and no tag. |
-| `parse_push_destination(value)` | `ArtifactReference` | Rejects digests, as today. `tag_defaulted` replaces the `None` tag. |
-| `parse_image_ref(value, *, strict=True)` | `tuple` | Deprecated wrapper over `parse_artifact_ref`. The third item is the request reference. |
+| `parse_push_destination(destination)` | `ArtifactReference` | Rejects digests, as today. `tag_defaulted` replaces the `None` tag. |
+| `parse_image_ref(image_ref, *, strict=True)` | `tuple` | Deprecated wrapper over `parse_artifact_ref`. The parameter name is unchanged, so keyword callers keep working. The third item is the request reference. |
 
 One private splitter separates the digest at the last `@`, then the tag at a `:`
 after the last `/`. Registry ports and nested repositories are therefore never
 mistaken for tags.
+
+**Accepted input and where it is checked.** Nothing is normalized: parsers return
+the supplied spelling, including case.
+
+| Input | Parsers | Checked later by |
+| --- | --- | --- |
+| Registry | The first path component must contain a dot or a colon, or equal `localhost` in any case. Other single-label hosts are rejected instead of guessing a default registry. | - |
+| Port, IPv6 in brackets | Accepted as part of the registry | Push destinations, component downloads, artifact operations and the transport reject an invalid authority or port |
+| Non-ASCII or punycode host | Passed through unchanged, except control and format characters, which are unsafe input | Transport |
+| Repository | Must be present; nesting allowed | Operations that validate the OCI repository grammar, and the registry |
+| Tag or digest alone | Passed through | The operation |
+| Tag with digest, or blob digest | Validated by the parser | - |
+| URL, user information, whitespace, control characters, `\`, `?`, `#`, `%`, leading `/` | Rejected as unsafe | - |
 
 **Validation.** For a combined reference, `strict` parsing validates the tag against
 the OCI tag grammar and the digest as lowercase sha256 or sha512. `parse_blob_ref`
 validates its digest in the same way. Single-qualifier artifact references keep
 their current parse-time leniency; operations continue to validate them.
 `strict=False` skips the safety guard and this validation, for conformance testing.
-Failures raise `ReferenceValidationError`, a `ValueError`, without the input.
+
+**Errors.** All are `ValueError` subclasses or `ValueError` itself:
+
+| Failure | Exception | CLI context |
+| --- | --- | --- |
+| Unsafe input | `UnsafeReferenceError`, as today | The option name; the input is never shown |
+| Malformed tag or digest, or a form the operation does not accept | `ReferenceValidationError` | The reference, which has already passed the safety guard |
+| Missing registry or repository | `ValueError`, as today | The reference |
 
 **Rejecting combined references.** `reject_tag_and_digest(reference, operation)`
 raises `ReferenceValidationError` for `manifest put`, `manifest delete` and
@@ -260,13 +280,14 @@ digest:
 | Case | `get_manifest` | `head_manifest` |
 | --- | --- | --- |
 | Malformed or unsupported digest | `ReferenceValidationError` before any request | Same |
-| Content or reported digest differs | `ManifestError` | `ManifestError` |
-| Registry reports no digest | Content is still verified | Returns the requested digest |
-| Reported digest uses another algorithm | Content is still verified | Returns the requested digest; the two cannot be compared |
+| Received content does not match | `ManifestError` | Not applicable |
+| Registry reports a different digest, including one with another algorithm | The content decides | `ManifestError` |
+| Registry reports no digest | The content decides | Returns the requested digest |
 
 `get_manifest` hashes the received entity bytes before decoding them to text.
 A HEAD response has no content, so `head_manifest` can only compare what the
-registry reports. `strict=False` restores the previous behavior for deliberate
+registry reports and fails when it cannot confirm the requested digest. Use
+`manifest get` when a registry reports a different algorithm. `strict=False` restores the previous behavior for deliberate
 conformance testing and has no CLI flag.
 
 ### D. CLI
@@ -287,6 +308,9 @@ conformance testing and has no CLI flag.
   credentials, Docker or registry access, and before progress starts.
 - `ReferenceValidationError` from parsing exits with 2. Other parse failures keep
   their current exit codes.
+- `manifest get`, `info` and `descriptor` validate a digest while parsing the target,
+  so a malformed digest exits with 2 before credentials are resolved. The library
+  check remains for direct callers.
 
 Existing values passed through `--repo` and `--digest` get no new validation, so
 working scripts keep working.
@@ -363,7 +387,7 @@ including its minimum-Click and platform jobs.
 | Deprecation | Tuple parity; one warning attributed to the caller; no use inside RegShape |
 | Reads | Combined references request the digest path only, for all nine commands |
 | Writes and deletes | Combined references exit 2 with no client constructed |
-| Digest enforcement | Matching, mismatched, missing and other-algorithm digests; `--raw` and `--output` write nothing on failure |
+| Digest enforcement | Matching, mismatched, missing, malformed and other-algorithm digests; `--raw` and `--output` write nothing on failure |
 | Warnings | Exactly once; terminal, redirected and `NO_COLOR`; stdout byte parity including `--json` |
 | Blob and push options | Request and output parity between old and new forms; every invalid combination |
 
