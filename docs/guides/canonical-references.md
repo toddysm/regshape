@@ -97,6 +97,18 @@ Warning: --repo and --digest are deprecated in 0.2 and will be removed in 0.4; u
 Warning: --dest is deprecated in 0.2 and will be removed in 0.3; use --artifact.
 ```
 
+What each command does without a tag or digest:
+
+| Commands | Without a tag or digest |
+| --- | --- |
+| `artifact pull`, `artifact inspect` | Uses `latest`, with a warning |
+| `manifest get`, `info`, `descriptor`, `platforms`, `put` | Uses `latest`, with a warning |
+| `config get`, `layer get`, `referrer list` | Uses `latest`, with a warning |
+| `tag delete`, `docker push` | Uses `latest`, with a warning |
+| `layout push` | Uses the tag recorded in the layout, or the digest. No warning |
+| `tag list` | Lists the repository. No warning |
+| `manifest delete`, `blob` commands | Exits 2; a digest is required |
+
 Stdout and exit codes do not change, so `--json` output stays valid. If a script
 treats any stderr output as a failure, check the exit code instead, or name the tag
 and use the new options.
