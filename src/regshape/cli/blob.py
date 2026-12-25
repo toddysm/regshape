@@ -83,13 +83,13 @@ def blob_head(ctx, repo, digest):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo_name = parse_repository_ref(repo)
+        target = parse_repository_ref(repo)
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
 
     try:
-        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-        info = head_blob(client=client, repo=repo_name, digest=digest)
+        client = RegistryClient(TransportConfig(registry=target.registry, insecure=insecure))
+        info = head_blob(client=client, repo=target.repository, digest=digest)
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
         emit_error(f"{repo}@{digest}", exc)
 
@@ -193,17 +193,17 @@ def blob_get(
     )
 
     try:
-        registry, repo_name = parse_repository_ref(repo)
+        target = parse_repository_ref(repo)
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
 
     try:
-        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
+        client = RegistryClient(TransportConfig(registry=target.registry, insecure=insecure))
         with ProgressDisplay(disabled=no_progress) as progress:
             download_warnings.display = progress
             info = get_blob(
                 client=client,
-                repo=repo_name,
+                repo=target.repository,
                 digest=digest,
                 output_path=output,
                 chunk_size=chunk_size,
@@ -261,13 +261,13 @@ def blob_delete(ctx, repo, digest):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo_name = parse_repository_ref(repo)
+        target = parse_repository_ref(repo)
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
 
     try:
-        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-        delete_blob(client=client, repo=repo_name, digest=digest)
+        client = RegistryClient(TransportConfig(registry=target.registry, insecure=insecure))
+        delete_blob(client=client, repo=target.repository, digest=digest)
     except (AuthError, BlobError, requests.exceptions.RequestException) as exc:
         emit_error(f"{repo}@{digest}", exc)
 
@@ -370,15 +370,15 @@ def blob_upload(
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo_name = parse_repository_ref(repo)
+        target = parse_repository_ref(repo)
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
     try:
-        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
+        client = RegistryClient(TransportConfig(registry=target.registry, insecure=insecure))
         with ProgressDisplay(disabled=no_progress) as progress, open(source_file, "rb") as fh:
             if chunked:
                 result = upload_blob_chunked_result(
-                    client=client, repo=repo_name, source=fh, digest=digest,
+                    client=client, repo=target.repository, source=fh, digest=digest,
                     content_type=media_type, chunk_size=chunk_size,
                     progress_callback=progress.observe,
                     max_offset_recoveries=max_offset_recoveries,
@@ -386,7 +386,7 @@ def blob_upload(
                 )
             else:
                 result = upload_blob_stream_result(
-                    client=client, repo=repo_name, source=fh, digest=digest,
+                    client=client, repo=target.repository, source=fh, digest=digest,
                     content_type=media_type, progress_callback=progress.observe,
                 )
     except OSError as exc:
@@ -439,14 +439,14 @@ def blob_mount(ctx, repo, digest, from_repo):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo_name = parse_repository_ref(repo)
+        target = parse_repository_ref(repo)
     except ValueError as exc:
         emit_error(reference_error_context(repo, exc, option="--repo"), str(exc))
     try:
-        client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
+        client = RegistryClient(TransportConfig(registry=target.registry, insecure=insecure))
         result = mount_blob_result(
             client=client,
-            repo=repo_name,
+            repo=target.repository,
             digest=digest,
             from_repo=from_repo,
         )

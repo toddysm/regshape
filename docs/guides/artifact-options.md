@@ -157,30 +157,36 @@ Do not globally replace every `-i` in scripts:
 No new `--reference` or `--artifact-ref` synonym or positional target is added.
 Root options such as `--insecure` still go before the command group.
 
-## Python parser naming
+## Python parsers
 
-Use the additive `parse_artifact_ref` entry point for artifact-oriented tooling:
+`parse_artifact_ref` returns an `ArtifactReference` with named fields:
 
 ```python
-from regshape.libs.refs import format_ref, parse_artifact_ref, parse_image_ref
+from regshape.libs.refs import parse_artifact_ref
 
-reference = "registry.example.com/team/package:v1"
-parts = parse_artifact_ref(artifact_ref=reference)
-assert parts == ("registry.example.com", "team/package", "v1")
-assert format_ref(*parts) == reference
+digest = "sha256:" + "a" * 64
+pinned = parse_artifact_ref(f"registry.example.com/team/package:v1@{digest}")
+assert (pinned.registry, pinned.repository) == ("registry.example.com", "team/package")
+assert (pinned.tag, pinned.digest) == ("v1", digest)
+assert pinned.reference == digest  # Selects the content in a request.
 
-# Existing positional and keyword callers remain compatible.
-assert parse_image_ref(reference) == parts
-assert parse_image_ref(image_ref=reference) == parts
+unpinned = parse_artifact_ref("registry.example.com/team/package")
+assert unpinned.tag == "latest" and unpinned.tag_defaulted
 ```
 
-The artifact-named function delegates to the image-named parser. Both keep the
-`(registry, repository, tag_or_digest)` result and default `latest` tag.
-Both now reject unsafe input before parsing; neither validates digest payloads
-or the complete OCI reference grammar.
-The old Python function is retained; the CLI flag deprecation does not declare
-that Python interface deprecated. Downgrading to a package without the new entry point
-requires using `parse_image_ref` again.
+`str(reference)` returns the canonical form. The object cannot be unpacked like a
+tuple. When a reference has both a tag and a digest, both must be well formed;
+a tag or digest on its own is validated by the operation that uses it.
+
+`parse_image_ref`, the only parser released before 0.2, still returns
+`(registry, repository, reference)`. It raises a `DeprecationWarning` in 0.2 and
+is removed in 0.3. Replace it like this:
+
+```python
+# Before: registry, repository, reference = parse_image_ref(value)
+target = parse_artifact_ref("registry.example.com/team/package:v1")
+registry, repository, reference = target.registry, target.repository, target.reference
+```
 
 ### Classify and validate SDK references
 
@@ -191,7 +197,7 @@ The 0.2 development interface adds `is_digest` and `validate_digest` to
 from regshape.libs.errors import ReferenceValidationError
 from regshape.libs.refs import is_digest, parse_artifact_ref, validate_digest
 
-registry, repo, token = parse_artifact_ref("registry.example.com/team/package:v1")
+token = parse_artifact_ref("registry.example.com/team/package:v1").reference
 assert not is_digest(token)
 assert is_digest("sha384:abc")  # Digest-shaped, but not a supported digest.
 
@@ -207,7 +213,6 @@ assert validate_digest(digest) == digest
 Classification does not prove validity: digest-shaped tokens contain a colon,
 which OCI tag names cannot contain. Validation accepts only lowercase SHA-256
 with 64 hexadecimal characters or SHA-512 with 128, without rewriting the value.
-The parsers keep their return shape and do not validate digest payloads.
 `format_ref` uses this classification without validating: unsupported/malformed
 digest-shaped tokens use `@`, rather than being formatted as tags.
 
@@ -227,14 +232,15 @@ request safe and is not exposed as a new CLI flag. See the
 
 ### Parse plain repositories and reject unsafe input
 
-Use the SDK's `parse_repository_ref` when a separate digest identifies a blob:
+Use the SDK's `parse_blob_ref` for `registry/repository@digest`. It requires a
+supported digest and rejects a tag. Use `parse_repository_ref` when the digest is
+held separately:
 
 ```python
 from regshape.libs.refs import parse_repository_ref, reject_unsafe_reference
 
-assert parse_repository_ref("localhost:5000/team/package") == (
-    "localhost:5000", "team/package",
-)
+repository = parse_repository_ref("localhost:5000/team/package")
+assert (repository.registry, repository.repository) == ("localhost:5000", "team/package")
 reject_unsafe_reference("registry.example.com/team/package:v1")
 ```
 
@@ -259,7 +265,7 @@ validation remains separate. Errors omit the input, and CLI adapters also omit
 unsafe values from their error context. Missing registry/repository errors keep
 their existing behavior for otherwise safe input.
 
-All three parsers apply this guard by default. SDK conformance tools can pass
+All parsers apply this guard by default. SDK conformance tools can pass
 keyword-only `strict=False` to bypass **only** the safety guard; the plain-repo
 check still applies. This opt-out restores permissive parsing, not a safe
 request, and adds no CLI flag. Do not send untrusted values or log credentials

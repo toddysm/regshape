@@ -20,6 +20,7 @@ from regshape.cli.formatting import (
     emit_json,
     emit_list,
     reference_error_context,
+    reference_error_exit_code,
 )
 from regshape.cli.options import artifact_option
 from regshape.cli.telemetry import telemetry_options
@@ -29,7 +30,7 @@ from regshape.libs.errors import (
     ReferenceValidationError,
     TagError,
 )
-from regshape.libs.refs import format_ref, parse_artifact_ref
+from regshape.libs.refs import format_ref, parse_artifact_ref, reject_tag_and_digest
 from regshape.libs.tags import (
     delete_tag,
     list_tags,
@@ -131,9 +132,13 @@ def tag_list(
         raise click.BadParameter("must be positive with --all", param_hint="--n")
 
     try:
-        registry, repo, _ = parse_artifact_ref(image_ref)
+        target = parse_artifact_ref(image_ref)
     except ValueError as exc:
-        emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
+        emit_error(
+            reference_error_context(image_ref, exc, option="--artifact"), str(exc),
+            exit_code=reference_error_exit_code(exc),
+        )
+    registry, repo = target.registry, target.repository
 
     try:
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
@@ -171,8 +176,8 @@ def delete(ctx, image_ref):
     """Delete the tag identified by ARTIFACT.
 
     ARTIFACT must be a tag reference (``registry/repo:tag``). Digest
-    references, including unsupported algorithms, are rejected by the library
-    with exit code 2 before credential lookup; to delete a manifest by digest
+    references, including a tag combined with a digest, are rejected with exit
+    code 2 before credential lookup; to delete a manifest by digest
     use ``manifest delete``.  Deleting a tag does **not** delete the
     underlying manifest, which remains addressable by digest.  Credentials
     are resolved automatically from the credential store populated by
@@ -182,12 +187,14 @@ def delete(ctx, image_ref):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo, reference = parse_artifact_ref(image_ref)
-        validate_tag_reference(reference)
+        target = parse_artifact_ref(image_ref)
+        reject_tag_and_digest(target, "tag delete")
+        validate_tag_reference(target.reference)
     except ReferenceValidationError as exc:
         emit_error(image_ref, str(exc), exit_code=2)
     except ValueError as exc:
         emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
+    registry, repo, reference = target.registry, target.repository, target.reference
 
     try:
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))

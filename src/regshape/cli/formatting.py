@@ -19,7 +19,7 @@ from typing import Optional
 import click
 
 from regshape.libs._http import report_secondary_failure
-from regshape.libs.errors import UnsafeReferenceError, safe_error_message
+from regshape.libs.errors import ReferenceValidationError, UnsafeReferenceError, safe_error_message
 
 
 def emit_json(data: dict | list, output_path: Optional[str] = None, err: bool = False) -> None:
@@ -91,6 +91,16 @@ def reference_error_context(reference: str, error: BaseException, *, option: str
         reference so ordinary usage/operation errors retain their context.
     """
     return option if isinstance(error, UnsafeReferenceError) else reference
+
+
+def reference_error_exit_code(error: BaseException) -> int:
+    """Classify a reference failure as usage (2) or the commands' existing parse failure (1).
+
+    :param error: Original parsing failure; pass the cause when a command wraps it.
+    :returns: 2 for a reference that is malformed or unsupported by the
+        operation, otherwise 1.
+    """
+    return 2 if isinstance(error, ReferenceValidationError) else 1
 
 
 def emit_table(rows: list[list[str]], headers: Optional[list[str]] = None) -> None:

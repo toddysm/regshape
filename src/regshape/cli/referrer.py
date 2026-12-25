@@ -21,6 +21,7 @@ from regshape.cli.formatting import (
     emit_table,
     emit_text,
     reference_error_context,
+    reference_error_exit_code,
 )
 from regshape.cli.options import artifact_option
 from regshape.cli.telemetry import telemetry_options
@@ -119,12 +120,16 @@ def referrer_list(
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo, reference = parse_artifact_ref(image_ref)
+        target = parse_artifact_ref(image_ref)
     except ValueError as exc:
-        emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
+        emit_error(
+            reference_error_context(image_ref, exc, option="--artifact"), str(exc),
+            exit_code=reference_error_exit_code(exc),
+        )
+    registry, repo, reference = target.registry, target.repository, target.reference
 
     # Preserve explicit @ usage errors before client/credential construction.
-    if "@" in image_ref:
+    if target.digest is not None:
         try:
             validate_digest(reference)
         except ReferenceValidationError as exc:

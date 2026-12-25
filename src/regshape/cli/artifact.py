@@ -51,6 +51,7 @@ from regshape.libs.errors import (
     BlobError,
     ManifestError,
 )
+from regshape.libs.refs import ArtifactReference
 from regshape.libs.transport import RegistryClient, TransportConfig
 from regshape.libs.validation import ValidationProgress
 
@@ -140,7 +141,8 @@ def _after_telemetry(func: Callable[..., ArtifactPullResult]) -> Callable[..., N
                 max_metadata_bytes=kwargs["max_metadata_bytes"], limits=limits,
             )
             preflight_artifact_pull(
-                *source, kwargs["output"], output_format=selected_format, limits=limits,
+                source.registry, source.repository, source.reference, kwargs["output"],
+                output_format=selected_format, limits=limits,
                 **selection_kwargs,
             )
         except ValueError as error:
@@ -227,7 +229,7 @@ def pull(
     max_archive_bytes: int, max_archive_input_bytes: int,
     json_output: bool, no_progress: bool,
     download_warnings: DownloadWarnings,
-    parsed_source: tuple[str, str, str], policy: DownloadOptions,
+    parsed_source: ArtifactReference, policy: DownloadOptions,
     limits: ArtifactLimits, selected_format: ArtifactFormat,
     concurrency: int, ranges_per_blob: int, range_size: int, sequential: bool,
     legacy_transport: bool, download_retries: int | None, scratch_dir: str | None,
@@ -245,7 +247,7 @@ def pull(
 
     \f
     :param download_warnings: Invocation collector owned outside telemetry/result output.
-    :param parsed_source: Registry/repository/reference validated before telemetry setup.
+    :param parsed_source: Typed source validated before telemetry setup.
     :param policy: Shared download controls validated before telemetry setup.
     :param limits: Pull budgets validated by library preflight before opening logs.
     :param selected_format: Explicit format validated before opening logs.
@@ -265,7 +267,7 @@ def pull(
     :param max_metadata_bytes: Optional explicit metadata total, distinct from whole-pull bytes.
     :returns: Complete publication for the outer post-telemetry result writer.
     """
-    registry, repo, reference = parsed_source
+    registry, repo, reference = parsed_source.registry, parsed_source.repository, parsed_source.reference
     try:
         with ProgressDisplay(
             disabled=no_progress, structured=json_output, total_blobs=None,

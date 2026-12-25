@@ -543,7 +543,8 @@ def push_image(
         raise TypeError("Transfer callback must be callable")
     if type(chunk_size) is not int or chunk_size <= 0:
         raise ValueError("chunk_size must be a positive integer")
-    registry, repo, tag = parse_push_destination(dest)
+    target = parse_push_destination(dest)
+    registry, repo = target.registry, target.repository
     with PushReport("docker push", source=image_ref, destination=dest):
         # Darwin's /var alias is not permissible in a strict source path.
         tmp_dir = tempfile.mkdtemp(prefix="regshape-docker-", dir=Path(tempfile.gettempdir()).resolve())
@@ -552,7 +553,7 @@ def push_image(
         try:
             export_image(image_ref, tmp_layout, platform=platform)
 
-            with LayoutPushPlan(tmp_layout, tag or "latest") as plan:
+            with LayoutPushPlan(tmp_layout, target.tag) as plan:
                 if client is None:
                     config = TransportConfig(registry=registry, insecure=insecure)
                     client = RegistryClient(config)

@@ -6,19 +6,97 @@
 
 .. module:: regshape.libs.refs
    :platform: Unix, Windows
-   :synopsis: Helpers for safely parsing, classifying and validating references
-              of the form ``registry/repo:tag`` or ``registry/repo@digest``,
-              and plain repositories, retaining the image-named parser interface.
+   :synopsis: Typed repository, artifact and blob references, with helpers for
+              safely parsing, classifying, validating and formatting them. The
+              tuple-returning image-named parser is deprecated.
 
 .. moduleauthor:: ToddySM <toddysm@gmail.com>
 """
 
 import re
 import unicodedata
+import warnings
+from dataclasses import dataclass, field
 
 from regshape.libs.errors import ReferenceValidationError, UnsafeReferenceError
 
 _DIGEST = re.compile(r"(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})")
+_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_DEFAULT_TAG = "latest"
+
+
+@dataclass(frozen=True)
+class RepositoryReference:
+    """Name a repository without selecting any content in it.
+
+    :param registry: Registry authority as supplied, including any port.
+    :param repository: Repository path, which may be nested.
+    """
+
+    registry: str
+    repository: str
+
+    def __str__(self) -> str:
+        """Return ``registry/repository``."""
+        return f"{self.registry}/{self.repository}"
+
+
+@dataclass(frozen=True)
+class ArtifactReference:
+    """Name a manifest or index by tag, by digest, or by a tag pinned to a digest.
+
+    Parsers always set *tag*, *digest* or both. Construction itself does not
+    validate, so conformance tools can represent deliberately invalid targets.
+
+    :param registry: Registry authority as supplied, including any port.
+    :param repository: Repository path, without the tag or digest.
+    :param tag: Tag, or ``None`` when only a digest was supplied.
+    :param digest: Digest, or ``None`` when only a tag applies.
+    :param tag_defaulted: Whether *tag* was filled in because the input named
+        neither a tag nor a digest. Ignored by equality: ``repo`` and
+        ``repo:latest`` name the same target.
+    """
+
+    registry: str
+    repository: str
+    tag: str | None
+    digest: str | None
+    tag_defaulted: bool = field(default=False, compare=False)
+
+    @property
+    def reference(self) -> str:
+        """Token that selects the content in a request: the digest when present, else the tag.
+
+        :raises ValueError: If the object was constructed with neither.
+        """
+        token = self.digest if self.digest is not None else self.tag
+        if token is None:
+            raise ValueError("Artifact reference has neither a tag nor a digest")
+        return token
+
+    def __str__(self) -> str:
+        """Return the canonical form, showing both the tag and digest when both are set."""
+        tag = f":{self.tag}" if self.tag is not None else ""
+        digest = f"@{self.digest}" if self.digest is not None else ""
+        return f"{self.registry}/{self.repository}{tag}{digest}"
+
+
+@dataclass(frozen=True)
+class BlobReference:
+    """Name one blob; blobs are content-addressed and never have a tag.
+
+    :param registry: Registry authority as supplied, including any port.
+    :param repository: Repository path.
+    :param digest: Blob digest.
+    """
+
+    registry: str
+    repository: str
+    digest: str
+
+    def __str__(self) -> str:
+        """Return ``registry/repository@digest``."""
+        return f"{self.registry}/{self.repository}@{self.digest}"
 
 
 def is_digest(reference: str) -> bool:
@@ -80,94 +158,100 @@ def reject_unsafe_reference(value: str) -> None:
         raise UnsafeReferenceError("Use a registry/repository tag or digest, not a URL.")
 
 
-def parse_image_ref(image_ref: str, *, strict: bool = True) -> tuple[str, str, str]:
-    """Parse an image reference into ``(registry, repository, reference)``.
+def _split_reference(value: str) -> tuple[str, str, str | None, str | None]:
+    """Split a reference into registry, repository, tag and digest without validating them.
 
-    The registry must be embedded in the reference.  Supported formats::
+    The digest follows the last ``@``. A tag follows the last ``:`` only when no
+    ``/`` comes after it, so registry ports are never mistaken for tags.
 
-        registry.io/myimage:tag
-        registry.io/myrepo/myimage:tag
-        registry.io/myimage@sha256:<hex>
-        registry.io/myrepo/myimage@sha256:<hex>
-        registry.io/myrepo/myimage          (reference defaults to "latest")
-        localhost:5000/myimage:tag
+    :param value: Reference that has passed, or deliberately skipped, the safety guard.
+    :returns: Four parts, with ``None`` for an absent tag or digest.
+    :raises ValueError: If the registry or repository cannot be determined.
+    """
+    path, marker, digest = value.rpartition("@")
+    if not marker:
+        path = value
+    before, colon, after = path.rpartition(":")
+    tag = None
+    if colon and "/" not in after and (not marker or "/" in before):
+        path, tag = before, after
 
-    The first component of the path is treated as the registry hostname
-    when it contains a dot (``.``), a colon (``:``), or equals ``localhost``
-    case-insensitively. The returned registry retains its original spelling.
+    registry, _, repository = path.partition("/")
+    if not ("." in registry or ":" in registry or registry.lower() == "localhost"):
+        raise ValueError(
+            f"Cannot determine registry from {value!r}: "
+            "embed the registry in the reference (e.g. acr.io/repo:tag)"
+        )
+    if not repository:
+        raise ValueError(f"Cannot determine repository from {value!r}")
+    return registry, repository, tag, digest if marker else None
 
-    :param image_ref: The image reference string.
-    :param strict: Reject unsafe input by default. ``False`` bypasses only the
-        safety guard for intentional SDK conformance testing; it does not make
-        an invalid reference safe or validate the complete OCI grammar.
-    :returns: A ``(registry, repo, reference)`` triple where *reference*
-        is the tag or digest string (without the ``@`` prefix).
+
+def parse_artifact_ref(artifact_ref: str, *, strict: bool = True) -> ArtifactReference:
+    """Parse a manifest or index reference with an embedded registry.
+
+    Supported forms, where the repository may be nested::
+
+        registry.io/repo            (tag defaults to "latest")
+        registry.io/repo:tag
+        registry.io/repo@sha256:<hex>
+        registry.io/repo:tag@sha256:<hex>
+        localhost:5000/repo:tag
+
+    The first path component is the registry when it contains a dot or colon, or
+    equals ``localhost`` case-insensitively. Its spelling is retained. In the
+    combined form the digest selects the content and the tag is only a label;
+    whether the tag still points to that digest is not checked.
+
+    :param artifact_ref: Reference with an embedded registry and repository.
+    :param strict: Reject unsafe input and, in the combined form, a malformed tag
+        or digest. A tag or digest on its own is left for the operation to
+        validate. ``False`` skips these checks for intentional conformance
+        testing; it does not make an invalid reference safe.
+    :returns: The parsed reference. ``tag_defaulted`` reports an omitted tag.
     :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
         without echoing it.
+    :raises ReferenceValidationError: If a strict combined reference has a
+        malformed tag or digest, without echoing it.
     :raises ValueError: If the registry or repository cannot be determined.
     """
     if strict:
-        reject_unsafe_reference(image_ref)
-
-    # Separate digest (@) from tag (:) — digest takes priority
-    if "@" in image_ref:
-        path_part, digest_part = image_ref.rsplit("@", 1)
-        ref = digest_part
-    elif ":" in image_ref:
-        # Could be "registry:port/repo:tag" so split on the last ":"
-        last_colon = image_ref.rfind(":")
-        before_colon = image_ref[:last_colon]
-        after_colon = image_ref[last_colon + 1:]
-        if "/" in after_colon:
-            # "registry:5000/repo/image" with no tag — use "latest"
-            path_part = image_ref
-            ref = "latest"
-        else:
-            path_part = before_colon
-            ref = after_colon
-    else:
-        path_part = image_ref
-        ref = "latest"
-
-    parts = path_part.split("/")
-    first = parts[0]
-    is_registry = "." in first or ":" in first or first.lower() == "localhost"
-
-    if is_registry:
-        registry = first
-        repo = "/".join(parts[1:])
-    else:
-        raise ValueError(
-            f"Cannot determine registry from {image_ref!r}: "
-            "embed the registry in the reference (e.g. acr.io/repo:tag)"
-        )
-
-    if not repo:
-        raise ValueError(f"Cannot determine repository from {image_ref!r}")
-
-    return registry, repo, ref
+        reject_unsafe_reference(artifact_ref)
+    registry, repository, tag, digest = _split_reference(artifact_ref)
+    if strict and tag is not None and digest is not None:
+        if _TAG.fullmatch(tag) is None:
+            raise ReferenceValidationError("Tag must be a valid OCI tag of at most 128 characters")
+        validate_digest(digest)
+    defaulted = tag is None and digest is None
+    return ArtifactReference(
+        registry, repository, _DEFAULT_TAG if defaulted else tag, digest, tag_defaulted=defaulted,
+    )
 
 
-def parse_artifact_ref(artifact_ref: str, *, strict: bool = True) -> tuple[str, str, str]:
-    """Parse an artifact reference using the existing image-reference grammar.
+def parse_image_ref(image_ref: str, *, strict: bool = True) -> tuple[str, str, str]:
+    """Parse a reference into a ``(registry, repository, reference)`` tuple.
 
-    Delegates to :func:`parse_image_ref`, including its default safety guard.
-    It does not add digest validation or change default-tag, registry, or
-    repository handling. The image-named parser and its keyword remain supported.
+    .. deprecated:: 0.2
+       Use :func:`parse_artifact_ref`. This function is removed in 0.3. The tuple
+       cannot report an omitted tag or keep a tag beside a digest.
 
-    :param artifact_ref: Reference with an embedded registry and repository.
-    :param strict: Reject unsafe input by default; ``False`` bypasses that
-        guard only, for intentional SDK conformance testing.
-    :returns: ``(registry, repository, tag_or_digest)`` with the existing default
-        of ``"latest"`` when no tag/digest is supplied.
-    :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
-        without echoing it.
-    :raises ValueError: If the parser cannot determine registry or repository.
+    :param image_ref: Reference with an embedded registry and repository.
+    :param strict: Passed to :func:`parse_artifact_ref`.
+    :returns: Registry, repository, and the digest when present, otherwise the
+        tag, which defaults to ``"latest"``.
+    :raises UnsafeReferenceError: As :func:`parse_artifact_ref`.
+    :raises ReferenceValidationError: As :func:`parse_artifact_ref`.
+    :raises ValueError: As :func:`parse_artifact_ref`.
     """
-    return parse_image_ref(artifact_ref, strict=strict)
+    warnings.warn(
+        "parse_image_ref is deprecated in 0.2 and will be removed in 0.3; use parse_artifact_ref",
+        DeprecationWarning, stacklevel=2,
+    )
+    parsed = parse_artifact_ref(image_ref, strict=strict)
+    return parsed.registry, parsed.repository, parsed.reference
 
 
-def parse_repository_ref(value: str, *, strict: bool = True) -> tuple[str, str]:
+def parse_repository_ref(value: str, *, strict: bool = True) -> RepositoryReference:
     """Parse a plain registry/repository without a tag or digest suffix.
 
     Preserve registry ports and nested repository paths. Trailing slashes are
@@ -177,16 +261,55 @@ def parse_repository_ref(value: str, *, strict: bool = True) -> tuple[str, str]:
     :param value: Registry and repository path, with no tag/digest qualifier.
     :param strict: Reject unsafe input by default; ``False`` bypasses only that
         safety guard, not the plain-repository check, for SDK conformance tests.
-    :returns: ``(registry, repository)`` without a default tag.
+    :returns: The parsed repository.
     :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
         without echoing it.
     :raises ValueError: If a tag/digest or trailing slash is present, or the
         registry/repository cannot be determined.
     """
-    registry, repository, _ = parse_image_ref(value, strict=strict)
-    if value.rstrip("/") != f"{registry}/{repository}":
+    if strict:
+        reject_unsafe_reference(value)
+    registry, repository, tag, digest = _split_reference(value)
+    if tag is not None or digest is not None or value.endswith("/"):
         raise ValueError("Repository must be a plain 'registry/repository' without a tag or digest")
-    return registry, repository
+    return RepositoryReference(registry, repository)
+
+
+def parse_blob_ref(value: str, *, strict: bool = True) -> BlobReference:
+    """Parse a fully qualified ``registry/repository@digest`` blob reference.
+
+    :param value: Reference with an embedded registry, repository and digest.
+    :param strict: Reject unsafe input and unsupported or malformed digests.
+        ``False`` skips these checks for intentional conformance testing; a
+        digest is still required and a tag is still rejected.
+    :returns: The parsed blob reference.
+    :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
+        without echoing it.
+    :raises ReferenceValidationError: If a tag is present, or the digest is
+        missing or, in strict mode, malformed. The input is not echoed.
+    :raises ValueError: If the registry or repository cannot be determined.
+    """
+    if strict:
+        reject_unsafe_reference(value)
+    registry, repository, tag, digest = _split_reference(value)
+    if tag is not None or not digest:
+        raise ReferenceValidationError(
+            "Blob reference must be registry/repository@digest, without a tag"
+        )
+    if strict:
+        validate_digest(digest)
+    return BlobReference(registry, repository, digest)
+
+
+def reject_tag_and_digest(reference: ArtifactReference, operation: str) -> None:
+    """Reject a combined reference for an operation that writes or deletes one target.
+
+    :param reference: Parsed target.
+    :param operation: Trusted operation name used in the diagnostic.
+    :raises ReferenceValidationError: If both a tag and a digest are present.
+    """
+    if reference.tag is not None and reference.digest is not None:
+        raise ReferenceValidationError(f"{operation} accepts a tag or a digest, not both")
 
 
 def format_ref(registry: str, repo: str, reference: str) -> str:

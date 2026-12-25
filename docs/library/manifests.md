@@ -89,11 +89,11 @@ from regshape.libs.referrers import list_referrers_all
 from regshape.libs.refs import parse_artifact_ref
 from regshape.libs.transport import RegistryClient, TransportConfig
 
-registry, repo, reference = parse_artifact_ref("registry.example.com/team/image:v1")
-client = RegistryClient(TransportConfig(registry=registry))
-digest = resolve_digest(client, repo, reference)
+target = parse_artifact_ref("registry.example.com/team/image:v1")
+client = RegistryClient(TransportConfig(registry=target.registry))
+digest = resolve_digest(client, target.repository, target.reference)
 referrers = list_referrers_all(
-    client, repo, digest, artifact_type="application/vnd.example.sbom.v1",
+    client, target.repository, digest, artifact_type="application/vnd.example.sbom.v1",
 )
 print(referrers.to_dict())
 ```

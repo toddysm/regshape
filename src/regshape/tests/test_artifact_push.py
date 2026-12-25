@@ -307,7 +307,9 @@ def test_destination_empty_port_parser_rejects(destination: str) -> None:
 def test_destination_valid_authorities_preserve_grammar(registry: str, tag: str | None) -> None:
     """Bare/bracketed authorities and nonempty ports retain exact repository and optional-tag parsing."""
     destination = f"{registry}/team/repo" + (f":{tag}" if tag else "")
-    assert parse_push_destination(destination) == (registry, "team/repo", tag)
+    target = parse_push_destination(destination)
+    assert (target.registry, target.repository, target.tag) == (registry, "team/repo", tag or "latest")
+    assert target.tag_defaulted is (tag is None) and target.digest is None
 
 
 @pytest.mark.parametrize("destination", [

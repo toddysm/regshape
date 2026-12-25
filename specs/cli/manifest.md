@@ -457,8 +457,9 @@ Pushed: sha256:abc123...
 
 ### `manifest delete`
 
-Delete a manifest. The registry spec requires a digest reference (tags are
-not accepted by most registries for delete operations).
+Delete a manifest by digest. Every tag that points to the manifest stops
+resolving. To delete one tag, use [`tag delete`](tag.md#tag-delete). Registries
+may disable either operation.
 
 #### Options
 
@@ -472,7 +473,7 @@ not accepted by most registries for delete operations).
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) — must contain a digest reference (`@sha256:...`).
-   If a tag is given, exit with an error advising the user to use a digest.
+   A tag, or a tag combined with a digest, exits with code 2 before any request.
 2. Resolve credentials from the Docker credential store for the extracted registry.
 3. Issue `DELETE /v2/<repo>/manifests/<digest>`.
 4. On success, print a confirmation message.
@@ -483,7 +484,7 @@ not accepted by most registries for delete operations).
 |---|---|
 | 0 | Manifest deleted |
 | 1 | HTTP error, auth failure, or connection error |
-| 2 | The target value is a tag reference, not a digest |
+| 2 | The target is a tag, a malformed digest, or both a tag and a digest |
 
 #### Examples
 

@@ -40,7 +40,7 @@ from regshape.libs.decorators.output import flush_telemetry
 from regshape.libs.decorators.scenario import track_scenario
 from regshape.libs.errors import ArtifactError, AuthError, BlobError, ManifestError
 from regshape.libs.progress import ManifestPhase, ManifestProgress, TransferProgress
-from regshape.libs.refs import parse_artifact_ref
+from regshape.libs.refs import ArtifactReference, parse_artifact_ref
 from regshape.libs.transport import RegistryClient, TransportConfig
 
 _DEFAULTS = ArtifactLimits()
@@ -126,7 +126,7 @@ def _after_telemetry(
         """Write completed scalar metadata, retaining shared deferred-warning/error semantics."""
         try:
             source = parse_artifact_ref(kwargs["image_ref"])
-            validate_component_source(*source)
+            validate_component_source(source.registry, source.repository, source.reference)
         except ValueError as error:
             raise click.BadParameter(
                 "Use a valid artifact registry, repository and tag or SHA digest, not a URL.",
@@ -149,7 +149,8 @@ def _after_telemetry(
         )
         try:
             preflight_component_download(
-                *source, kwargs["output"], component=component, layer_index=kwargs.get("index"), limits=limits,
+                source.registry, source.repository, source.reference, kwargs["output"],
+                component=component, layer_index=kwargs.get("index"), limits=limits,
             )
         except (ArtifactError, OSError) as error:
             emit_error(kwargs["image_ref"], str(error))
@@ -263,7 +264,7 @@ def _get_command(component: Component) -> click.Command:
         ctx: click.Context, image_ref: str, output: str, chunk_size: int,
         max_manifest_bytes: int, max_total_bytes: int, json_output: bool, no_progress: bool,
         download_warnings: DownloadWarnings,
-        parsed_source: tuple[str, str, str],
+        parsed_source: ArtifactReference,
         policy: DownloadOptions,
         limits: ArtifactLimits,
         concurrency: int, ranges_per_blob: int, range_size: int, sequential: bool,
@@ -271,7 +272,7 @@ def _get_command(component: Component) -> click.Command:
         index: int | None = None,
     ) -> ComponentDownloadResult:
         """Use preflighted arguments and return completed SDK metadata after sink cleanup."""
-        registry, repo, reference = parsed_source
+        registry, repo, reference = parsed_source.registry, parsed_source.repository, parsed_source.reference
 
         @track_scenario(f"{component} get")
         def acquire(progress: ProgressDisplay) -> ComponentDownloadResult:
