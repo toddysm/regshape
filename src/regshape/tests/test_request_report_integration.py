@@ -556,10 +556,8 @@ def test_cli_auth_refresh_multihop_matches_physical_dispatches(
         args = [
             "blob",
             "get",
-            "--repo",
-            "registry.example/repo",
-            "-d",
-            next(d for d, raw in objects.items() if raw == layer),
+            "--artifact",
+            "registry.example/repo@" + next(d for d, raw in objects.items() if raw == layer),
             "-o",
             str(output),
         ]

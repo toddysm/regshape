@@ -1487,8 +1487,7 @@ def test_nested_upload_telemetry_cannot_finalize_failed_success(
             response.headers["Docker-Content-Digest"] = digest
         return response
 
-    args = ["blob", "upload", "--repo", "registry.example.invalid/repo", "--file", str(path),
-            "--digest", digest, "--time-scenarios"]
+    args = ["blob", "upload", "--artifact", f"registry.example.invalid/repo@{digest}", "--file", str(path), "--time-scenarios"]
     if chunked:
         args.append("--chunked")
     with (
@@ -2351,8 +2350,7 @@ def test_blob_upload_real_library_consumption(
             response.headers["Docker-Content-Digest"] = digest
         return response
 
-    args = ["blob", "upload", "--repo", "registry.example.invalid/repo", "--file", str(upload_source),
-            "--digest", digest, "--chunk-size", "2"]
+    args = ["blob", "upload", "--artifact", f"registry.example.invalid/repo@{digest}", "--file", str(upload_source), "--chunk-size", "2"]
     if chunked:
         args.append("--chunked")
     if mode == "disabled":
@@ -2412,7 +2410,7 @@ def test_blob_upload_stream_wiring_preserves_json(
             seen.append(event)
         return BlobUploadResult(DIGEST, 6, f"/v2/repo/blobs/{DIGEST}")
 
-    args = ["blob", "upload", "--repo", "registry.example.invalid/repo", "--file", str(path), "--digest", DIGEST]
+    args = ["blob", "upload", "--artifact", f"registry.example.invalid/repo@{DIGEST}", "--file", str(path)]
     if chunked:
         args.append("--chunked")
     if disabled:
@@ -2471,7 +2469,7 @@ def test_blob_download_real_library_wiring(runner: CliRunner, disabled: bool) ->
         """Make stderr interactive while preserving the command's opt-out argument."""
         return ProgressDisplay(stream=terminal, disabled=disabled)
 
-    args = ["blob", "get", "--repo", "registry.example.invalid/repo", "--digest", digest, "--chunk-size", "2"]
+    args = ["blob", "get", "--artifact", f"registry.example.invalid/repo@{digest}", "--chunk-size", "2"]
     if disabled:
         args.append("--no-progress")
     with (

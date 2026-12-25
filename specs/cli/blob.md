@@ -6,9 +6,8 @@ The `blob` command group provides operations on OCI blobs stored in a registry.
 Blobs are the raw content objects (image layers, config objects, arbitrary
 artifact payloads) that are referenced by manifests.
 
-All subcommands target a specific blob by registry/repository and digest. The
-`--repo` option uses the `registry/name` format (registry hostname embedded
-in the repository path); no tag suffix is accepted.
+All subcommands target one blob with `--artifact registry/repository@digest`. A
+blob has no tag.
 
 ```
 Usage: regshape blob [OPTIONS] COMMAND [ARGS]...
@@ -47,30 +46,40 @@ Commands:
   upload  Upload a blob to a repository.
 ```
 
-### Repository Reference Format
-
-`--repo` accepts the format `registry/name`, where `registry` is the registry
-hostname (with optional port) and `name` is the repository path:
+### Blob Reference Format
 
 ```
-registry.example.com/myrepo/myimage
-registry.example.com:5000/myorg/myimage
+registry.example.com/myrepo/myimage@sha256:<digest>
+registry.example.com:5000/myorg/myimage@sha256:<digest>
 ```
 
-No tag suffix (`:<tag>`) and no digest suffix (`@sha256:...`) are accepted
-in `--repo`. The digest is always provided separately via `--digest`.
+A tag, a missing digest, a malformed digest or URL syntax exits **2** before
+credential lookup or any request. Repeating `--artifact` with different values is
+also a usage error.
 
-All five commands delegate this check to the SDK's `parse_repository_ref`.
-Trailing slashes remain rejected; ports and nested repository paths are
-preserved. A suffix (including `:latest`) exits **1** with:
+### Deprecated `--repo` and `--digest`
+
+`--repo/-r` with `--digest/-d` names the same blob in two parts. Both are
+deprecated in 0.2 and removed in 0.4. They still work, and print this warning on
+stderr:
+
+```text
+Warning: --repo and --digest are deprecated in 0.2 and will be removed in 0.4; use --artifact registry/repository@digest.
+```
+
+| Before | After |
+| --- | --- |
+| `--repo registry.example.com/app --digest sha256:<digest>` | `--artifact registry.example.com/app@sha256:<digest>` |
+
+The two options must be used together and cannot be combined with `--artifact`.
+`--repo` accepts no tag, digest or trailing slash; ports and nested repositories
+are preserved. An invalid `--repo` value exits **1**:
 
 ```text
 Error [registry.example.com/myrepo:latest]: Repository must be a plain 'registry/repository' without a tag or digest
 ```
 
-The shared parser rejects URL/userinfo syntax, whitespace/control characters,
-backslashes, `?`, `#` and `%` before credential lookup. Unsafe inputs exit **1**
-without echoing the supplied value:
+Unsafe input is rejected without being echoed:
 
 ```text
 Error [--repo]: Use a registry/repository tag or digest, not a URL.
@@ -92,12 +101,11 @@ downloading any content.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--repo` | `-r` | `TEXT` | required | Repository in `registry/name` format |
-| `--digest` | `-d` | `TEXT` | required | Blob digest in `algorithm:hex` format (`sha256:...`) |
+| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
 
 #### Behavior
 
-1. Resolve credentials for the registry embedded in `--repo`.
+1. Resolve credentials for the registry embedded in `--artifact`.
 2. Issue `HEAD /v2/{name}/blobs/{digest}`.
 3. Construct a `BlobInfo` from the response headers.
 4. Print a JSON object containing the blob metadata to stdout.
@@ -116,10 +124,10 @@ downloading any content.
 
 ```bash
 # Check existence and print metadata
-regshape blob head --repo registry.example.com/myrepo --digest sha256:abc123
+regshape blob head --artifact "registry.example.com/myrepo@$DIGEST"
 
-# Short flags
-regshape blob head -r registry.example.com/myrepo -d sha256:abc123
+# Short flag
+regshape blob head -a "registry.example.com/myrepo@$DIGEST"
 ```
 
 #### Output Format
@@ -153,8 +161,7 @@ Unlike `blob head`, this transfers the entire blob.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--repo` | `-r` | `TEXT` | required | Repository in `registry/name` format |
-| `--digest` | `-d` | `TEXT` | required | Blob digest (`sha256:...`) |
+| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
 | `--output` | `-o` | `PATH` | `None` | File path to write blob content to |
 | `--chunk-size` | | `INT` | `65536` | Positive streaming I/O buffer bytes, not HTTP range size |
 | `--no-progress` | | `FLAG` | `False` | Disable interactive stderr progress |
@@ -174,7 +181,7 @@ Unlike `blob head`, this transfers the entire blob.
    overwriting an existing file. Pooled I/O buffers are at most 64 KiB;
    ranges are assembled/hashed in original byte order.
 4. After the last byte is written, compare the computed digest against
-   `--digest`. If they differ: delete the partial file and exit `1` with
+   the reference digest. If they differ: delete the partial file and exit `1` with
    an error message.
 5. If `--output` is not provided: consume bounded chunks, verify the digest,
    and discard the content without buffering the complete blob.
@@ -256,24 +263,24 @@ DIGEST='sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03'
 
 # Download a blob to a trusted path (can overwrite).
 regshape blob get \
-  --repo "$REPO" --digest "$DIGEST" --output ./layer.blob
+  --artifact "$REPO@$DIGEST" --output ./layer.blob
 
 # Verify all bytes and print metadata without retaining content.
-regshape blob get --repo "$REPO" --digest "$DIGEST"
+regshape blob get --artifact "$REPO@$DIGEST"
 
 # Streaming buffer size is independent of ranges (pooled maximum 64 KiB).
-regshape blob get --repo "$REPO" --digest "$DIGEST" --chunk-size 65536
+regshape blob get --artifact "$REPO@$DIGEST" --chunk-size 65536
 
 # Request up to three concurrent 8 MiB ranges for an eligible >=32 MiB blob.
-regshape blob get --repo "$REPO" --digest "$DIGEST" \
+regshape blob get --artifact "$REPO@$DIGEST" \
   --concurrency 4 --ranges-per-blob 3 --range-size 8388608
 
 # Lower pressure and deliberately override the retry budget, including zero.
-regshape blob get --repo "$REPO" --digest "$DIGEST" --sequential --download-retries 5
-regshape blob get --repo "$REPO" --digest "$DIGEST" --download-retries 0
+regshape blob get --artifact "$REPO@$DIGEST" --sequential --download-retries 5
+regshape blob get --artifact "$REPO@$DIGEST" --download-retries 0
 
 # Explicitly roll back transport; no pooled retry/scratch overrides.
-regshape blob get --repo "$REPO" --digest "$DIGEST" --legacy-transport
+regshape blob get --artifact "$REPO@$DIGEST" --legacy-transport
 ```
 
 #### Output Format
@@ -313,8 +320,7 @@ response for a successful deletion).
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--repo` | `-r` | `TEXT` | required | Repository in `registry/name` format |
-| `--digest` | `-d` | `TEXT` | required | Blob digest (`sha256:...`) |
+| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
 
 #### Behavior
 
@@ -337,8 +343,7 @@ response for a successful deletion).
 
 ```bash
 regshape blob delete \
-  --repo registry.example.com/myrepo \
-  --digest sha256:abc123
+  --artifact "registry.example.com/myrepo@$DIGEST"
 ```
 
 #### Output Format
@@ -368,7 +373,7 @@ protocol (POST + N×PATCH + PUT), which is required for very large blobs or
 registries that do not support monolithic uploads.
 
 Both modes verify the confirmed digest returned by the registry against
-`--digest` before reporting success.
+the reference digest before reporting success.
 Use `--chunked` for pipe-backed or virtual files. Regular-file size hints are
 checked at their boundaries without consuming upload bytes; unverified hints
 remain unknown rather than being treated as trusted zero or allocation sizes.
@@ -380,9 +385,8 @@ responsibilities; the CLI renders the completed SDK result.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--repo` | `-r` | `TEXT` | required | Repository in `registry/name` format |
+| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
 | `--file` | `-f` | `PATH` | required | Local file to upload |
-| `--digest` | `-d` | `TEXT` | required | Expected digest of the blob (`sha256:...`) |
 | `--media-type` | | `TEXT` | `application/octet-stream` | Content-Type for the blob |
 | `--chunked` | | `FLAG` | `False` | Use chunked (streaming) upload protocol |
 | `--chunk-size` | | `INT` | `65536` | Chunk size in bytes (chunked mode only) |
@@ -398,7 +402,7 @@ responsibilities; the CLI renders the completed SDK result.
 4. Issue `PUT <upload-url>?digest={digest}` with a counted, length-aware file body.
    Replayable authentication/retry/307 redirect attempts rewind this source.
 5. Require `201 Created` and confirm the `Docker-Content-Digest` response
-   header matches `--digest`; sending every byte alone is not success.
+   header matches the reference digest; sending every byte alone is not success.
 6. Print a JSON summary to stdout and exit `0`.
 
 #### Behavior (chunked, `--chunked`)
@@ -415,7 +419,7 @@ responsibilities; the CLI renders the completed SDK result.
    with an empty body. With `--final-chunk-in-put`, the last chunk is sent
    on this PUT with `Content-Range` instead of a final PATCH.
 6. Require a final PUT with `201 Created` and confirm the
-   `Docker-Content-Digest` response header matches `--digest`.
+   `Docker-Content-Digest` response header matches the reference digest.
 7. Print a JSON summary to stdout and exit `0`.
 
 #### Exit Codes
@@ -424,7 +428,7 @@ responsibilities; the CLI renders the completed SDK result.
 |------|-----------|
 | `0` | Blob uploaded successfully; confirmed digest matches |
 | `1` | File not found or not readable |
-| `1` | Confirmed digest does not match `--digest` |
+| `1` | Confirmed digest does not match the reference digest |
 | `1` | Upload session not found (chunked: session expired mid-upload) |
 | `1` | Authentication error |
 | `1` | Any other error |
@@ -436,23 +440,20 @@ responsibilities; the CLI renders the completed SDK result.
 ```bash
 # Monolithic upload
 regshape blob upload \
-  --repo registry.example.com/myrepo \
-  --file ./layer.tar.gz \
-  --digest sha256:abc123
+  --artifact "registry.example.com/myrepo@$DIGEST" \
+  --file ./layer.tar.gz
 
 # Chunked upload with custom media type
 regshape blob upload \
-  --repo registry.example.com/myrepo \
+  --artifact "registry.example.com/myrepo@$DIGEST" \
   --file ./layer.tar.gz \
-  --digest sha256:abc123 \
   --media-type application/vnd.oci.image.layer.v1.tar+gzip \
   --chunked
 
 # Chunked upload with 4 MB chunks
 regshape blob upload \
-  --repo registry.example.com/myrepo \
+  --artifact "registry.example.com/myrepo@$DIGEST" \
   --file ./layer.tar.gz \
-  --digest sha256:abc123 \
   --chunked \
   --chunk-size 4194304
 ```
@@ -499,8 +500,7 @@ the caller to use `blob upload` instead.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--repo` | `-r` | `TEXT` | required | Destination repository in `registry/name` format |
-| `--digest` | `-d` | `TEXT` | required | Blob digest (`sha256:...`) |
+| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
 | `--from-repo` | | `TEXT` | required | Source repository name (without registry prefix) |
 
 #### Behavior
@@ -528,8 +528,7 @@ the caller to use `blob upload` instead.
 ```bash
 # Mount a layer from another repository
 regshape blob mount \
-  --repo registry.example.com/targetrepo \
-  --digest sha256:abc123 \
+  --artifact "registry.example.com/targetrepo@$DIGEST" \
   --from-repo sourcerepo/myimage
 ```
 
