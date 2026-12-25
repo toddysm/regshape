@@ -204,9 +204,10 @@ def test_manifest_reads_enforce_the_pinned_digest(
 
 
 @pytest.mark.parametrize("command", ["get", "info", "descriptor"])
+@pytest.mark.parametrize("digest", ["sha256:abc", "sha384:" + "a" * 96, "sha256", ""])
 def test_manifest_reads_reject_a_malformed_digest_before_any_request(
-    command: str, tmp_path: Path, requested: list[tuple[str, str]],
+    command: str, digest: str, tmp_path: Path, requested: list[tuple[str, str]],
 ) -> None:
     """A digest that cannot be verified is a usage error."""
-    result = invoke(tmp_path, ("manifest", command), f"{REPOSITORY}@sha256:abc")
+    result = invoke(tmp_path, ("manifest", command), f"{REPOSITORY}@{digest}")
     assert (result.exit_code, result.stdout, requested) == (2, "", [])
