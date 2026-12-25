@@ -261,7 +261,7 @@ their current parse-time leniency; operations continue to validate them.
 | Failure | Exception | CLI context |
 | --- | --- | --- |
 | Unsafe input | `UnsafeReferenceError`, as today | The option name; the input is never shown |
-| Malformed tag or digest, or a form the operation does not accept | `ReferenceValidationError` | The reference, which has already passed the safety guard |
+| Malformed tag or digest, including a digest with no value (`repo@sha256`), or a form the operation does not accept | `ReferenceValidationError` | The reference, which has already passed the safety guard |
 | Missing registry or repository | `ValueError`, as today | The reference |
 
 **Rejecting combined references.** `reject_tag_and_digest(reference, operation)`
@@ -286,8 +286,9 @@ digest:
 
 `get_manifest` hashes the received entity bytes before decoding them to text.
 A HEAD response has no content, so `head_manifest` can only compare what the
-registry reports and fails when it cannot confirm the requested digest. Use
-`manifest get` when a registry reports a different algorithm. `strict=False` restores the previous behavior for deliberate
+registry reports. It fails when that differs from the requested digest, and
+succeeds when the registry reports none. Use `manifest get` to verify content, or
+when a registry reports a different algorithm. `strict=False` restores the previous behavior for deliberate
 conformance testing and has no CLI flag.
 
 ### D. CLI
