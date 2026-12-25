@@ -4,7 +4,9 @@ Requests stop at the HTTP adapter, so no test contacts a registry. RegShape's ow
 use of the deprecated tuple parser is an error throughout this module.
 """
 
+import hashlib
 import inspect
+import json
 from collections.abc import Callable, Iterator
 from io import BytesIO
 from pathlib import Path
@@ -17,6 +19,7 @@ from click.testing import CliRunner, Result
 from urllib3 import HTTPResponse
 
 from regshape.cli.main import regshape
+from regshape.libs.models.mediatype import OCI_IMAGE_MANIFEST
 
 pytestmark = pytest.mark.filterwarnings("error:parse_image_ref is deprecated:DeprecationWarning")
 REPOSITORY = "registry.example.invalid:5000/team/app"
@@ -29,6 +32,20 @@ READS = [
 ]
 
 
+def respond(
+    request: requests.PreparedRequest, status: int, body: bytes = b"", headers: dict[str, str] | None = None,
+) -> requests.Response:
+    """Build one streaming response for an intercepted request."""
+    response = requests.Response()
+    response.status_code, response.request, response.url = status, request, str(request.url)
+    response.headers.update(headers or {})
+    response.raw = HTTPResponse(
+        body=BytesIO(b"" if request.method == "HEAD" else body), headers=headers, status=status,
+        preload_content=False, request_method=request.method,
+    )
+    return response
+
+
 @pytest.fixture
 def requested(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[tuple[str, str]]]:
     """Record each method and path, answering 404 without any network access."""
@@ -38,10 +55,7 @@ def requested(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[
     def send(_adapter: object, request: requests.PreparedRequest, **_kwargs: object) -> requests.Response:
         """Record the outgoing target; a definitive status avoids transport retries."""
         seen.append((str(request.method), urlsplit(str(request.url)).path))
-        response = requests.Response()
-        response.status_code, response.request, response.url = 404, request, str(request.url)
-        response.raw = HTTPResponse(body=BytesIO(b""), status=404, preload_content=False)
-        return response
+        return respond(request, 404)
 
     with patch("requests.adapters.HTTPAdapter.send", send):
         yield seen
@@ -145,3 +159,54 @@ def test_tag_list_ignores_the_whole_suffix(tmp_path: Path, requested: list[tuple
     """A pinned reference still names its repository for a tag listing."""
     invoke(tmp_path, ("tag", "list"), PINNED)
     assert {path for _, path in requested} == {"/v2/team/app/tags/list"}
+
+
+@pytest.fixture
+def manifest_body(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[bytes]:
+    """Serve one valid manifest and its true digest for every request."""
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    body = json.dumps({
+        "schemaVersion": 2, "mediaType": OCI_IMAGE_MANIFEST,
+        "config": {"mediaType": "application/vnd.oci.empty.v1+json", "digest": DIGEST, "size": 2}, "layers": [],
+    }).encode()
+
+    def send(_adapter: object, request: requests.PreparedRequest, **_kwargs: object) -> requests.Response:
+        """Return the same content whichever digest was requested."""
+        return respond(request, 200, body, {
+            "Content-Type": OCI_IMAGE_MANIFEST, "Content-Length": str(len(body)),
+            "Docker-Content-Digest": "sha256:" + hashlib.sha256(body).hexdigest(),
+        })
+
+    with patch("requests.adapters.HTTPAdapter.send", send):
+        yield body
+
+
+@pytest.mark.parametrize("tag", ["", ":v1"])
+@pytest.mark.parametrize("arguments", [
+    ["get"], ["get", "--raw"], ["get", "--part", "config"], ["info"], ["descriptor"],
+])
+def test_manifest_reads_enforce_the_pinned_digest(
+    arguments: list[str], tag: str, manifest_body: bytes, tmp_path: Path,
+) -> None:
+    """Other content for a pin fails without output; the true digest succeeds."""
+    output = tmp_path / "manifest"
+    destination = ["--output", str(output)] if arguments[0] == "get" else []
+    command = ["manifest", *arguments, "--artifact"]
+    for extra in ([], destination):
+        result = _runner().invoke(regshape, [*command, f"{REPOSITORY}{tag}@{DIGEST}", *extra])
+        assert (result.exit_code, result.stdout) == (1, "")
+        assert ("Manifest digest verification failed" if destination else
+                "Registry reported a different manifest digest") in result.stderr
+        assert not output.exists()
+    actual = "sha256:" + hashlib.sha256(manifest_body).hexdigest()
+    result = _runner().invoke(regshape, [*command, f"{REPOSITORY}{tag}@{actual}"])
+    assert result.exit_code == 0 and result.stdout
+
+
+@pytest.mark.parametrize("command", ["get", "info", "descriptor"])
+def test_manifest_reads_reject_a_malformed_digest_before_any_request(
+    command: str, tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """A digest that cannot be verified is a usage error."""
+    result = invoke(tmp_path, ("manifest", command), f"{REPOSITORY}@sha256:abc")
+    assert (result.exit_code, result.stdout, requested) == (2, "", [])

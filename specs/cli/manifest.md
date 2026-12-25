@@ -196,8 +196,8 @@ application/vnd.oci.image.manifest.v1+json
 | Code | Meaning |
 |---|---|
 | 0 | Requested output and required in-command diagnostics completed |
-| 1 | Fetch/auth/transport or model-parsing failure; interruption and unexpected output/setup exceptions also fail the process |
-| 2 | Missing/incompatible `--part`, invalid choice or usage, including `--raw` with `--part` and conflicting artifact selectors |
+| 1 | Fetch/auth/transport or model-parsing failure; content that does not match the digest in the reference; interruption and unexpected output/setup exceptions also fail the process |
+| 2 | A malformed digest; missing/incompatible `--part`, invalid choice or usage, including `--raw` with `--part` and conflicting artifact selectors |
 
 Unexpected exceptions preserve their existing diagnostics rather than being
 converted into successful output. A later independent process/log cleanup error
@@ -310,7 +310,8 @@ without downloading the manifest body.
 | Code | Meaning |
 |---|---|
 | 0 | Manifest exists |
-| 1 | Manifest not found, auth failure, or connection error |
+| 1 | Manifest not found, auth failure, connection error, or a registry-reported digest other than the one in the reference |
+| 2 | The digest in the reference is malformed |
 
 #### Examples
 
@@ -366,7 +367,8 @@ another manifest (e.g. as the `subject` field or an entry in `manifests`).
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Manifest not found, auth failure, or connection error |
+| 1 | Manifest not found, auth failure, connection error, or a registry-reported digest other than the one in the reference |
+| 2 | The digest in the reference is malformed |
 
 #### Examples
 

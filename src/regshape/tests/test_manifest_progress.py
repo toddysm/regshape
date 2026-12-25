@@ -135,7 +135,7 @@ def test_event_rejects_invalid_values(changes: dict[str, object]) -> None:
 
 
 @pytest.mark.parametrize("middleware", [False, True])
-@pytest.mark.parametrize("reference", ["v1", "sha256:" + "a" * 64])
+@pytest.mark.parametrize("reference", ["v1", "sha256:" + hashlib.sha256(b"x" * (4 * 65536)).hexdigest()])
 def test_incremental_consumption_and_receipt(middleware: bool, reference: str) -> None:
     """Four actual 64 KiB reads are observable before EOF, decoding and cleanup."""
     payload = b"x" * (4 * 65536)
