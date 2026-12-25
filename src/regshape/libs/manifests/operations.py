@@ -78,6 +78,15 @@ def _manifest_kind(content_type: str) -> ManifestKind:
     return ManifestKind.UNKNOWN
 
 
+def _pinned_digest(reference: str, strict: bool) -> str | None:
+    """Return the digest a strict read must honor, or ``None`` when nothing is pinned.
+
+    :raises ReferenceValidationError: If a strict digest reference is malformed
+        or uses an unsupported algorithm, and so could not be verified.
+    """
+    return validate_digest(reference) if strict and is_digest(reference) else None
+
+
 # ===========================================================================
 # Public domain operations
 # ===========================================================================
@@ -91,11 +100,13 @@ def get_manifest(
     accept: str | None = None,
     *,
     progress_callback: ManifestProgressCallback | None = None,
+    strict: bool = True,
 ) -> tuple[str, str, str]:
     """Fetch the manifest for *repo*/*reference*.
 
     Issues a GET request to ``/v2/{repo}/manifests/{reference}``.  The
-    401→auth→retry cycle is handled transparently by *client*.
+    401→auth→retry cycle is handled transparently by *client*. When *reference*
+    is a digest, the received bytes must match it.
 
     :param client: Authenticated transport client for the target registry.
     :param repo: Repository name (e.g. ``myrepo/myimage``).
@@ -105,23 +116,31 @@ def get_manifest(
         strings). Omitted/``None`` uses :data:`DEFAULT_MANIFEST_ACCEPT`.
     :param progress_callback: Optional synchronous byte observer. Enables streaming
         in 64 KiB reads; RECEIVED follows decoding and response cleanup, not
-        model/digest validation or caller output. Omission retains buffered decoding.
+        digest verification but not model validation or caller output. Omission
+        retains buffered decoding.
+    :param strict: Validate a digest reference before HTTP and verify the received
+        content against it. ``False`` returns the response unverified, for
+        deliberate conformance testing. Tag references are unaffected.
     :returns: ``(body_str, content_type, digest)`` with unchanged Requests text
         decoding and empty strings for absent headers. The complete result is
         buffered in memory even when byte observations are enabled.
     :raises AuthError: On authentication failure.
-    :raises ManifestError: On a non-2xx registry response.
+    :raises ManifestError: On a non-2xx registry response, or when content does
+        not match a digest reference.
+    :raises ReferenceValidationError: If a strict digest reference is malformed.
     :raises requests.exceptions.RequestException: On transport errors.
     :raises TypeError: If the supplied observer is not callable.
 
     Observer and cleanup exceptions propagate unchanged. The owned response is
     closed on every path; secondary cleanup/notification failures never replace
-    an active error. Length metadata is advisory, not an integrity guarantee.
+    an active error. Length metadata and the returned digest header are advisory,
+    not an integrity guarantee.
     Opt-in request reporting resolves advertised kind/digest without claiming
     verification or making an additional registry request.
     """
     if accept is None:
         accept = DEFAULT_MANIFEST_ACCEPT
+    pinned = _pinned_digest(reference, strict)
     path = f"/v2/{repo}/manifests/{reference}"
     with PullReport("manifest get", client, repo, reference) as report, _ManifestProgress(progress_callback) as progress:
         stream_options = {"stream": True} if progress_callback is not None else {}
@@ -135,6 +154,7 @@ def get_manifest(
             digest = response.headers.get("Docker-Content-Digest", "")
             report.manifest(content_type, digest)
             if progress_callback is None:
+                _verify_content(pinned, response)
                 body = response.text
             else:
                 progress.kind = _manifest_kind(content_type)
@@ -148,7 +168,9 @@ def get_manifest(
                 progress.finish_body()
                 payload = b"".join(chunks)
                 chunks.clear()
-                body = _BufferedManifestText(payload, response.encoding).text
+                buffered = _BufferedManifestText(payload, response.encoding)
+                _verify_content(pinned, buffered)
+                body = buffered.text
         progress.emit(ManifestPhase.RECEIVED)
         return body, content_type, digest
 
@@ -159,23 +181,34 @@ def head_manifest(
     repo: str,
     reference: str,
     accept: str | None = None,
+    *,
+    strict: bool = True,
 ) -> tuple[str, str, int]:
     """Return metadata for *repo*/*reference* without downloading the body.
 
-    Issues a HEAD request to ``/v2/{repo}/manifests/{reference}``.
+    Issues a HEAD request to ``/v2/{repo}/manifests/{reference}``. There is no
+    content to verify, so a digest reference is only compared with the digest the
+    registry reports.
 
     :param client: Authenticated transport client for the target registry.
     :param repo: Repository name.
     :param reference: Tag or digest.
     :param accept: ``Accept`` header override, sent verbatim (including empty
         strings). Omitted/``None`` uses :data:`DEFAULT_MANIFEST_ACCEPT`.
-    :returns: ``(digest, media_type, size)``
+    :param strict: Validate a digest reference before HTTP and reject a different
+        reported digest, including one with another algorithm. ``False`` returns
+        the reported value unchecked, for deliberate conformance testing.
+    :returns: ``(digest, media_type, size)``. For a strict digest reference the
+        digest is the requested one, including when the registry reports none.
     :raises AuthError: On authentication failure.
-    :raises ManifestError: On a non-2xx registry response.
+    :raises ManifestError: On a non-2xx registry response, or when the registry
+        reports a digest other than the requested one.
+    :raises ReferenceValidationError: If a strict digest reference is malformed.
     :raises requests.exceptions.RequestException: On transport errors.
     """
     if accept is None:
         accept = DEFAULT_MANIFEST_ACCEPT
+    pinned = _pinned_digest(reference, strict)
     path = f"/v2/{repo}/manifests/{reference}"
     response = registry_request(
         client, "head", path, repository=repo, reference=reference,
@@ -184,6 +217,13 @@ def head_manifest(
     )
     _raise_for_manifest_error(response, client.config.registry, repo, reference)
     digest = response.headers.get("Docker-Content-Digest", "")
+    if pinned is not None:
+        if digest.strip() and digest.strip() != pinned:
+            raise ManifestError(
+                "Registry reported a different manifest digest",
+                "the response does not confirm the requested digest",
+            )
+        digest = pinned
     media_type = response.headers.get("Content-Type", "")
     try:
         size = int(response.headers.get("Content-Length", "0"))
@@ -391,6 +431,18 @@ def validate_manifest_digest(digest: str) -> str:
             "manifest delete requires a digest reference (@sha256:...); "
             "use 'tag delete' to delete a tag"
         ) from exc
+
+
+def _verify_content(pinned: str | None, response: requests.Response) -> None:
+    """Require received entity bytes to match a pinned digest; do nothing without one.
+
+    :raises ManifestError: On a mismatch, without echoing content or digests.
+    """
+    if pinned is None:
+        return
+    algorithm = pinned.partition(":")[0]
+    if f"{algorithm}:{hashlib.new(algorithm, response.content).hexdigest()}" != pinned:
+        raise ManifestError("Manifest digest verification failed")
 
 
 # ===========================================================================
