@@ -1,7 +1,8 @@
 # Canonical references and typed reference objects: requirements and engineering design
 
-- Status: owner decisions locked; document under review in the pull request for
-  [#374](https://github.com/toddysm/regshape/issues/374).
+- Status: approved decisions, implemented for 0.2 through the items in
+  [section H](#h-work-items-and-order). The removals are scheduled, not implemented.
+  See the [migration guide](../../docs/guides/canonical-references.md).
 - Feature: [#88](https://github.com/toddysm/regshape/issues/88). Target: 0.2,
   with removals in 0.3 and 0.4. This document does not publish a release.
 - Decision records: [baseline, revision 1](https://github.com/toddysm/regshape/issues/88#issuecomment-8047330153),
@@ -304,7 +305,7 @@ conformance testing and has no CLI flag.
 - `blob_target_options` declares `--artifact`, `--repo` and `--digest`, checks
   their combination, and passes the existing `repo` and `digest` parameters to the
   command. Command bodies, results and errors are unchanged.
-- `push_destination_option` declares `--artifact` and `--dest` for both push
+- `push_destination_options` declares `--artifact` and `--dest` for both push
   commands and passes the existing `dest` parameter.
 - Option checks and warnings run while options are parsed, before telemetry,
   credentials, Docker or registry access, and before progress starts.

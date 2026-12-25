@@ -7,6 +7,7 @@ use of the deprecated tuple parser is an error throughout this module.
 import hashlib
 import inspect
 import json
+import re
 import shutil
 import sys
 from collections.abc import Callable, Iterator
@@ -555,3 +556,35 @@ def test_push_rejects_every_digest_destination(
     result = _runner().invoke(regshape, [group, "push", *source, "-a", REPOSITORY + suffix])
     assert result.exit_code != 0 and (result.stdout, requested) == ("", [])
     assert "not a digest" in result.stderr
+
+
+ROOT = Path(__file__).resolve().parents[3]
+GUIDE = ROOT / "docs" / "guides" / "canonical-references.md"
+documented = pytest.mark.skipif(not GUIDE.exists(), reason="documentation is not part of an installed package")
+
+
+@documented
+def test_migration_guide_matches_the_implementation() -> None:
+    """The guide's Python runs, and it quotes each warning exactly as commands print it."""
+    text = GUIDE.read_text(encoding="utf-8")
+    blocks = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    assert blocks
+    for block in blocks:
+        exec(compile(block, str(GUIDE), "exec"), {})  # noqa: S102 - repository-owned documentation
+    for warning in (DEFAULTED, SPLIT_WARNING, DEST_WARNING):
+        assert warning in text
+
+
+@documented
+def test_user_documentation_does_not_teach_deprecated_options() -> None:
+    """Only the migration guide's Before examples may invoke an option scheduled for removal."""
+    pages = [ROOT / "README.md", *(ROOT / "docs").rglob("*.md")]
+    stale = []
+    for page in pages:
+        for block in re.findall(r"```(?:bash|sh|console|python)\n(.*?)```", page.read_text(encoding="utf-8"), re.DOTALL):
+            for command in block.replace("\\\n", " ").splitlines():
+                old_push = re.search(r"\bpush\b.*--dest\b", command)
+                old_blob = re.search(r"\bblob \w+ .*--(?:repo|digest)\b", command)
+                if (old_push or old_blob) and page != GUIDE:
+                    stale.append(f"{page.relative_to(ROOT)}: {command.strip()}")
+    assert stale == []

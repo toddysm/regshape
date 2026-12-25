@@ -269,16 +269,16 @@ DIGEST=sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
 Upload it with the default streamed monolithic protocol:
 
 ```bash
-regshape blob upload --repo registry.example.com/team/example \
-  --file blob.bin --digest "$DIGEST"
+regshape blob upload --artifact "registry.example.com/team/example@$DIGEST" \
+  --file blob.bin
 ```
 
 The file is streamed through the existing POST-plus-PUT protocol rather than
 buffered entirely for progress. To use the registry's chunked protocol:
 
 ```bash
-regshape blob upload --repo registry.example.com/team/example \
-  --file blob.bin --digest "$DIGEST" --chunked --chunk-size 65536
+regshape blob upload --artifact "registry.example.com/team/example@$DIGEST" \
+  --file blob.bin --chunked --chunk-size 65536
 ```
 
 #### What the chunked protocol sends and how it recovers
@@ -305,8 +305,8 @@ default; set the budget with `--max-offset-recoveries` (`0`–`100`), or use
 `0` to fail on the first mismatch as earlier releases did:
 
 ```bash
-regshape blob upload --repo registry.example.com/team/example \
-  --file blob.bin --digest "$DIGEST" --chunked --max-offset-recoveries 0
+regshape blob upload --artifact "registry.example.com/team/example@$DIGEST" \
+  --file blob.bin --chunked --max-offset-recoveries 0
 ```
 
 An exhausted budget fails with the original message plus
@@ -317,8 +317,8 @@ Some registries expect the last chunk on the closing PUT instead of a final
 PATCH. Opt in with `--final-chunk-in-put`:
 
 ```bash
-regshape blob upload --repo registry.example.com/team/example \
-  --file blob.bin --digest "$DIGEST" --chunked --final-chunk-in-put
+regshape blob upload --artifact "registry.example.com/team/example@$DIGEST" \
+  --file blob.bin --chunked --final-chunk-in-put
 ```
 
 The closing PUT then carries the last chunk with `Content-Range` and
@@ -330,8 +330,8 @@ without `--chunked`.
 Download and verify the same content:
 
 ```bash
-regshape blob get --repo registry.example.com/team/example \
-  --digest "$DIGEST" --output downloaded.bin
+regshape blob get --artifact "registry.example.com/team/example@$DIGEST" \
+  --output downloaded.bin
 cmp blob.bin downloaded.bin
 ```
 
@@ -579,14 +579,14 @@ remain distinct; see [output and cancellation](parallel-downloads.md#output-canc
 For a completed [local OCI layout](create-oci-layout.md):
 
 ```bash
-regshape layout push --path ./my-image --dest registry.example.com/team/example:v1
+regshape layout push --path ./my-image --artifact registry.example.com/team/example:v1
 ```
 
 For a local Docker image:
 
 ```bash
 regshape docker push --image example:latest \
-  --dest registry.example.com/team/example:v1 --platform linux/amd64
+  --artifact registry.example.com/team/example:v1 --platform linux/amd64
 ```
 
 Docker export/conversion and layout preparation have an indeterminate
@@ -620,8 +620,8 @@ accept `--no-progress`. It disables the display, not streamed
 consumption, applicable validation/protocol checks, or telemetry:
 
 ```bash
-regshape blob upload --repo registry.example.com/team/example \
-  --file blob.bin --digest "$DIGEST" --no-progress
+regshape blob upload --artifact "registry.example.com/team/example@$DIGEST" \
+  --file blob.bin --no-progress
 ```
 
 | Output choice | Progress behavior |
@@ -641,14 +641,14 @@ For example:
 
 ```bash
 regshape layout push --path ./my-image \
-  --dest registry.example.com/team/example:v1 --json > result.json
+  --artifact registry.example.com/team/example:v1 --json > result.json
 ```
 
 Text telemetry clears/redraws the active row rather than duplicating it:
 
 ```bash
 regshape --log-file transfer.log blob upload \
-  --repo registry.example.com/team/example --file blob.bin --digest "$DIGEST" \
+  --artifact "registry.example.com/team/example@$DIGEST" --file blob.bin \
   --time-scenarios --metrics
 ```
 

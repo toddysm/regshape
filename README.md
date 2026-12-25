@@ -118,8 +118,9 @@ See the [tag command reference](specs/cli/tag.md) for pagination and output opti
 artifact-option change. Older `--image-ref / -i` aliases remain functional but
 are deprecated in 0.2 help/docs; there is no runtime warning or removal date.
 Check installed command help if using an older release. See the
-[artifact-option migration guide](docs/guides/artifact-options.md) for the eight
-affected commands and unchanged Docker/blob options.
+[artifact-option migration guide](docs/guides/artifact-options.md) for those
+aliases, and [canonical references](docs/guides/canonical-references.md) for blob
+and push commands, pinned tags and the removal schedule.
 
 Development builds targeting 0.2 add file-only component downloads:
 
@@ -167,6 +168,7 @@ a release announcement. For just one config or layer, use the
 - [Manifest/Index Download Progress](docs/guides/live-transfer-progress.md#download-a-manifest-or-index)
 - [Library Transfer Callbacks](docs/library/transfer-progress.md)
 - [Manifest Receive Observations](docs/library/transfer-progress.md#manifest-receive-observations)
+- [Canonical References and Migration to 0.2](docs/guides/canonical-references.md)
 - [Artifact Options and Migration](docs/guides/artifact-options.md)
 - [Request Reports, Timing Interpretation and Failure Recovery](docs/guides/request-reports.md)
 

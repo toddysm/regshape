@@ -236,15 +236,15 @@ that remote tag**, without compare-and-swap protection.
 
 ```bash
 DEST='registry.example/dest:copy'
-regshape layout push --path ./package-layout --dest "$DEST" --dry-run --json
-regshape layout push --path ./package-layout --dest "$DEST" --json
+regshape layout push --path ./package-layout --artifact "$DEST" --dry-run --json
+regshape layout push --path ./package-layout --artifact "$DEST" --json
 ```
 
 The archive is accepted directly; do not extract it first:
 
 ```bash
-regshape layout push --path ./package.tar.gz --dest "$DEST" --dry-run
-regshape layout push --path ./package.tar.gz --dest "$DEST" --chunked --no-progress
+regshape layout push --path ./package.tar.gz --artifact "$DEST" --dry-run
+regshape layout push --path ./package.tar.gz --artifact "$DEST" --chunked --no-progress
 ```
 
 Dry-run performs the same strict local snapshot and tag planning, but constructs
@@ -252,7 +252,7 @@ no registry client, calls no credential helper, and makes no network requests.
 It describes intended operations, not successful writes or known remote blobs.
 
 An override requires **one top-level root**; an index with many descendants
-qualifies. Without a tag (`--dest registry.example/dest`), each root uses its
+qualifies. Without a tag (`--artifact registry.example/dest`), each root uses its
 wrapper ref-name annotation, or its digest when untagged. It never invents
 `latest`. A digest-qualified **destination** is invalid; to publish only by
 digest, pull a digest source and use an untagged destination. Tags must match
@@ -510,13 +510,13 @@ with TemporaryDirectory() as temporary:
             assert checked.exit_code == 0, checked.output
             planned = runner.invoke(regshape, [
                 "layout", "push", "--path", str(output),
-                "--dest", "registry.example/dest:copy", "--dry-run", "--json",
+                "--artifact", "registry.example/dest:copy", "--dry-run", "--json",
             ])
             assert planned.exit_code == 0, planned.output
             assert not store.objects
             pushed = runner.invoke(regshape, [
                 "layout", "push", "--path", str(output),
-                "--dest", "registry.example/dest:copy", "--json",
+                "--artifact", "registry.example/dest:copy", "--json",
             ])
             assert pushed.exit_code == 0, pushed.output
             assert store.references["copy"] == address(root)
