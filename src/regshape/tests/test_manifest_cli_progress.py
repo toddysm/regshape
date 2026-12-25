@@ -427,6 +427,32 @@ def test_large_index_has_live_frames_before_eof(runner: CliRunner) -> None:
     assert json.loads(console.out.text) == data
 
 
+def test_missing_tag_warning_stays_above_live_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a terminal, redraws neither erase nor repeat the warning, and stdout holds only the result."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    payload = _MANIFEST_JSON.encode()
+    response = StreamResponse(payload, headers={
+        "Content-Type": "application/vnd.oci.image.manifest.v1+json", "Content-Length": str(len(payload)),
+    })
+    terminal = Frames()
+    out, err = Channel(None), Channel(terminal)
+    with (
+        patch("regshape.libs.transport.client.resolve_auth_credentials",
+              return_value=RegistryCredentials(None, None)),
+        patch("requests.request", return_value=response) as send,
+        patch("requests.Session.request", side_effect=send),
+        patch("sys.stdout", out), patch("sys.stderr", err),
+    ):
+        regshape.main(
+            ["manifest", "get", "--artifact", "registry.example.invalid/team/package"], standalone_mode=False,
+        )
+    rows = [row.rstrip() for row in terminal.rows if row.strip()]
+    assert rows[0] == "Warning: no tag given; using 'latest'."
+    assert len(rows) == 2 and "Downloaded" in rows[1]
+    assert any("Received" in "\n".join(frame) for frame in terminal.frames)
+    assert json.loads(out.text) == json.loads(_MANIFEST_JSON)
+
+
 @pytest.mark.parametrize("compressed", [False, True])
 def test_command_unknown_total_counts_actual_decoded_payload(
     runner: CliRunner, compressed: bool

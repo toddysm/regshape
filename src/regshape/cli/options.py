@@ -37,7 +37,8 @@ def _resolve_artifact_reference(
     """Collapse identical raw values without resolving remote references.
 
     :param default_tag: Whether the command uses the default tag for a target
-        that names neither a tag nor a digest, and so must say so.
+        that names neither a tag nor a digest, and so must say so. Help and shell
+        completion never warn.
     :returns: The single target string; ``None`` only for incomplete resilient
         help/completion parsing.
     :raises click.MissingParameter: If normal parsing supplies no value.
@@ -53,7 +54,7 @@ def _resolve_artifact_reference(
             "Conflicting reference options. Supply one artifact reference.",
             ctx=ctx,
         )
-    if default_tag:
+    if default_tag and not ctx.resilient_parsing:
         _warn_defaulted_tag(reference)
     return reference
 
