@@ -261,7 +261,8 @@ their current parse-time leniency; operations continue to validate them.
 | Failure | Exception | CLI context |
 | --- | --- | --- |
 | Unsafe input | `UnsafeReferenceError`, as today | The option name; the input is never shown |
-| Malformed tag or digest, including a digest with no value (`repo@sha256`), or a form the operation does not accept | `ReferenceValidationError` | The reference, which has already passed the safety guard |
+| Malformed tag or digest, including a digest with no value (`repo@sha256`), or a blob reference with a tag | `ReferenceValidationError` | The option name; the input is never shown |
+| Well-formed reference that the operation does not accept | `ReferenceValidationError` | The reference |
 | Missing registry or repository | `ValueError`, as today | The reference |
 
 **Rejecting combined references.** `reject_tag_and_digest(reference, operation)`
