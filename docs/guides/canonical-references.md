@@ -33,15 +33,23 @@ The registry is always required. Digests are lowercase sha256 or sha512.
 
 ### Pin a tag
 
-Commands that read accept a tag with a digest and use only the digest:
+Find the digest that the tag points to now:
 
 ```bash
-regshape artifact pull -a "registry.example.com/team/app:v1@$DIGEST" -o ./app
+MANIFEST_DIGEST=$(regshape manifest descriptor -a registry.example.com/team/app:v1 \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
+```
+
+Commands that read accept the tag with that digest and use only the digest:
+
+```bash
+regshape artifact pull -a "registry.example.com/team/app:v1@$MANIFEST_DIGEST" -o ./app
 ```
 
 - RegShape does not check whether `v1` still points to that digest, so the pin keeps
   working after the tag moves.
-- A mistyped tag or digest is an error. RegShape never falls back to the other part.
+- A malformed tag or digest is an error; RegShape never falls back to the other part.
+  A wrong but valid tag is not detected, because the tag is never looked up.
 - `artifact pull` does not record the tag in the layout. Name the tag again when you
   push the layout.
 
@@ -57,14 +65,15 @@ Commands that change a registry need one target, so they reject the combined for
 
 ## 2. Update blob commands
 
-Join the repository and digest with `@`:
+Join the repository and the blob's digest with `@`. Blob digests are listed under
+`config` and `layers` in the output of `manifest get`:
 
 ```bash
 # Before
-regshape blob get --repo registry.example.com/team/app --digest "$DIGEST" -o layer.bin
+regshape blob get --repo registry.example.com/team/app --digest "$BLOB_DIGEST" -o layer.bin
 
 # After
-regshape blob get --artifact "registry.example.com/team/app@$DIGEST" -o layer.bin
+regshape blob get --artifact "registry.example.com/team/app@$BLOB_DIGEST" -o layer.bin
 ```
 
 This applies to `blob head`, `get`, `delete`, `upload` and `mount`. `blob mount
