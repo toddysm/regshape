@@ -179,8 +179,11 @@ Ordinary manifest JSON on stdout does not suppress it. The command still streams
 when animation is off. Request diagnostics therefore retain streaming semantics:
 no captured body preview (`body_size: 0` is not actual payload size), and
 request timing ends at headers; operation/scenario timing includes consumption.
-No extra HEAD is issued for progress, and no new digest-validation guarantee is
-introduced. See [library observations](../../docs/library/transfer-progress.md#manifest-receive-observations).
+No extra HEAD is issued for progress.
+
+When the reference has a digest, the complete content is verified before any
+output, including with `--raw`, `--part` and `--output`. A mismatch exits 1 and
+writes nothing. A tag alone is not verified. See [library observations](../../docs/library/transfer-progress.md#manifest-receive-observations).
 
 The default `Accept` header contains these types, comma-separated in this order:
 
