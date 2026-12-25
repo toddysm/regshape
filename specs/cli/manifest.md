@@ -64,6 +64,17 @@ See the [migration guide](../../docs/guides/artifact-options.md) and
 Repository names and digests here are examples; replace them with accessible
 targets. The complete digest above belongs to a synthetic validation fixture.
 
+`registry/repo:tag@digest` is also accepted by the read commands. The digest
+selects the content and the tag is only a label. `manifest put` and
+`manifest delete` reject that form with exit code 2.
+
+Without a tag or digest, every command except `manifest delete` uses `latest` and
+prints this warning on stderr. Stdout and the exit code are unaffected:
+
+```text
+Warning: no tag given; using 'latest'.
+```
+
 The registry must always be embedded in the `--artifact` value. If no registry
 is present, the command exits with an error.
 

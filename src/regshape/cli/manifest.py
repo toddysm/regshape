@@ -456,6 +456,7 @@ def put(ctx, image_ref, manifest_file, from_stdin, content_type):
 @telemetry_options
 @artifact_option(
     help_text="Artifact reference — must be a digest reference with registry embedded (registry/repo@sha256:...).",
+    default_tag=False,
 )
 @click.pass_context
 @track_scenario("manifest delete")

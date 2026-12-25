@@ -16,7 +16,7 @@ regshape [GLOBAL OPTIONS] layer get --artifact REGISTRY/REPO:TAG --index N --out
 ```
 
 `REGISTRY/REPO@sha256:HEX` and `@sha512:HEX` also work, with complete lowercase
-64/128-character hexadecimal digests. An omitted tag defaults to `latest`.
+64/128-character hexadecimal digests. An omitted tag defaults to `latest` and warns on stderr.
 The registry must be embedded; no URL scheme/userinfo or `--registry` option.
 Credentials come from the normal Docker credential store; authenticate
 separately with [auth login](auth.md).
