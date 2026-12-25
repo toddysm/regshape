@@ -36,16 +36,13 @@ selection does not change the older commands' compatibility.
 | `tag delete` | A tag target; digest references remain rejected |
 | `referrer list` | A manifest by tag or digest; tag resolution still uses a manifest HEAD request |
 
-Use explicit tags for tag deletion to avoid an unintended default-tag target.
-Omitted-tag/default-`latest` behavior and other existing parser rules have not
-been redesigned by this feature.
+Use explicit tags for tag deletion. Without one, `latest` is deleted, with a
+warning. See [canonical references](canonical-references.md) for missing tags,
+tags pinned to a digest, and blob and push commands.
 
 An artifact selector does not imply a complete artifact download. Supported
 media types, raw/model parsing, and command-specific restrictions are unchanged.
-Full artifact download, canonical blob-reference consolidation and manifest
-GET progress remain separate work: [#91](https://github.com/toddysm/regshape/issues/91),
-[#88](https://github.com/toddysm/regshape/issues/88), and
-[#90](https://github.com/toddysm/regshape/issues/90).
+For a complete download, use [`artifact pull`](artifact-pull.md).
 
 ## 2. Replace the flag, not its value
 
@@ -148,8 +145,9 @@ Do not globally replace every `-i` in scripts:
 - `docker export --image/-i` and `docker push --image/-i` still select a **local
   Docker image** and are not deprecated.
 - Layout layer `--index/-i` still selects a layer index.
-- `layout push --dest` and `docker push --dest` remain destination options.
-- Blob commands still use separate `--repo/-r` and `--digest/-d` options.
+- `layout push --dest`, `docker push --dest` and blob `--repo` with `--digest` have
+  their own replacements and removal dates. See
+  [canonical references](canonical-references.md#removal-schedule).
 - `referrer list --artifact-type/-t` still filters artifact type; it is not the
   target reference.
 - OCI Image Manifest, Image Index, platform and media-type names are not renamed.
@@ -269,8 +267,7 @@ All parsers apply this guard by default. SDK conformance tools can pass
 keyword-only `strict=False` to bypass **only** the safety guard; the plain-repo
 check still applies. This opt-out restores permissive parsing, not a safe
 request, and adds no CLI flag. Do not send untrusted values or log credentials
-when deliberately bypassing it. This additive helper does not implement the
-canonical-reference redesign in [#88](https://github.com/toddysm/regshape/issues/88).
+when deliberately bypassing it.
 
 ## Output, validation and troubleshooting
 

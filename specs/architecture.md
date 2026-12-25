@@ -781,7 +781,7 @@ The CLI uses Click with a top-level group and subcommand groups for each domain.
 
 ### CLI Design Principles
 
-- **Always use named flags; never use positional arguments.** Every input is expressed as a named option (e.g. `--image-ref`, `--repo`, `--digest`). This makes commands self-documenting, composable in scripts without relying on position, and easier to extend without breaking callers.
+- **Always use named flags; never use positional arguments.** Every input is expressed as a named option (e.g. `--artifact`, `--output`). This makes commands self-documenting, composable in scripts without relying on position, and easier to extend without breaking callers.
 - Per-command flags (e.g. `--registry/-r`, `--image-ref/-i`) take precedence over global options for the same concept.
 - Short aliases are provided for the most frequently-used options.
 
@@ -807,21 +807,21 @@ regshape [GLOBAL OPTIONS] <command-group> <command> [OPTIONS]
 regshape
 ├── ping --registry <registry>               # GET /v2/
 ├── manifest
-│   ├── get    --image-ref <ref> [OPTIONS]   # GET /v2/<name>/manifests/<ref>
-│   ├── info       --image-ref <ref> [OPTIONS]   # HEAD /v2/<name>/manifests/<ref>
-│   ├── descriptor --image-ref <ref> [OPTIONS]   # HEAD /v2/<name>/manifests/<ref> → Descriptor JSON
-│   ├── put    --image-ref <ref> [OPTIONS]   # PUT /v2/<name>/manifests/<ref>
-│   └── delete --image-ref <ref> [OPTIONS]   # DELETE /v2/<name>/manifests/<ref>
+│   ├── get    --artifact  <ref> [OPTIONS]   # GET /v2/<name>/manifests/<ref>
+│   ├── info       --artifact  <ref> [OPTIONS]   # HEAD /v2/<name>/manifests/<ref>
+│   ├── descriptor --artifact  <ref> [OPTIONS]   # HEAD /v2/<name>/manifests/<ref> → Descriptor JSON
+│   ├── put    --artifact  <ref> [OPTIONS]   # PUT /v2/<name>/manifests/<ref>
+│   └── delete --artifact  <ref> [OPTIONS]   # DELETE /v2/<name>/manifests/<ref>
 ├── blob
-│   ├── get    --repo <repo> --digest <digest> [--output <path>]           # GET /v2/<name>/blobs/<digest>
-│   ├── head   --repo <repo> --digest <digest>                             # HEAD /v2/<name>/blobs/<digest>
-│   ├── delete --repo <repo> --digest <digest>                             # DELETE /v2/<name>/blobs/<digest>
-│   ├── upload --repo <repo> --file <file> [--chunked] [--chunk-size <n>]  # POST + PUT (or POST + PATCH + PUT)
-│   └── mount  --repo <repo> --digest <digest> --from <source>             # POST with mount param
+│   ├── get    --artifact <repo@digest> [--output <path>]           # GET /v2/<name>/blobs/<digest>
+│   ├── head   --artifact <repo@digest>                             # HEAD /v2/<name>/blobs/<digest>
+│   ├── delete --artifact <repo@digest>                             # DELETE /v2/<name>/blobs/<digest>
+│   ├── upload --artifact <repo@digest> --file <file> [--chunked] [--chunk-size <n>]  # POST + PUT (or POST + PATCH + PUT)
+│   └── mount  --artifact <repo@digest> --from-repo <source>             # POST with mount param
 ├── tag
-│   └── list --repo <repo> [--limit <n>] [--last <tag>]   # GET /v2/<name>/tags/list
+│   └── list --artifact <repo> [--n <count>] [--last <tag>]   # GET /v2/<name>/tags/list
 ├── referrer
-│   └── list --repo <repo> --digest <digest> [--type <filter>]  # GET /v2/<name>/referrers/<digest>
+│   └── list --artifact <repo:tag|repo@digest> [--artifact-type <filter>]  # GET /v2/<name>/referrers/<digest>
 └── catalog
     └── list [--limit <n>] [--last <repo>]                # GET /v2/_catalog
 ```

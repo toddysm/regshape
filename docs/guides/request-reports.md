@@ -27,7 +27,7 @@ Do not assume the published 0.1.1 package supports these examples.
 
 ```bash
 regshape artifact pull -a registry.example/team/app:latest -o ./app-layout --request-report
-regshape layout push -p ./app-layout -d registry.example/team/copy:latest --chunked --request-report
+regshape layout push -p ./app-layout -a registry.example/team/copy:latest --chunked --request-report
 ```
 
 First read the result/error and exit status, then the final **Pull request report**
@@ -343,7 +343,7 @@ never invented as an accessed endpoint.
 ### No-network execution
 
 ```bash
-regshape layout push -p ./app-layout -d registry.example/team/app:latest --dry-run --request-report
+regshape layout push -p ./app-layout -a registry.example/team/app:latest --dry-run --request-report
 ```
 
 With a valid complete layout, dry-run plans locally without constructing a
