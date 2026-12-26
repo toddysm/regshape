@@ -130,7 +130,7 @@ downloading any content.
 | `1` | Blob not found (404) |
 | `1` | Authentication error |
 | `1` | Any other error (network, registry error) |
-| `2` | Missing, malformed, conflicting or mixed blob target |
+| `2` | Missing, incomplete or mixed blob target, or an invalid or conflicting `--artifact` |
 
 #### Examples
 
@@ -264,7 +264,7 @@ ETag rotation alone is not corruption. See
 | `1` | Authentication error |
 | `1` | Output path is not writable |
 | `1` | Any other error |
-| `2` | Missing, malformed, conflicting or mixed blob target |
+| `2` | Missing, incomplete or mixed blob target, or an invalid or conflicting `--artifact` |
 | `2` | Invalid or conflicting download controls |
 
 #### Examples
@@ -351,7 +351,7 @@ response for a successful deletion).
 | `1` | Operation not supported by the registry (405) |
 | `1` | Authentication error |
 | `1` | Any other error |
-| `2` | Missing, malformed, conflicting or mixed blob target |
+| `2` | Missing, incomplete or mixed blob target, or an invalid or conflicting `--artifact` |
 
 #### Examples
 
@@ -446,13 +446,17 @@ responsibilities; the CLI renders the completed SDK result.
 | `1` | Upload session not found (chunked: session expired mid-upload) |
 | `1` | Authentication error |
 | `1` | Any other error |
-| `2` | Missing, malformed, conflicting or mixed blob target |
+| `2` | Missing, incomplete or mixed blob target, or an invalid or conflicting `--artifact` |
 | `2` | `--max-offset-recoveries` outside `0`–`100`, or given (even as `3`) without `--chunked` |
 | `2` | `--final-chunk-in-put` or `--no-final-chunk-in-put` given without `--chunked` |
 
 #### Examples
 
 ```bash
+# $DIGEST must be the digest of the file you upload, not of an existing blob.
+# Linux: DIGEST="sha256:$(sha256sum layer.tar.gz | cut -d' ' -f1)"
+# macOS: DIGEST="sha256:$(shasum -a 256 layer.tar.gz | cut -d' ' -f1)"
+
 # Monolithic upload
 regshape blob upload \
   --artifact "registry.example.com/myrepo@$DIGEST" \
@@ -537,7 +541,7 @@ the caller to use `blob upload` instead.
 | `1` | Source blob not found |
 | `1` | Authentication error |
 | `1` | Any other error |
-| `2` | Missing, malformed, conflicting or mixed blob target |
+| `2` | Missing, incomplete or mixed blob target, or an invalid or conflicting `--artifact` |
 
 #### Examples
 
