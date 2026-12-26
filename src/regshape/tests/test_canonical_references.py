@@ -110,7 +110,8 @@ def test_rejected_references_are_never_printed(
 ) -> None:
     """Input the parser refuses may hold credentials, so diagnostics name the option instead."""
     result = invoke(tmp_path, command, REPOSITORY + path)
-    assert result.exit_code != 0 and requested == [] and "synthetic" not in result.output
+    assert result.exit_code != 0 and requested == [] and result.stderr
+    assert "synthetic" not in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("command", [("manifest", "put"), ("manifest", "delete"), ("tag", "delete")])
@@ -120,7 +121,7 @@ def test_writes_and_deletes_reject_a_tag_with_a_digest(
     """A combined target is ambiguous for a mutation and is refused before any request."""
     result = invoke(tmp_path, command, PINNED)
     assert (result.exit_code, result.stdout, requested) == (2, "", [])
-    assert f"{' '.join(command)} accepts a tag or a digest, not both" in result.stderr
+    assert f"{' '.join(command)} does not accept a tag and a digest together" in result.stderr
 
 
 @pytest.mark.parametrize("command,suffix,token", [

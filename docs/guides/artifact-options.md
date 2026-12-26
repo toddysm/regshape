@@ -174,12 +174,14 @@ unpinned = parse_artifact_ref("registry.example.com/team/package")
 assert unpinned.tag == "latest" and unpinned.tag_defaulted
 ```
 
-`str(reference)` returns the canonical form. The object cannot be unpacked like a
-tuple. When a reference has both a tag and a digest, both must be well formed;
-a tag or digest on its own is validated by the operation that uses it.
+`str(pinned)` returns the complete canonical form, with both the tag and the digest.
+The object cannot be unpacked like a tuple. When a reference has both a tag and a
+digest, both must be well formed. On its own, a digest that is empty or only names
+an algorithm (`...@`, `...@sha256`) fails while parsing; any other tag or digest is
+validated by the operation that uses it.
 
 `parse_image_ref`, the only parser released before 0.2, still returns
-`(registry, repository, reference)`. It raises a `DeprecationWarning` in 0.2 and
+`(registry, repository, reference)`. It emits a `DeprecationWarning` in 0.2 and
 is removed in 0.3. Replace it like this:
 
 ```python
@@ -266,8 +268,9 @@ unsafe values from their error context. Missing registry/repository errors keep
 their existing behavior for otherwise safe input.
 
 All parsers apply this guard by default. SDK conformance tools can pass
-keyword-only `strict=False` to bypass **only** the safety guard; the plain-repo
-check still applies. This opt-out restores permissive parsing, not a safe
+keyword-only `strict=False` to bypass the safety guard and tag/digest validation.
+`parse_repository_ref` still requires a plain repository, and `parse_blob_ref`
+still requires a digest without a tag. This opt-out restores permissive parsing, not a safe
 request, and adds no CLI flag. Do not send untrusted values or log credentials
 when deliberately bypassing it. This additive helper does not implement the
 canonical-reference redesign in [#88](https://github.com/toddysm/regshape/issues/88).

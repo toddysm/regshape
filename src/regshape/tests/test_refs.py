@@ -383,7 +383,7 @@ def test_reject_tag_and_digest_names_only_the_operation():
     """Only the combined form is ambiguous for a write or delete."""
     for suffix in ("", ":v1", f"@{SHA256}"):
         reject_tag_and_digest(parse_artifact_ref("acr.io/app" + suffix), "manifest put")
-    with pytest.raises(ReferenceValidationError, match="^manifest put accepts a tag or a digest, not both$"):
+    with pytest.raises(ReferenceValidationError, match="^manifest put does not accept a tag and a digest together$"):
         reject_tag_and_digest(parse_artifact_ref(f"acr.io/app:v1@{SHA256}"), "manifest put")
 
 

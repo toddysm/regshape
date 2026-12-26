@@ -192,9 +192,9 @@ def _reject_malformed_pin(value: str) -> None:
     """Classify an empty or bare-algorithm digest as malformed, not unsafe.
 
     The safety guard alone would report a truncated ``repo@sha256`` as URL-like
-    input. Callers may echo a malformed reference but never an unsafe one, so this
-    applies only to a single ``@`` after an otherwise safe target, and only to
-    SHA-style names: any other token could be a host after user information.
+    input. This applies only to a single ``@`` after an otherwise safe target, and
+    only to SHA-style names; any other token could be a host after user
+    information and stays unsafe. Neither kind of rejected input may be echoed.
 
     :raises ReferenceValidationError: For an otherwise safe reference whose digest
         is missing its value.
@@ -238,16 +238,17 @@ def parse_artifact_ref(artifact_ref: str, *, strict: bool = True) -> ArtifactRef
     whether the tag still points to that digest is not checked.
 
     :param artifact_ref: Reference with an embedded registry and repository.
-    :param strict: Reject unsafe input and, in the combined form, a malformed tag
-        or digest. A tag or digest on its own is left for the operation to
-        validate. ``False`` skips these checks for intentional conformance
-        testing; it does not make an invalid reference safe.
+    :param strict: Reject unsafe input, a digest that is empty or only names an
+        algorithm and, in the combined form, any malformed tag or digest. Another
+        tag or digest on its own is left for the operation to validate. ``False``
+        skips these checks for intentional conformance testing; it does not make
+        an invalid reference safe.
     :returns: The parsed reference. ``tag_defaulted`` reports an omitted tag.
     :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
         without echoing it.
-    :raises ReferenceValidationError: If a strict combined reference has a
-        malformed tag or digest, or a strict digest reference has a colon left in
-        its repository, without echoing it.
+    :raises ReferenceValidationError: If a strict reference has a digest without a
+        value, a malformed part in the combined form, or a colon left in the
+        repository of a digest reference, without echoing it.
     :raises ValueError: If the registry or repository cannot be determined.
     """
     if strict:
@@ -349,7 +350,7 @@ def reject_tag_and_digest(reference: ArtifactReference, operation: str) -> None:
     :raises ReferenceValidationError: If both a tag and a digest are present.
     """
     if reference.tag is not None and reference.digest is not None:
-        raise ReferenceValidationError(f"{operation} accepts a tag or a digest, not both")
+        raise ReferenceValidationError(f"{operation} does not accept a tag and a digest together")
 
 
 def format_ref(registry: str, repo: str, reference: str) -> str:

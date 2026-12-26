@@ -60,6 +60,11 @@ See the [migration guide](../../docs/guides/artifact-options.md) and
 |---|---|
 | `registry/repo:tag` | `acr.io/myrepo/myimage:v1` |
 | `registry/repo@digest` | `registry.example.com/team/example@sha256:db6e5e286a62e721ac5374dbc3a051a3e5e027dade718d4fb7454c630f09c01b` |
+| `registry/repo:tag@digest` | The same digest reference with a tag, for example `registry.example.com/team/example:v1@sha256:...` |
+
+The read commands accept a tag with a digest. They request only the digest; the
+tag is a label and is never looked up. `manifest put` and `manifest delete` reject
+that form with exit code 2.
 
 Repository names and digests here are examples; replace them with accessible
 targets. The complete digest above belongs to a synthetic validation fixture.
@@ -311,6 +316,7 @@ without downloading the manifest body.
 |---|---|
 | 0 | Manifest exists |
 | 1 | Manifest not found, auth failure, or connection error |
+| 2 | Malformed artifact reference or invalid usage, including conflicting artifact selectors |
 
 #### Examples
 
@@ -367,6 +373,7 @@ another manifest (e.g. as the `subject` field or an entry in `manifests`).
 |---|---|
 | 0 | Success |
 | 1 | Manifest not found, auth failure, or connection error |
+| 2 | Malformed artifact reference or invalid usage, including conflicting artifact selectors |
 
 #### Examples
 
@@ -414,6 +421,7 @@ Exactly one of `--file` or `--stdin` must be given.
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag or digest.
+   A tag combined with a digest is rejected before the body is read.
 2. Resolve credentials from the Docker credential store for the extracted registry.
 3. Read the manifest body from `--file` or stdin.
 4. Infer `Content-Type` from the `mediaType` field in the JSON, unless
@@ -427,6 +435,7 @@ Exactly one of `--file` or `--stdin` must be given.
 |---|---|
 | 0 | Manifest pushed successfully |
 | 1 | HTTP error or connection error |
+| 2 | Malformed artifact reference, a tag combined with a digest, or invalid usage |
 
 #### Examples
 
