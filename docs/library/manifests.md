@@ -40,8 +40,8 @@ returns `(digest, media_type, size)` without downloading the body.
 When the reference is a digest, both honor it by default. `get_manifest` verifies
 the received content, and `head_manifest` rejects any other digest the registry
 reports. Either raises `ManifestError` on a mismatch. The digest that `get_manifest`
-returns is still the registry's header, which can be empty or name another
-algorithm; `head_manifest` returns the digest you requested. A malformed digest raises
+returns is still the registry's unchecked header, which can be empty or any other
+digest; `head_manifest` returns the digest you requested. A malformed digest raises
 `ReferenceValidationError` before the request. Pass `strict=False` to skip these
 checks for conformance testing. Tag references are not verified.
 

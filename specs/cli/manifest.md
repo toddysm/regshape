@@ -308,10 +308,13 @@ without downloading the manifest body.
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag or digest.
+   A malformed digest is rejected here.
 2. Resolve credentials from the Docker credential store for the extracted registry.
 3. Issue `HEAD /v2/<repo>/manifests/<reference>` with the `Accept` header.
 4. On success, read `Docker-Content-Digest`, `Content-Type`, and
    `Content-Length` from the response headers.
+   With a digest reference, a different reported digest is an error, and the requested
+   digest is printed even if the registry reports none.
 5. Print the metadata.
 
 #### Exit Codes
@@ -361,10 +364,13 @@ Return the OCI Descriptor for a given artifact reference as JSON.
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag or digest.
+   A malformed digest is rejected here.
 2. Resolve credentials from the Docker credential store for the extracted registry.
 3. Issue `HEAD /v2/<repo>/manifests/<reference>` with the `Accept` header.
 4. On success, read `Docker-Content-Digest`, `Content-Type`, and `Content-Length`
    from the response headers.
+   With a digest reference, a different reported digest is an error, and the requested
+   digest is printed even if the registry reports none.
 5. Print a JSON object using the OCI Descriptor wire-format field names
    (`mediaType`, `digest`, `size`).
 
