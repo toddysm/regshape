@@ -1,7 +1,8 @@
 """Command-level contracts for canonical references; every request is intercepted.
 
 Requests stop at the HTTP adapter, so no test contacts a registry. RegShape's own
-use of the deprecated tuple parser is an error throughout this module.
+use of the deprecated tuple parser, or of Click functions scheduled for removal, is an
+error throughout this module.
 """
 
 import hashlib
@@ -24,7 +25,10 @@ from regshape.cli.formatting import emit_warning
 from regshape.cli.main import regshape
 from regshape.libs.models.mediatype import OCI_IMAGE_INDEX, OCI_IMAGE_MANIFEST
 
-pytestmark = pytest.mark.filterwarnings("error:parse_image_ref is deprecated:DeprecationWarning")
+pytestmark = [
+    pytest.mark.filterwarnings("error:parse_image_ref is deprecated:DeprecationWarning"),
+    pytest.mark.filterwarnings("error:.*removed in Click:DeprecationWarning"),
+]
 REPOSITORY = "registry.example.invalid:5000/team/app"
 DIGEST = "sha256:" + "a" * 64
 PINNED = f"{REPOSITORY}:v1@{DIGEST}"

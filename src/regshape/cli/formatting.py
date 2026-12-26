@@ -90,7 +90,7 @@ def emit_warning(message: str) -> None:
 
     :param message: Trusted fixed text; never include a user-supplied reference.
     """
-    color = click.get_text_stream("stderr").isatty() and not os.environ.get("NO_COLOR")
+    color = sys.stderr.isatty() and not os.environ.get("NO_COLOR")
     click.echo(click.style(f"Warning: {message}", fg="yellow"), err=True, color=color)
 
 
