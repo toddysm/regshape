@@ -170,7 +170,8 @@ package-layout/
 
 The local `index.json` is **not the original index**. It wraps even a simple
 manifest. For tag sources its root descriptor gains
-`org.opencontainers.image.ref.name`; digest sources get no invented tag.
+`org.opencontainers.image.ref.name`; digest sources, including a tag combined with
+a digest, get no tag.
 The wrapper is never pushed as the artifact root.
 
 For a single portable file:

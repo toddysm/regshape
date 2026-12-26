@@ -247,12 +247,15 @@ reject_unsafe_reference("registry.example.com/team/package:v1")
 Ports and nested repository paths are preserved. Tags (including `:latest`),
 digest suffixes and trailing slashes are rejected with `ValueError`; trailing
 slashes remain rejected as in the existing blob CLI, rather than being stripped.
-The five blob commands use this helper and report the same suffix error, with
-exit code **1**:
+The deprecated blob option `--repo` uses this helper and reports the same suffix
+error, with exit code **1**:
 
 ```text
 Error [registry.example.com/team/package:latest]: Repository must be a plain 'registry/repository' without a tag or digest
 ```
+
+Blob `--artifact` uses `parse_blob_ref` instead, and an invalid value exits **2**. See
+[canonical references](canonical-references.md#2-update-blob-commands).
 
 `reject_unsafe_reference` is also available on its own. It returns `None` for
 safe syntax and raises `regshape.libs.errors.UnsafeReferenceError`, a `ValueError`

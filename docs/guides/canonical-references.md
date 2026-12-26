@@ -40,7 +40,8 @@ MANIFEST_DIGEST=$(regshape manifest descriptor -a registry.example.com/team/app:
   | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
 ```
 
-Commands that read accept the tag with that digest and use only the digest:
+Commands that read a manifest or artifact accept the tag with that digest and use
+only the digest:
 
 ```bash
 regshape artifact pull -a "registry.example.com/team/app:v1@$MANIFEST_DIGEST" -o ./app
@@ -53,7 +54,7 @@ regshape artifact pull -a "registry.example.com/team/app:v1@$MANIFEST_DIGEST" -o
 - `artifact pull` does not record the tag in the layout. Name the tag again when you
   push the layout.
 
-Commands that change a registry need one target, so they reject the combined form:
+Commands that change a registry, and all `blob` commands, reject the combined form:
 
 | Command | Accepts |
 | --- | --- |
@@ -98,7 +99,7 @@ recorded in the layout, or the digest if there is none, and does not warn.
 ## 4. Handle the new warnings
 
 Warnings are single lines on stderr. They are yellow on a terminal, and plain when
-redirected or when `NO_COLOR` is set:
+redirected or when `NO_COLOR` is set to a non-empty value:
 
 ```text
 Warning: no tag given; using 'latest'.

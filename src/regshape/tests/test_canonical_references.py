@@ -576,7 +576,9 @@ def test_layout_destination_error_names_both_spellings(
 
 ROOT = Path(__file__).resolve().parents[3]
 GUIDE = ROOT / "docs" / "guides" / "canonical-references.md"
-documented = pytest.mark.skipif(not GUIDE.exists(), reason="documentation is not part of an installed package")
+documented = pytest.mark.skipif(
+    not (ROOT / "docs").is_dir(), reason="documentation is not part of an installed package",
+)
 
 
 @documented
@@ -594,12 +596,12 @@ def test_migration_guide_matches_the_implementation() -> None:
 def deprecated_invocations(text: str) -> list[str]:
     """Find shell or argv-style Python examples using options scheduled for removal.
 
-    Text between a ``# Before`` comment and the next ``# After`` comment is skipped,
-    so a migration example may show what it replaces and nothing else.
+    Text between an exact ``# Before`` line and the next exact ``# After`` line is
+    skipped, so a migration example may show what it replaces and nothing else.
     """
     found = []
     for language, block in re.findall(r"```(bash|sh|console|python)\n(.*?)```", text, re.DOTALL):
-        block = re.sub(r"^# Before\b.*?(?=^# After\b|\Z)", "", block, flags=re.DOTALL | re.MULTILINE)
+        block = re.sub(r"^# Before$.*?(?=^# After$)", "", block, flags=re.DOTALL | re.MULTILINE)
         if language == "python":
             commands = [
                 " ".join(re.findall(r"""["']([^"']*)["']""", arguments))
@@ -621,6 +623,8 @@ def deprecated_invocations(text: str) -> list[str]:
     ("```bash\n# Before\nregshape blob get --repo r/a --digest x\n\n# After\nregshape blob get -a r/a@x\n```", 0),
     ("```bash\n# Before\nregshape blob get --repo r/a --digest x\n\n# After\nregshape blob get --repo r/a\n```", 1),
     ("```bash\nregshape layout push -p a -a r/a\n```", 0),
+    ("```bash\n# Before\nregshape layout push -p a --dest r/a\n```", 1),
+    ("```bash\n# Before running, validate the layout\nregshape layout push -p a --dest r/a\n\n# After\n```", 1),
 ])
 def test_deprecated_example_detection(text: str, expected: int) -> None:
     """The documentation check sees every example style and exempts only Before sections."""
