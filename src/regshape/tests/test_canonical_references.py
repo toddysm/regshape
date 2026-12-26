@@ -561,3 +561,13 @@ def test_push_rejects_every_digest_destination(
     result = _runner().invoke(regshape, [group, "push", *source, "-a", REPOSITORY + suffix])
     assert result.exit_code != 0 and (result.stdout, requested) == ("", [])
     assert "not a digest" in result.stderr
+
+
+def test_layout_destination_error_names_both_spellings(
+    tmp_path: Path, requested: list[tuple[str, str]],
+) -> None:
+    """The error is recognizable whichever option supplied the destination."""
+    target = f"{REPOSITORY}@{DIGEST}"
+    result = _runner().invoke(regshape, ["layout", "push", "--path", str(tmp_path), "--dest", target])
+    assert (result.exit_code, requested) == (2, [])
+    assert "Invalid value for '--artifact' / '--dest'" in result.stderr

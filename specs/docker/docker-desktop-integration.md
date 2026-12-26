@@ -371,6 +371,12 @@ regshape docker push [OPTIONS]
 | `--json` | | flag | `false` | Output as JSON |
 | `--no-progress` | | flag | `false` | Disable interactive progress without changing the push |
 
+`--dest` still works and prints this warning on stderr:
+
+```text
+Warning: --dest is deprecated in 0.2 and will be removed in 0.3; use --artifact.
+```
+
 **Behaviour:**
 
 1. Show an indeterminate preparation row while exporting/converting the image.

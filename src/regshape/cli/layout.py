@@ -893,7 +893,7 @@ def push_cmd(
     try:
         target = parse_push_destination(dest)
     except ValueError as exc:
-        raise click.BadParameter(str(exc), param_hint="--artifact") from exc
+        raise click.BadParameter(str(exc), param_hint=["--artifact", "--dest"]) from exc
     registry, repo = target.registry, target.repository
     # Without an explicit tag, publish under the names recorded in the layout.
     tag_override = None if target.tag_defaulted else target.tag
