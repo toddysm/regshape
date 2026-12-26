@@ -423,7 +423,7 @@ def test_blob_reference_matches_the_deprecated_options(
     (["-a", f"{REPOSITORY}@{DIGEST}", "--repo", REPOSITORY, "--digest", DIGEST], "cannot be combined"),
     (["-a", f"{REPOSITORY}@{DIGEST}", "-a", f"{REPOSITORY}@{BLOB_DIGEST}"], "Conflicting reference options."),
     (["-a", REPOSITORY], "without a tag"), (["-a", f"{REPOSITORY}:v1"], "without a tag"),
-    (["-a", PINNED], "without a tag"), (["-a", f"{REPOSITORY}@sha256:abc"], "64-hex"),
+    (["-a", PINNED], "without a tag"), (["-a", f"{REPOSITORY}/@{DIGEST}"], "trailing slash"), (["-a", f"{REPOSITORY}@sha256:abc"], "64-hex"),
     (["-a", f"team/app@{DIGEST}"], "Cannot determine registry"),
 ])
 def test_unusable_blob_target_is_a_usage_error_before_any_effect(
@@ -440,4 +440,5 @@ def test_unusable_blob_target_is_a_usage_error_before_any_effect(
 def test_unsafe_blob_reference_is_never_echoed(tmp_path: Path, blob_registry: list[tuple[str, str]]) -> None:
     """URL credentials do not reach diagnostics through the new option."""
     result = invoke_blob(tmp_path, "get", ["-a", f"https://user:secret@registry.example.invalid/app@{DIGEST}"])
-    assert (result.exit_code, blob_registry) == (2, []) and "secret" not in result.output
+    assert (result.exit_code, blob_registry) == (2, []) and result.stderr
+    assert "secret" not in result.stdout + result.stderr

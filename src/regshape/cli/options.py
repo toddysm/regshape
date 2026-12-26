@@ -108,7 +108,8 @@ def _resolve_blob_target(
     """Reduce the preferred or deprecated blob spelling to a repository and digest.
 
     Values given through the deprecated options pass through without new
-    validation, so existing scripts keep their behavior and diagnostics.
+    validation, so existing scripts keep their behavior and diagnostics. A
+    complete deprecated pair writes one deprecation warning to stderr.
 
     :param artifacts: Every ``--artifact`` value, in order.
     :param repo: Deprecated ``registry/repository`` value.
@@ -139,14 +140,16 @@ def blob_target_options(function: Callable[..., _R]) -> Callable[..., _R]:
     """Declare one blob target as ``--artifact`` or the deprecated ``--repo`` with ``--digest``.
 
     Apply directly below the command decorator, so an unusable target fails
-    before request reporting, telemetry, credentials or registry access.
+    before request reporting, telemetry, credentials or registry access. Using
+    the deprecated pair warns once on stderr at the same point.
 
     :param function: Command callback receiving ``repo`` as
         ``registry/repository`` and ``digest``.
     :returns: Callback with the three options, preserving the original result.
     """
     @click.option("--artifact", "-a", "artifacts", multiple=True, metavar="ARTIFACT",
-                  help="Blob reference with embedded registry and digest (registry/repo@sha256:...).")
+                  help="Blob reference with embedded registry and digest (registry/repo@sha256:...). "
+                       "Required unless --repo and --digest are given.")
     @click.option("--repo", "-r", metavar="REPO",
                   help="Deprecated in 0.2, removed in 0.4; use --artifact. Repository as 'registry/name'.")
     @click.option("--digest", "-d", metavar="DIGEST",

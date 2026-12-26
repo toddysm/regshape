@@ -53,9 +53,20 @@ registry.example.com/myrepo/myimage@sha256:<digest>
 registry.example.com:5000/myorg/myimage@sha256:<digest>
 ```
 
-A tag, a missing digest, a malformed digest or URL syntax exits **2** before
-credential lookup or any request. Repeating `--artifact` with different values is
-also a usage error.
+A tag, a trailing slash, a missing or malformed digest, or URL syntax exits **2**
+before credential lookup or any request. Repeating `--artifact` with different values
+is also a usage error. These errors name the option instead of the reference:
+
+```text
+Error: Invalid value for --artifact: Blob reference must be registry/repository@digest, without a tag or trailing slash
+```
+
+Examples below use `$DIGEST`. Set it to the digest of your own blob first; the
+`config` and `layers` entries in the output of `manifest get` list them:
+
+```bash
+DIGEST='sha256:5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03'
+```
 
 ### Deprecated `--repo` and `--digest`
 
@@ -119,6 +130,7 @@ downloading any content.
 | `1` | Blob not found (404) |
 | `1` | Authentication error |
 | `1` | Any other error (network, registry error) |
+| `2` | Missing, malformed, conflicting or mixed blob target |
 
 #### Examples
 
@@ -252,6 +264,7 @@ ETag rotation alone is not corruption. See
 | `1` | Authentication error |
 | `1` | Output path is not writable |
 | `1` | Any other error |
+| `2` | Missing, malformed, conflicting or mixed blob target |
 | `2` | Invalid or conflicting download controls |
 
 #### Examples
@@ -338,6 +351,7 @@ response for a successful deletion).
 | `1` | Operation not supported by the registry (405) |
 | `1` | Authentication error |
 | `1` | Any other error |
+| `2` | Missing, malformed, conflicting or mixed blob target |
 
 #### Examples
 
@@ -432,6 +446,7 @@ responsibilities; the CLI renders the completed SDK result.
 | `1` | Upload session not found (chunked: session expired mid-upload) |
 | `1` | Authentication error |
 | `1` | Any other error |
+| `2` | Missing, malformed, conflicting or mixed blob target |
 | `2` | `--max-offset-recoveries` outside `0`–`100`, or given (even as `3`) without `--chunked` |
 | `2` | `--final-chunk-in-put` or `--no-final-chunk-in-put` given without `--chunked` |
 
@@ -500,7 +515,7 @@ the caller to use `blob upload` instead.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
+| `--artifact` | `-a` | `TEXT` | required | Destination blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
 | `--from-repo` | | `TEXT` | required | Source repository name (without registry prefix) |
 
 #### Behavior
@@ -522,6 +537,7 @@ the caller to use `blob upload` instead.
 | `1` | Source blob not found |
 | `1` | Authentication error |
 | `1` | Any other error |
+| `2` | Missing, malformed, conflicting or mixed blob target |
 
 #### Examples
 
@@ -579,7 +595,8 @@ For examples and callback semantics, see the
 
 - Successful result data goes to **stdout** in JSON format; progress and
   enabled telemetry use their separate stderr destinations.
-- All error messages go to **stderr** with an `Error [<reference>]: ` prefix, where `<reference>` is an implementation-defined diagnostic identifier.
+- Operation errors go to **stderr** with an `Error [<reference>]: ` prefix, where `<reference>` is an implementation-defined diagnostic identifier.
+  Usage errors, including an invalid `--artifact`, start with `Error: ` and exit 2.
 - Command options `--time-methods`, `--time-scenarios`, `--debug-calls`,
   `--metrics`, `--telemetry-format`, and `--telemetry-verbosity` control
   instrumentation. There is no global `--telemetry` switch.
