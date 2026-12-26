@@ -172,7 +172,8 @@ def push_destination_options(
 
     Apply directly below the command decorator, so a missing or conflicting
     destination fails before Docker, layout, credential or registry access. The
-    destination's own syntax is still checked by the command.
+    destination's own syntax is still checked by the command. Using ``--dest``
+    warns once on stderr at the same point.
 
     :param default_tag: Warn when the destination has no tag and the command uses
         ``latest``. Layout push passes ``False``: it keeps the layout's own tag.
@@ -183,7 +184,7 @@ def push_destination_options(
         @click.option("--artifact", "-a", "artifacts", multiple=True, metavar="ARTIFACT",
                       help="Destination with embedded registry (registry/repo or registry/repo:tag)."
                       + (f" {_DEFAULT_PUSH_TAG_NOTICE}" if default_tag else
-                         " Without a tag, the tag recorded in the layout is used."))
+                         " Without a tag, each root keeps its recorded tag, or its digest if it has none."))
         @click.option("--dest", "-d", "destinations", multiple=True, metavar="ARTIFACT",
                       help="Deprecated in 0.2, removed in 0.3; use --artifact.")
         @wraps(function)
