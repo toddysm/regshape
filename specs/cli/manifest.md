@@ -188,7 +188,8 @@ No extra HEAD is issued for progress.
 
 When the reference has a digest, the complete content is verified before any
 output, including with `--raw`, `--part` and `--output`. A mismatch exits 1 and
-writes nothing. A tag alone is not verified. See [library observations](../../docs/library/transfer-progress.md#manifest-receive-observations).
+writes nothing. A tag is never verified: a tag-only reference has nothing to
+compare, and beside a digest the tag is only a label. See [library observations](../../docs/library/transfer-progress.md#manifest-receive-observations).
 
 The default `Accept` header contains these types, comma-separated in this order:
 

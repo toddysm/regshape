@@ -272,23 +272,26 @@ Returns metadata for a manifest without downloading its body.
 | `repo` | `str` | required | Repository name |
 | `reference` | `str` | required | Tag or digest |
 | `accept` | `str \| None` | `None` | Header override; `None` selects `DEFAULT_MANIFEST_ACCEPT` |
+| `strict` | `bool` | `True` | Keyword-only. Validates a digest reference before HTTP and rejects a different reported digest. `False` returns the reported value unchecked, for conformance testing. Tags are unaffected |
 
-**Returns:** `(digest, media_type, size)` — `Docker-Content-Digest` header,
-`Content-Type` header, and `Content-Length` header (parsed as `int`, defaulting
-to `0` on parse failure or absence).
+**Returns:** `(digest, media_type, size)` — the requested digest for a strict digest
+reference, otherwise the `Docker-Content-Digest` header; the `Content-Type` header;
+and the `Content-Length` header (parsed as `int`, defaulting to `0` on parse
+failure or absence).
 
-When the reference is a digest, `strict` (keyword-only, default `True`) validates it
-before the request and raises `ManifestError` if the registry reports any other
-digest, including one with a different algorithm. A HEAD response has no content
-to verify. If the registry reports no digest, the requested one is returned.
-`strict=False` returns the reported value unchecked, for conformance testing.
+A HEAD response has no content, so a strict digest read can only compare digests.
 
 **Behaviour:**
 
-1. Build path `"/v2/{repo}/manifests/{reference}"`.
-2. Call `client.head(path, headers={"Accept": accept})`.
-3. Pass response to `_raise_for_manifest_error`.
-4. Return `(digest, media_type, size)` from response headers.
+1. For a strict digest reference, validate it. A malformed or unsupported digest
+   raises `ReferenceValidationError` before the request.
+2. Build path `"/v2/{repo}/manifests/{reference}"`.
+3. Call `client.head(path, headers={"Accept": accept})`.
+4. Pass response to `_raise_for_manifest_error`.
+5. For a strict digest reference, raise `ManifestError` if the registry reports any
+   other digest, including one with a different algorithm. An absent digest is
+   accepted.
+6. Return `(digest, media_type, size)`.
 
 **Decorator:** `@track_time`
 

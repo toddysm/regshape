@@ -87,6 +87,7 @@ def test_get_manifest_trusts_content_rather_than_the_reported_digest(algorithm, 
 
     response.iter_content.return_value = iter([b"{", b"}"])
     other = f"{algorithm}:{hashlib.new(algorithm, b'other').hexdigest()}"
+    response.headers["Docker-Content-Digest"] = other  # Agrees with the pin, unlike the content.
     with pytest.raises(ManifestError, match="^Manifest digest verification failed"):
         get_manifest(client, REPO, other, **options)
 
