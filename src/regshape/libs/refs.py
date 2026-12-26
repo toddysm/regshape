@@ -318,14 +318,16 @@ def parse_blob_ref(value: str, *, strict: bool = True) -> BlobReference:
     """Parse a fully qualified ``registry/repository@digest`` blob reference.
 
     :param value: Reference with an embedded registry, repository and digest.
-    :param strict: Reject unsafe input and unsupported or malformed digests.
+    :param strict: Reject unsafe input, a colon in the repository, and unsupported
+        or malformed digests.
         ``False`` skips these checks for intentional conformance testing; a
         digest is still required and a tag is still rejected.
     :returns: The parsed blob reference.
     :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
         without echoing it.
     :raises ReferenceValidationError: If a tag is present, or the digest is
-        missing or, in strict mode, malformed. The input is not echoed.
+        missing. In strict mode, also if the digest is malformed or the
+        repository contains a colon. The input is not echoed.
     :raises ValueError: If the registry or repository cannot be determined.
     """
     if strict:

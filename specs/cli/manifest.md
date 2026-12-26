@@ -315,8 +315,8 @@ without downloading the manifest body.
 | Code | Meaning |
 |---|---|
 | 0 | Manifest exists |
-| 1 | Manifest not found, auth failure, or connection error |
-| 2 | Malformed artifact reference or invalid usage, including conflicting artifact selectors |
+| 1 | Manifest not found, auth failure, connection error, or a reference without a registry or repository |
+| 2 | Malformed tag or digest in the reference, or invalid usage, including conflicting artifact selectors |
 
 #### Examples
 
@@ -372,8 +372,8 @@ another manifest (e.g. as the `subject` field or an entry in `manifests`).
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Manifest not found, auth failure, or connection error |
-| 2 | Malformed artifact reference or invalid usage, including conflicting artifact selectors |
+| 1 | Manifest not found, auth failure, connection error, or a reference without a registry or repository |
+| 2 | Malformed tag or digest in the reference, or invalid usage, including conflicting artifact selectors |
 
 #### Examples
 
@@ -434,8 +434,8 @@ Exactly one of `--file` or `--stdin` must be given.
 | Code | Meaning |
 |---|---|
 | 0 | Manifest pushed successfully |
-| 1 | HTTP error or connection error |
-| 2 | Malformed artifact reference, a tag combined with a digest, or invalid usage |
+| 1 | HTTP error, connection error, or a reference without a registry or repository |
+| 2 | Malformed tag or digest in the reference, a tag combined with a digest, or invalid usage |
 
 #### Examples
 
