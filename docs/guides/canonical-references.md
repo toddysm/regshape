@@ -139,7 +139,7 @@ reference. Earlier versions accepted other content without an error.
 ## 6. Update Python code
 
 `parse_artifact_ref` returns an object with named fields. `parse_image_ref` still
-returns a tuple and raises a `DeprecationWarning`:
+returns a tuple and emits a `DeprecationWarning`:
 
 ```python
 from regshape.libs.refs import parse_artifact_ref, parse_blob_ref
