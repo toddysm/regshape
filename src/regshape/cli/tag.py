@@ -176,10 +176,10 @@ def tag_list(
 def delete(ctx, image_ref):
     """Delete the tag identified by ARTIFACT.
 
-    ARTIFACT must be a tag reference (``registry/repo:tag``). Digest
-    references, including a tag combined with a digest, are rejected with exit
-    code 2 before credential lookup; to delete a manifest by digest
-    use ``manifest delete``.  Whether the manifest stays addressable by
+    ARTIFACT names a tag (``registry/repo:tag``). Without a tag, ``latest`` is
+    deleted and a warning is printed on stderr. Digest references, including a
+    tag combined with a digest, are rejected with exit code 2 before
+    credential lookup; to delete a manifest by digest use ``manifest delete``.  Whether the manifest stays addressable by
     digest afterwards depends on the registry.  Credentials
     are resolved automatically from the credential store populated by
     ``auth login``.

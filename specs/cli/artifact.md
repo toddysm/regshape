@@ -24,7 +24,8 @@ regshape artifact inspect -a registry.example/team/app:stable \
 ```
 
 This metadata-only command accepts preferred `--artifact`/`-a`, not legacy
-`--image-ref`/`-i`. Registry must be embedded. It downloads no layer payloads.
+`--image-ref`/`-i`. Registry must be embedded. Without a tag or digest, it uses
+`latest` and prints a warning on stderr. It downloads no layer payloads.
 
 | Option | Default / contract |
 |---|---|
