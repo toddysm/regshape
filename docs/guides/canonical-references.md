@@ -52,7 +52,7 @@ regshape artifact pull -a "registry.example.com/team/app:v1@$MANIFEST_DIGEST" -o
 - A malformed tag or digest is an error; RegShape never falls back to the other part.
   A wrong but valid tag is not detected, because the tag is never looked up.
 - `artifact pull` does not record the tag in the layout. Name the tag again when you
-  push the layout.
+  push the layout; otherwise `layout push` publishes it by digest only.
 
 Commands that change a registry, and all `blob` commands, reject the combined form:
 
@@ -133,8 +133,8 @@ reference. Earlier versions accepted other content without an error.
 
 | Message | Meaning | What to do |
 | --- | --- | --- |
-| `Manifest digest verification failed` | The registry returned other content for the digest | Do not use the content. Check for a proxy, or an `--accept` value that makes the registry convert the manifest |
-| `Registry reported a different manifest digest` | `info` or `descriptor` could not confirm the digest | Run `manifest get`, which verifies the content itself |
+| `Manifest digest verification failed : the registry returned other content; do not use it` | The registry returned other content for the digest | Check for a proxy, or an `--accept` value that makes the registry convert the manifest |
+| `Registry reported a different manifest digest : use 'manifest get' to verify the content` | `info` or `descriptor` could not confirm the digest | Run `manifest get`, which checks the content itself. If it succeeds, the content matches; the registry may only report the digest with another algorithm |
 
 ## 6. Update Python code
 
@@ -158,6 +158,8 @@ assert parse_blob_ref(f"registry.example.com/team/app@{digest}").digest == diges
 
 - Pass `target.repository` and `target.reference` to operations such as
   `get_manifest`. Their signatures have not changed.
+- A reference with a tag and a digest now raises `ReferenceValidationError`, a
+  `ValueError`, if either part is malformed. This includes `parse_image_ref`.
 - `parse_artifact_ref` and `parse_repository_ref` returned tuples in development
   builds. No release contained them.
 - `get_manifest` and `head_manifest` raise `ManifestError` for content or a reported
