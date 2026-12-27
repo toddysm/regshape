@@ -7,8 +7,9 @@
 - Decision records: [baseline, revision 1](https://github.com/toddysm/regshape/issues/88#issuecomment-8047330153),
   [tag and digest proposal](https://github.com/toddysm/regshape/issues/88#issuecomment-8072590997),
   [design lock](https://github.com/toddysm/regshape/issues/88#issuecomment-8072880444).
+  On 2026-12-27 the owner confirmed P1's 0.3 removal and T4.
 - Source baseline: [a1bce6c](https://github.com/toddysm/regshape/commit/a1bce6c390535bce24e7a931ec6074a7496a705d).
-- Updated: 2026-12-25.
+- Updated: 2026-12-27, after the product and engineering design reviews.
 
 ## Owner decisions
 
@@ -29,10 +30,10 @@
 | T1 | A read command given a tag and a digest requests the digest only. The tag is never looked up or compared. |
 | T2 | No missing-tag warning when a digest is given. |
 | T3 | In a combined reference both parts must be well formed. A bad part is an error (exit 2) before any request, with no fallback to the tag. |
-| T4 | `artifact pull` does not record the tag of a combined reference in the layout. |
+| T4 | `artifact pull` does not record the tag of a combined reference in the layout. With P5, pushing that layout without a tag then publishes by digest only. |
 | T5 | The typed object keeps both parts. Its request reference is the digest and its string form shows both. |
-| T6 | When a digest is given, `manifest get` verifies the content, and `manifest info` and `manifest descriptor` compare the digest the registry reports. |
-| D1 | **Pushes and deletes reject a combined reference.** A digest alone still works for `manifest delete` and a tag alone still works for `tag delete`. |
+| T6 | When a digest is given, `manifest get` verifies the content, and `manifest info` and `manifest descriptor` compare the digest the registry reports. If it reports none, they succeed without having compared anything. |
+| D1 | **Pushes and deletes reject a combined reference.** A digest alone still works for `manifest delete`, and a tag alone still works for `tag delete`. Each rejects the other's form, so a digest never decides which tags a `tag delete` removes. |
 
 P2, which rejected combined references everywhere, was withdrawn.
 
@@ -54,7 +55,7 @@ local fake registry:
 | --- | --- |
 | A combined reference is misparsed | The tag stays in the repository name (`team/app:v1`). `artifact pull`, `artifact inspect`, `manifest platforms` and `config get` exit 2; `manifest get`, `info`, `descriptor`, `put`, `delete`, `referrer list` and `tag list` send a malformed request path. |
 | A defaulted tag is invisible | `team/app` and `team/app:latest` parse to the same tuple, so no caller can warn. |
-| A digest is not always enforced | With wrong content for a digest-only reference, `manifest get`, `info` and `descriptor` exit 0. `artifact pull`, `artifact inspect`, `manifest platforms` and `config get` reject it. |
+| A digest is not always enforced | With wrong content for a digest-only reference, `manifest get`, `info` and `descriptor` exit 0. `artifact pull`, `artifact inspect`, `manifest platforms` and `config get` reject it. `layer get` reads its manifest through the same verified download as `config get`. |
 | Inconsistent options | Five blob commands use `--repo` and `--digest`; two push commands use `--dest`. |
 
 No customer survey or usage telemetry exists. The evidence is the owner's request
@@ -69,6 +70,17 @@ and the measurements above.
 3. Someone runs `tag delete -a registry.example.com/team/app` and sees that
    `latest` was chosen.
 4. A Python user parses a reference once and reads its tag and digest by name.
+5. A maintainer's release script uses `blob get --repo ... --digest ...` and
+   `layout push --dest ...`. After upgrading to 0.2 it still works, with the same
+   stdout and exit codes, and stderr names the new option and the release that
+   removes the old one. The maintainer follows the migration guide's before and
+   after examples, and the script then runs without warnings and survives 0.3 and 0.4.
+6. A Python caller of `parse_image_ref` upgrades to 0.2. The call still returns its
+   tuple and emits a `DeprecationWarning` that names `parse_artifact_ref`. They find
+   other uses by running their tests with `-W error::DeprecationWarning`.
+7. Someone pulls a pinned reference and pushes the layout to another registry. The
+   content is identical, but without a tag on the push it is published by digest only
+   (T4). The guide tells them to name the tag again.
 
 ### 4. Outcomes and scope
 
@@ -94,7 +106,10 @@ It defines no deletion that takes both, which is why D1 rejects that form.
 
 ### 6. Command matrix
 
-All 37 commands are listed. "Combined" means a reference with a tag and a digest.
+All 37 commands are listed. "Combined" means a reference with a tag and a digest. A
+form outside a command's target is an error: a tag for `manifest delete` or a blob
+command and a digest for `tag delete` or `layout push` exit 2, and a digest for
+`docker push` exits 1, as today.
 
 | Commands | Target | Option in 0.2 | No tag or digest | Combined |
 | --- | --- | --- | --- | --- |
@@ -102,10 +117,10 @@ All 37 commands are listed. "Combined" means a reference with a tag and a digest
 | `manifest put` | Tag or digest | `--artifact/-a` | `latest` + warning | Error, exit 2 |
 | `manifest delete` | Digest | `--artifact/-a` | Error, exit 2 | Error, exit 2 |
 | `tag delete` | Tag | `--artifact/-a` | `latest` + warning | Error, exit 2 |
-| `tag list` | Repository | `--artifact/-a` | Not applicable | Suffix ignored, as today |
+| `tag list` | Repository | `--artifact/-a` | Not applicable | Whole suffix ignored, as a lone tag or digest is today |
 | `blob head`, `get`, `delete`, `upload`, `mount` | Digest | `--artifact/-a`; `--repo` + `--digest` deprecated | Error, exit 2 | Error, exit 2 |
-| `docker push` | Destination tag | `--artifact/-a`; `--dest/-d` deprecated | `latest` + warning | Error, as today |
-| `layout push` | Destination repository or tag | `--artifact/-a`; `--dest/-d` deprecated | Tag from the layout, no warning | Error, as today |
+| `docker push` | Destination tag | `--artifact/-a`; `--dest/-d` deprecated | `latest` + warning | Error, exit 1, as today |
+| `layout push` | Destination repository or tag | `--artifact/-a`; `--dest/-d` deprecated | Tag from the layout, or the digest if it has none; no warning | Error, exit 2, as today |
 | `auth login`, `auth logout`, `catalog list`, `ping` | Registry | `--registry/-r` | Not applicable | Not applicable |
 | `docker list`, `docker export` and the 11 other `layout` commands | Local | Unchanged | Not applicable | Not applicable |
 
@@ -133,11 +148,37 @@ Warning: --repo and --digest are deprecated in 0.2 and will be removed in 0.4; u
 Warning: --dest is deprecated in 0.2 and will be removed in 0.3; use --artifact.
 ```
 
-Errors:
+Errors that show the reference, because it is well formed:
 
 ```text
-Error [registry.example.com/team/app:v1@sha256:<digest>]: manifest delete accepts a tag or a digest, not both
-Error [registry.example.com/team/app@sha256:<digest>]: Manifest digest verification failed
+# D1: a combined reference on a write or delete, exit 2
+Error [registry.example.com/team/app:v1@sha256:<digest>]: manifest delete does not accept a tag and a digest together
+# P6: manifest delete without a digest, with or without a tag, exit 2
+Error [registry.example.com/team/app]: manifest delete requires a digest reference (@sha256:...); use 'tag delete' to delete a tag
+# A digest on tag delete, exit 2
+Error [registry.example.com/team/app@sha256:<digest>]: tag delete requires a tag reference; use 'manifest delete' for digest references
+```
+
+Errors that name the option instead, because the input was rejected while parsing.
+The prefix is the command's own: `artifact`, `config` and `layer` commands print
+`Error: Invalid value for --artifact:`.
+
+```text
+# T3: a malformed part of a pin, or a digest without a value, exit 2
+Error [--artifact]: Digest must be lowercase sha256:64-hex or sha512:128-hex
+# P6: a blob reference with a tag or without a digest, exit 2
+Error: Invalid value for --artifact: Blob reference must be registry/repository@digest, without a tag or trailing slash
+# P3: old and new blob options together, exit 2
+Error: --artifact cannot be combined with --repo or --digest.
+```
+
+Digest mismatches say what to do next ([#390](https://github.com/toddysm/regshape/issues/390)), exit 1:
+
+```text
+# T6: manifest get
+Manifest digest verification failed: the registry returned other content for this digest; do not use it
+# T6: manifest info and manifest descriptor
+Registry reported a different manifest digest: use 'manifest get' to verify the content itself
 ```
 
 A command that uses a digest prints its normal result. A successful command's
@@ -157,23 +198,33 @@ manifest already held in memory. No command makes an additional request.
 
 ### 10. Security
 
-- Unsafe-input rejection (URLs, user information, whitespace, control characters)
-  runs before parsing and never echoes the input.
+- Unsafe input (URLs, user information, whitespace, control characters) is rejected
+  before parsing, and is never shown. The one check that runs earlier recognizes a
+  digest without a value, such as `repo@sha256`, so it is reported as a malformed
+  digest. It applies only to a single `@` after an otherwise safe reference.
+- Neither unsafe input nor a malformed pin is ever shown, because it may hold credentials.
 - Credentials are resolved for the parsed registry only. Fixing the repository name
   does not change the registry, so credential scope is unchanged.
 - Rejections in this design happen before credential lookup and any request.
 - T6 closes a gap where a registry or proxy could return other content for a
-  pinned manifest without an error.
+  pinned `manifest get` without an error. `manifest info` and `manifest descriptor`
+  receive no content: they catch a different reported digest, but when the registry
+  reports none, they show the requested digest without having checked it. Only
+  `manifest get` proves the content.
 - Warnings contain fixed text and never include a reference.
 
 ### 11. Risks
 
-| Risk | Mitigation |
-| --- | --- |
-| A script treats any stderr output as failure | Exit codes and stdout are unchanged. Naming a tag or using the new options removes the warning. |
-| `tag delete` without a tag deletes `latest` | Existing behavior, kept by L3 and now visible. |
-| A registry converts manifests by `Accept` header, so content no longer matches the digest | Failing is correct for a pinned read. The library offers an explicit opt-out for conformance testing. |
-| Users on `main` relied on tuples from the unreleased parsers | The migration guide shows the change. No release contained them. |
+Likelihood and impact are judgments, not measurements.
+
+| Risk | Likelihood / impact | Mitigation |
+| --- | --- | --- |
+| A script treats any stderr output as failure | Medium / medium | Exit codes and stdout are unchanged. Naming a tag or using the new options removes the warning. |
+| `tag delete` without a tag deletes `latest` | Low / high | Existing behavior, kept by L3 and now visible. |
+| A registry converts manifests by `Accept` header, so content no longer matches the digest | Low / medium | Failing is correct for a pinned read. The library offers an explicit opt-out for conformance testing. |
+| Users on `main` relied on tuples from the unreleased parsers | Low / low | The migration guide shows the change. No release contained them. |
+| A pinned pull is pushed again and `v1` is missing at the destination (T4) | Medium / low | The content is intact and can be tagged. The migration guide says to name the tag on the push. |
+| `manifest info` output is taken as proof when the registry reports no digest | Low / medium | The limit is stated in section 10 and in the reference. `manifest get` verifies content. |
 
 ### 12. Rollout
 
@@ -184,6 +235,10 @@ manifest already held in memory. No command makes an additional request.
 | 0.4 | Remove blob `--repo` and `--digest` ([#373](https://github.com/toddysm/regshape/issues/373)) |
 
 Each removal requires evidence that the published 0.2 release contained its warning.
+The 0.2 release notes list the new forms, the changed behavior, every deprecation and
+its removal release. Their text is part of the migration guide
+([#379](https://github.com/toddysm/regshape/issues/379)). The 0.3 and 0.4 notes
+announce each removal with its replacement (#380, #382, #373).
 No pricing, customer data or service deployment is involved.
 
 ## Part II: Engineering design
@@ -230,7 +285,7 @@ class BlobReference:
 | `parse_artifact_ref(artifact_ref, *, strict=True)` | `ArtifactReference` | Missing tag becomes `latest` with `tag_defaulted=True`. |
 | `parse_repository_ref(value, *, strict=True)` | `RepositoryReference` | Rejects any tag, digest or trailing slash, as today. |
 | `parse_blob_ref(value, *, strict=True)` | `BlobReference` | New. Requires a digest and no tag. |
-| `parse_push_destination(destination)` | `ArtifactReference` | Rejects digests, as today. `tag_defaulted` replaces the `None` tag. |
+| `parse_push_destination(destination)` | `ArtifactReference` | Rejects digests, as today. Without a tag it returns `latest` with `tag_defaulted=True`, where it returned `None`. The caller decides what that means: see section D. |
 | `parse_image_ref(image_ref, *, strict=True)` | `tuple` | Deprecated wrapper over `parse_artifact_ref`. The parameter name is unchanged, so keyword callers keep working. The third item is the request reference. |
 
 One private splitter separates the digest at the last `@`, then the tag at a `:`
@@ -260,17 +315,19 @@ their current parse-time leniency; operations continue to validate them.
 
 | Failure | Exception | CLI context |
 | --- | --- | --- |
-| Unsafe input | `UnsafeReferenceError`, as today | The option name; the input is never shown |
+| Unsafe input, checked after a digest with no value | `UnsafeReferenceError`, as today | The option name; the input is never shown |
 | Malformed tag or digest, including a digest with no value (`repo@sha256`), or a blob reference with a tag | `ReferenceValidationError` | The option name; the input is never shown |
 | Well-formed reference that the operation does not accept | `ReferenceValidationError` | The reference |
 | Missing registry or repository | `ValueError`, as today | The reference |
 
 **Rejecting combined references.** `reject_tag_and_digest(reference, operation)`
-raises `ReferenceValidationError` for `manifest put`, `manifest delete` and
-`tag delete`. Push destinations already reject every digest.
+raises `ReferenceValidationError` with the text
+`<operation> does not accept a tag and a digest together` for `manifest put`,
+`manifest delete` and `tag delete`. Push destinations already reject every digest.
 
 **Error text.** `manifest delete` currently says that OCI does not support deleting
-by tag. That is wrong and is replaced with a pointer to `tag delete`.
+by tag. That is wrong. For a tag, or for neither a tag nor a digest, it now says
+`manifest delete requires a digest reference (@sha256:...); use 'tag delete' to delete a tag`.
 
 ### C. Digest enforcement (T6)
 
@@ -288,9 +345,22 @@ digest:
 `get_manifest` hashes the received entity bytes before decoding them to text.
 A HEAD response has no content, so `head_manifest` can only compare what the
 registry reports. It fails when that differs from the requested digest, and
-succeeds when the registry reports none. Use `manifest get` to verify content, or
-when a registry reports a different algorithm. `strict=False` restores the previous behavior for deliberate
+succeeds when the registry reports none; its result does not say which happened.
+Use `manifest get` to verify content, or when a registry reports a different
+algorithm. `strict=False` restores the previous behavior for deliberate
 conformance testing and has no CLI flag.
+
+**Callers of the new default.** The `manifest` commands call both functions and get
+the enforcement they need. The only other caller in RegShape is `resolve_digest`,
+which returns digests without a request and calls `head_manifest` for tags only, so
+the new default cannot affect it. Component downloads, `artifact` commands and the
+layout pull have their own verification and do not use these functions. Outside
+RegShape, a caller that passes a digest can now see `ManifestError` or
+`ReferenceValidationError` where it saw unverified content.
+
+**Error text ([#390](https://github.com/toddysm/regshape/issues/390)).** Each
+mismatch says what to do next: a `get_manifest` mismatch says not to use the
+content, and a `head_manifest` mismatch points to `manifest get`. Section 7 has the text.
 
 ### D. CLI
 
@@ -304,8 +374,11 @@ conformance testing and has no CLI flag.
 - `blob_target_options` declares `--artifact`, `--repo` and `--digest`, checks
   their combination, and passes the existing `repo` and `digest` parameters to the
   command. Command bodies, results and errors are unchanged.
-- `push_destination_option` declares `--artifact` and `--dest` for both push
-  commands and passes the existing `dest` parameter.
+- `push_destination_options(default_tag=...)` declares `--artifact` and `--dest` for
+  both push commands and passes the existing `dest` parameter. When the destination
+  has no tag, `docker push` (`default_tag=True`) pushes `latest` and shows the
+  missing-tag warning; `layout push` (`default_tag=False`) uses the tag in the layout,
+  then the digest, and shows none.
 - Option checks and warnings run while options are parsed, before telemetry,
   credentials, Docker or registry access, and before progress starts.
 - `ReferenceValidationError` from parsing exits with 2. Other parse failures keep
@@ -370,8 +443,17 @@ Rollback is a revert of the affected pull request. No stored data changes format
 | 5 | [#377](https://github.com/toddysm/regshape/issues/377) | L2, P3, P6 |
 | 6 | [#378](https://github.com/toddysm/regshape/issues/378) | P1, P5 |
 | 7 | [#379](https://github.com/toddysm/regshape/issues/379) | User documentation and migration guide |
+| 8 | [#390](https://github.com/toddysm/regshape/issues/390) | T6 error guidance and the T4 test, both from the design reviews |
 | 0.3 | [#380](https://github.com/toddysm/regshape/issues/380), [#382](https://github.com/toddysm/regshape/issues/382) | Remove `parse_image_ref` and `--dest` |
 | 0.4 | [#373](https://github.com/toddysm/regshape/issues/373) | Remove blob `--repo` and `--digest` |
+
+Relative sizes, not dates: #375 and #381 are medium, because they change shared
+parsing and request code; #377 and #378 are medium, because each covers several
+commands and two spellings; #376 and #390 are small; #379 is medium. The removals
+are small: each deletes one option or function, its warning and its tests, and
+updates the guide. That assumes L6 holds, no RegShape code uses the old forms (which
+tests enforce for `parse_image_ref`), and 0.2 is published with the warnings. A
+removal moves to a later release if its warning was not in a published one.
 
 Scope corrections to the filed items are recorded as comments on
 [#375](https://github.com/toddysm/regshape/issues/375#issuecomment-8072893035),
@@ -388,8 +470,9 @@ including its minimum-Click and platform jobs.
 | Parsing | Round trips; ports; nested repositories; IPv6; defaulted, explicit, digest-only and combined forms; malformed parts; unsafe input; `strict=False` |
 | Deprecation | Tuple parity; one warning attributed to the caller; no use inside RegShape |
 | Reads | Combined references request the digest path only, for all nine commands |
+| Pinned layouts (T4, #390) | A combined pull records no tag, a pull by tag does, and pushing the pinned layout without a tag publishes by digest |
 | Writes and deletes | Combined references exit 2 with no client constructed |
-| Digest enforcement | Matching, mismatched, missing, malformed and other-algorithm digests; `--raw` and `--output` write nothing on failure |
+| Digest enforcement | Matching, mismatched, missing, malformed and other-algorithm digests; the next step in each mismatch message; `--raw` and `--output` write nothing on failure |
 | Warnings | Exactly once; terminal, redirected and `NO_COLOR`; stdout byte parity including `--json` |
 | Blob and push options | Request and output parity between old and new forms; every invalid combination |
 
