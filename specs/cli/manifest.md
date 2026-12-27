@@ -290,6 +290,7 @@ Formatted with 2-space indentation for readability.
 | Scenario | Message |
 |---|---|
 | Fetch HTTP/auth/transport failure | `Error [<artifact>]: <reported error details>`; details depend on the failing layer and registry |
+| Content does not match the digest | `Error [<artifact>]: Manifest digest verification failed : the registry returned other content; do not use it` |
 | Model parse failure | `Error [<artifact>]: Failed to parse manifest: <details>` |
 | `--part subject` absent | `Error [<artifact>]: manifest has no subject field` |
 | `--part annotations` absent | `Error [<artifact>]: manifest has no annotations field` |
