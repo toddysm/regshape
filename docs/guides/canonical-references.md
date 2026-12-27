@@ -134,7 +134,7 @@ reference. Earlier versions accepted other content without an error.
 | Message | Meaning | What to do |
 | --- | --- | --- |
 | `Manifest digest verification failed : the registry returned other content; do not use it` | The registry returned other content for the digest | Check for a proxy, or an `--accept` value that makes the registry convert the manifest |
-| `Registry reported a different manifest digest : use 'manifest get' to verify the content` | `info` or `descriptor` could not confirm the digest | Run `manifest get`. If the registry only reports another algorithm, it succeeds |
+| `Registry reported a different manifest digest : use 'manifest get' to verify the content` | `info` or `descriptor` could not confirm the digest | Run `manifest get`, which checks the content itself. If it succeeds, the content matches; the registry may only report the digest with another algorithm |
 
 ## 6. Update Python code
 
