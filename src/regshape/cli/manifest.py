@@ -28,6 +28,7 @@ from regshape.cli.formatting import (
     emit_text,
     format_key_value,
     reference_error_context,
+    reference_error_exit_code,
 )
 from regshape.cli.inspection import platforms_command
 from regshape.cli.options import artifact_option
@@ -50,7 +51,7 @@ from regshape.libs.manifests import (
     validate_manifest_digest,
 )
 from regshape.libs.models.manifest import ImageIndex, ImageManifest, parse_manifest
-from regshape.libs.refs import parse_artifact_ref
+from regshape.libs.refs import parse_artifact_ref, reject_tag_and_digest
 from regshape.libs.transport import RegistryClient, TransportConfig
 
 # ---------------------------------------------------------------------------
@@ -175,9 +176,10 @@ def _get_with_progress(
         raise click.UsageError("--raw and --part are mutually exclusive")
 
     try:
-        registry, repo, reference = parse_artifact_ref(image_ref)
+        target = parse_artifact_ref(image_ref)
     except ValueError as exc:
-        raise _ManifestCommandFailure(str(exc)) from exc
+        raise _ManifestCommandFailure(str(exc), reference_error_exit_code(exc)) from exc
+    registry, repo, reference = target.registry, target.repository, target.reference
 
     failure = None
     try:
@@ -251,9 +253,13 @@ def info(ctx, image_ref, accept):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo, reference = parse_artifact_ref(image_ref)
+        target = parse_artifact_ref(image_ref)
     except ValueError as exc:
-        emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
+        emit_error(
+            reference_error_context(image_ref, exc, option="--artifact"), str(exc),
+            exit_code=reference_error_exit_code(exc),
+        )
+    registry, repo, reference = target.registry, target.repository, target.reference
 
     try:
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
@@ -304,9 +310,13 @@ def descriptor(ctx, image_ref, accept):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo, reference = parse_artifact_ref(image_ref)
+        target = parse_artifact_ref(image_ref)
     except ValueError as exc:
-        emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
+        emit_error(
+            reference_error_context(image_ref, exc, option="--artifact"), str(exc),
+            exit_code=reference_error_exit_code(exc),
+        )
+    registry, repo, reference = target.registry, target.repository, target.reference
 
     try:
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
@@ -382,9 +392,17 @@ def put(ctx, image_ref, manifest_file, from_stdin, content_type):
         raise click.UsageError("One of --file or --stdin is required")
 
     try:
-        registry, repo, reference = parse_artifact_ref(image_ref)
+        target = parse_artifact_ref(image_ref)
     except ValueError as exc:
-        emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
+        emit_error(
+            reference_error_context(image_ref, exc, option="--artifact"), str(exc),
+            exit_code=reference_error_exit_code(exc),
+        )
+    try:
+        reject_tag_and_digest(target, "manifest put")
+    except ReferenceValidationError as exc:
+        emit_error(image_ref, str(exc), exit_code=2)
+    registry, repo, reference = target.registry, target.repository, target.reference
 
     # Read manifest body
     if manifest_file:
@@ -423,20 +441,27 @@ def delete(ctx, image_ref):
     """Delete the manifest identified by ARTIFACT.
 
     ARTIFACT must be a digest reference (``registry/repo@sha256:...``).
-    The OCI Distribution Spec requires deletion by digest; tag references
-    and malformed digests are rejected by the library with exit code 2.
+    Deleting a manifest also removes every tag that points to it. Tags,
+    malformed digests and references with both a tag and a digest are rejected
+    with exit code 2; use ``tag delete`` to delete a single tag.
     Validation precedes automatic credential resolution from ``auth login``.
     Credential-construction failures exit 1 through the formatted boundary.
     """
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        registry, repo, reference = parse_artifact_ref(image_ref)
-        validate_manifest_digest(reference)
+        target = parse_artifact_ref(image_ref)
+    except ValueError as exc:
+        emit_error(
+            reference_error_context(image_ref, exc, option="--artifact"), str(exc),
+            exit_code=reference_error_exit_code(exc),
+        )
+    try:
+        reject_tag_and_digest(target, "manifest delete")
+        validate_manifest_digest(target.reference)
     except ReferenceValidationError as exc:
         emit_error(image_ref, str(exc), exit_code=2)
-    except ValueError as exc:
-        emit_error(reference_error_context(image_ref, exc, option="--artifact"), str(exc))
+    registry, repo, reference = target.registry, target.repository, target.reference
 
     try:
         client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))

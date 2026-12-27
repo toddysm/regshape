@@ -39,10 +39,11 @@ from regshape.libs.errors import (
     AuthError,
     BlobError,
     ManifestError,
+    ReferenceValidationError,
     UnsafeReferenceError,
     safe_error_message,
 )
-from regshape.libs.refs import parse_artifact_ref
+from regshape.libs.refs import ArtifactReference, parse_artifact_ref
 from regshape.libs.transport import RegistryClient, TransportConfig
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -59,11 +60,11 @@ class SelectionOptions(TypedDict, total=False):
     inspection_limits: InspectionLimits
 
 
-def parse_source(value: str) -> tuple[str, str, str]:
+def parse_source(value: str) -> ArtifactReference:
     """Parse a registry-qualified source without echoing unsafe URL/userinfo input."""
     try:
         return parse_artifact_ref(value)
-    except UnsafeReferenceError as error:
+    except (UnsafeReferenceError, ReferenceValidationError) as error:
         raise click.BadParameter(str(error), param_hint="--artifact") from error
     except ValueError as error:
         raise click.BadParameter(
@@ -227,7 +228,10 @@ def _inspection_lifetime(
                         "max_manifest_bytes", "max_config_bytes", "max_objects", "max_depth", "max_total_bytes",
                     )
                 })
-                preflight_artifact_inspection(*source, query=query, metadata=metadata, limits=budget)
+                preflight_artifact_inspection(
+                    source.registry, source.repository, source.reference,
+                    query=query, metadata=metadata, limits=budget,
+                )
             except ValueError as error:
                 raise click.BadParameter(str(error), param_hint="metadata options") from None
             try:
@@ -267,12 +271,12 @@ def _inspection_lifetime(
 
 
 def _run_inspection(
-    ctx: click.Context, source: tuple[str, str, str], *, platforms: bool,
+    ctx: click.Context, source: ArtifactReference, *, platforms: bool,
     query: FilterQuery, metadata: MetadataLevel | None, budget: InspectionLimits,
     json_output: bool, no_progress: bool,
 ) -> InspectionResult:
     """Borrow a configured client only after preflight; preserve observer and transport taxonomy."""
-    registry, repo, reference = source
+    registry, repo, reference = source.registry, source.repository, source.reference
     with ProgressDisplay(disabled=no_progress, structured=json_output) as progress:
         observer = _MetadataObserver(progress)
         try:
@@ -313,7 +317,7 @@ def _run_inspection(
 @click.pass_context
 def inspect_command(
     ctx: click.Context, json_output: bool, no_progress: bool,
-    parsed_source: tuple[str, str, str], query: FilterQuery, budget: InspectionLimits,
+    parsed_source: ArtifactReference, query: FilterQuery, budget: InspectionLimits,
     metadata_level: MetadataLevel | None, **_options: Any,
 ) -> InspectionResult:
     """List matching full leaf references; complete no-match is a successful empty result."""
@@ -332,7 +336,7 @@ def inspect_command(
 @click.pass_context
 def platforms_command(
     ctx: click.Context, json_output: bool, no_progress: bool,
-    parsed_source: tuple[str, str, str], query: FilterQuery, budget: InspectionLimits,
+    parsed_source: ArtifactReference, query: FilterQuery, budget: InspectionLimits,
     metadata_level: MetadataLevel | None, **_options: Any,
 ) -> InspectionResult:
     """Show explicit platform evidence and the pinned root; never infer a host/default platform."""

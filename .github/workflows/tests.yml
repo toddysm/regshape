@@ -221,6 +221,7 @@ jobs:
           src/regshape/tests/test_artifact_cli.py
           src/regshape/tests/test_artifact_pull_cli.py
           src/regshape/tests/test_refs.py
+          src/regshape/tests/test_canonical_references.py
           src/regshape/tests/test_manifest_cli.py
           src/regshape/tests/test_manifest_cli_progress.py
           src/regshape/tests/test_progress_display.py

@@ -408,7 +408,7 @@ regshape.add_command(docker)
 | `libs/layout/add_manifest` | `export_image` — write the OCI manifest |
 | `libs/layout/push_layout` | `push_image` — push OCI layout to remote registry |
 | `libs/layout/PushResult` | `push_image` — return type |
-| `libs/refs/parse_image_ref` | CLI push — parse destination reference |
+| `libs/layout/operations/parse_push_destination` | CLI push — parse destination reference |
 | `libs/transport/RegistryClient` | `push_image` (via `push_layout`) |
 | `libs/auth/` | Credentials resolved automatically for registry push |
 
