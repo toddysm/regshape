@@ -21,6 +21,7 @@ import requests
 
 from regshape.cli.downloads import DownloadWarnings, download_options, download_policy, separate_file_log
 from regshape.cli.formatting import emit_error, emit_json, reference_error_context
+from regshape.cli.options import blob_target_options
 from regshape.cli.progress import ProgressDisplay
 from regshape.cli.telemetry import telemetry_options
 from regshape.cli.request_report import request_reporting
@@ -55,28 +56,15 @@ def blob():
 
 
 @blob.command("head")
+@blob_target_options
 @telemetry_options
-@click.option(
-    "--repo",
-    "-r",
-    required=True,
-    metavar="REPO",
-    help="Repository in 'registry/name' format (e.g. registry.io/myrepo).",
-)
-@click.option(
-    "--digest",
-    "-d",
-    required=True,
-    metavar="DIGEST",
-    help="Blob digest in 'algorithm:hex' format (e.g. sha256:abc...).",
-)
 @click.pass_context
 @track_scenario("blob head")
 def blob_head(ctx, repo, digest):
     """Check blob existence and retrieve metadata without downloading content.
 
-    Issues a HEAD request to the registry for the blob identified by REPO
-    and DIGEST.  Credentials are resolved automatically from the credential
+    Issues a HEAD request to the registry for the blob identified by
+    ARTIFACT.  Credentials are resolved automatically from the credential
     store populated by ``auth login``.
     Credential-construction and operation failures share the formatted boundary.
     """
@@ -117,26 +105,13 @@ def _after_blob_telemetry(func: Callable[..., BlobInfo]) -> Callable[..., None]:
 
 
 @blob.command("get")
+@blob_target_options
 @request_reporting
 @separate_file_log("output")
 @_after_blob_telemetry
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
 @download_options
-@click.option(
-    "--repo",
-    "-r",
-    required=True,
-    metavar="REPO",
-    help="Repository in 'registry/name' format.",
-)
-@click.option(
-    "--digest",
-    "-d",
-    required=True,
-    metavar="DIGEST",
-    help="Blob digest (e.g. sha256:abc...).",
-)
 @click.option(
     "--output",
     "-o",
@@ -164,7 +139,7 @@ def blob_get(
     """Download a blob and verify its digest.
 
     The blob content is streamed from the registry and the SHA-256 digest is
-    verified against DIGEST. When --output is supplied the streamed content
+    verified against its reference. When --output is supplied the streamed content
     is written to the specified file path; otherwise it is not saved locally.
 
     The --chunk-size option controls the size of streaming chunks used when
@@ -231,27 +206,14 @@ def blob_get(
 
 
 @blob.command("delete")
+@blob_target_options
 @telemetry_options
-@click.option(
-    "--repo",
-    "-r",
-    required=True,
-    metavar="REPO",
-    help="Repository in 'registry/name' format.",
-)
-@click.option(
-    "--digest",
-    "-d",
-    required=True,
-    metavar="DIGEST",
-    help="Blob digest to delete (e.g. sha256:abc...).",
-)
 @click.pass_context
 @track_scenario("blob delete")
 def blob_delete(ctx, repo, digest):
     """Delete a blob from the registry.
 
-    Issues DELETE to the registry for the blob identified by REPO and DIGEST.
+    Issues DELETE to the registry for the blob identified by ARTIFACT.
     The registry returns 202 Accepted on success.
 
     Warning: deleting a blob may break manifests that reference it if the
@@ -280,17 +242,11 @@ def blob_delete(ctx, repo, digest):
 
 
 @blob.command("upload")
+@blob_target_options
 @request_reporting
 @separate_file_log("source_file", source=True)
 @telemetry_options
 @click.option("--no-progress", is_flag=True, default=False, help="Disable interactive transfer progress.")
-@click.option(
-    "--repo",
-    "-r",
-    required=True,
-    metavar="REPO",
-    help="Repository in 'registry/name' format.",
-)
 @click.option(
     "--file",
     "-f",
@@ -299,13 +255,6 @@ def blob_delete(ctx, repo, digest):
     type=click.Path(exists=True),
     metavar="FILE",
     help="Local file to upload.",
-)
-@click.option(
-    "--digest",
-    "-d",
-    required=True,
-    metavar="DIGEST",
-    help="Expected digest of the blob (e.g. sha256:abc...).",
 )
 @click.option(
     "--media-type",
@@ -355,7 +304,7 @@ def blob_upload(
     (POST + N×PATCH + PUT), which is suitable for large blobs.
 
     Both modes verify the confirmed digest returned by the registry against
-    DIGEST before reporting success.  Credentials are resolved automatically.
+    the reference before reporting success.  Credentials are resolved automatically.
     Credential-construction failures exit 1 without emitting an upload result.
     --max-offset-recoveries and --[no-]final-chunk-in-put require --chunked.
     """
@@ -403,22 +352,9 @@ def blob_upload(
 
 
 @blob.command("mount")
+@blob_target_options
 @request_reporting
 @telemetry_options
-@click.option(
-    "--repo",
-    "-r",
-    required=True,
-    metavar="REPO",
-    help="Destination repository in 'registry/name' format.",
-)
-@click.option(
-    "--digest",
-    "-d",
-    required=True,
-    metavar="DIGEST",
-    help="Blob digest to mount (e.g. sha256:abc...).",
-)
 @click.option(
     "--from-repo",
     required=True,
@@ -430,7 +366,7 @@ def blob_upload(
 def blob_mount(ctx, repo, digest, from_repo):
     """Mount a blob from another repository without a data transfer.
 
-    Requests a cross-repository blob mount from FROM_REPO into REPO.  A 201
+    Requests a cross-repository blob mount from FROM_REPO into ARTIFACT.  A 201
     Created response indicates success.  A 202 Accepted response means the
     registry does not support mounting or cannot access the source; in that
     case the command exits 1 and directs you to use 'blob upload' instead.

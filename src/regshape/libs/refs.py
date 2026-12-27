@@ -319,14 +319,14 @@ def parse_blob_ref(value: str, *, strict: bool = True) -> BlobReference:
 
     :param value: Reference with an embedded registry, repository and digest.
     :param strict: Reject unsafe input, a colon in the repository, and unsupported
-        or malformed digests.
-        ``False`` skips these checks for intentional conformance testing; a
-        digest is still required and a tag is still rejected.
+        or malformed digests. ``False`` skips these checks for intentional
+        conformance testing; a digest is still required, and a tag or trailing
+        slash is still rejected.
     :returns: The parsed blob reference.
     :raises UnsafeReferenceError: If strict parsing rejects unsafe input,
         without echoing it.
-    :raises ReferenceValidationError: If a tag is present, or the digest is
-        missing. In strict mode, also if the digest is malformed or the
+    :raises ReferenceValidationError: If a tag or trailing slash is present, or the
+        digest is missing. In strict mode, also if the digest is malformed or the
         repository contains a colon. The input is not echoed.
     :raises ValueError: If the registry or repository cannot be determined.
     """
@@ -334,9 +334,9 @@ def parse_blob_ref(value: str, *, strict: bool = True) -> BlobReference:
         _reject_malformed_pin(value)
         reject_unsafe_reference(value)
     registry, repository, tag, digest = _split_reference(value)
-    if tag is not None or not digest:
+    if tag is not None or not digest or repository.endswith("/"):
         raise ReferenceValidationError(
-            "Blob reference must be registry/repository@digest, without a tag"
+            "Blob reference must be registry/repository@digest, without a tag or trailing slash"
         )
     if strict:
         _validate_repository_separator(repository)

@@ -363,7 +363,9 @@ def test_blob_reference_round_trips(digest):
     assert str(parse_blob_ref(value)) == value
 
 
-@pytest.mark.parametrize("suffix", ["", ":v1", f":v1@{SHA256}", "@sha256:abc", "@sha384:" + "a" * 96])
+@pytest.mark.parametrize("suffix", [
+    "", ":v1", f":v1@{SHA256}", "@sha256:abc", "@sha384:" + "a" * 96, f"/@{SHA256}",
+])
 def test_blob_reference_requires_a_supported_digest_and_no_tag(suffix):
     """A blob is never selected by a tag or by a defaulted value."""
     with pytest.raises(ReferenceValidationError) as caught:
@@ -374,7 +376,7 @@ def test_blob_reference_requires_a_supported_digest_and_no_tag(suffix):
 def test_blob_reference_conformance_optout_still_requires_a_digest():
     """The opt-out permits an invalid digest, not a different kind of target."""
     assert parse_blob_ref("acr.io/app@sha256:abc", strict=False).digest == "sha256:abc"
-    for value in ("acr.io/app", "acr.io/app:v1", "acr.io/app@"):
+    for value in ("acr.io/app", "acr.io/app:v1", "acr.io/app@", "acr.io/app/@sha256:abc"):
         with pytest.raises(ReferenceValidationError):
             parse_blob_ref(value, strict=False)
 
