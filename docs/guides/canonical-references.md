@@ -158,6 +158,8 @@ assert parse_blob_ref(f"registry.example.com/team/app@{digest}").digest == diges
 
 - Pass `target.repository` and `target.reference` to operations such as
   `get_manifest`. Their signatures have not changed.
+- A reference with a tag and a digest now raises `ReferenceValidationError`, a
+  `ValueError`, if either part is malformed. This includes `parse_image_ref`.
 - `parse_artifact_ref` and `parse_repository_ref` returned tuples in development
   builds. No release contained them.
 - `get_manifest` and `head_manifest` raise `ManifestError` for content or a reported
