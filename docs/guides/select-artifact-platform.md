@@ -136,7 +136,7 @@ zero matches is an error for pull, unlike inspection.
 
 ```bash
 regshape layout validate --path ./app-arm64 --recursive
-regshape layout push --path ./app-arm64 --dest registry.example/team/app:arm64
+regshape layout push --path ./app-arm64 --artifact registry.example/team/app:arm64
 ```
 
 Directory and explicit `oci-tar-gzip` output use the same recursive validation

@@ -36,16 +36,13 @@ selection does not change the older commands' compatibility.
 | `tag delete` | A tag target; digest references remain rejected |
 | `referrer list` | A manifest by tag or digest; tag resolution still uses a manifest HEAD request |
 
-Use explicit tags for tag deletion to avoid an unintended default-tag target.
-Omitted-tag/default-`latest` behavior and other existing parser rules have not
-been redesigned by this feature.
+Use explicit tags for tag deletion. Without one, `latest` is deleted, with a
+warning. See [canonical references](canonical-references.md) for missing tags,
+tags pinned to a digest, and blob and push commands.
 
 An artifact selector does not imply a complete artifact download. Supported
 media types, raw/model parsing, and command-specific restrictions are unchanged.
-Full artifact download, canonical blob-reference consolidation and manifest
-GET progress remain separate work: [#91](https://github.com/toddysm/regshape/issues/91),
-[#88](https://github.com/toddysm/regshape/issues/88), and
-[#90](https://github.com/toddysm/regshape/issues/90).
+For a complete download, use [`artifact pull`](artifact-pull.md).
 
 ## 2. Replace the flag, not its value
 
@@ -148,8 +145,9 @@ Do not globally replace every `-i` in scripts:
 - `docker export --image/-i` and `docker push --image/-i` still select a **local
   Docker image** and are not deprecated.
 - Layout layer `--index/-i` still selects a layer index.
-- `layout push --dest` and `docker push --dest` remain destination options.
-- Blob commands still use separate `--repo/-r` and `--digest/-d` options.
+- `layout push --dest`, `docker push --dest` and blob `--repo` with `--digest` have
+  their own replacements and removal dates. See
+  [canonical references](canonical-references.md#removal-schedule).
 - `referrer list --artifact-type/-t` still filters artifact type; it is not the
   target reference.
 - OCI Image Manifest, Image Index, platform and media-type names are not renamed.
@@ -249,12 +247,15 @@ reject_unsafe_reference("registry.example.com/team/package:v1")
 Ports and nested repository paths are preserved. Tags (including `:latest`),
 digest suffixes and trailing slashes are rejected with `ValueError`; trailing
 slashes remain rejected as in the existing blob CLI, rather than being stripped.
-The five blob commands use this helper and report the same suffix error, with
-exit code **1**:
+The deprecated blob option `--repo` uses this helper and reports the same suffix
+error, with exit code **1**:
 
 ```text
 Error [registry.example.com/team/package:latest]: Repository must be a plain 'registry/repository' without a tag or digest
 ```
+
+Blob `--artifact` uses `parse_blob_ref` instead, and an invalid value exits **2**. See
+[canonical references](canonical-references.md#2-update-blob-commands).
 
 `reject_unsafe_reference` is also available on its own. It returns `None` for
 safe syntax and raises `regshape.libs.errors.UnsafeReferenceError`, a `ValueError`
@@ -272,8 +273,7 @@ keyword-only `strict=False` to bypass the safety guard and tag/digest validation
 `parse_repository_ref` still requires a plain repository, and `parse_blob_ref`
 still requires a digest without a tag. This opt-out restores permissive parsing, not a safe
 request, and adds no CLI flag. Do not send untrusted values or log credentials
-when deliberately bypassing it. This additive helper does not implement the
-canonical-reference redesign in [#88](https://github.com/toddysm/regshape/issues/88).
+when deliberately bypassing it.
 
 ## Output, validation and troubleshooting
 

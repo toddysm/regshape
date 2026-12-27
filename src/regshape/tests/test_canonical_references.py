@@ -8,6 +8,7 @@ error throughout this module.
 import hashlib
 import inspect
 import json
+import re
 import shutil
 import sys
 from collections.abc import Callable, Iterator
@@ -571,3 +572,71 @@ def test_layout_destination_error_names_both_spellings(
     result = _runner().invoke(regshape, ["layout", "push", "--path", str(tmp_path), "--dest", target])
     assert (result.exit_code, requested) == (2, [])
     assert "Invalid value for '--artifact' / '--dest'" in result.stderr
+
+
+ROOT = Path(__file__).resolve().parents[3]
+GUIDE = ROOT / "docs" / "guides" / "canonical-references.md"
+documented = pytest.mark.skipif(
+    not (ROOT / "docs").is_dir(), reason="documentation is not part of an installed package",
+)
+
+
+@documented
+def test_migration_guide_matches_the_implementation() -> None:
+    """The guide's Python runs, and it quotes each warning exactly as commands print it."""
+    text = GUIDE.read_text(encoding="utf-8")
+    blocks = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    assert blocks
+    for block in blocks:
+        exec(compile(block, str(GUIDE), "exec"), {})  # noqa: S102 - repository-owned documentation
+    for warning in (DEFAULTED, SPLIT_WARNING, DEST_WARNING):
+        assert warning in text
+
+
+def deprecated_invocations(text: str) -> list[str]:
+    """Find shell or argv-style Python examples using options scheduled for removal.
+
+    Text between an exact ``# Before`` line and the next exact ``# After`` line is
+    skipped, so a migration example may show what it replaces and nothing else.
+    """
+    found = []
+    for language, block in re.findall(r"```(bash|sh|console|python)\n(.*?)```", text, re.DOTALL):
+        block = re.sub(r"^# Before$.*?(?=^# After$)", "", block, flags=re.DOTALL | re.MULTILINE)
+        if language == "python":
+            commands = [
+                " ".join(re.findall(r"""["']([^"']*)["']""", arguments))
+                for arguments in re.findall(r"\[([^\[\]]*)\]", block)
+            ]
+        else:
+            commands = block.replace("\\\n", " ").splitlines()
+        found += [command.strip() for command in commands if re.search(
+            r"\b(?:layout|docker) push\b.* (?:--dest|-d)\b|\bblob \w+ .*(?:--repo|--digest|-r|-d)\b", command,
+        )]
+    return found
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("```bash\nregshape layout push -p a \\\n  --dest r/a\n```", 1),
+    ("```bash\nregshape docker push -i a -d r/a\n```", 1),
+    ("```bash\nregshape blob get -r r/a -d x\n```", 1),
+    ('```python\nrun([\n    "layout", "push", "--path", path,\n    "--dest", "r/a",\n])\n```', 1),
+    ("```bash\n# Before\nregshape blob get --repo r/a --digest x\n\n# After\nregshape blob get -a r/a@x\n```", 0),
+    ("```bash\n# Before\nregshape blob get --repo r/a --digest x\n\n# After\nregshape blob get --repo r/a\n```", 1),
+    ("```bash\nregshape layout push -p a -a r/a\n```", 0),
+    ("```bash\n# Before\nregshape layout push -p a --dest r/a\n```", 1),
+    ("```bash\n# Before running, validate the layout\nregshape layout push -p a --dest r/a\n\n# After\n```", 1),
+])
+def test_deprecated_example_detection(text: str, expected: int) -> None:
+    """The documentation check sees every example style and exempts only Before sections."""
+    assert len(deprecated_invocations(text)) == expected
+
+
+@documented
+def test_user_documentation_does_not_teach_deprecated_options() -> None:
+    """Only a migration example's Before section may use an option scheduled for removal."""
+    pages = [ROOT / "README.md", *(ROOT / "docs").rglob("*.md")]
+    stale = {
+        str(page.relative_to(ROOT)): found for page in pages
+        if (found := deprecated_invocations(page.read_text(encoding="utf-8")))
+    }
+    assert stale == {}

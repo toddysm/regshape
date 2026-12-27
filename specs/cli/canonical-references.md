@@ -1,7 +1,8 @@
 # Canonical references and typed reference objects: requirements and engineering design
 
-- Status: owner decisions locked; document under review in the pull request for
-  [#374](https://github.com/toddysm/regshape/issues/374).
+- Status: approved decisions, implemented for 0.2 through the items in
+  [section H](#h-work-items-and-order). The removals are scheduled, not implemented.
+  See the [migration guide](../../docs/guides/canonical-references.md).
 - Feature: [#88](https://github.com/toddysm/regshape/issues/88). Target: 0.2,
   with removals in 0.3 and 0.4. This document does not publish a release.
 - Decision records: [baseline, revision 1](https://github.com/toddysm/regshape/issues/88#issuecomment-8047330153),

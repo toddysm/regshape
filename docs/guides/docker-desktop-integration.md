@@ -169,7 +169,7 @@ Push a local Docker image directly to an OCI-compliant registry without
 manually exporting first:
 
 ```bash
-regshape docker push --image nginx:latest --dest registry.io/myrepo/nginx:v1
+regshape docker push --image nginx:latest --artifact registry.io/myrepo/nginx:v1
 ```
 
 ```
@@ -201,7 +201,8 @@ settings even when registry connectivity works; see
 | Option | Short | Description |
 |--------|-------|-------------|
 | `--image` | `-i` | Docker image reference (required) |
-| `--dest` | `-d` | Destination registry reference (required) |
+| `--artifact` | `-a` | Destination registry reference (required). Without a tag, `latest` is used with a warning |
+| `--dest` | `-d` | Deprecated in 0.2 and removed in 0.3; use `--artifact` |
 | `--platform` | | Export and push only one platform variant |
 | `--force` | | Skip blob existence checks; upload everything |
 | `--chunked` | | Use chunked (streaming) blob uploads |
@@ -222,7 +223,7 @@ For testing, you can push to a local registry:
 docker run -d -p 5000:5000 --name registry registry:2
 
 # Push with --insecure (HTTP instead of HTTPS)
-regshape --insecure docker push --image nginx:latest --dest localhost:5000/nginx:latest
+regshape --insecure docker push --image nginx:latest --artifact localhost:5000/nginx:latest
 
 # Verify
 regshape --insecure tag list -a localhost:5000/nginx
@@ -236,7 +237,7 @@ such images; live progress does not add multi-platform index publication.
 
 ```bash
 # Push only one platform
-regshape docker push --image myapp:latest --dest registry.io/myrepo/myapp:v1 --platform linux/amd64
+regshape docker push --image myapp:latest --artifact registry.io/myrepo/myapp:v1 --platform linux/amd64
 ```
 
 For supported pushes, shared blobs are deduplicated. Live `done`/`skipped`
