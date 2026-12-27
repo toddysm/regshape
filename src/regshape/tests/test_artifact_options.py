@@ -299,7 +299,7 @@ def test_resilient_parsing_does_not_enter_command(
 def test_normal_empty_callback_input_raises(command: click.Command) -> None:
     """The resolver itself rejects missing input outside Click's resilient mode."""
     with click.Context(command) as context, pytest.raises(click.MissingParameter):
-        _resolve_artifact_reference(context, command.params[0], ())
+        _resolve_artifact_reference(context, command.params[0], (), default_tag=True)
 
 
 def test_bash_completion_does_not_execute_command(

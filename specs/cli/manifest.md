@@ -69,6 +69,13 @@ that form with exit code 2.
 Repository names and digests here are examples; replace them with accessible
 targets. The complete digest above belongs to a synthetic validation fixture.
 
+Without a tag or digest, every command except `manifest delete` uses `latest` and
+prints this warning on stderr. Stdout and the exit code are unaffected:
+
+```text
+Warning: no tag given; using 'latest'.
+```
+
 The registry must always be embedded in the `--artifact` value. If no registry
 is present, the command exits with an error.
 

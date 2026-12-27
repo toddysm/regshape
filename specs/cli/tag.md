@@ -44,7 +44,7 @@ exit 2 before credentials or network access. See the
 | Subcommand | Accepted formats | Notes |
 |---|---|---|
 | `list` | `registry/repo`, `registry/repo:tag` or `registry/repo@digest` | Tag/digest suffix is ignored for list operations |
-| `delete` | `registry/repo:tag` | Tag name is required; digest references are rejected |
+| `delete` | `registry/repo:tag` or `registry/repo` | **Without a tag, `latest` is deleted**, with a warning on stderr; references with a digest are rejected |
 
 > **Authentication:** Run `regshape auth login` before using tag commands
 > against authenticated registries. Credentials are resolved automatically
@@ -196,14 +196,21 @@ v2.0
 Delete a tag from a repository.
 
 > **Note:** The OCI Distribution Spec routes tag deletion through the manifest
-> endpoint (`DELETE /v2/<name>/manifests/<tag>`). Deleting a tag does **not**
-> delete the underlying manifest, which remains addressable by digest.
+> endpoint (`DELETE /v2/<name>/manifests/<tag>`). It defines only that the tag
+> stops resolving. Whether the manifest stays addressable by digest, and whether
+> tag deletion is supported at all, depends on the registry.
+
+Without a tag, `latest` is deleted, and this warning is printed on stderr:
+
+```text
+Warning: no tag given; using 'latest'.
+```
 
 #### Options
 
 | Option | Short | Type | Default | Description |
 |---|---|---|---|---|
-| `--artifact` | `-a` | string | required | Artifact reference with embedded registry and tag (e.g., `registry/repo:tag`); legacy aliases documented above |
+| `--artifact` | `-a` | string | required | Artifact reference with embedded registry and tag (e.g., `registry/repo:tag`). If the tag is omitted, `latest` is deleted, with a warning; legacy aliases documented above |
 | `--time-methods` | | flag | false | Print execution time for individual method calls |
 | `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
 | `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
@@ -211,8 +218,8 @@ Delete a tag from a repository.
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag.
-2. Reject digest references (`@sha256:...`) with exit code 2 — deleting by
-   digest targets the manifest, not the tag.
+2. Reject digest references, including a tag combined with a digest, with exit
+   code 2 — deleting by digest targets the manifest, not the tag.
 3. Resolve credentials from the Docker credential store for the extracted
    registry.
 4. Issue `DELETE /v2/<name>/manifests/<tag>`.
@@ -224,7 +231,7 @@ Delete a tag from a repository.
 |---|---|
 | 0 | Tag deleted |
 | 1 | HTTP error (tag not found, auth failure, connection error) |
-| 2 | The target is a digest reference (use `manifest delete` instead) |
+| 2 | The target contains a digest (use `manifest delete` to delete by digest) |
 
 #### Examples
 
@@ -248,6 +255,7 @@ Deleted tag: acr.io/myrepo/myimage:v1.0
 |---|---|
 | Tag not found | `Error [acr.io/myrepo/myimage:v1.0]: Tag not found: ...` |
 | Digest reference supplied | `Error [acr.io/myrepo/myimage@sha256:...]: tag delete requires a tag reference; use manifest delete for digest references` |
+| Tag and digest supplied together | `Error [acr.io/myrepo/myimage:v1.0@sha256:...]: tag delete does not accept a tag and a digest together` |
 | Auth failure | `Error [acr.io/myrepo/myimage:v1.0]: Authentication failed for acr.io` |
 | Tag deletion disabled | `Error [acr.io/myrepo/myimage:v1.0]: Tag deletion is not supported by this registry` |
 

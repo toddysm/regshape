@@ -24,7 +24,8 @@ regshape artifact inspect -a registry.example/team/app:stable \
 ```
 
 This metadata-only command accepts preferred `--artifact`/`-a`, not legacy
-`--image-ref`/`-i`. Registry must be embedded. It downloads no layer payloads.
+`--image-ref`/`-i`. Registry must be embedded. Without a tag or digest, it uses
+`latest` and prints a warning on stderr. It downloads no layer payloads.
 
 | Option | Default / contract |
 |---|---|
@@ -65,7 +66,7 @@ payload extraction, or resume is performed.
 
 | Option | Default / required | Contract |
 | --- | --- | --- |
-| `--artifact`, `-a` | Required | Registry/repository with tag or digest; an omitted reference uses the shared parser's `latest` default |
+| `--artifact`, `-a` | Required | Registry/repository with tag or digest; an omitted tag and digest uses `latest` and warns on stderr |
 | `--image-ref`, `-i` | Legacy alias | Deprecated in 0.2 help/docs; retained without a runtime warning |
 | `--output`, `-o` | Required | New directory/file under an existing safe parent; never overwrites |
 | `--format` | `oci` | `oci` directory or `oci-tar-gzip`; suffix does not select format |
