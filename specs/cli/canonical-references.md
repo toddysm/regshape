@@ -77,7 +77,9 @@ and the measurements above.
    after examples, and the script then runs without warnings and survives 0.3 and 0.4.
 6. A Python caller of `parse_image_ref` upgrades to 0.2. The call still returns its
    tuple and emits a `DeprecationWarning` that names `parse_artifact_ref`. They find
-   other uses by running their tests with `-W error::DeprecationWarning`.
+   other uses by running their tests with `-W error::DeprecationWarning`, then replace
+   the unpacking with the `registry`, `repository` and `reference` attributes, as the
+   migration guide shows.
 7. Someone pulls a pinned reference and pushes the layout to another registry. The
    content is identical, but without a tag on the push it is published by digest only
    (T4). The guide tells them to name the tag again.
@@ -151,7 +153,7 @@ Warning: --dest is deprecated in 0.2 and will be removed in 0.3; use --artifact.
 Errors that show the reference, because it is well formed:
 
 ```text
-# D1: a combined reference on a write or delete, exit 2
+# D1: a combined reference on manifest put, manifest delete or tag delete, exit 2
 Error [registry.example.com/team/app:v1@sha256:<digest>]: manifest delete does not accept a tag and a digest together
 # P6: manifest delete without a digest, with or without a tag, exit 2
 Error [registry.example.com/team/app]: manifest delete requires a digest reference (@sha256:...); use 'tag delete' to delete a tag
@@ -160,16 +162,25 @@ Error [registry.example.com/team/app@sha256:<digest>]: tag delete requires a tag
 ```
 
 Errors that name the option instead, because the input was rejected while parsing.
-The prefix is the command's own: `artifact`, `config` and `layer` commands print
+The prefix is the command's own: `manifest`, `tag` and `referrer` commands print
+`Error [--artifact]:`, and `artifact`, `config`, `layer` and `blob` commands print
 `Error: Invalid value for --artifact:`.
 
 ```text
-# T3: a malformed part of a pin, or a digest without a value, exit 2
+# T3: a malformed tag beside a digest, exit 2
+Error [--artifact]: Tag must be a valid OCI tag of at most 128 characters
+# T3: a malformed digest beside a tag, or a digest without a value, exit 2
 Error [--artifact]: Digest must be lowercase sha256:64-hex or sha512:128-hex
 # P6: a blob reference with a tag or without a digest, exit 2
 Error: Invalid value for --artifact: Blob reference must be registry/repository@digest, without a tag or trailing slash
 # P3: old and new blob options together, exit 2
 Error: --artifact cannot be combined with --repo or --digest.
+```
+
+`docker push` keeps its own error and exit code for any digest, exit 1:
+
+```text
+Error [docker push]: Push destination must be registry/repository[:tag], not a digest or URL
 ```
 
 Digest mismatches say what to do next ([#390](https://github.com/toddysm/regshape/issues/390)), exit 1:
@@ -382,7 +393,8 @@ content, and a `head_manifest` mismatch points to `manifest get`. Section 7 has 
 - Option checks and warnings run while options are parsed, before telemetry,
   credentials, Docker or registry access, and before progress starts.
 - `ReferenceValidationError` from parsing exits with 2. Other parse failures keep
-  their current exit codes.
+  their current exit codes. So does `docker push`, which already exits 1 for any
+  destination it cannot parse, including a digest.
 - `manifest get`, `info` and `descriptor` validate a digest while parsing the target,
   so a malformed digest exits with 2 before credentials are resolved. The library
   check remains for direct callers.
@@ -394,7 +406,7 @@ working scripts keep working.
 
 | Surface | Effect |
 | --- | --- |
-| Released Python API | `parse_image_ref` adds a warning; valid single-qualifier results are unchanged. A combined reference now returns the correct repository. `get_manifest` and `head_manifest` can raise for mismatched or malformed digests. |
+| Released Python API | `parse_image_ref` adds a warning; valid single-qualifier results are unchanged. A combined reference now returns the correct repository, or raises `ReferenceValidationError` if its tag or digest is malformed. A digest without a value raises that instead of `UnsafeReferenceError`. Both are `ValueError` subclasses, so existing handlers for `ValueError` still work. `get_manifest` and `head_manifest` can raise for mismatched or malformed digests. |
 | Unreleased Python API | `parse_artifact_ref`, `parse_repository_ref` and `parse_push_destination` return objects. |
 | CLI results | JSON schemas, stdout and exit codes are unchanged for existing valid uses. |
 | `manifest info` and `descriptor` | With a digest and no reported digest, the digest field holds the requested digest instead of an empty string. |
@@ -443,7 +455,7 @@ Rollback is a revert of the affected pull request. No stored data changes format
 | 5 | [#377](https://github.com/toddysm/regshape/issues/377) | L2, P3, P6 |
 | 6 | [#378](https://github.com/toddysm/regshape/issues/378) | P1, P5 |
 | 7 | [#379](https://github.com/toddysm/regshape/issues/379) | User documentation and migration guide |
-| 8 | [#390](https://github.com/toddysm/regshape/issues/390) | T6 error guidance and the T4 test, both from the design reviews |
+| 8 | [#390](https://github.com/toddysm/regshape/issues/390) | T6 error guidance and the T4 test, both from the design reviews. It also updates the messages in the guide from #379 |
 | 0.3 | [#380](https://github.com/toddysm/regshape/issues/380), [#382](https://github.com/toddysm/regshape/issues/382) | Remove `parse_image_ref` and `--dest` |
 | 0.4 | [#373](https://github.com/toddysm/regshape/issues/373) | Remove blob `--repo` and `--digest` |
 
@@ -471,7 +483,7 @@ including its minimum-Click and platform jobs.
 | Deprecation | Tuple parity; one warning attributed to the caller; no use inside RegShape |
 | Reads | Combined references request the digest path only, for all nine commands |
 | Pinned layouts (T4, #390) | A combined pull records no tag, a pull by tag does, and pushing the pinned layout without a tag publishes by digest |
-| Writes and deletes | Combined references exit 2 with no client constructed |
+| Writes and deletes | Combined references are rejected before any request: exit 1 for `docker push`, 2 for the others |
 | Digest enforcement | Matching, mismatched, missing, malformed and other-algorithm digests; the next step in each mismatch message; `--raw` and `--output` write nothing on failure |
 | Warnings | Exactly once; terminal, redirected and `NO_COLOR`; stdout byte parity including `--json` |
 | Blob and push options | Request and output parity between old and new forms; every invalid combination |
