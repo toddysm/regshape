@@ -176,9 +176,9 @@ Digest mismatches say what to do next ([#390](https://github.com/toddysm/regshap
 
 ```text
 # T6: manifest get
-Manifest digest verification failed: the registry returned other content for this digest; do not use it
+Error [registry.example.com/team/app@sha256:<digest>]: Manifest digest verification failed : the registry returned other content; do not use it
 # T6: manifest info and manifest descriptor
-Registry reported a different manifest digest: use 'manifest get' to verify the content itself
+Error [registry.example.com/team/app@sha256:<digest>]: Registry reported a different manifest digest : use 'manifest get' to verify the content
 ```
 
 A command that uses a digest prints its normal result. A successful command's
