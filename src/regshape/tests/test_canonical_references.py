@@ -212,8 +212,9 @@ def test_manifest_reads_enforce_the_pinned_digest(
     for extra in ([], destination):
         result = _runner().invoke(regshape, [*command, f"{REPOSITORY}{tag}@{DIGEST}", *extra])
         assert (result.exit_code, result.stdout) == (1, "")
-        assert ("Manifest digest verification failed" if destination else
-                "Registry reported a different manifest digest") in result.stderr
+        assert ("Manifest digest verification failed : the registry returned other content; do not use it"
+                if destination else "Registry reported a different manifest digest : "
+                "use 'manifest get' to verify the content") in result.stderr
         assert not output.exists()
     actual = "sha256:" + hashlib.sha256(manifest_body).hexdigest()
     result = _runner().invoke(regshape, [*command, f"{REPOSITORY}{tag}@{actual}"])
@@ -524,6 +525,27 @@ def test_untagged_push_uses_and_reports_the_right_default(
     assert result.exit_code == 0, result.output
     assert pushed == [f"/v2/team/app/manifests/{tag}"]
     assert result.stderr.count(DEFAULTED) == int(warned)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="native layout snapshots require Linux or macOS")
+@pytest.mark.parametrize("pinned", [False, True])
+def test_pinned_pull_records_no_tag_for_a_later_push(
+    pinned: bool, manifest_body: bytes, tmp_path: Path, request: pytest.FixtureRequest,
+) -> None:
+    """The tag beside a digest is never verified, so an untagged push of that layout uses the digest."""
+    digest = "sha256:" + hashlib.sha256(manifest_body).hexdigest()
+    layout = tmp_path.resolve() / "pulled"
+    source = f"{REPOSITORY}:v1" + (f"@{digest}" if pinned else "")
+    result = _runner().invoke(regshape, ["artifact", "pull", "-a", source, "-o", str(layout)])
+    assert result.exit_code == 0, result.output
+    (entry,) = json.loads((layout / "index.json").read_bytes())["manifests"]
+    recorded = entry.get("annotations", {}).get("org.opencontainers.image.ref.name")
+    assert (entry["digest"], recorded) == (digest, None if pinned else "v1")
+
+    published = request.getfixturevalue("pushed")  # Replaces the read-only registry after the pull.
+    result = _runner().invoke(regshape, ["layout", "push", "--path", str(layout), "-a", REPOSITORY])
+    assert result.exit_code == 0, result.output
+    assert published == [f"/v2/team/app/manifests/{digest if pinned else 'v1'}"]
 
 
 @pytest.mark.parametrize("group", ["layout", "docker"])

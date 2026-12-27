@@ -194,8 +194,8 @@ request timing ends at headers; operation/scenario timing includes consumption.
 No extra HEAD is issued for progress.
 
 When the reference has a digest, the complete content is verified before any
-output, including with `--raw`, `--part` and `--output`. A mismatch exits 1 and
-writes nothing. A tag is never verified: a tag-only reference has nothing to
+output, including with `--raw`, `--part` and `--output`. A mismatch exits 1,
+writes nothing and says not to use the content. A tag is never verified: a tag-only reference has nothing to
 compare, and beside a digest the tag is only a label. See [library observations](../../docs/library/transfer-progress.md#manifest-receive-observations).
 
 The default `Accept` header contains these types, comma-separated in this order:
@@ -320,8 +320,8 @@ without downloading the manifest body.
 3. Issue `HEAD /v2/<repo>/manifests/<reference>` with the `Accept` header.
 4. On success, read `Docker-Content-Digest`, `Content-Type`, and
    `Content-Length` from the response headers.
-   With a digest reference, a different reported digest is an error, and the requested
-   digest is printed even if the registry reports none.
+   With a digest reference, a different reported digest is an error that points to
+   `manifest get`, and the requested digest is printed even if the registry reports none.
 5. Print the metadata.
 
 #### Exit Codes
@@ -376,8 +376,8 @@ Return the OCI Descriptor for a given artifact reference as JSON.
 3. Issue `HEAD /v2/<repo>/manifests/<reference>` with the `Accept` header.
 4. On success, read `Docker-Content-Digest`, `Content-Type`, and `Content-Length`
    from the response headers.
-   With a digest reference, a different reported digest is an error, and the requested
-   digest is printed even if the registry reports none.
+   With a digest reference, a different reported digest is an error that points to
+   `manifest get`, and the requested digest is printed even if the registry reports none.
 5. Print a JSON object using the OCI Descriptor wire-format field names
    (`mediaType`, `digest`, `size`).
 

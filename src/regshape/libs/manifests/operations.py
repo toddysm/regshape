@@ -221,7 +221,7 @@ def head_manifest(
         if digest.strip() and digest.strip() != pinned:
             raise ManifestError(
                 "Registry reported a different manifest digest",
-                "the response does not confirm the requested digest",
+                "use 'manifest get' to verify the content",
             )
         digest = pinned
     media_type = response.headers.get("Content-Type", "")
@@ -442,7 +442,9 @@ def _verify_content(pinned: str | None, response: requests.Response) -> None:
         return
     algorithm = pinned.partition(":")[0]
     if f"{algorithm}:{hashlib.new(algorithm, response.content).hexdigest()}" != pinned:
-        raise ManifestError("Manifest digest verification failed")
+        raise ManifestError(
+            "Manifest digest verification failed", "the registry returned other content; do not use it",
+        )
 
 
 # ===========================================================================
