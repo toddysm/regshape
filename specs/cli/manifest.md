@@ -184,8 +184,12 @@ Ordinary manifest JSON on stdout does not suppress it. The command still streams
 when animation is off. Request diagnostics therefore retain streaming semantics:
 no captured body preview (`body_size: 0` is not actual payload size), and
 request timing ends at headers; operation/scenario timing includes consumption.
-No extra HEAD is issued for progress, and no new digest-validation guarantee is
-introduced. See [library observations](../../docs/library/transfer-progress.md#manifest-receive-observations).
+No extra HEAD is issued for progress.
+
+When the reference has a digest, the complete content is verified before any
+output, including with `--raw`, `--part` and `--output`. A mismatch exits 1 and
+writes nothing. A tag is never verified: a tag-only reference has nothing to
+compare, and beside a digest the tag is only a label. See [library observations](../../docs/library/transfer-progress.md#manifest-receive-observations).
 
 The default `Accept` header contains these types, comma-separated in this order:
 
@@ -201,8 +205,8 @@ application/vnd.oci.image.manifest.v1+json
 | Code | Meaning |
 |---|---|
 | 0 | Requested output and required in-command diagnostics completed |
-| 1 | Fetch/auth/transport or model-parsing failure; interruption and unexpected output/setup exceptions also fail the process |
-| 2 | Missing/incompatible `--part`, invalid choice or usage, including `--raw` with `--part` and conflicting artifact selectors |
+| 1 | Fetch/auth/transport or model-parsing failure; content that does not match the digest in the reference; interruption and unexpected output/setup exceptions also fail the process |
+| 2 | A malformed digest; missing/incompatible `--part`, invalid choice or usage, including `--raw` with `--part` and conflicting artifact selectors |
 
 Unexpected exceptions preserve their existing diagnostics rather than being
 converted into successful output. A later independent process/log cleanup error
@@ -304,10 +308,13 @@ without downloading the manifest body.
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag or digest.
+   A malformed digest is rejected here.
 2. Resolve credentials from the Docker credential store for the extracted registry.
 3. Issue `HEAD /v2/<repo>/manifests/<reference>` with the `Accept` header.
 4. On success, read `Docker-Content-Digest`, `Content-Type`, and
    `Content-Length` from the response headers.
+   With a digest reference, a different reported digest is an error, and the requested
+   digest is printed even if the registry reports none.
 5. Print the metadata.
 
 #### Exit Codes
@@ -315,7 +322,7 @@ without downloading the manifest body.
 | Code | Meaning |
 |---|---|
 | 0 | Manifest exists |
-| 1 | Manifest not found, auth failure, connection error, or a reference without a registry or repository |
+| 1 | Manifest not found, auth failure, connection error, a reference without a registry or repository, or a registry-reported digest other than the one in the reference |
 | 2 | Malformed tag or digest in the reference, or invalid usage, including conflicting artifact selectors |
 
 #### Examples
@@ -357,10 +364,13 @@ Return the OCI Descriptor for a given artifact reference as JSON.
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag or digest.
+   A malformed digest is rejected here.
 2. Resolve credentials from the Docker credential store for the extracted registry.
 3. Issue `HEAD /v2/<repo>/manifests/<reference>` with the `Accept` header.
 4. On success, read `Docker-Content-Digest`, `Content-Type`, and `Content-Length`
    from the response headers.
+   With a digest reference, a different reported digest is an error, and the requested
+   digest is printed even if the registry reports none.
 5. Print a JSON object using the OCI Descriptor wire-format field names
    (`mediaType`, `digest`, `size`).
 
@@ -372,7 +382,7 @@ another manifest (e.g. as the `subject` field or an entry in `manifests`).
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Manifest not found, auth failure, connection error, or a reference without a registry or repository |
+| 1 | Manifest not found, auth failure, connection error, a reference without a registry or repository, or a registry-reported digest other than the one in the reference |
 | 2 | Malformed tag or digest in the reference, or invalid usage, including conflicting artifact selectors |
 
 #### Examples

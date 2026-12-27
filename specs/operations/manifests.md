@@ -55,10 +55,12 @@ def get_manifest(
     accept: str | None = None,
     *,
     progress_callback: ManifestProgressCallback | None = None,
+    strict: bool = True,
 ) -> tuple[str, str, str]:
 ```
 
-Fetches the manifest body for a repository reference.
+Fetches the manifest body for a repository reference. When the reference is a
+digest, the received content must match it.
 The optional observations described here target the 0.2 development interface;
 older installed libraries may not accept `progress_callback`.
 
@@ -69,11 +71,14 @@ older installed libraries may not accept `progress_callback`.
 | `reference` | `str` | required | Tag or digest (e.g. `"latest"` or `"sha256:abc..."`) |
 | `accept` | `str \| None` | `None` | Header override; `None` selects `DEFAULT_MANIFEST_ACCEPT` |
 | `progress_callback` | `ManifestProgressCallback \| None` | `None` | Keyword-only synchronous byte observer; enables streamed response consumption |
+| `strict` | `bool` | `True` | Keyword-only. Validates a digest reference before HTTP and verifies the content. `False` skips both, for conformance testing. Tags are unaffected |
 
 **Returns:** `(body_str, content_type, digest)` — the response decoded using
 Requests' text semantics, the `Content-Type` response header value, and the
 `Docker-Content-Digest` response header value (empty strings for absent headers).
-Fetching does not parse the model or verify the reported digest.
+Fetching does not parse the model or verify the reported digest header. A digest
+reference is verified against the content: a mismatch raises `ManifestError`, and
+a malformed digest raises `ReferenceValidationError` before the request.
 
 **Behaviour:**
 
@@ -108,8 +113,9 @@ GET. Observer errors propagate unchanged and disable further notifications.
 Transport/domain errors and interruption retain their existing exceptions;
 secondary cleanup/observer errors do not replace the primary failure. The fetch
 owns and closes its response, not the caller's client. `RECEIVED` means the body
-was consumed, decoded and closed; parsing, digest validation, storage and output
-are not performed by this operation. A `RECEIVED` callback can still raise, in
+was consumed, verified against a strict digest reference, decoded and closed. A
+mismatch raises before `RECEIVED`. Tag references and `strict=False` are not
+verified; parsing, storage and output are not performed by this operation. A `RECEIVED` callback can still raise, in
 which case no tuple is returned.
 
 Streamed request debug retains its existing schema: absent body preview and
@@ -253,6 +259,8 @@ def head_manifest(
     repo: str,
     reference: str,
     accept: str | None = None,
+    *,
+    strict: bool = True,
 ) -> tuple[str, str, int]:
 ```
 
@@ -264,17 +272,26 @@ Returns metadata for a manifest without downloading its body.
 | `repo` | `str` | required | Repository name |
 | `reference` | `str` | required | Tag or digest |
 | `accept` | `str \| None` | `None` | Header override; `None` selects `DEFAULT_MANIFEST_ACCEPT` |
+| `strict` | `bool` | `True` | Keyword-only. Validates a digest reference before HTTP and rejects a different reported digest. `False` returns the reported value unchecked, for conformance testing. Tags are unaffected |
 
-**Returns:** `(digest, media_type, size)` — `Docker-Content-Digest` header,
-`Content-Type` header, and `Content-Length` header (parsed as `int`, defaulting
-to `0` on parse failure or absence).
+**Returns:** `(digest, media_type, size)` — the requested digest for a strict digest
+reference, otherwise the `Docker-Content-Digest` header; the `Content-Type` header;
+and the `Content-Length` header (parsed as `int`, defaulting to `0` on parse
+failure or absence).
+
+A HEAD response has no content, so a strict digest read can only compare digests.
 
 **Behaviour:**
 
-1. Build path `"/v2/{repo}/manifests/{reference}"`.
-2. Call `client.head(path, headers={"Accept": accept})`.
-3. Pass response to `_raise_for_manifest_error`.
-4. Return `(digest, media_type, size)` from response headers.
+1. For a strict digest reference, validate it. A malformed or unsupported digest
+   raises `ReferenceValidationError` before the request.
+2. Build path `"/v2/{repo}/manifests/{reference}"`.
+3. Call `client.head(path, headers={"Accept": accept})`.
+4. Pass response to `_raise_for_manifest_error`.
+5. For a strict digest reference, raise `ManifestError` if the registry reports any
+   other digest, including one with a different algorithm. An absent digest is
+   accepted.
+6. Return `(digest, media_type, size)`.
 
 **Decorator:** `@track_time`
 

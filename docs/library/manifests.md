@@ -35,8 +35,15 @@ Both operations accept `accept: str | None = None`. Omission or `None` selects
 set of supported OCI and Docker manifest/index types.
 
 `get_manifest` returns `(body_text, content_type, digest)`; `head_manifest`
-returns `(digest, media_type, size)` without downloading the body. These
-operations do not verify the registry's reported digest.
+returns `(digest, media_type, size)` without downloading the body.
+
+When the reference is a digest, both honor it by default. `get_manifest` verifies
+the received content, and `head_manifest` rejects any other digest the registry
+reports. Either raises `ManifestError` on a mismatch. The digest that `get_manifest`
+returns is still the registry's unchecked header, which can be empty or any other
+digest; `head_manifest` returns the digest you requested. A malformed digest raises
+`ReferenceValidationError` before the request. Pass `strict=False` to skip these
+checks for conformance testing. Tag references are not verified.
 
 ### `push_manifest`
 

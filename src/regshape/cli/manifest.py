@@ -51,7 +51,12 @@ from regshape.libs.manifests import (
     validate_manifest_digest,
 )
 from regshape.libs.models.manifest import ImageIndex, ImageManifest, parse_manifest
-from regshape.libs.refs import parse_artifact_ref, reject_tag_and_digest
+from regshape.libs.refs import (
+    ArtifactReference,
+    parse_artifact_ref,
+    reject_tag_and_digest,
+    validate_digest,
+)
 from regshape.libs.transport import RegistryClient, TransportConfig
 
 # ---------------------------------------------------------------------------
@@ -67,6 +72,18 @@ class _ManifestCommandFailure(Exception):
         """Retain the existing message/status without prematurely raising SystemExit."""
         super().__init__(message)
         self.exit_code = exit_code
+
+
+def _read_target(image_ref: str) -> ArtifactReference:
+    """Parse a manifest read target, validating a pin before credentials are resolved.
+
+    :raises ReferenceValidationError: If a digest is malformed or unsupported.
+    :raises ValueError: As :func:`~regshape.libs.refs.parse_artifact_ref`.
+    """
+    target = parse_artifact_ref(image_ref)
+    if target.digest is not None:
+        validate_digest(target.digest)
+    return target
 
 
 # ===========================================================================
@@ -139,6 +156,9 @@ def get(
     ``registry/repo@sha256:...``).  Credentials are resolved
     automatically from the credential store populated by ``auth login``.
 
+    With a digest, the content must match it; a mismatch exits 1 and writes
+    nothing. A tag beside a digest is only a label.
+
     Use ``--part`` to extract a single field from the parsed manifest
     model instead of printing the full JSON.  Use ``--raw`` to bypass
     model parsing entirely and print decoded response text with the existing
@@ -176,7 +196,7 @@ def _get_with_progress(
         raise click.UsageError("--raw and --part are mutually exclusive")
 
     try:
-        target = parse_artifact_ref(image_ref)
+        target = _read_target(image_ref)
     except ValueError as exc:
         raise _ManifestCommandFailure(str(exc), reference_error_exit_code(exc)) from exc
     registry, repo, reference = target.registry, target.repository, target.reference
@@ -245,7 +265,8 @@ def info(ctx, image_ref, accept):
     """Print metadata for ARTIFACT without downloading the manifest body.
 
     Issues a HEAD request and returns the digest, media type, and size
-    from response headers.  Credentials are resolved automatically from
+    from response headers.  With a digest, a different digest reported by the
+    registry exits 1.  Credentials are resolved automatically from
     the credential store populated by ``auth login``.
     Unless overridden with ``--accept``, negotiation is owned by the SDK.
     Credential-construction and operation failures share the formatted boundary.
@@ -253,7 +274,7 @@ def info(ctx, image_ref, accept):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        target = parse_artifact_ref(image_ref)
+        target = _read_target(image_ref)
     except ValueError as exc:
         emit_error(
             reference_error_context(image_ref, exc, option="--artifact"), str(exc),
@@ -301,7 +322,8 @@ def descriptor(ctx, image_ref, accept):
 
     Issues a HEAD request and returns a JSON object with the
     ``mediaType``, ``digest``, and ``size`` fields, matching the OCI
-    Descriptor wire format.  The output can be used directly as a
+    Descriptor wire format.  With a digest, a different digest reported by the
+    registry exits 1.  The output can be used directly as a
     Descriptor object in another manifest.  Credentials are resolved
     automatically from the credential store populated by ``auth login``.
     Unless overridden with ``--accept``, negotiation is owned by the SDK.
@@ -310,7 +332,7 @@ def descriptor(ctx, image_ref, accept):
     insecure = ctx.obj.get("insecure", False) if ctx.obj else False
 
     try:
-        target = parse_artifact_ref(image_ref)
+        target = _read_target(image_ref)
     except ValueError as exc:
         emit_error(
             reference_error_context(image_ref, exc, option="--artifact"), str(exc),
