@@ -59,7 +59,8 @@ regshape layout push [OPTIONS]
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Complete OCI directory or supported gzip-tar archive, with at least one top-level root |
-| `--dest` | `-d` | string | required | `registry/repo` or `registry/repo:tag`; an override requires exactly one top-level root, not one descendant |
+| `--artifact` | `-a` | string | required | `registry/repo` or `registry/repo:tag`; an override requires exactly one top-level root, not one descendant |
+| `--dest` | `-d` | string | | Deprecated in 0.2 and removed in 0.3; use `--artifact` |
 | `--force` | | flag | `false` | Skip the `HEAD` existence check and upload every blob unconditionally |
 | `--chunked` | | flag | `false` | Use the chunked (streaming) upload protocol for blobs instead of monolithic |
 | `--chunk-size` | | integer | `65536` | Chunk size in bytes when `--chunked` is enabled |
@@ -84,13 +85,23 @@ Format/log options alone do not enable reports, including on dry runs. See
 
 ## Reference Resolution
 
-The `--dest` option follows the same `registry/repo[:tag]` format used
+The `--artifact` option follows the same `registry/repo[:tag]` format used
 by other regshape commands:
 
-| `--dest` value | Registry | Repo | Tag / Reference |
+| `--artifact` value | Registry | Repo | Tag / Reference |
 |----------------|----------|------|-----------------|
 | `registry.io/myrepo/myimage` | `registry.io` | `myrepo/myimage` | Taken from the manifest's `org.opencontainers.image.ref.name` annotation; if absent, falls back to the manifest digest |
 | `registry.io/myrepo/myimage:v1.0` | `registry.io` | `myrepo/myimage` | `v1.0` (overrides the annotation for single-root layouts, including index roots) |
+
+A reference with a digest, alone or with a tag, exits 2 before any request.
+
+`--dest/-d` still works and prints this warning on stderr:
+
+```text
+Warning: --dest is deprecated in 0.2 and will be removed in 0.3; use --artifact.
+```
+
+Matching `--artifact` and `--dest` values are accepted; different values exit 2.
 
 ### Multi-manifest layouts
 
@@ -275,41 +286,41 @@ any failure message.
 # Basic push — single manifest with tag from ref.name annotation
 regshape layout push \
   --path ./my-image \
-  --dest registry.io/myrepo/myimage
+  --artifact registry.io/myrepo/myimage
 
 # Override the tag
 regshape layout push \
   --path ./my-image \
-  --dest registry.io/myrepo/myimage:v2.0
+  --artifact registry.io/myrepo/myimage:v2.0
 
 # Force re-upload of all blobs (skip existence checks)
 regshape layout push \
   --path ./my-image \
-  --dest registry.io/myrepo/myimage:latest \
+  --artifact registry.io/myrepo/myimage:latest \
   --force
 
 # Use chunked uploads for large layers
 regshape layout push \
   --path ./my-image \
-  --dest registry.io/myrepo/myimage:latest \
+  --artifact registry.io/myrepo/myimage:latest \
   --chunked \
   --chunk-size 1048576
 
 # Dry-run to see what would be pushed
 regshape layout push \
   --path ./my-image \
-  --dest registry.io/myrepo/myimage:latest \
+  --artifact registry.io/myrepo/myimage:latest \
   --dry-run
 
 # Push to an insecure (HTTP) registry with verbose output
 regshape --insecure --verbose layout push \
   --path ./my-image \
-  --dest localhost:5000/myimage:latest
+  --artifact localhost:5000/myimage:latest
 
 # JSON output for scripting
 regshape layout push \
   --path ./my-image \
-  --dest registry.io/myrepo/myimage:latest \
+  --artifact registry.io/myrepo/myimage:latest \
   --json
 
 ```
@@ -336,7 +347,7 @@ regshape layout validate --path ./my-image --recursive
 # Push to registry
 regshape layout push \
   --path ./my-image \
-  --dest myregistry.azurecr.io/myapp:latest
+  --artifact myregistry.azurecr.io/myapp:latest
 ```
 
 ---

@@ -562,7 +562,7 @@ def test_four_roots_exact_results_and_push_roundtrip(
         patch("requests.request", side_effect=registry.respond),
     ):
         pushed = runner.invoke(regshape, [
-            "layout", "push", "--path", str(output), "--dest", "registry.example/dest:copy", "--json",
+            "layout", "push", "--path", str(output), "--artifact", "registry.example/dest:copy", "--json",
             "--telemetry-verbosity", "0",
         ])
     assert pushed.exit_code == 0, pushed.exception

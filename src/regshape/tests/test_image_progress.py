@@ -320,7 +320,7 @@ def test_image_command_wiring_and_clean_result_channels(
         shutil.copytree(path, output)
         exported.append(output)
 
-    args = [command, "push", "--dest", "registry.example.invalid/repo", "--chunk-size", "7"]
+    args = [command, "push", "--artifact", "registry.example.invalid/repo", "--chunk-size", "7"]
     if command == "layout":
         args.extend(["--path", str(path)])
     else:
@@ -351,7 +351,7 @@ def test_image_command_wiring_and_clean_result_channels(
     assert all(not output.parent.exists() for output in exported)
     if mode == "json":
         document = json.loads(result.stdout)
-        assert result.stderr == ""
+        assert result.stderr == ("Warning: no tag given; using 'latest'.\n" if command == "docker" else "")
         if command == "layout":
             assert set(document) == {"layout_path", "destination", "manifests", "summary"}
             assert document["summary"]["blobs_uploaded"] == 1 and document["summary"]["blobs_skipped"] == 3
@@ -404,7 +404,7 @@ def test_docker_failure_cleans_preparation_and_temp_layout(tmp_path: Path, failu
         patch("requests.Session.request", side_effect=http),
     ):
         result = _runner().invoke(regshape, [
-            "docker", "push", "--image", "example:latest", "--dest", "registry.example.invalid/repo",
+            "docker", "push", "--image", "example:latest", "--artifact", "registry.example.invalid/repo",
         ])
     assert result.exit_code == 1 and "Pushed" not in result.stdout
     assert ("Aborted" if failure == "cancel" else "Error") in result.stderr
