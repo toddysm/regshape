@@ -2,6 +2,8 @@
 
 <!-- doc-type: overview -->
 
+Read the [documentation site](https://toddysm.github.io/regshape/) for guides and command/library references.
+
 ![GitHub issues](https://img.shields.io/github/issues-raw/toddysm/regshape?link=https%3A%2F%2Fgithub.com%2Ftoddysm%2Fregshape%2Fissues)
 ![GitHub pull requests](https://img.shields.io/github/issues-pr-raw/toddysm/regshape?link=https%3A%2F%2Fgithub.com%2Ftoddysm%2Fregshape%2Fpulls)
 
@@ -25,12 +27,13 @@ there are many other tools that can do this (see
 the goal of RegShape is to provide flexibility to manipulate the requests with
 an intention to break the consistency of the artifacts.
 
-You can use RegShape in two modes:
+RegShape provides standard operations; expert / break mode is planned:
 
 - **Standard mode** — interact with registries as you would with any other tool:
    pull and push manifests, blobs, tags, and more.
-- **Expert / break mode** — manually craft requests to test registry
-   implementations and probe their security boundaries.
+- **Expert / break mode** — planned, not yet available; see
+   [#29](https://github.com/toddysm/regshape/issues/29). It will allow manually
+   crafted requests to test registry implementations and security boundaries.
 
 RegShape is written in Python and offers Python libraries that can be leveraged
 to build your own tools. The CLI is built on top of the libraries and uses the
@@ -55,6 +58,30 @@ pip install -e .
 
 ## Quick Start
 
+### On 0.1.1
+
+The latest published release is **0.1.1**. With that version installed:
+
+```bash
+regshape ping --registry registry-1.docker.io
+regshape tag list -i registry-1.docker.io/library/alpine
+regshape manifest info -i mcr.microsoft.com/hello-world:latest
+```
+
+Use `registry-1.docker.io`, not `docker.io`, for Docker Hub references on 0.1.1.
+This release does not provide root `--version`, the `-a` selector, tag-list
+`--all`, `config`, `layer`, or `artifact` commands, or request reports.
+Tag pagination uses `--n` and `--last`.
+
+### 0.2 development builds (unreleased)
+
+The following examples require development builds targeting 0.2, not the
+published 0.1.1 release. Follow the **From source** commands in
+[Installation](#installation) to install a development checkout; Homebrew and
+PyPI currently install 0.1.1. A development build can still report `0.1.1` as its
+installed package version. If `regshape --version` fails with `No such option`,
+you are on the 0.1.1 release.
+
 Development builds targeting 0.2 can report the installed package identity offline:
 
 ```bash
@@ -72,7 +99,7 @@ a separately performed known-target upgrade, follow the
 Ping a registry to verify connectivity:
 
 ```bash
-regshape ping registry-1.docker.io
+regshape ping --registry registry-1.docker.io
 ```
 
 Retrieve a manifest:
@@ -125,8 +152,8 @@ and push commands, pinned tags and the removal schedule.
 Development builds targeting 0.2 add file-only component downloads:
 
 ```bash
-regshape config get -a registry.example/team/package:stable -o ./config.bin
-regshape layer get -a registry.example/team/package:stable --index 0 -o ./layer.bin
+regshape config get -a mcr.microsoft.com/hello-world:latest -o ./config.bin
+regshape layer get -a mcr.microsoft.com/hello-world:latest --index 0 -o ./layer.bin
 ```
 
 These new commands accept only the modern selector. They save exact verified
@@ -178,22 +205,22 @@ a release announcement. For just one config or layer, use the
 
 ### CLI Command Specs
 
-| Command | Spec |
-|---------|------|
-| Root `--version` | [Installed identity and exact output](docs/library/version.md#root-command-output) |
-| Artifact Pull | [specs/cli/artifact.md](specs/cli/artifact.md) |
-| Auth | [specs/cli/auth.md](specs/cli/auth.md) |
-| Blob | [specs/cli/blob.md](specs/cli/blob.md) |
-| Catalog | [specs/cli/catalog.md](specs/cli/catalog.md) |
-| Config / Layer Get | [specs/cli/components.md](specs/cli/components.md) |
-| Manifest | [specs/cli/manifest.md](specs/cli/manifest.md) |
-| Tag | [specs/cli/tag.md](specs/cli/tag.md) |
-| Referrer | [specs/cli/referrer.md](specs/cli/referrer.md) |
-| Ping | [specs/cli/ping.md](specs/cli/ping.md) |
-| Layout | [specs/cli/layout.md](specs/cli/layout.md) |
-| Layout Push | [specs/cli/layout-push.md](specs/cli/layout-push.md) |
+| Command | Reference |
+|---------|-----------|
+| Root `--version` | [Installed identity](https://toddysm.github.io/regshape/library/version/#root-command-output) |
+| Artifact | [CLI reference](https://toddysm.github.io/regshape/cli/artifact/) |
+| Auth | [CLI reference](https://toddysm.github.io/regshape/cli/auth/) |
+| Blob | [CLI reference](https://toddysm.github.io/regshape/cli/blob/) |
+| Catalog | [CLI reference](https://toddysm.github.io/regshape/cli/catalog/) |
+| Config / Layer Get | [CLI reference](https://toddysm.github.io/regshape/cli/components/) |
+| Manifest | [CLI reference](https://toddysm.github.io/regshape/cli/manifest/) |
+| Tag | [CLI reference](https://toddysm.github.io/regshape/cli/tag/) |
+| Referrer | [CLI reference](https://toddysm.github.io/regshape/cli/referrer/) |
+| Ping | [CLI reference](https://toddysm.github.io/regshape/cli/ping/) |
+| Layout | [CLI reference](https://toddysm.github.io/regshape/cli/layout/) |
+| Layout Push | [CLI reference](https://toddysm.github.io/regshape/cli/layout-push/) |
 | Formatting | [specs/cli/formatting.md](specs/cli/formatting.md) |
-| Request-report controls and coverage | [Request-report command reference](docs/cli/request-reports.md) |
+| Request-report controls and coverage | [CLI reference](https://toddysm.github.io/regshape/cli/request-reports/) |
 
 ### Library Specs
 
