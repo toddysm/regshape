@@ -37,6 +37,16 @@ PAGE_COMMANDS: dict[str, tuple[tuple[str, ...], ...]] = {
     "layout-push": (("layout", "push"),),
 }
 
+PAGE_COMMAND_HEADING_ALIASES: dict[
+    str, dict[str, tuple[tuple[str, ...], ...]]
+] = {
+    "components": {
+        "config get and layer get": (("config", "get"), ("layer", "get")),
+    },
+}
+
+PAGE_COMMAND_HEADING_EXEMPTIONS: dict[str, frozenset[tuple[str, ...]]] = {}
+
 # These command roots and their descendants have guides, but no reference pages.
 COMMAND_REFERENCE_EXCEPTIONS: dict[tuple[str, ...], str] = {
     ("docker",): "docs/guides/docker-desktop-integration.md",
@@ -341,7 +351,7 @@ def test_command_option_tables_match_their_commands(
         dict[tuple[str, ...], set[str]],
     ],
 ) -> None:
-    """Option-table first cells under recognized leaf headings match their commands."""
+    """Check assigned leaf headings and their command-specific option tables."""
     source = f"specs/cli/{page}.md"
     visible, accepted = command_inventory
     commands = {
@@ -349,7 +359,7 @@ def test_command_option_tables_match_their_commands(
         for path in visible
         if _reference_page(path) == page and _is_leaf_command(path)
     }
-    command_path: tuple[str, ...] | None = None
+    command_path: tuple[tuple[str, ...], ...] | None = None
     command_level = 0
     matched: set[tuple[str, ...]] = set()
 
@@ -359,25 +369,33 @@ def test_command_option_tables_match_their_commands(
                 command_path = None
             heading = " ".join(text.replace("`", "").casefold().split())
             heading = heading.removeprefix("cli: ").removeprefix("regshape ")
+            paths = PAGE_COMMAND_HEADING_ALIASES.get(page, {}).get(heading, ())
             if heading in commands:
-                command_path = commands[heading]
+                paths = (commands[heading],)
+            if paths:
+                command_path = paths
                 command_level = level
-                matched.add(command_path)
+                matched.update(paths)
             continue
 
         if command_path is None or not text.lstrip().startswith("|"):
             continue
 
         first_cell = text.split("|", 2)[1]
+        allowed = set().union(*(accepted[path] for path in command_path))
+        command_names = " / ".join(" ".join(path) for path in command_path)
         for option in sorted(set(LONG_OPTION.findall(first_cell))):
-            assert option in accepted[command_path], (
-                f"{source}: option table for regshape {' '.join(command_path)} "
+            assert option in allowed, (
+                f"{source}: option table for regshape {command_names} "
                 f"documents unsupported option {option}"
             )
 
-    # Components uses a combined heading for config get and layer get.
-    if page != "components":
-        assert matched, f"{source}: no command heading matched"
+    heading_exceptions = PAGE_COMMAND_HEADING_EXEMPTIONS.get(page, frozenset())
+    missing = set(commands.values()) - matched - heading_exceptions
+    assert set(commands.values()) <= matched | heading_exceptions, (
+        f"{source}: leaf commands missing headings: "
+        f"{', '.join('regshape ' + ' '.join(path) for path in sorted(missing))}"
+    )
 
 
 @pytest.mark.parametrize("page", tuple(PAGE_COMMANDS))
