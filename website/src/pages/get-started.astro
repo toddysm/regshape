@@ -1,0 +1,76 @@
+---
+/** Document verified command syntax for the published RegShape 0.1.1 release. */
+
+import { sitePath } from '../lib/paths.mjs';
+import PageLayout from '../layouts/PageLayout.astro';
+---
+
+<PageLayout
+  title="Get started"
+  description="Install RegShape 0.1.1, check registry connectivity, list tags, and inspect a manifest from the command line."
+>
+  <article class="prose">
+    <h1 id="get-started">Get started</h1>
+    <p>
+      The commands on this page work on RegShape 0.1.1, the latest published
+      release. The guides and Python library documentation describe the
+      unreleased 0.2 version instead.
+    </p>
+
+    <h2 id="install">Install</h2>
+    <p>On macOS or Linux with Homebrew:</p>
+    <pre tabindex="0"><code>brew install toddysm/regshape/regshape</code></pre>
+    <p>Alternatively, install the package from the Python Package Index (PyPI):</p>
+    <p>
+      Prerequisite for the PyPI option: Python 3.10 or newer with pip.
+    </p>
+    <pre tabindex="0"><code>pip install regshape</code></pre>
+    <p>Check that the executable is available:</p>
+    <pre tabindex="0"><code>regshape --help</code></pre>
+    <p>The command prints help text listing the commands shown under Explore commands.</p>
+
+    <h2 id="ping-a-registry">Ping a registry</h2>
+    <p>Check connectivity to Docker Hub's registry endpoint:</p>
+    <pre tabindex="0"><code>regshape ping --registry registry-1.docker.io</code></pre>
+    <p>Example output; latency varies:</p>
+    <pre tabindex="0"><code>{`Registry registry-1.docker.io is reachable
+  API Version: registry/2.0
+  Latency:     612ms`}</code></pre>
+
+    <h2 id="list-tags">List tags</h2>
+    <p>List the tags for the Alpine image repository:</p>
+    <pre tabindex="0"><code>regshape tag list -i registry-1.docker.io/library/alpine</code></pre>
+    <p>The output lists the repository's tags.</p>
+    <p>
+      Use <code>registry-1.docker.io</code>, not <code>docker.io</code>, in
+      Docker Hub references passed to <code>-i</code> on 0.1.1.
+    </p>
+
+    <h2 id="inspect-a-manifest">Inspect a manifest</h2>
+    <p>Inspect the hello-world manifest in Microsoft Container Registry:</p>
+    <pre tabindex="0"><code>regshape manifest info -i mcr.microsoft.com/hello-world:latest</code></pre>
+    <p>The output reports its digest, media type, and size.</p>
+
+    <h2 id="explore-commands">Explore commands</h2>
+    <pre tabindex="0"><code>regshape --help</code></pre>
+    <p>
+      In 0.1.1, the available commands and groups are <code>auth</code>,
+      <code>blob</code>, <code>catalog</code>, <code>docker</code>,
+      <code>layout</code>, <code>manifest</code>, <code>ping</code>,
+      <code>referrer</code>, and <code>tag</code>.
+    </p>
+    <p>
+      Version 0.1.1 does not support <code>--version</code>,
+      <code>-a</code>/<code>--artifact</code>, or the <code>artifact</code>,
+      <code>config</code>, and <code>layer</code> commands shown elsewhere
+      in these docs. In 0.2, <code>-a</code> replaces <code>-i</code>;
+      <code>-i</code> still works but is deprecated.
+    </p>
+
+    <h2 id="next-steps">Next steps</h2>
+    <ul>
+      <li><a href={sitePath('guides')}>Browse the guides</a> for 0.2 workflows.</li>
+      <li><a href={sitePath('library')}>Read the Python library overview</a>.</li>
+    </ul>
+  </article>
+</PageLayout>

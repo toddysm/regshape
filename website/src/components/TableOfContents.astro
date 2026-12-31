@@ -1,0 +1,29 @@
+---
+/** Provide a native, initially collapsed contents navigation for substantive outlines. */
+
+import type { MarkdownHeading } from 'astro';
+
+/** Rendered Markdown headings; only second- and third-level headings appear. */
+interface Props {
+  headings: MarkdownHeading[];
+}
+
+const entries = Astro.props.headings.filter(
+  (heading) => heading.depth === 2 || heading.depth === 3,
+);
+---
+
+{entries.length >= 2 && (
+  <details class="table-of-contents">
+    <summary>On this page</summary>
+    <nav aria-label="On this page">
+      <ul>
+        {entries.map((heading) => (
+          <li class:list={{ 'toc-subheading': heading.depth === 3 }}>
+            <a href={`#${encodeURIComponent(heading.slug)}`}>{heading.text}</a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  </details>
+)}

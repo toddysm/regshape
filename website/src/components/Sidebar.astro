@@ -1,0 +1,46 @@
+---
+/** Render section navigation either directly or inside a native mobile disclosure. */
+
+import { sitePath } from '../lib/paths.mjs';
+import type { Section } from '../navigation.mjs';
+
+/** Section and active logical route; collapsible selects the mobile-only disclosure. */
+interface Props {
+  section: Section;
+  currentPath: string;
+  collapsible?: boolean;
+}
+
+const { section, currentPath, collapsible = false } = Astro.props;
+const Container = collapsible ? 'details' : 'div';
+---
+
+<Container class={collapsible ? 'sidebar-mobile' : 'sidebar-desktop'}>
+  {collapsible && <summary>{section.label} menu</summary>}
+  <nav class="section-navigation" aria-label={`${section.label} pages`}>
+    <a
+      class="sidebar-overview"
+      href={sitePath(section.path)}
+      aria-current={currentPath === section.path ? 'page' : undefined}
+    >
+      {section.overview?.label ?? `${section.label} overview`}
+    </a>
+    {section.groups.map((group) => (
+      <div class="sidebar-group">
+        <p class="sidebar-group-label">{group.label}</p>
+        <ul aria-label={group.label}>
+          {group.pages.map((page) => (
+            <li>
+              <a
+                href={sitePath(page.path)}
+                aria-current={currentPath === page.path ? 'page' : undefined}
+              >
+                {page.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
+  </nav>
+</Container>
