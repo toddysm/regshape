@@ -4,11 +4,11 @@
 
 <a id="cli-artifact-pull"></a>
 
-The command-line interface (CLI) downloads a complete Open Container Initiative
-(OCI) graph. This is the development implementation targeting 0.2, not a promise
-that published 0.1.1 contains it. For the procedure, storage prerequisites,
-captured progress, and recovery, use the
-[complete-artifact guide](../../docs/guides/artifact-pull.md).
+The command-line interface (CLI) inspects artifact metadata and downloads a
+complete Open Container Initiative (OCI) graph. This reference describes
+unreleased 0.2 development builds; do not assume published 0.1.1 contains these
+commands. For the procedure, storage prerequisites, captured progress, and
+recovery, use the [complete-artifact guide](../../docs/guides/artifact-pull.md).
 
 **Native publication supports Linux/macOS on compatible filesystems only.
 Windows is unsupported and fails closed.** Private storage requires the
@@ -29,6 +29,7 @@ This metadata-only command accepts preferred `--artifact`/`-a`, not legacy
 
 | Option | Default / contract |
 |---|---|
+| `--artifact`, `-a` | Required registry-qualified artifact source |
 | `--filter` | Repeatable AND on one occurrence; none enumerates supported leaves |
 | `--metadata` | Inferred; cumulative `descriptors`, `manifests`, `configs` ceiling |
 | `--max-manifest-bytes` | `16777216` per structural/leaf document |
@@ -37,6 +38,9 @@ This metadata-only command accepts preferred `--artifact`/`-a`, not legacy
 | `--max-objects`, `--max-depth` | `100000`, `64` |
 | `--json` | Array of unique full leaf digest references |
 | `--no-progress` | Suppress interactive metadata receipt rows |
+| `--help` | Show installed command help and exit |
+
+All numeric limits require positive integers.
 
 Shared telemetry and opt-in request-report controls remain available. Config
 conditions under an insufficient explicit ceiling fail before effects. The
@@ -50,6 +54,25 @@ to stderr without contaminating successful stdout. No config, key or literal is
 printed merely to diagnose a condition. Generic output exposes matching leaves
 only, not a resolved source root; use
 [`manifest platforms`](manifest.md#manifest-platforms) or the SDK for root pinning.
+
+## Diagnostic options
+
+Both `artifact inspect` and `artifact pull` accept:
+
+| Option | Description |
+|---|---|
+| `--unsafe-urls` | Disable all URL redaction in diagnostic output, including logs. **Can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity`, `-tv` | Set verbosity: `0` off, `1` normal, `2` verbose. |
+| `--telemetry-format` | Select `text` or `json` telemetry output. |
+| `--metrics` | Display aggregate performance metrics. |
+| `--debug-calls` | Print request/response headers for each HTTP call. |
+| `--time-scenarios` | Print execution time for multi-step workflows. |
+| `--time-methods` | Print execution time for individual method calls. |
+
+Both commands also accept `--request-report`, which separately opts into detailed
+request collection/output on stderr (off by default). Format/log settings do not
+enable it, and verbosity zero overrides it.
+See [report controls and migration](../../docs/cli/request-reports.md).
 
 ## Usage and options
 
@@ -76,7 +99,7 @@ payload extraction, or resume is performed.
 | `--max-total-bytes` | `1099511627776` | Unique content bytes, excluding generated metadata |
 | `--platform` | None | One `OS/ARCH[/VARIANT]`; no host inference or aliases |
 | `--os-version` | None | Exact case-sensitive version; requires platform |
-| `--filter` | None | Repeatable per-occurrence AND conditions, compiled by the SDK |
+| `--filter` | None | Repeatable per-occurrence AND conditions |
 | `--metadata` | Inferred | Cumulative descriptors/manifests/configs filter ceiling |
 | `--max-config-bytes` | `16777216` | Selected config metadata cap; ignored for unfiltered pull |
 | `--max-metadata-bytes` | `67108864`, narrowed by whole pull when omitted | Selected examined metadata, separate from whole-pull content |
@@ -85,16 +108,16 @@ payload extraction, or resume is performed.
 | `--json` | Off | One completed result on stdout; no animated progress |
 | `--no-progress` | Off | Suppress object and local-phase rows, not transfers/validation |
 | `--concurrency` | `4` | Global pooled object/range request ceiling, 1–32 |
-| `--ranges-per-blob` | `1` | Per-blob committed-prefix window, 1–concurrency; one uses full GET |
+| `--ranges-per-blob` | `1` | Concurrent ranges per blob, 1–32 and no greater than concurrency; 1 uses full GET |
 | `--range-size` | `8388608` | Bytes per range spool, 65536–67108864 |
-| `--sequential` | Off | Pooled C=W=1; conflicts with explicitly supplied concurrency/range ceilings |
+| `--sequential` | Off | Use one pooled request at a time; conflicts with explicitly supplied concurrency/range ceilings |
 | `--legacy-transport` | Off | Original serial transport; rejects explicit sequential, concurrency, ranges-per-blob, retry and scratch controls |
 | `--download-retries` | Resolved pooled default `3` | Retry override 0–10; zero disables |
 | `--scratch-dir` | Private artifact staging | Existing caller-trusted root for private bounded range scratch |
 | `--help` | — | Installed command help |
 
 All byte/object/depth limit options require positive integers. Library-only budgets
-are listed in [ArtifactLimits](../operations/artifacts.md#limits). The six shared
+are listed in [artifact limits](../operations/artifacts.md#limits). The six shared
 options `--max-manifest-bytes`, `--max-objects`, `--max-depth`,
 `--max-total-bytes`, `--max-archive-bytes` and `--max-archive-input-bytes`
 also apply to [recursive validation](layout.md#layout-validate) and
@@ -128,18 +151,13 @@ either entry. On Linux, ambiguous same-parent absent names equivalent after
 case folding or Unicode normalization fail closed; choose clearly distinct names.
 
 Global `--insecure`, `--verbose`, and `--log-file` precede `artifact`.
-Command telemetry options are `--time-methods`, `--time-scenarios`,
-`--debug-calls`, `--metrics`, `--telemetry-format [text|json]`, and
-`--telemetry-verbosity/-tv` (integer 0–2). Treat diagnostic files as sensitive;
-never supply or paste signed URLs/credentials as source references.
-`--request-report` separately opts into detailed request collection/output
-(off by default); format/log settings do not enable it and verbosity zero
-overrides it. See [report controls and migration](../../docs/cli/request-reports.md).
+Treat diagnostic files as sensitive; never supply or paste signed
+URLs/credentials as source references.
 `--json`, JSON telemetry, nonterminal stderr, and `--no-progress` suppress
 all animated rows. Progress/diagnostics use stderr, not stdout.
 Redirecting stdout alone leaves terminal stderr progress enabled. The same
 object row moves from receipt (`Downloading`/`Downloaded`) through local
-`Validating` to `Completed` only after SDK acceptance. The validation bar resets
+`Validating` to `Completed` only after local validation succeeds. The validation bar resets
 without changing received-byte counts; local work has no network rate.
 Packaging, publication and diagnostics remain later gates: completed object
 rows are not a completed artifact result. A failed/interrupted output sink is
@@ -175,14 +193,14 @@ Standalone manifest/blob commands retain their existing semantics;
 a simple manifest, rather than a complete graph. Their embedded-data policy
 differs: a missing registry blob fails even if the descriptor embeds bytes.
 
-Default pooled acquisition pins/discovers documents serially, reserves all
-graph/byte limits, then overlaps independent blobs. Eligible ranges share the
-same global ceiling; scratch stays within concurrency × range-size. Only the
-caller registers/promotes and validates completed files while other receipts
-continue; the complete local graph verifies before publication. A later accepted
-row can wait for an earlier unfinished ordinal before scrolling, without
-blocking useful work. `--sequential` keeps one-at-a-time graph acquisition but still
-uses pooled transport; only `--legacy-transport` bypasses the new context.
+By default, manifests and indexes are resolved serially and graph/byte budgets
+are reserved before independent blob downloads overlap. Eligible ranges share
+the same global request ceiling; scratch stays within concurrency × range-size.
+Downloaded files are validated while other downloads continue, and the complete
+local graph is verified before publication. Progress rows may wait for earlier
+unfinished objects before scrolling, without blocking downloads.
+`--sequential` downloads one object at a time using pooled transport;
+`--legacy-transport` uses the original serial transport.
 Range size remains validated but unused with legacy transport.
 See [range/retry behavior](../../docs/library/downloads.md).
 The cap is per invocation, not machine-wide, and includes authentication and
@@ -208,7 +226,7 @@ Integrity/protocol failures are not repaired by retry, and failures before
 publication yield no success result. Cancellation wakes backoff but waits for
 active reads/worker shutdown; a trickling peer can prevent a bounded join time.
 
-Typed status collection remains active with `--json`, `--no-progress` and
+Validator-change warnings remain enabled with `--json`, `--no-progress` and
 nonterminal stderr. If a validator changes, one warning follows the complete
 artifact result/error and worker/output cleanup; repeated references count once
 per affected blob. Success states that fallback digests verified; failure says
@@ -222,11 +240,10 @@ See [warning wording and recovery](../../docs/guides/parallel-downloads.md#an-et
 
 ## Completed output
 
-Human output contains exactly these fields in this order:
+Human output for an unselected pull contains exactly these fields in this order:
 `Downloaded complete artifact.`, `Source`, `Resolved`, `Output`, `Format`,
-`Objects`, `Shared references reused`. `Output` is absolute. This capture uses
-the [nested fixture](../../src/regshape/tests/artifact_fixtures.py);
-only the temporary parent is replaced with `<temporary-parent>`:
+`Objects`, `Shared references reused`. `Output` is absolute. The following
+example uses `<temporary-parent>` for the temporary parent directory:
 
 ```text
 Downloaded complete artifact.
@@ -238,8 +255,9 @@ Objects: 3 indexes, 2 manifests, 2 blobs
 Shared references reused: 5
 ```
 
-`--json` serializes the following exact `ArtifactPullResult` fields, not a
-progress stream. JSON means JavaScript Object Notation.
+`--json` serializes the following completed-result fields, not a progress
+stream; selected pulls also include `selection` as described above.
+JSON means JavaScript Object Notation.
 
 | Field | JSON type | Meaning |
 | --- | --- | --- |
@@ -257,7 +275,7 @@ progress stream. JSON means JavaScript Object Notation.
 | `bytes_downloaded` | integer | Successful network object bytes, excluding embedded data and failed attempts |
 | `bytes_stored` | integer | Unique stored content bytes, excluding generated metadata |
 
-For the captured fixture these counts are respectively `3`, `2`, `2`, `7`,
+For the example above these counts are respectively `3`, `2`, `2`, `7`,
 `0`, `5`, `3260`, `3260`. SHA-256 and SHA-512 (Secure Hash Algorithm variants)
 are distinct addresses; identical bytes under different algorithms are not
 silently treated as one object.
@@ -279,4 +297,3 @@ exit status rather than interpreting a partial record as success.
 - [Library signatures, observations, budgets, archive profile](../operations/artifacts.md)
 - [Layout validation](layout.md#layout-validate)
 - [Recursive push, destination tags, and partial outcomes](layout-push.md)
-- [Approved design and original baseline](artifact-pull.md)

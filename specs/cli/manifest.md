@@ -19,8 +19,7 @@ config bytes or a zero-based content layer, use
 [`config get` / `layer get`](components.md), with their distinct new-file,
 verification and publication contracts.
 
-All requests use the shared `RegistryClient` transport and its authentication
-and telemetry support.
+All requests share authentication and telemetry support.
 
 `get`, `put` and `platforms` accept `--request-report` (off by default) for detailed request
 diagnostics on stderr. No report metadata/storage is collected without that
@@ -39,22 +38,37 @@ regshape manifest put        [OPTIONS]
 regshape manifest delete     [OPTIONS]
 ```
 
+All six subcommands accept `--help` to show command help and exit.
+
+## Diagnostic options
+
+All manifest subcommands accept:
+
+| Option | Description |
+|---|---|
+| `--unsafe-urls` | Disable all URL redaction in diagnostic output, including logs. **Can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity`, `-tv` | Set verbosity: `0` off, `1` normal, `2` verbose. |
+| `--telemetry-format` | Select `text` or `json` telemetry output; default `text`. |
+| `--metrics` | Display aggregate performance metrics. |
+| `--debug-calls` | Print request/response headers for each HTTP call. |
+| `--time-scenarios` | Print execution time for multi-step workflows. |
+| `--time-methods` | Print execution time for individual method calls. |
+
 ---
 
 ## Artifact Reference Format
 
 The preferred `--artifact` / `-a` option accepts the existing registry
-reference syntax. This interface targets release 0.2; check installed command
-help before using it with an older package.
+reference syntax. This reference describes unreleased 0.2 development builds;
+check installed command help before using it with an older package.
 
 `--image-ref` / `-i` remains supported with this help/documentation notice:
 **Deprecated in 0.2; use --artifact / -a. Retained for compatibility.**
 No runtime warning is emitted and no removal version is scheduled. Legacy
-spellings remain valid for existing commands; the new `platforms` command
-accepts preferred names only. Examples below prefer the new option. Identical repeated values select one target;
+spellings remain valid for existing commands; `platforms` accepts preferred
+names only. Examples below prefer the new option. Identical repeated values select one target;
 differing values fail with usage exit 2 before credential lookup or requests.
-See the [migration guide](../../docs/guides/artifact-options.md) and
-[artifact option design](artifact-options.md).
+See the [migration guide](../../docs/guides/artifact-options.md).
 
 | Format | Example |
 |---|---|
@@ -110,6 +124,8 @@ No layers, descriptor URLs, subjects or reverse referrers are fetched.
 | `--max-total-bytes` | `67108864` examined metadata bytes |
 | `--max-objects`, `--max-depth` | `100000`, `64` |
 
+All numeric limits require positive integers.
+
 Generic `--filter`/`--metadata` options are not accepted here; use
 [`artifact inspect`](artifact.md#artifact-inspect). Shared telemetry/report
 controls and auth-first credentials apply. Native receipt currently requires
@@ -135,7 +151,7 @@ output formats.
 ### `manifest get`
 
 Fetch the manifest for a given artifact reference.
-Manifest progress is a development change targeted to 0.2; check installed
+Manifest progress is available in unreleased 0.2 development builds; check installed
 `regshape manifest get --help` for `--no-progress` before relying on it.
 
 #### Options
@@ -148,11 +164,6 @@ Manifest progress is a development change targeted to 0.2; check installed
 | `--output` | `-o` | path | stdout | Write manifest (or extracted part) to this file instead of stdout; overwrites existing files, with no atomic rollback |
 | `--raw` | | flag | false | Skip model parsing; print decoded response text with the existing newline behavior (not byte-exact export) |
 | `--no-progress` | | flag | false | Disable interactive stderr progress without changing streamed consumption or telemetry |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
-| `--metrics` | | flag | false | Print aggregated request metrics |
-| `--telemetry-format` | | choice | text | `text` or `json` telemetry; JSON telemetry suppresses animation, unlike ordinary manifest JSON |
 
 #### Behavior
 
@@ -164,8 +175,8 @@ Manifest progress is a development change targeted to 0.2; check installed
 4. On a non-2xx response, read the error body before tolerant OCI error parsing
    and exit with code 1. Read/framing failures retain their original error.
 5. If `--raw` is set, print decoded response text without model parsing.
-6. Otherwise, parse the response body with `parse_manifest()` and print the
-   canonical JSON. If `--part` is given, extract that field from the model:
+6. Otherwise, parse the manifest and print canonical JSON.
+   If `--part` is given, extract that field from the parsed model:
    - `config` → the config `Descriptor` as a JSON object
    - `layers` → the layers list as a JSON array
    - `subject` → the subject `Descriptor` as a JSON object (error if absent)
@@ -309,9 +320,6 @@ without downloading the manifest body.
 |---|---|---|---|---|
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry (e.g., `registry/repo:tag`, `registry/repo@sha256:...`); legacy aliases documented above |
 | `--accept` | | string | all OCI+Docker types | Set a specific `Accept` header |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
 
 #### Behavior
 
@@ -365,9 +373,6 @@ Return the OCI Descriptor for a given artifact reference as JSON.
 |---|---|---|---|---|
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry (e.g., `registry/repo:tag`, `registry/repo@sha256:...`); legacy aliases documented above |
 | `--accept` | | string | all OCI+Docker types | Set a specific `Accept` header |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
 
 #### Behavior
 
@@ -402,8 +407,9 @@ regshape auth login -r acr.io -u alice
 # Get the descriptor for a tag
 regshape manifest descriptor -a acr.io/myrepo/myimage:latest
 
-# Get the descriptor for a specific digest
-regshape manifest descriptor -a acr.io/myrepo/myimage@sha256:abc...
+# Get the descriptor for a specific digest; replace the example digest
+regshape manifest descriptor \
+  -a acr.io/myrepo/myimage@sha256:db6e5e286a62e721ac5374dbc3a051a3e5e027dade718d4fb7454c630f09c01b
 ```
 
 #### Output Format
@@ -430,11 +436,9 @@ Push a manifest to the registry.
 | `--file` | `-f` | path | none | Read manifest JSON from this file (mutually exclusive with `--stdin`) |
 | `--stdin` | | flag | false | Read manifest JSON from stdin (mutually exclusive with `--file`) |
 | `--content-type` | | string | inferred | Override the `Content-Type` header (useful for break mode testing) |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
 
 Exactly one of `--file` or `--stdin` must be given.
+The original file/stdin bytes are sent unchanged.
 
 #### Behavior
 
@@ -452,7 +456,7 @@ Exactly one of `--file` or `--stdin` must be given.
 | Code | Meaning |
 |---|---|
 | 0 | Manifest pushed successfully |
-| 1 | HTTP error, connection error, or a reference without a registry or repository |
+| 1 | HTTP error, auth or credential-resolution failure, connection error, or a reference without a registry or repository |
 | 2 | Malformed tag or digest in the reference, a tag combined with a digest, or invalid usage |
 
 #### Examples
@@ -493,9 +497,6 @@ may disable either operation.
 | Option | Short | Type | Default | Description |
 |---|---|---|---|---|
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry; must be a digest reference (`registry/repo@sha256:...`); legacy aliases documented above |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
 
 #### Behavior
 
@@ -519,8 +520,9 @@ may disable either operation.
 # Log in first
 regshape auth login -r acr.io -u alice
 
-# Delete by digest
-regshape manifest delete -a acr.io/myrepo/myimage@sha256:abc...
+# Delete by digest; replace the example digest
+regshape manifest delete \
+  -a acr.io/myrepo/myimage@sha256:db6e5e286a62e721ac5374dbc3a051a3e5e027dade718d4fb7454c630f09c01b
 ```
 
 #### Output Format
@@ -548,32 +550,3 @@ returns HTTP 401, which the command surfaces as exit code 1.
 **Always run `regshape auth login` before using manifest commands against
 authenticated registries.**
 
----
-
-## Dependencies
-
-**Internal:**
-- `regshape.libs.auth.credentials` — `resolve_credentials`
-- `regshape.libs.auth.registryauth` — `authenticate`
-- `regshape.libs.models.manifest` — `parse_manifest`, `ImageManifest`, `ImageIndex`
-- `regshape.libs.models.mediatype` — `ALL_MANIFEST_MEDIA_TYPES`
-- `regshape.cli.telemetry` — `telemetry_options`
-- `regshape.libs.decorators` — `track_scenario`, `track_time`
-- `regshape.libs.decorators.call_details` — `http_request`
-- `regshape.libs.errors` — `ManifestError`
-
-**External:**
-- `click` — CLI framework
-- `requests` — HTTP (temporary; migrates to `RegistryClient`)
-
----
-
-## Open Questions
-
-- [ ] Should `manifest get` for an Image Index follow up with individual
-      `manifest get` calls for each platform entry (like `docker manifest
-      inspect`)? Current proposal: no — return the index as-is and let the
-      caller decide.
-- [ ] Should `--part` work on Image Index as well (e.g. extract individual
-      `manifests` entries by platform)? Current proposal: defer to a
-      future `--platform` filter option.

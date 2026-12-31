@@ -13,8 +13,8 @@ that map to the OCI Distribution Spec endpoints:
 Tag creation and movement are implicit side-effects of `manifest put` and are
 not exposed here.
 
-All requests use the shared `RegistryClient` transport and its authentication
-and telemetry support.
+Both subcommands resolve stored credentials automatically and support
+diagnostic output.
 
 ---
 
@@ -25,20 +25,38 @@ regshape tag list   [OPTIONS]
 regshape tag delete [OPTIONS]
 ```
 
+Use `regshape tag --help` for command group help.
+
+---
+
+## Diagnostic options
+
+Accepted by `tag list` and `tag delete`.
+
+| Option | Description |
+|---|---|
+| `--unsafe-urls` | Disable URL redaction in diagnostic output, including logs. **Warning: can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity INTEGER`, `-tv` | Telemetry verbosity: `0` off, `1` normal, `2` verbose |
+| `--telemetry-format [text\|json]` | Telemetry output format: `text` or `json` |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request/response headers for each HTTP call |
+| `--time-scenarios` | Print execution time for multi-step workflows |
+| `--time-methods` | Print execution time for individual method calls |
+
 ---
 
 ## Artifact Reference Format
 
 Both subcommands prefer `--artifact` / `-a` using the existing reference syntax
-with the registry always embedded. The interface targets 0.2; check installed
-command help before using it with older packages.
+with the registry always embedded. This page documents the unreleased 0.2
+interface; check installed command help before using it with older packages.
 
 Legacy `--image-ref` / `-i` remains supported, with the help/documentation
 notice **Deprecated in 0.2; use --artifact / -a. Retained for compatibility.**
 There is no runtime warning or scheduled removal. Older spellings remain
 valid; examples below prefer the new option. Identical repeats select one target; different values fail with usage
 exit 2 before credentials or network access. See the
-[artifact option design](artifact-options.md) and
+[artifact options](artifact-options.md) and
 [migration guide](../../docs/guides/artifact-options.md).
 
 | Subcommand | Accepted formats | Notes |
@@ -69,9 +87,7 @@ List one page of tags, or opt into automatic traversal of all remaining pages.
 | `--all` | | flag | false | Retrieve and aggregate every remaining page after the optional cursor |
 | `--json` | | flag | false | Output the raw `TagList` JSON object instead of one tag per line |
 | `--output` | `-o` | path | stdout | Write output to this file instead of stdout |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
+| `--help` | | flag | false | Show command help and exit |
 
 #### Behavior
 
@@ -80,12 +96,11 @@ List one page of tags, or opt into automatic traversal of all remaining pages.
 2. Resolve credentials from the Docker credential store for the extracted
    registry.
 3. Without `--all`, issue one `GET /v2/<name>/tags/list`, appending `?n=<n>`
-   and/or `?last=<last>` when provided. Existing single-page behavior, including
-   `--n 0`, is unchanged.
-   With `--all`, call `list_tags_all()` with a positive page size (default 100)
-   and the optional initial tag cursor. Follow next links when present;
-   otherwise continue full pages using the last returned tag value.
-4. Parse the response body into a `TagList` model.
+   and/or `?last=<last>` when provided. Single-page requests allow `--n 0`.
+   With `--all`, retrieve every remaining page using a positive page size
+   (default 100) and the optional initial tag cursor. Follow next links when
+   present; otherwise continue full pages using the last returned tag value.
+4. Read the tags from the registry response.
 5. If `--json` is set, print the JSON object. Otherwise, print one tag per
    line (suitable for scripting with `xargs` or other tools).
 6. If `--output` is given, write to that file instead of stdout. All-pages
@@ -123,7 +138,7 @@ output or cursor encoding. See the library reference above for the exact grammar
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Registry/transport error, invalid response, or unsafe/non-progressing pagination |
+| 1 | Local credential-construction failure, registry/transport error, invalid response, or unsafe/non-progressing pagination |
 | 2 | Usage error, including non-positive `--n` with `--all` |
 
 #### Examples
@@ -211,9 +226,7 @@ Warning: no tag given; using 'latest'.
 | Option | Short | Type | Default | Description |
 |---|---|---|---|---|
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry and tag (e.g., `registry/repo:tag`). If the tag is omitted, `latest` is deleted, with a warning; legacy aliases documented above |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
+| `--help` | | flag | false | Show command help and exit |
 
 #### Behavior
 
@@ -230,8 +243,8 @@ Warning: no tag given; using 'latest'.
 | Code | Meaning |
 |---|---|
 | 0 | Tag deleted |
-| 1 | HTTP error (tag not found, auth failure, connection error) |
-| 2 | The target contains a digest (use `manifest delete` to delete by digest) |
+| 1 | Local credential-construction failure, HTTP error, authentication failure, or transport error |
+| 2 | Usage error, including a target containing a digest (use `manifest delete` to delete by digest) |
 
 #### Examples
 

@@ -23,6 +23,24 @@ OCI Referrers API.
 regshape referrer list [OPTIONS]
 ```
 
+Use `regshape referrer --help` for command group help.
+
+---
+
+## Diagnostic options
+
+Accepted by `referrer list`.
+
+| Option | Description |
+|---|---|
+| `--unsafe-urls` | Disable URL redaction in diagnostic output, including logs. **Warning: can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity INTEGER`, `-tv` | Telemetry verbosity: `0` off, `1` normal, `2` verbose |
+| `--telemetry-format [text\|json]` | Telemetry output format: `text` or `json` |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request/response headers for each HTTP call |
+| `--time-scenarios` | Print execution time for multi-step workflows |
+| `--time-methods` | Print execution time for individual method calls |
+
 ---
 
 ## Artifact Reference Format
@@ -32,13 +50,13 @@ reference syntax with the registry always embedded. Tags are
 resolved to a digest with a manifest `HEAD` request before querying the referrers
 API. Digest references are used directly, with no manifest lookup.
 
-This interface targets release 0.2. Legacy `--image-ref` / `-i` remains supported
+This page documents the unreleased 0.2 interface. Legacy `--image-ref` / `-i` remains supported
 with the help/documentation notice **Deprecated in 0.2; use --artifact / -a.
 Retained for compatibility.** No runtime warning is emitted and no removal
 version is scheduled. Legacy spellings remain valid; examples below prefer the new option. Identical repeats
 select one target; differing values cause usage exit 2 before credential/network
 access. `--artifact-type` remains an independent filter. See the
-[artifact option design](artifact-options.md) and
+[artifact options](artifact-options.md) and
 [migration guide](../../docs/guides/artifact-options.md).
 
 | Subcommand | Accepted formats | Notes |
@@ -69,30 +87,27 @@ List referrers for the manifest identified by tag or digest in ARTIFACT.
 | `--all` | | flag | false | Follow pagination and return all referrers (default: single page only) |
 | `--json` | | flag | false | Output the full `ReferrerList` JSON object instead of one referrer per line |
 | `--output` | `-o` | path | stdout | Write output to this file instead of stdout |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
+| `--help` | | flag | false | Show command help and exit |
 
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and reference. Explicit
-   digest references must use `sha256` or `sha512`; unsupported digest algorithms
+   digest references must use `sha256` or `sha512` with a valid payload.
+   Unsupported algorithms and malformed `sha256` or `sha512` payloads
    are rejected with exit code 2.
 2. Resolve credentials from the Docker credential store for the extracted
-   registry. Call the SDK's `resolve_digest()` with the parsed reference. The
-   SDK passes digest-shaped input through without HEAD; for a tag it performs
-   HEAD using the library's all-types negotiation default. Use the returned
-   `Docker-Content-Digest` as the subject digest. A missing or blank
-   digest header, authentication failure, missing tag, or transport failure
-   produces exit code 1 without querying referrers or writing the output file.
-3. If `--all` is set, call `list_referrers_all()` which follows `Link`
-   pagination headers to retrieve every page and returns a merged
-   `ReferrerList`. Otherwise, call `list_referrers()` which returns a
-   single page.
-4. Parse the response body into a `ReferrerList` model.
+   registry. Digest references are used directly without a manifest lookup.
+   Tags are resolved with a manifest `HEAD` request accepting all supported
+   manifest media types. Use the returned `Docker-Content-Digest` as the subject
+   digest. A missing or blank digest header, authentication failure, missing
+   tag, transport failure, or local credential-construction failure produces
+   exit code 1 without querying referrers or writing the output file.
+3. If `--all` is set, follow `Link` pagination headers to retrieve every page
+   and return a merged result. Otherwise, retrieve a single page.
+4. The response is an OCI Image Index.
 5. If `--artifact-type` was provided but the registry did not apply
-   server-side filtering (missing `OCI-Filters-Applied` header), the
-   operations layer performs client-side filtering transparently.
+   server-side filtering (missing `OCI-Filters-Applied` header), results
+   are filtered locally.
 6. If `--json` is set, print the full Image Index JSON object. Otherwise,
    print one referrer per line in the format:
    ```
@@ -106,10 +121,12 @@ List referrers for the manifest identified by tag or digest in ARTIFACT.
 | Code | Meaning |
 |---|---|
 | 0 | Success (including when there are zero referrers) |
-| 1 | Reference parsing error, tag resolution failure (including a missing digest header), or registry/transport error |
-| 2 | Command usage error or unsupported explicit digest algorithm |
+| 1 | Reference parsing error, local credential-construction failure, tag resolution failure (including a missing digest header), or registry/transport error |
+| 2 | Command usage error, unsupported explicit digest algorithm, or malformed `sha256`/`sha512` digest payload |
 
 #### Examples
+
+Digest values containing `...` are placeholders; replace them with a complete valid digest.
 
 ```bash
 # Log in first
@@ -193,14 +210,3 @@ Full OCI Image Index response:
 | Manifest not found | `Error [<ref>]: Manifest not found: <registry>/<repo>@<digest>` | 1 |
 | Connection error | `Error [<ref>]: <exception message>` | 1 |
 
----
-
-## Registration
-
-The `referrer` command group is registered in `src/regshape/cli/main.py`:
-
-```python
-from regshape.cli.referrer import referrer
-
-regshape.add_command(referrer)
-```

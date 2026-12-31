@@ -28,6 +28,20 @@ const guideNames = [
   'artifact-options',
 ];
 
+const cliNames = [
+  'artifact',
+  'manifest',
+  'components',
+  'blob',
+  'tag',
+  'referrer',
+  'auth',
+  'catalog',
+  'ping',
+  'layout',
+  'layout-push',
+];
+
 const libraryNames = [
   'auth',
   'ping',
@@ -47,6 +61,8 @@ describe('publication allowlist', () => {
   it('publishes exactly the approved sources in navigation order', () => {
     const expected = [
       ...guideNames.map((name) => `docs/guides/${name}.md`),
+      ...cliNames.map((name) => `specs/cli/${name}.md`),
+      'docs/cli/request-reports.md',
       'docs/library/README.md',
       ...libraryNames.map((name) => `docs/library/${name}.md`),
     ];
@@ -62,6 +78,8 @@ describe('publication allowlist', () => {
     expect(new Set(pages.map((page) => page.path)).size).toBe(pages.length);
     expect(pages.map((page) => page.path)).toEqual([
       ...guideNames.map((name) => `guides/${name}`),
+      ...cliNames.map((name) => `cli/${name}`),
+      'cli/request-reports',
       'library',
       ...libraryNames.map((name) => `library/${name}`),
     ]);
@@ -78,13 +96,25 @@ describe('publication allowlist', () => {
     expect(findBySource(source)).toBeUndefined();
   });
 
-  it('does not publish specification pages or a command-line section yet', () => {
-    expect(listPages().some((page) => page.source.startsWith('specs/'))).toBe(false);
-    expect(sections.some((section) => section.id === 'cli')).toBe(false);
+  it('publishes only approved CLI specifications in ordered groups', () => {
+    expect(
+      listPages()
+        .filter((page) => page.source.startsWith('specs/'))
+        .map((page) => page.source),
+    ).toEqual(cliNames.map((name) => `specs/cli/${name}.md`));
+    expect(
+      sections.find((section) => section.id === 'cli')?.groups.map((group) => group.label),
+    ).toEqual(['Artifacts', 'Registry', 'Local layouts', 'Shared options']);
   });
 
   it('distinguishes generated indexes from repository-backed overviews', () => {
+    expect(sections.map((section) => section.id)).toEqual(['guides', 'cli', 'library']);
     expect(sections.find((section) => section.id === 'guides')?.indexed).toBe(true);
+    expect(sections.find((section) => section.id === 'cli')).toMatchObject({
+      label: 'CLI',
+      path: 'cli',
+      indexed: true,
+    });
     expect(sections.find((section) => section.id === 'library')?.indexed).toBe(false);
     expect(findBySource('docs/library/README.md')).toMatchObject({
       path: 'library',
@@ -106,9 +136,11 @@ describe('neighbours', () => {
     expect(result.next?.path).toBe('guides/select-artifact-platform');
   });
 
-  it('does not cross from guides into the library', () => {
+  it('does not cross section boundaries', () => {
     expect(neighbours('guides/homebrew-install').previous).toBeUndefined();
     expect(neighbours('guides/artifact-options').next).toBeUndefined();
+    expect(neighbours('cli/artifact').previous).toBeUndefined();
+    expect(neighbours('cli/request-reports').next).toBeUndefined();
     expect(neighbours('library').previous).toBeUndefined();
     expect(neighbours('library').next?.path).toBe('library/auth');
     expect(neighbours('library/version').next).toBeUndefined();
@@ -121,33 +153,16 @@ describe('neighbours', () => {
     });
   });
 
-  it('supports a future section with sources from multiple directories', () => {
-    /** @type {import('../../src/navigation.mjs').Section} */
-    const cli = {
-      id: 'cli',
-      label: 'Command line',
-      path: 'cli',
-      indexed: true,
-      groups: [
-        {
-          label: 'Reference',
-          pages: [
-            { source: 'specs/cli/ping.md', path: 'cli/ping', label: 'Ping' },
-            { source: 'docs/cli/auth.md', path: 'cli/auth', label: 'Authentication' },
-          ],
-        },
-      ],
-    };
-
-    sections.push(cli);
-    try {
-      expect(findBySource('specs/cli/ping.md')?.section).toBe('cli');
-      expect(findBySource('docs/cli/auth.md')?.group).toBe('Reference');
-      expect(neighbours('cli/ping').previous).toBeUndefined();
-      expect(neighbours('cli/ping').next?.source).toBe('docs/cli/auth.md');
-      expect(neighbours('cli/auth').next).toBeUndefined();
-    } finally {
-      sections.splice(sections.indexOf(cli), 1);
-    }
+  it('supports a section with sources from multiple directories', () => {
+    expect(findBySource('specs/cli/layout-push.md')?.section).toBe('cli');
+    expect(findBySource('docs/cli/request-reports.md')).toMatchObject({
+      section: 'cli',
+      group: 'Shared options',
+    });
+    expect(neighbours('cli/layout-push').next?.source)
+      .toBe('docs/cli/request-reports.md');
+    expect(neighbours('cli/request-reports').previous?.source)
+      .toBe('specs/cli/layout-push.md');
+    expect(neighbours('cli/request-reports').next).toBeUndefined();
   });
 });

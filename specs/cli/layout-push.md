@@ -9,8 +9,6 @@ layout directory or supported gzip-tar archive to a registry. Strict private
 snapshotting verifies every reachable index, manifest, explicit subject,
 configuration and layer before credentials or network calls. Nested indexes
 retain all platforms; original document bytes and identities are never rewritten.
-See the [complete artifact design](artifact-pull.md#d7-recursive-layout-push-and-existing-surfaces)
-for the approved publication contract.
 This reference describes development builds targeting 0.2, not release
 availability. **Linux/macOS and compatible native filesystems are required;
 Windows fails closed.** Read the
@@ -26,7 +24,7 @@ the offline layout world and the online registry world.
 1. Copy the complete closure into private verified storage and resolve all
    literal publication tags, including overridden source annotations.
 2. Upload each unique configuration/layer blob once, unless HEAD returns 200.
-   Only a `BlobError` carrying `status_code=404` means missing; an unclassified
+   Only a `404 Not Found` response means missing; an unclassified
    error is not permission to upload. Both upload modes support SHA-256/SHA-512.
 3. Publish child documents and subjects by digest before their parents.
 4. Publish requested root references last. A root also referenced by another
@@ -59,15 +57,15 @@ regshape layout push [OPTIONS]
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Complete OCI directory or supported gzip-tar archive, with at least one top-level root |
-| `--artifact` | `-a` | string | required | `registry/repo` or `registry/repo:tag`; an override requires exactly one top-level root, not one descendant |
+| `--artifact` | `-a` | string | required unless `--dest` is supplied | `registry/repo` or `registry/repo:tag`; an override requires exactly one top-level root, not one descendant |
 | `--dest` | `-d` | string | | Deprecated in 0.2 and removed in 0.3; use `--artifact` |
 | `--force` | | flag | `false` | Skip the `HEAD` existence check and upload every blob unconditionally |
 | `--chunked` | | flag | `false` | Use the chunked (streaming) upload protocol for blobs instead of monolithic |
-| `--chunk-size` | | integer | `65536` | Chunk size in bytes when `--chunked` is enabled |
+| `--chunk-size` | | positive integer | `65536` | Chunk size in bytes when `--chunked` is enabled; must be at least 1 |
 | `--dry-run` | | flag | `false` | Validate the layout and print what *would* be pushed without making any network calls |
 | `--json` | | flag | `false` | Preserve the structured result on stdout without animated progress |
 | `--no-progress` | | flag | `false` | Disable interactive progress without changing transfers or telemetry |
-| `--request-report` | | flag | `false` | Collect/print detailed request diagnostics; `-tv 0` overrides it |
+| `--request-report` | | flag | `false` | Collect and print detailed request diagnostics using `--telemetry-format`; `--telemetry-verbosity 0` disables it |
 | `--max-manifest-bytes` | | positive integer | 16777216 | Per-document and wrapper byte cap |
 | `--max-objects` | | positive integer | 100000 | Unique content addresses |
 | `--max-depth` | | positive integer | 64 | Graph depth; roots are depth zero |
@@ -75,11 +73,28 @@ regshape layout push [OPTIONS]
 | `--max-archive-bytes` | | positive integer | 2199023255552 | Expanded archive bytes |
 | `--max-archive-input-bytes` | | positive integer | 2199023255552 | Compressed archive bytes |
 
-Root options include `--insecure`, `--verbose`, and `--log-file`.
-JSON and telemetry options belong to `layout push`; use
-`regshape layout push --help` for the complete command option list.
-Format/log options alone do not enable reports, including on dry runs. See
+`--help` shows command help and exits. Root options include `--insecure`,
+`--verbose`, and `--log-file`; place them before `layout push`.
+JSON and diagnostic options belong to `layout push`.
+Format/log options alone do not enable reports, including on dry runs.
+When enabled, the request report follows final output. See
 [report controls and migration](../../docs/cli/request-reports.md).
+
+Log files must be outside directory sources and uniquely linked.
+A log file must not alias archive input. These checks occur before telemetry
+starts, including in dry-run mode.
+
+## Diagnostic options
+
+| Option | Description |
+| --- | --- |
+| `--unsafe-urls` | Disable URL redaction in diagnostic output, including logs. **Can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity`, `-tv` | Set telemetry verbosity: `0` off, `1` normal, or `2` verbose |
+| `--telemetry-format` | Select `text` or `json` telemetry and request-report output |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request and response headers for each network call |
+| `--time-scenarios` | Print execution time for multi-step workflows, including local planning and dry runs |
+| `--time-methods` | Print execution time for individual method calls |
 
 ---
 
@@ -122,12 +137,11 @@ or without a port, including `[::]/repo` and `[::1]:5000/repo`.
 
 ## Behaviour
 
-The command enters `LayoutPushPlan` before constructing `RegistryClient`, then
-uses `execute_layout_push` while that snapshot context is still active.
-The public `push_layout` convenience function uses the same plan/executor and
-borrows its caller-provided client. Document PUTs supply `expected_digest`,
-require `201 Created` and validate any reported digest against exact bytes.
-An absent digest header is allowed after verification of the submitted payload.
+Local snapshotting and publication planning finish before credential resolution
+or registry client construction. Uploads use the verified snapshot.
+Document PUT requests require `201 Created` and validate any reported digest
+against the exact submitted bytes. An absent digest header is allowed after
+verification of the submitted payload.
 
 Strict source operations require the Linux/Darwin native safe-filesystem backend
 and a trusted private namespace. Windows fails closed. This is not isolation
@@ -197,8 +211,7 @@ Push complete: 1 manifest(s), 2 blob(s) uploaded, 1 blob(s) skipped.
 ```
 
 Live rows use shortened digests and binary byte units (B, KiB, MiB, GiB);
-optional fields are omitted on narrow terminals. The existing final result
-counters and legacy callbacks retain their occurrence-based skip semantics,
+optional fields are omitted on narrow terminals. Final result counters use occurrence-based skip counts,
 including repeated references across manifests; live counters are unique.
 
 ### JSON (`--json`)
@@ -352,106 +365,11 @@ regshape layout push \
 
 ---
 
-## Library Function
-
-The command and library share planning/execution in
-[src/regshape/libs/layout/operations.py](../../src/regshape/libs/layout/operations.py):
-
-### `push_layout`
-
-```text
-push_layout(
-    layout_path: str | Path, client: RegistryClient, repo: str,
-    tag_override: str | None = None, force: bool = False,
-    chunked: bool = False, chunk_size: int = 65536, progress_callback=None, *,
-    transfer_callback: ProgressCallback | None = None,
-    limits: ArtifactLimits | None = None,
-) -> PushResult
-```
-
-**Parameters:**
-
-- `layout_path: str | Path` — OCI directory or supported gzip-tar archive.
-- `client: RegistryClient` — Authenticated transport client.
-- `repo: str` — Target repository name (e.g. `"myrepo/myimage"`).
-- `tag_override: str | None` — If provided, overrides `ref.name` annotation
-  for single-root layouts, including nested indexes.
-- `force: bool` — Skip existence checks when `True`.
-- `chunked: bool` — Use chunked upload protocol when `True`.
-- `chunk_size: int` — Chunk size (only used when `chunked=True`).
-- `progress_callback: Callable | None` — Optional callable invoked as
-  `progress_callback(event, **kwargs)` for UI feedback. Events:
-  `"blob_start"`, `"blob_skip"`, `"blob_done"`, `"manifest_done"`.
-- `transfer_callback: ProgressCallback | None` — Independent typed observer for
-  actual logical byte progress in both protocols and one skipped event per
-  unique existing digest. Observer exceptions propagate unchanged.
-- `limits: ArtifactLimits | None` — Independent graph/archive resource budgets.
-
-**Returns:** A `PushResult` dataclass containing the per-manifest
-push report and summary statistics (manifests pushed, blobs uploaded, blobs
-skipped, bytes uploaded).
-Index publication reports have `blobs: []`; `manifests_pushed` counts acknowledged
-document publications, including required aliases. Blob uploads and bytes are
-unique, while skipped counts retain per-manifest reused-reference accounting.
-Ordinary flat JSON keys and counts remain compatible. Dry-run retains its keys
-and adds `media_type` to distinguish index documents.
-
-`LayoutPushPlan(path, tag_override=None, *, limits=None)` is a context manager:
-its `snapshot`, ordered `publications` and unique `blobs` are valid only inside
-the context. `PushPublication` contains `document`, `reference`, ordered
-layer-then-config `blobs`, and `root_reference`. The executor borrows the active
-plan/client and does not close either. Use the context's snapshot store, never
-the original input path; exit releases private storage even on observer errors.
-These helpers are available from the operations module for command integration.
-
-```text
-LayoutPushPlan(
-    layout_path: str | Path, tag_override: str | None = None, *,
-    limits: ArtifactLimits | None = None,
-) -> None
-
-execute_layout_push(
-    plan: LayoutPushPlan, client: RegistryClient, repo: str, *,
-    force: bool = False, chunked: bool = False, chunk_size: int = 65536,
-    progress_callback=None, transfer_callback: ProgressCallback | None = None,
-) -> PushResult
-```
-
-`LayoutPushPlan` is a constructor; enter it before constructing a client when
-credential-free local preflight is required. `push_layout` instead borrows an
-already constructed client. See the
-[executable directory/archive example](../../docs/guides/artifact-pull.md#try-the-workflow-without-a-registry).
-
-**Raises:**
-
-- `LayoutError` — Layout is invalid or incomplete.
-- `ArtifactError` / `OSError` — Strict graph, tag, budget, archive or filesystem failure.
-- `AuthError` — Authentication failure.
-- `BlobError` — Blob upload failure.
-- `ManifestError` — Manifest push failure.
-
----
-
-## Dependencies
-
-- **Internal:**
-  - [src/regshape/libs/layout/operations.py](../../src/regshape/libs/layout/operations.py) — shared plan and executor
-  - [src/regshape/libs/artifacts/operations.py](../../src/regshape/libs/artifacts/operations.py) — directory/archive snapshot selection
-  - [Blob operations](../../src/regshape/libs/blobs/operations.py) — `head_blob`, `upload_blob_stream`, `upload_blob_chunked`
-  - [src/regshape/libs/manifests/operations.py](../../src/regshape/libs/manifests/operations.py) — verified `push_manifest`
-  - [src/regshape/libs/transport/client.py](../../src/regshape/libs/transport/client.py) — `RegistryClient`, `TransportConfig`
-  - [src/regshape/libs/errors.py](../../src/regshape/libs/errors.py) — explicit domain errors
-- **External:** none (no new third-party packages)
-
----
-
 ## Progress Bars
 
-The shared [renderer](../../src/regshape/cli/progress.py) uses Click terminal
-output and typed [transfer observations](../../src/regshape/libs/progress.py).
-Routine redraws are limited to ten per second; lifecycle transitions flush.
-Only a blob with a trusted size has a percentage. Preparation is indeterminate,
-and no whole-image byte percentage is invented.
+Routine progress redraws are limited to ten per second; lifecycle transitions
+appear immediately. Only a blob with a trusted size has a percentage.
+Preparation is indeterminate, and no whole-image byte percentage is shown.
 
 `--json`, structured telemetry, `--no-progress`, and noninteractive stderr
 suppress animation and per-state progress lines. Stdout result schemas remain
@@ -459,22 +377,4 @@ unchanged. Text telemetry/logging is coordinated with the active row; progress
 controls never enter log files.
 
 See the [progress guide](../../docs/guides/live-transfer-progress.md) for
-single-row snapshots and the [callback reference](../../docs/library/transfer-progress.md)
-for resource ownership and compatibility.
-
----
-
-## Implementation Notes
-
-- The existing `push` command remains under the `layout` group in
-  [src/regshape/cli/layout.py](../../src/regshape/cli/layout.py).
-- `push_layout()` remains exported by
-  [src/regshape/libs/layout/__init__.py](../../src/regshape/libs/layout/__init__.py).
-- Decorate the library function with `@track_scenario("layout push")`.
-- The `head_blob` call may return a `BlobError` with status 404 — catch
-  it and treat as "blob not present" rather than a fatal error.
-- When `--verbose` is set, print each HTTP request/response summary
-  (handled automatically by the transport middleware and `--debug-calls`).
-- Both upload modes use file-backed streams and forward descriptor totals.
-- Integrity checks hash payload files in bounded chunks rather than buffering
-  an entire layer before the progress display starts.
+single-row snapshots.

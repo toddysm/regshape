@@ -5,7 +5,7 @@
 ## Overview
 
 The `layout` command group creates and manages
-[OCI Image Layouts](https://github.com/opencontainers/image-spec/blob/main/image-layout.md)
+[Open Container Initiative (OCI) Image Layouts](https://github.com/opencontainers/image-spec/blob/main/image-layout.md)
 on the local filesystem. An OCI Image Layout is a directory that stores
 manifests, configs, and layer blobs content-addressed under `blobs/sha256/`,
 with a top-level `oci-layout` marker and an `index.json` as the entry point.
@@ -17,10 +17,10 @@ documented [`layout push`](layout-push.md) performs registry operations unless
 **Recursive validation and push require Linux/macOS, compatible native
 filesystems, and the trusted-private namespace contract; Windows fails closed.**
 
-Development builds targeting 0.2 add SDK-backed `layout inspect` for a connected
-local content tree, optional evidence-based summaries and matching hierarchical JSON. The
-[`layout inspect` human-output design](layout-inspect.md) fixes its presentation
-and color rules under [#130](https://github.com/toddysm/regshape/issues/130).
+Development builds targeting 0.2 add `layout inspect` for a connected
+local content tree, optional evidence-based summaries and matching hierarchical JSON.
+See the [layout inspection guide](../../docs/guides/inspect-oci-layout.md)
+for output examples and recovery guidance.
 Inspection requires Linux/macOS safe read-only filesystem primitives but does
 not require a private writable namespace. Legacy `layout show` stays independent,
 with unchanged entry-point JSON and a plain stderr deprecation warning in 0.2.
@@ -53,6 +53,23 @@ regshape layout push                      [OPTIONS]
 ```
 
 `add`, `annotate`, `generate`, and `update` are subgroups of `layout`.
+All groups and commands accept `--help` to show help and exit.
+Missing required options and invalid option values are usage errors (exit 2).
+The options for [`layout push`](layout-push.md#options) are documented separately.
+
+## Diagnostic options
+
+All commands listed above accept these options; place them after the command name.
+
+| Option | Description |
+| --- | --- |
+| `--unsafe-urls` | Disable URL redaction in diagnostic output, including logs. **Can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity`, `-tv` | Set telemetry verbosity: `0` off, `1` normal, or `2` verbose |
+| `--telemetry-format` | Select `text` or `json` telemetry output |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request and response headers for each network call |
+| `--time-scenarios` | Print execution time for multi-step workflows |
+| `--time-methods` | Print execution time for individual method calls |
 
 ---
 
@@ -61,7 +78,7 @@ regshape layout push                      [OPTIONS]
 ### `layout inspect`
 
 Inspect an explicit local OCI layout using the
-[SDK inspection API](../../docs/library/layout-inspection.md). Every reachable
+[Software Development Kit (SDK) inspection API](../../docs/library/layout-inspection.md). Every reachable
 index and manifest remains individually visible by default; config and layer/content nodes
 are opaque locations, not decoded payloads. Inspection does not hash payloads,
 verify signatures, extract files, contact registries or read credentials.
@@ -107,7 +124,7 @@ Even complete statistics do not verify digests, signatures or global referrer co
 Recognized tag-schema indexes show `Tag-schema association` with Tag/Source/Status
 and either a full Digest or unresolved Algorithm/Prefix, never a guessed subject.
 
-Text uses the approved Unicode connectors when the output encoding supports them,
+Text uses Unicode connectors when the output encoding supports them,
 otherwise ASCII. Untrusted backslashes, control/format characters and Unicode
 line/paragraph separators are escaped,
 including in paths, keys and diagnostic messages; unencodable characters are never
@@ -162,7 +179,7 @@ explicitly selecting `--summary` may fit the output budget; only the selected vi
 is preflighted, not expanded output first. Otherwise use a reviewed SDK
 `max_output_bytes` increase. Summary never bypasses traversal limits or repairs
 partial results. See the [pinned BusyBox/referrer walkthrough and recovery examples](../../docs/guides/inspect-oci-layout.md)
-and the [delivered show migration](#migrating-from-layout-show).
+and the [`layout show` migration guidance](#migrating-from-layout-show).
 
 ---
 
@@ -178,13 +195,13 @@ Creates the `oci-layout` marker, `blobs/sha256/` directory, an empty
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Directory path to initialise as an OCI Image Layout |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Behaviour
 
-1. Call `init_layout(output)` from `libs/layout/operations.py`.
-2. On success, print the path of the initialised layout and exit 0.
-3. On `LayoutError` (directory already initialised), print the error message
-   and exit 1.
+On success, print the path of the initialised layout and exit 0.
+If the directory is already initialised or a filesystem error occurs,
+print the error message and exit 1.
 
 #### Output (plain text)
 
@@ -224,12 +241,9 @@ it in the staging file.
 
 Add a layer to the layout and stage it for inclusion in the manifest.
 
-The command first checks whether the input file is already a supported
-compressed tar archive (gzip or zstd). If it is, the file is used as-is.
-If it is not (e.g. a raw `.tar` or an unrecognised extension), it is
-automatically compressed in memory using the algorithm specified by
-`--compress-format` (default: `gzip`) before writing. The original
-file is never modified.
+The command prepares the input file for staging. Use `--compress-format`
+to force a compression format; when omitted, compression is auto-detected
+from file magic bytes. The original file is never modified.
 
 After writing, the command appends the layer descriptor — including any
 `--annotation` values — to the staging file. Annotations can also be added
@@ -241,20 +255,15 @@ or changed later with `layout annotate layer`.
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Root directory of an initialised OCI Image Layout |
 | `--file` | `-f` | path | required | Path to the layer file |
-| `--compress-format` | | `gzip`\|`zstd` | `gzip` | Compression algorithm to apply when the input is not already a supported compressed tar |
-| `--media-type` | | string | inferred | Layer media type; if omitted, inferred from the (possibly compressed) content and confirmed interactively |
+| `--compress-format` | | format | auto-detected | Force compression format; auto-detected from file magic bytes when omitted |
+| `--media-type` | | string | inferred | Override the layer media type; derived from compression when omitted |
 | `--annotation` | | key=value | `None` | Annotation to store on the layer descriptor; may be specified multiple times |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Compression Detection
 
-The command inspects the file by magic bytes (preferred) then by extension:
-
-| Input | Already supported? | Action |
-|-------|--------------------|--------|
-| `.tar.gz` / `.tgz` (magic `\x1f\x8b`) | ✓ | Use as-is |
-| `.tar.zst` (magic `\xfd7zXZ\x00`) | ✓ | Use as-is |
-| `.tar` (no compression) | ✗ | Compress with `--compress-format` (default `gzip`) |
-| Any other extension | ✗ | Treat as raw content; compress with `--compress-format` |
+Compression is auto-detected from file magic bytes unless
+`--compress-format` is supplied.
 
 When compression is applied the user is informed before the blob is written:
 
@@ -291,15 +300,9 @@ Enter media type: _
 
 #### Behaviour
 
-1. Read the file at `--file`.
-2. Inspect the file by magic bytes, then by extension:
-   - If not a supported compressed tar, compress in memory using
-     `--compress-format` (default `gzip`) and inform the user.
-3. Determine `media_type` via `--media-type` flag or interactive prompt.
-4. Parse `--annotation` flags into a `dict[str, str]`.
-5. Call `stage_layer(layout, content, media_type, annotations)`.
-6. Print the staged descriptor and exit 0.
-7. On error, print the message and exit 1.
+Read `--file`, prepare the layer content, and store its descriptor and
+annotations in the staging file. Print the staged descriptor and exit 0
+on success; on error, print the message and exit 1.
 
 #### Output (plain text)
 
@@ -334,10 +337,10 @@ Staged layer:
 # Already compressed: use as-is, confirm media type interactively
 regshape layout add layer --path ./my-image --file ./layer.tar.gz
 
-# Raw tar: auto-compressed with gzip (default)
+# Raw tar input
 regshape layout add layer --path ./my-image --file ./layer.tar
 
-# Raw tar: compress with zstd instead
+# Raw tar: explicitly select zstd compression
 regshape layout add layer \
   --path ./my-image \
   --file ./layer.tar \
@@ -384,15 +387,14 @@ These annotations are embedded in the manifest's `layers` array when
 | `--index` | `-i` | integer | required | 0-based index of the staged layer to annotate (see `layout status`) |
 | `--annotation` | | key=value | required (≥1) | Annotation to add; may be specified multiple times |
 | `--replace` | | flag | `False` | Replace all existing annotations on this layer instead of merging |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Behaviour
 
-1. Call `read_stage(layout)` and bounds-check `--index`.
-2. Merge (or replace if `--replace`) `--annotation` values into the layer
-   descriptor at that index.
-3. Write the updated staging file atomically.
-4. Print the updated descriptor and exit 0.
-5. On error, print the message and exit 1.
+Check that `--index` identifies a staged layer, then merge the annotations
+or replace them when `--replace` is supplied. Update the staging file
+atomically and print the updated descriptor. Success exits 0;
+errors print a message and exit 1.
 
 #### Output (plain text)
 
@@ -461,20 +463,15 @@ a new digest.
 | `--path` | `-p` | path | required | Root directory of an initialised OCI Image Layout |
 | `--annotation` | | key=value | required (≥1) | Manifest-level annotation to add; may be specified multiple times |
 | `--replace` | | flag | `False` | Replace all existing `manifest.annotations` instead of merging |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Behaviour
 
-1. Call `read_stage(layout)` and verify `manifest` is not `null`.
-2. Record the old manifest digest.
-3. Call `read_blob(layout, manifest.digest)` to fetch the current manifest bytes.
-4. Parse the manifest JSON; merge or replace `manifest.annotations`.
-5. Re-serialise and call `add_blob(layout, updated_bytes)` — yields a new digest.
-6. Delete the old manifest blob from `blobs/sha256/<old-hex>` to prevent orphaned files.
-7. Replace the manifest descriptor in `index.json` (preserving `ref_name` and
-   `media_type`; updating `digest` and `size`).
-8. Update the staging file `manifest` field.
-9. Print the updated manifest descriptor and exit 0.
-10. On error, print the message and exit 1.
+Update the generated manifest's annotations and store a new manifest blob.
+Remove the old manifest blob, then update its descriptor in `index.json`
+and the staging file. Preserve the reference name and media type while
+updating the digest and size. Print the updated descriptor and exit 0
+on success; errors print a message and exit 1.
 
 #### Output (plain text)
 
@@ -551,7 +548,8 @@ defaults and asks for confirmation.
 | `--architecture` | | string | `amd64` | Target CPU architecture (proposed as default; confirmed interactively if not given) |
 | `--os` | | string | `linux` | Target operating system (proposed as default; confirmed interactively if not given) |
 | `--media-type` | | string | `application/vnd.oci.image.config.v1+json` | Config media type; proposed as default and confirmed interactively if not given |
-| `--annotation` | | key=value (multiple) | `None` | Labels embedded in the config JSON (`config.Labels`) |
+| `--annotation` | | key=value (multiple) | `None` | Annotation to add to the config descriptor |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Interactive Prompting
 
@@ -577,11 +575,10 @@ Config media type [application/vnd.oci.image.config.v1+json]:
 
 #### Behaviour
 
-1. Call `read_stage(layout)` to confirm layers are staged; raise if empty.
-2. Resolve `architecture`, `os_name`, `media_type` via flags or interactive prompts.
-3. Call `generate_config(layout, architecture, os_name, media_type, annotations)`.
-4. Print the config descriptor and exit 0.
-5. On error, print the message and exit 1.
+Require staged layers. Resolve architecture, operating system, and media type
+from the supplied options or interactive prompts, then generate and store
+the config. Print its descriptor and exit 0 on success;
+errors print a message and exit 1.
 
 #### Output (plain text)
 
@@ -647,6 +644,7 @@ annotations after generation, use `layout annotate manifest`.
 | `--ref-name` | | string | `None` | Human-readable reference name (e.g. `latest`, `v1.2.3`); prompted if not given |
 | `--media-type` | | string | `application/vnd.oci.image.manifest.v1+json` | Manifest media type; proposed as default and confirmed interactively if not given |
 | `--annotation` | | key=value (multiple) | `None` | Annotations embedded in the manifest JSON |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Interactive Prompting
 
@@ -673,12 +671,11 @@ time; an empty line finishes input.
 
 #### Behaviour
 
-1. Call `read_stage(layout)` to confirm config and layers are staged.
-2. Raise if config is not yet generated (instruct user to run `generate config` first).
-3. Resolve `ref_name`, `media_type`, `annotations` via flags or interactive prompts.
-4. Call `generate_manifest(layout, ref_name, media_type, annotations)`.
-5. Print the registered manifest descriptor and exit 0.
-6. On error, print the message and exit 1.
+Require staged layers and a generated config; run `layout generate config`
+first if the config is missing. Resolve the reference name, media type,
+and annotations, then generate and register the manifest.
+Print its descriptor and exit 0 on success;
+errors print a message and exit 1.
 
 #### Output (plain text)
 
@@ -751,20 +748,16 @@ a warning is printed advising you to re-run `layout generate manifest`.
 | `--os` | | string | *(keep existing)* | New target OS; omit to keep current value |
 | `--annotation` | | key=value | `None` | Annotation to merge into `config.Labels`; may be specified multiple times |
 | `--replace-annotations` | | flag | `False` | Replace all existing `config.Labels` with the `--annotation` values |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Behaviour
 
-1. Call `read_stage(layout)` and verify `config` is not `null`.
-2. Record the old config digest.
-3. Fetch the current config blob via `read_blob(layout, config.digest)`.
-4. Apply only the fields that were explicitly passed (omitted flags keep
-   their existing values from the current config JSON).
-5. Re-serialise and call `add_blob(layout, new_config_bytes)`.
-6. Delete the old config blob from `blobs/sha256/<old-hex>` to prevent orphaned files.
-7. Update the staging file: replace `config` with the new descriptor.
-8. If `manifest` is not `null` in the staging file, print a warning.
-9. Print the updated config descriptor and exit 0.
-10. On error, print the message and exit 1.
+Require a previously generated config. Update only explicitly supplied fields,
+store the new config blob, remove the old blob, and replace the staged config
+descriptor. If a manifest has already been generated, warn that
+`layout generate manifest` must be run again to reference the updated config.
+Print the updated descriptor and exit 0 on success;
+errors print a message and exit 1.
 
 #### Output (plain text)
 
@@ -832,12 +825,12 @@ pipeline.
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Root directory of an OCI Image Layout |
+| `--json` | | flag | `false` | Output JSON |
 
 #### Behaviour
 
-1. Call `read_stage(layout)`.
-2. Print the staging state and exit 0.
-3. On error, print the message and exit 1.
+Print the staging state and exit 0 on success.
+If the layout or staging file cannot be read, print the error message and exit 1.
 
 #### Output (plain text)
 
@@ -909,15 +902,15 @@ when a script needs the old schema.
    Warning: 'layout show' is deprecated in 0.2 and will be removed in 0.3; use 'layout inspect'.
    ```
 
-2. Call `read_index(layout)` from `libs/layout/operations.py`.
-3. Print the `ImageIndex` serialised as pretty-printed JSON and exit 0. Stdout
+2. Read the layout's `index.json`.
+3. Print the index as pretty-printed JSON and exit 0. Stdout
    remains unchanged; the warning never contaminates JSON.
-4. On `LayoutError` or `OSError`, retain the existing stderr error and exit 1
+4. On a layout or filesystem error, print the error to stderr and exit 1
    without JSON stdout. The warning precedes the error.
 
-Click help and argument-validation failures do not invoke the command and
+Help and argument-validation failures do not invoke the command and
 therefore emit no runtime warning. `layout --help` marks `show` as deprecated;
-`layout show --help` explains migration without displaying maintainer contracts.
+`layout show --help` explains migration.
 Existing options, including telemetry options,
 remain unchanged; there is no `show --json` flag. The warning is readable without
 color and is not suppressed by `NO_COLOR` or telemetry verbosity zero.
@@ -975,8 +968,7 @@ python -m json.tool ./my-image/index.json
 
 Direct file reads do not perform layout validation and preserve source fields;
 `cat` preserves source bytes rather than `show`'s normalized pretty-printing.
-The SDK's `regshape.libs.layout.read_index` remains available and unchanged,
-without a deprecation warning. Only the CLI `show` command is deprecated.
+Only the CLI `show` command is deprecated.
 See the [layout creation guide](../../docs/guides/create-oci-layout.md#viewing-the-index)
 for this migration in the authoring workflow.
 
@@ -1006,31 +998,32 @@ It requires the [native storage/trust prerequisites](../../docs/guides/artifact-
 
 Defaults in the table are the effective recursive policy. Supplying any limit
 without `--recursive` is a usage error; archive input without it is rejected.
-There is **no `--json` option** on `layout validate`. Shared telemetry flags
-remain available; see installed `--help`.
+There is **no `--json` option** on `layout validate`.
+The [diagnostic options](#diagnostic-options) remain available.
 
 #### Behaviour
 
-1. Call `validate_layout(layout_path, *, recursive=False, limits=None, validation_callback=None)` from
-   [layout operations](../../src/regshape/libs/layout/operations.py), using
-   recursive policy and the shared progress callback only when requested.
+1. Perform shallow validation by default, or verify the complete graph
+   from a private snapshot with `--recursive`.
 2. Recursive validation renders local copy/hash/archive work on terminal
    stderr, with `Validating`/`Completed` object states. `--no-progress`,
    `--telemetry-format json` and nonterminal stderr suppress all live progress,
    not validation or requested telemetry/logs. Redirected stdout alone does
-   not suppress terminal stderr. Shallow validation never constructs a display.
-   Standalone copying may show `Copying` before acceptance; copy success never
-   means `Completed`. Unlike artifact pull's single-row retirement, this caller
-   can retain copy history and a later acceptance row with the same ordinal.
+   not suppress terminal stderr. Shallow validation shows no live progress.
+   Copying may show `Copying` before acceptance; copy success never
+   means `Completed`. Copy history and a later acceptance row may share
+   the same ordinal.
    See [captured rows and controls](../../docs/library/validation-progress.md#terminal-rows-and-controls)
    for scoped phase colors, neutral bytes, monochrome and compact forms.
-3. If no error is raised, print the existing success message and exit 0 only
-   after snapshot and display cleanup. A passed object does not establish
-   whole-command success.
-4. On `LayoutError`, `ArtifactError`, or filesystem failure, print the error and
+3. Print the success message and exit 0 only after snapshot and display cleanup.
+   A passed object does not establish whole-command success.
+4. On validation, archive, budget, or filesystem failure, print the error and
    exit 1. Recursive validation rejects incomplete markers, missing/corrupt
    objects, unsafe paths/archives, unsupported required documents, and exhausted
    budgets; it does not fetch missing content.
+
+Progress and output failures propagate without replacing an underlying
+operation error, including failures during display cleanup.
 
 Recursive validation copies content into private temporary storage and hashes
 the snapshot; archive input additionally needs an expanded-tar spool before
@@ -1082,10 +1075,11 @@ Build an OCI Image Layout for a two-layer container image:
 # 1. Initialise the layout
 regshape layout init --path ./my-image
 
-# 2. Add the base layer (raw tar — auto-compressed with gzip)
+# 2. Add the base layer, explicitly selecting gzip compression
 regshape layout add layer \
   --path ./my-image \
   --file ./rootfs.tar \
+  --compress-format gzip \
   --annotation com.example.layer.role=base
 # → "Input file is not compressed. Compressing with gzip..."
 # → "Accept media type application/vnd.oci.image.layer.v1.tar+gzip? [Y/n]:" → Y
@@ -1152,40 +1146,3 @@ regshape layout validate --path ./my-image
 | Blob digest mismatch | `Error: digest mismatch for <digest>: expected <expected>, got <actual>` |
 | Missing blob during validate | `Error: blob <digest> referenced by <manifest-digest> does not exist` |
 
----
-
-## Implementation Notes
-
-- Wire `layout` as a Click command group in `src/regshape/cli/main.py` (already done).
-- Implement the command group in `src/regshape/cli/layout.py`.
-- `add`, `annotate`, `generate`, and `update` are Click subgroups (`@layout.group()`).
-- `layer` is a command under `add`; `layer` and `manifest` are commands under `annotate`;
-  `config` and `manifest` are commands under `generate`; `config` is a command under `update`.
-- Interactive prompts use `click.prompt()` with a default value and `show_default=True`;
-  for optional open-ended annotation input use `click.confirm()` + a prompt loop.
-- Compression detection uses `pathlib.Path(file).suffixes` for extension check,
-  plus reading the first 6 bytes for magic byte verification.
-- Compression in-memory: `gzip.compress(data)` for gzip; `zstandard.compress(data)` for zstd.
-- All library calls are to `libs/layout/operations.py`; the CLI layer handles
-  only option parsing, compression, interactive prompts, output formatting, and `sys.exit`.
-- The `--json` flag and telemetry flags follow the same conventions as other command groups.
-
-## Command Structure
-
-```
-layout
-├── init
-├── add
-│   └── layer           (compression detection + annotations)
-├── annotate
-│   ├── layer           (update layer descriptor annotations in staging file)
-│   └── manifest        (re-generate manifest blob with updated annotations)
-├── generate
-│   ├── config          (build config JSON from staged layers)
-│   └── manifest        (build manifest JSON from staged config + layers)
-├── update
-│   └── config          (re-generate config with updated arch / os / labels)
-├── status
-├── show
-└── validate
-```
