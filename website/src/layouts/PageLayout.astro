@@ -1,0 +1,60 @@
+---
+/** Share theme chrome, metadata, release notice, and project links across pages. */
+
+import SiteLayout from '@toddysm/site-theme/SiteLayout.astro';
+import VersionNotice from '../components/VersionNotice.astro';
+import { sitePath } from '../lib/paths.mjs';
+import { sections } from '../navigation.mjs';
+import { REPO_URL } from '../site.config.mjs';
+import '../styles/global.css';
+
+/** Page metadata; an omitted title uses the site title without a repeated suffix. */
+interface Props {
+  title?: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/+$/u, '');
+const nav = [
+  { label: 'Get started', path: 'get-started' },
+  ...sections.map((section) => ({
+    label: section.label,
+    path: section.path,
+  })),
+  { label: 'Project', path: 'project' },
+].map(({ label, path }) => ({
+  label,
+  href: sitePath(path).slice(base.length + 1),
+}));
+
+const footerLinks = [
+  { label: 'Source', href: REPO_URL },
+  { label: 'Issues', href: `${REPO_URL}/issues` },
+  { label: 'Releases', href: `${REPO_URL}/releases` },
+  { label: 'License', href: `${REPO_URL}/blob/main/LICENSE` },
+];
+---
+
+<SiteLayout
+  title="RegShape"
+  pageTitle={title}
+  description={description}
+  nav={nav}
+  logo={{ src: 'logo.png', width: 184, height: 192, alt: '' }}
+  favicon="favicon-32.png"
+  homeLabel="toddysm.github.io"
+>
+  <Fragment slot="head">
+    <slot name="head" />
+  </Fragment>
+  <VersionNotice slot="before-header" />
+  <slot />
+  <nav slot="footer" class="project-links" aria-label="Project links">
+    <ul>
+      {footerLinks.map((link) => (
+        <li><a href={link.href}>{link.label}</a></li>
+      ))}
+    </ul>
+  </nav>
+</SiteLayout>

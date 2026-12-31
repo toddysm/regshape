@@ -1,0 +1,17 @@
+---
+/** Provide a static not-found page with release context and recovery links. */
+
+import { sitePath } from '../lib/paths.mjs';
+import PageLayout from '../layouts/PageLayout.astro';
+---
+
+<PageLayout title="Page not found" description="The requested RegShape documentation page could not be found.">
+  <article class="prose">
+    <h1 id="page-not-found">Page not found</h1>
+    <p>The requested page does not exist or may have moved.</p>
+    <p>
+      <a href={sitePath('')}>Return to the RegShape home page</a>
+      or <a href={sitePath('get-started')}>get started</a>.
+    </p>
+  </article>
+</PageLayout>

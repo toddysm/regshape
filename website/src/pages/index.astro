@@ -1,0 +1,44 @@
+---
+/** Introduce RegShape and retain overview anchors for rewritten repository links. */
+
+import { sitePath } from '../lib/paths.mjs';
+import { REPO_URL } from '../site.config.mjs';
+import PageLayout from '../layouts/PageLayout.astro';
+---
+
+<PageLayout description="RegShape is a command-line tool and Python library for manipulating artifacts in Open Container Initiative registries.">
+  <article class="prose">
+    <h1 id="regshape-overview">RegShape</h1>
+    <p>
+      RegShape is a command-line interface (CLI) tool and a Python library for
+      manipulating artifacts in an Open Container Initiative (OCI) registry.
+      Use the command line to work with registry artifacts, or use the library
+      to build Python tools.
+    </p>
+
+    <h2 id="guides-and-references">Documentation</h2>
+    <nav aria-label="Documentation routes">
+      <ul class="route-grid">
+        <li>
+          <h3><a href={sitePath('get-started')}>Get started</a></h3>
+          <p>Install the published release and run your first registry commands.</p>
+        </li>
+        <li>
+          <h3><a href={sitePath('guides')}>Guides</a></h3>
+          <p>Follow task-based instructions for the unreleased 0.2 version.</p>
+        </li>
+        <li>
+          <h3><a href={sitePath('library')}>Python library</a></h3>
+          <p>Read the library overview and API documentation for version 0.2.</p>
+        </li>
+      </ul>
+    </nav>
+
+    <h2 id="break-mode">Break mode</h2>
+    <p>
+      Break mode is planned, not available. Follow
+      <a href={`${REPO_URL}/issues/29`}>the break-mode tracking issue</a>
+      for its status.
+    </p>
+  </article>
+</PageLayout>

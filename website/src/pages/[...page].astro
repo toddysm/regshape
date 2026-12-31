@@ -1,0 +1,124 @@
+---
+/** Generate allowlisted documentation routes and navigation-backed section indexes. */
+
+import type { GetStaticPaths } from 'astro';
+import { getCollection, render, type CollectionEntry } from 'astro:content';
+import GithubSlugger from 'github-slugger';
+import { description as markdownDescription } from '../lib/markdown.mjs';
+import { sitePath } from '../lib/paths.mjs';
+import DocsLayout from '../layouts/DocsLayout.astro';
+import { listPages, sections, type ListedPage, type Section } from '../navigation.mjs';
+
+/** A repository document or generated section index, with its exact navigation context. */
+type Props =
+  | {
+      kind: 'document';
+      page: ListedPage;
+      section: Section;
+      entry: CollectionEntry<'docs'>;
+    }
+  | {
+      kind: 'section';
+      section: Section;
+    };
+
+/**
+ * Build only allowlisted document routes and sections requesting generated indexes.
+ * @returns Static route records with logical paths; Astro applies the deployment prefix.
+ * @throws {Error} If an allowlisted page lacks content or section metadata.
+ */
+export const getStaticPaths = (async () => {
+  const entries = await getCollection('docs');
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+
+  const documentRoutes = listPages().map((page) => {
+    const entry = byId.get(page.path);
+    if (!entry) {
+      throw new Error(`Missing content for ${page.source} at ${page.path}`);
+    }
+    const section = sections.find((candidate) => candidate.id === page.section);
+    if (!section) {
+      throw new Error(`Missing section ${page.section} for ${page.source}`);
+    }
+
+    return {
+      params: { page: page.path },
+      props: { kind: 'document', page, section, entry } satisfies Props,
+    };
+  });
+
+  const indexRoutes = sections
+    .filter((section) => section.indexed)
+    .map((section) => ({
+      params: { page: section.path },
+      props: { kind: 'section', section } satisfies Props,
+    }));
+
+  return [...documentRoutes, ...indexRoutes];
+}) satisfies GetStaticPaths;
+
+const props = Astro.props;
+const rendered = props.kind === 'document' ? await render(props.entry) : undefined;
+const Content = rendered?.Content;
+const title = props.kind === 'document'
+  ? rendered?.headings.find((heading) => heading.depth === 1)?.text
+  : props.section.label;
+
+if (!title) {
+  throw new Error(
+    props.kind === 'document'
+      ? `Missing H1 in ${props.page.source}`
+      : `Missing title for section ${props.section.id}`,
+  );
+}
+
+let metaDescription: string;
+if (props.kind === 'document') {
+  const { body } = props.entry;
+  if (body === undefined) {
+    throw new Error(`Missing Markdown body for ${props.page.source}`);
+  }
+  metaDescription = markdownDescription(body);
+} else {
+  metaDescription = `Browse RegShape ${props.section.label.toLowerCase()} documentation by topic.`;
+}
+
+const indexSlugger = new GithubSlugger();
+const indexTitleId = indexSlugger.slug(props.section.label);
+const indexGroups = props.section.groups.map((group) => ({
+  ...group,
+  id: indexSlugger.slug(group.label),
+}));
+const headings = rendered?.headings ?? indexGroups.map((group) => ({
+  depth: 2,
+  slug: group.id,
+  text: group.label,
+}));
+---
+
+<DocsLayout
+  title={title}
+  description={metaDescription}
+  section={props.section}
+  page={props.kind === 'document' ? props.page : undefined}
+  headings={headings}
+>
+  {Content ? (
+    <Content />
+  ) : (
+    <>
+      <h1 id={indexTitleId}>{title}</h1>
+      <p>Browse the {props.section.label.toLowerCase()} by topic.</p>
+      {indexGroups.map((group) => (
+        <section aria-labelledby={group.id}>
+          <h2 id={group.id}>{group.label}</h2>
+          <ul>
+            {group.pages.map((page) => (
+              <li><a href={sitePath(page.path)}>{page.label}</a></li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  )}
+</DocsLayout>

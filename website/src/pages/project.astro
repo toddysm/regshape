@@ -1,0 +1,33 @@
+---
+/** Link project maintenance resources and distinguish planned break-mode work. */
+
+import PageLayout from '../layouts/PageLayout.astro';
+import { REPO_URL } from '../site.config.mjs';
+---
+
+<PageLayout
+  title="Project"
+  description="RegShape releases, issue tracking, contribution and security guidance, Apache 2.0 licensing, and capability status."
+>
+  <article class="prose">
+    <h1 id="project">Project</h1>
+    <p>
+      RegShape is an early-development Python project. Its API is not stable yet.
+      The repository records release history, contribution guidance, and
+      implemented capabilities.
+    </p>
+    <ul>
+      <li><a href={`${REPO_URL}/releases`}>Releases</a></li>
+      <li><a href={`${REPO_URL}/issues`}>Issues</a></li>
+      <li><a href={`${REPO_URL}/blob/main/CONTRIBUTING.md`}>Contributing</a></li>
+      <li><a href={`${REPO_URL}/blob/main/SECURITY.md`}>Security policy</a></li>
+      <li><a href={`${REPO_URL}/blob/main/LICENSE`}>Apache 2.0 license</a></li>
+      <li><a href={`${REPO_URL}/blob/main/docs/project-state.md`}>Capability state</a></li>
+    </ul>
+    <h2 id="break-mode">Break mode</h2>
+    <p>
+      Break mode is planned, not available. Its scope and status are tracked in
+      <a href={`${REPO_URL}/issues/29`}>the break-mode issue</a>.
+    </p>
+  </article>
+</PageLayout>

@@ -1,0 +1,10 @@
+{
+  // Type-check Astro, shared JavaScript, scripts, and tests.
+  "extends": "astro/tsconfigs/strict",
+  "include": [".astro/types.d.ts", "**/*"],
+  "exclude": ["node_modules", "dist", "test-results", "playwright-report"],
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true
+  }
+}

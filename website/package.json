@@ -1,0 +1,48 @@
+{
+  "name": "regshape-docs",
+  "version": "0.0.0",
+  "description": "Static documentation site for RegShape.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check",
+    "check:lockfile": "node scripts/check-lockfile.mjs",
+    "fix:lockfile": "node scripts/check-lockfile.mjs --fix",
+    "check:dist": "node scripts/check-dist.mjs",
+    "test:unit": "vitest run",
+    "pretest:e2e": "playwright install chromium",
+    "test:e2e": "playwright test",
+    "test": "npm run test:unit && npm run build && npm run check:dist && npm run test:e2e",
+    "validate": "npm ci && npm run check:lockfile && npm run check && npm run test:unit && npm run build && npm run check:dist && npm run test:e2e"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "^7.4.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@toddysm/site-theme": "https://github.com/toddysm/toddysm.github.io/releases/download/site-theme-v0.1.0/toddysm-site-theme-0.1.0.tgz",
+    "astro": "^7.5.3",
+    "github-slugger": "^2.0.0",
+    "mdast-util-to-string": "^4.0.0",
+    "parse5": "^8.0.0",
+    "remark-gfm": "^4.0.0",
+    "remark-parse": "^11.0.0",
+    "sharp": "^0.35.6",
+    "tailwindcss": "^4.3.5",
+    "unified": "^11.0.0",
+    "unist-util-visit": "^5.2.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "node-html-parser": "^7.1.0",
+    "typescript": "^6.0.0",
+    "vitest": "^5.1.2"
+  }
+}

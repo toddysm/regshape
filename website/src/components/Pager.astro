@@ -1,0 +1,30 @@
+---
+/** Link adjacent published pages without crossing documentation section boundaries. */
+
+import { sitePath } from '../lib/paths.mjs';
+import { neighbours } from '../navigation.mjs';
+
+/** Logical route used to locate the preceding and following published pages. */
+interface Props {
+  path: string;
+}
+
+const { previous, next } = neighbours(Astro.props.path);
+---
+
+{(previous || next) && (
+  <nav class="pager" aria-label="Previous and next">
+    {previous && (
+      <a class="pager-previous" href={sitePath(previous.path)} rel="prev">
+        <span class="pager-direction">Previous</span>
+        <span>{previous.label}</span>
+      </a>
+    )}
+    {next && (
+      <a class="pager-next" href={sitePath(next.path)} rel="next">
+        <span class="pager-direction">Next</span>
+        <span>{next.label}</span>
+      </a>
+    )}
+  </nav>
+)}

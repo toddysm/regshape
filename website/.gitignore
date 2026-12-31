@@ -1,0 +1,10 @@
+# Generated site, dependency, and test output.
+node_modules/
+dist/
+.astro/
+test-results/
+playwright-report/
+
+# Keep website libraries excluded by the root Python lib/ rule.
+!src/lib/
+!scripts/lib/

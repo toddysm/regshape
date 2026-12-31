@@ -1,0 +1,18 @@
+---
+/** State the documentation version and link to the latest published release. */
+
+import { docsVersion, REPO_URL } from '../site.config.mjs';
+
+const releaseUrl = `${REPO_URL}/releases/tag/v${docsVersion.latestRelease}`;
+---
+
+<aside class="version-notice" aria-label="Documentation version">
+  <div class="notice-inner">
+    <p>
+      {docsVersion.released
+        ? `These docs describe RegShape ${docsVersion.label}.`
+        : `These docs describe RegShape ${docsVersion.label}, which isn't released yet.`}
+      {' '}The latest release is <a href={releaseUrl}>{docsVersion.latestRelease}</a>.
+    </p>
+  </div>
+</aside>

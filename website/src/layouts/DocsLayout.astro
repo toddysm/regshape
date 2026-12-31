@@ -1,0 +1,46 @@
+---
+/** Present documentation with responsive section navigation, contents, and a pager. */
+
+import type { MarkdownHeading } from 'astro';
+import Pager from '../components/Pager.astro';
+import Sidebar from '../components/Sidebar.astro';
+import TableOfContents from '../components/TableOfContents.astro';
+import type { ListedPage, Section } from '../navigation.mjs';
+import { REPO_URL } from '../site.config.mjs';
+import PageLayout from './PageLayout.astro';
+
+/** Documentation metadata and navigation context; generated indexes have no source page. */
+interface Props {
+  title: string;
+  description: string;
+  section: Section;
+  page?: ListedPage;
+  headings: MarkdownHeading[];
+}
+
+const { title, description, section, page, headings } = Astro.props;
+const currentPath = page?.path ?? section.path;
+---
+
+<PageLayout title={title} description={description}>
+  <div class="docs-shell">
+    <aside class="docs-sidebar">
+      <Sidebar section={section} currentPath={currentPath} collapsible />
+      <Sidebar section={section} currentPath={currentPath} />
+    </aside>
+    <div class="docs-content">
+      <TableOfContents headings={headings} />
+      <article class="prose" aria-label={title}>
+        <slot />
+      </article>
+      {page && (
+        <>
+          <p class="edit-link">
+            <a href={`${REPO_URL}/edit/main/${page.source}`}>Edit on GitHub</a>
+          </p>
+          <Pager path={page.path} />
+        </>
+      )}
+    </div>
+  </div>
+</PageLayout>
