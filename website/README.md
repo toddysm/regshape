@@ -31,4 +31,4 @@ Playwright starts its own production preview at `http://localhost:4331/regshape/
 
 The theme tarball is the only permitted non-registry package download. Mirror repair does not modify its URL or integrity. Commit dependency changes with an npm-generated lockfile.
 
-The [Docs site workflow](../.github/workflows/docs-site.yml) runs these checks and retains successfully built output for seven days. It does not deploy.
+The [Docs site workflow](../.github/workflows/docs-site.yml) validates changes and retains successfully built output for seven days; the [Deploy docs site workflow](../.github/workflows/docs-site-deploy.yml) publishes checked output to GitHub Pages at `/regshape/` on matching pushes to `main` or manual runs on `main`. Deployment requires the Pages source to be **GitHub Actions**; manual runs on other branches build and check without deploying.
