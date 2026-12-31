@@ -675,8 +675,8 @@ Re-generate the OCI Image Config with updated parameters.
 Useful when you want to change the architecture, OS, or `config.Labels` after
 an initial `generate config` call, without re-starting the pipeline.
 Changes to config content affect its digest and update the staged descriptor.
-If an existing manifest references the old config digest, a warning is printed
-on stderr.
+If an existing manifest references the old config digest, plain-text mode prints
+a warning on stderr; with `--json`, the warning appears in the `warning` field.
 
 **Only available after `layout generate config` has been called.**
 

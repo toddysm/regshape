@@ -403,6 +403,8 @@ Upload a blob from a local file. By default uses the monolithic upload
 protocol (POST + PUT). When `--chunked` is specified, uses the chunked upload
 protocol (POST + N×PATCH + PUT), which is suitable for large blobs.
 
+Use `--chunked` for pipe-backed or virtual files.
+
 Both modes verify the confirmed digest returned by the registry against
 the reference digest before reporting success.
 
@@ -614,9 +616,10 @@ For examples and callback semantics, see the
 - Successful result data goes to **stdout** in JSON format; progress and
   enabled telemetry use their separate stderr destinations.
 - Formatted errors go to **stderr** with an `Error [<reference>]: ` prefix.
-  `<reference>` is the blob reference (`registry/repository@digest`) for
-  operation and credential failures, the local `--file` path for upload
-  file-open errors, or the rejected `--repo` value for repository errors.
+  `<reference>` is the local `--file` path for upload local I/O and
+  network/transport errors, the blob reference (`registry/repository@digest`)
+  for other operation and credential failures, or the rejected `--repo` value
+  for repository errors.
   Unsafe `--repo` input uses `Error [--repo]: ` without echoing the input.
   Usage errors, including an invalid `--artifact` or a missing or unreadable
   `--file` path, start with `Error: ` and exit 2.

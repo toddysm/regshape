@@ -142,7 +142,7 @@ regshape referrer list -a acr.io/myrepo/myimage:v1.0
 regshape referrer list -a acr.io/myrepo/myimage:v1.0 --all \
     --artifact-type application/vnd.example.sbom.v1 --json -o referrers.json
 
-# List all referrers for a manifest by digest (single page)
+# List referrers for a manifest by digest (single page)
 regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123...
 
 # List all referrers across all pages
@@ -159,7 +159,7 @@ regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... --json
 regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... -o referrers.txt
 
 # Count signatures (requires jq)
-regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... \
+regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... --all \
     --artifact-type application/vnd.cncf.notary.signature --json | jq '.manifests | length'
 ```
 

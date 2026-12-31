@@ -6,6 +6,7 @@ contacted. Options from other commands or tools require page-specific exceptions
 
 import re
 from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
 
 import click
@@ -141,6 +142,30 @@ def _reference_page(path: tuple[str, ...]) -> str | None:
                 page = candidate
                 longest = len(root)
     return page
+
+
+def _is_leaf_command(path: tuple[str, ...]) -> bool:
+    """Identify non-group commands using the Click tree and inherited contexts."""
+    command: click.Command = regshape
+    parent: click.Context | None = None
+    with ExitStack() as stack:
+        for depth, name in enumerate(path):
+            assert isinstance(command, click.Group), (
+                f"RegShape command {' '.join(path)} has a non-group ancestor"
+            )
+            context = stack.enter_context(click.Context(
+                command,
+                info_name=path[depth - 1] if depth else "regshape",
+                parent=parent,
+                **command.context_settings,
+            ))
+            child = command.get_command(context, name)
+            assert child is not None, (
+                f"RegShape command {' '.join(path)} could not be resolved"
+            )
+            command = child
+            parent = context
+    return not isinstance(command, click.Group)
 
 
 def _markdown_entries(text: str) -> Iterator[tuple[int, str]]:
@@ -286,10 +311,14 @@ def test_documented_long_options_exist(
         for depth in range(len(path) + 1)
         for option in accepted[path[:depth]]
     }
-    exceptions = (
-        PAGE_OPTION_ALLOWLIST.get(page, frozenset())
-        | EXTERNAL_OPTION_ALLOWLIST.get(page, frozenset())
+    page_exceptions = PAGE_OPTION_ALLOWLIST.get(page, frozenset())
+    all_accepted = set().union(*accepted.values())
+    unknown = page_exceptions - all_accepted
+    assert not unknown, (
+        f"{source}: option allowlist entries not accepted by any RegShape command: "
+        f"{', '.join(sorted(unknown))}"
     )
+    exceptions = page_exceptions | EXTERNAL_OPTION_ALLOWLIST.get(page, frozenset())
     documented = set(LONG_OPTION.findall(reference_text))
 
     for option in sorted(documented):
@@ -312,28 +341,31 @@ def test_command_option_tables_match_their_commands(
         dict[tuple[str, ...], set[str]],
     ],
 ) -> None:
-    """Option-table first cells under exact command headings match that command."""
+    """Option-table first cells under recognized leaf headings match their commands."""
     source = f"specs/cli/{page}.md"
     visible, accepted = command_inventory
     commands = {
         " ".join(path): path
         for path in visible
-        if _reference_page(path) == page
+        if _reference_page(path) == page and _is_leaf_command(path)
     }
     command_path: tuple[str, ...] | None = None
     command_level = 0
+    matched: set[tuple[str, ...]] = set()
 
     for level, text in _markdown_entries(reference_text):
         if level:
             if command_path is not None and level <= command_level:
                 command_path = None
-            heading = " ".join(text.replace("`", "").split())
+            heading = " ".join(text.replace("`", "").casefold().split())
+            heading = heading.removeprefix("cli: ").removeprefix("regshape ")
             if heading in commands:
                 command_path = commands[heading]
                 command_level = level
+                matched.add(command_path)
             continue
 
-        if command_path is None or not text.startswith("| `--"):
+        if command_path is None or not text.lstrip().startswith("|"):
             continue
 
         first_cell = text.split("|", 2)[1]
@@ -342,6 +374,10 @@ def test_command_option_tables_match_their_commands(
                 f"{source}: option table for regshape {' '.join(command_path)} "
                 f"documents unsupported option {option}"
             )
+
+    # Components uses a combined heading for config get and layer get.
+    if page != "components":
+        assert matched, f"{source}: no command heading matched"
 
 
 @pytest.mark.parametrize("page", tuple(PAGE_COMMANDS))
