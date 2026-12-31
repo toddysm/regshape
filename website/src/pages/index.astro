@@ -5,6 +5,10 @@ import { homeHeadingIds } from '../lib/home.mjs';
 import { sitePath } from '../lib/paths.mjs';
 import { docsVersion, REPO_URL } from '../site.config.mjs';
 import PageLayout from '../layouts/PageLayout.astro';
+
+const versionText = docsVersion.released
+  ? `version ${docsVersion.label}`
+  : `the unreleased ${docsVersion.label} version`;
 ---
 
 <PageLayout description="RegShape is a command-line tool and Python library for manipulating artifacts in Open Container Initiative registries.">
@@ -26,11 +30,11 @@ import PageLayout from '../layouts/PageLayout.astro';
         </li>
         <li>
           <h3><a href={sitePath('guides')}>Guides</a></h3>
-          <p>Follow task-based instructions for {docsVersion.label}.</p>
+          <p>Follow task-based instructions for {versionText}.</p>
         </li>
         <li>
           <h3><a href={sitePath('library')}>Python library</a></h3>
-          <p>Read the library overview and API documentation for {docsVersion.label}.</p>
+          <p>Read the library overview and API documentation for {versionText}.</p>
         </li>
       </ul>
     </nav>
