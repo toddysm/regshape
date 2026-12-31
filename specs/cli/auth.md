@@ -48,7 +48,7 @@ Both `auth login` and `auth logout` accept these options.
 |--------|-------------|
 | `--unsafe-urls` | Disable URL redaction in diagnostics, including logs; **can print live credentials and signed access tokens** |
 | `--telemetry-verbosity` (`-tv`) | Telemetry level: `0` off, `1` normal (default), `2` verbose |
-| `--telemetry-format` | Select `text` (default) or `json` telemetry; auth results remain plain text |
+| `--telemetry-format` | Select `text` (default) or `json` telemetry; auth results are plain text |
 | `--metrics` | Display aggregate performance metrics |
 | `--debug-calls` | Print request/response headers for each Hypertext Transfer Protocol (HTTP) call |
 | `--time-scenarios` | Print execution time for multi-step workflows |
@@ -241,10 +241,10 @@ exact-key-only lookup; logout does not resolve credentials.
 | 4 | Anonymous | Empty credential snapshot only when no supported material is found without a Hub helper fault or an identity-material error |
 
 Non-auth commands use the full credential snapshot; `auth login` accepts a
-username/password pair and rejects stored identity material. There are no
-additional CLI flags or global authentication options. Partial explicit pairs
-are ignored rather than merged with stored material; source/key precedence is
-the same for passwords and identity tokens.
+username/password pair and rejects stored identity material. There is no CLI
+option for identity tokens and no global authentication option. Partial explicit
+pairs are ignored rather than merged with stored material; source/key precedence
+is the same for passwords and identity tokens.
 
 For **bare** `docker.io`, `index.docker.io` and `registry-1.docker.io`
 (ASCII case-insensitive), both ordinary and pooled transports contact
@@ -266,8 +266,8 @@ entry does not outrank an aliased helper.
 
 Explicit ports (`docker.io:443`, `docker.io:5000`), trailing dots, whitespace,
 paths, user information and lookalike hosts are not normalized into Hub aliases.
-Other authorities retain exact-key reads and existing logged ordinary helper-error
-fallback. Invalid identity material always propagates, including on non-Hub
+Other authorities use exact-key reads and logged ordinary helper-error fallback.
+Invalid identity material always propagates, including on non-Hub
 hosts. Credential aliases do not expand trusted authentication origins.
 
 The first existing configuration file wins: the auth command's `--docker-config`
@@ -290,8 +290,10 @@ If the selected file cannot be read or contains invalid JSON, the loader logs
 at debug level and treats it as no configuration; it does **not** retry the
 next file. Without explicit material, non-auth commands can proceed anonymously
 without a configuration error. No helper is selected, so the Hub helper-fault
-checks do not run. Logout also treats the failed load as empty configuration
-and prints `Not logged in to <registry>.` with exit 0 without invoking the
+checks do not run. Without a complete explicit pair, `auth login` finds no stored
+credentials and attempts to prompt (see step 3 of [auth login](#auth-login)).
+Logout also treats the failed load as empty configuration and prints
+`Not logged in to <registry>.` with exit 0 without invoking the
 intended helper. Its stored credentials can remain. Validate the selected
 file's JSON and readability privately before concluding that credentials are
 absent or removed.
@@ -330,8 +332,9 @@ refresh-token POST and uses only the returned access token for registry requests
 Ordinary requests and pooled downloads use the same selected identity throughout
 the command. Non-auth commands never rewrite the store. Expiring access tokens
 can be renegotiated during pooled downloads, but replacement refresh tokens are
-not stored. Without identity material, ordinary password authentication and the
-Azure Container Registry (ACR) all-zero-username refresh fallback remain unchanged.
+not stored. Without identity material, RegShape uses ordinary password
+authentication, including the Azure Container Registry (ACR) all-zero-username
+refresh fallback.
 
 A rejected or invalid identity token fails rather than falling back to a
 stored password or anonymous access, even for public content. Identity-only

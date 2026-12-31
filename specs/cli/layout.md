@@ -54,7 +54,8 @@ regshape layout push                      [OPTIONS]
 
 `add`, `annotate`, `generate`, and `update` are subgroups of `layout`.
 All groups and commands accept `--help` to show help and exit.
-Missing required options and invalid option values are usage errors (exit 2).
+Missing required options and values rejected during option parsing are usage errors (exit 2).
+Malformed `--annotation` values are command errors (exit 1).
 The options for [`layout push`](layout-push.md#options) are documented separately.
 
 ## Diagnostic options
@@ -206,16 +207,12 @@ print the error message and exit 1.
 #### Output (plain text)
 
 ```
-Initialised OCI Image Layout at /path/to/layout
+Initialised OCI Image Layout at ./l
 ```
 
 #### Output (`--json`)
 
-```json
-{
-  "layout_path": "/path/to/layout"
-}
-```
+A JSON object containing `layout_path`, the supplied layout path.
 
 #### Exit Codes
 
@@ -223,6 +220,7 @@ Initialised OCI Image Layout at /path/to/layout
 |------|---------|
 | 0 | Layout initialised successfully |
 | 1 | Layout already exists at the path, or I/O error |
+| 2 | Missing required options or values rejected during option parsing |
 
 #### Examples
 
@@ -242,8 +240,9 @@ it in the staging file.
 Add a layer to the layout and stage it for inclusion in the manifest.
 
 The command prepares the input file for staging. Use `--compress-format`
-to force a compression format; when omitted, compression is auto-detected
-from file magic bytes. The original file is never modified.
+to force gzip or zstd compression. When omitted, recognised gzip or zstd
+input is preserved; uncompressed or unrecognised input is compressed with
+gzip. The original file is never modified.
 
 After writing, the command appends the layer descriptor — including any
 `--annotation` values — to the staging file. Annotations can also be added
@@ -255,89 +254,69 @@ or changed later with `layout annotate layer`.
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Root directory of an initialised OCI Image Layout |
 | `--file` | `-f` | path | required | Path to the layer file |
-| `--compress-format` | | format | auto-detected | Force compression format; auto-detected from file magic bytes when omitted |
+| `--compress-format` | | `gzip` \| `zstd` (case-insensitive) | auto-detected, otherwise `gzip` | Force compression format; preserve detected compression or use gzip when omitted |
 | `--media-type` | | string | inferred | Override the layer media type; derived from compression when omitted |
 | `--annotation` | | key=value | `None` | Annotation to store on the layer descriptor; may be specified multiple times |
 | `--json` | | flag | `false` | Output JSON |
 
 #### Compression Detection
 
-Compression is auto-detected from file magic bytes unless
-`--compress-format` is supplied.
-
-When compression is applied the user is informed before the blob is written:
-
-```
-Input file is not compressed. Compressing with gzip...
-```
+Gzip and zstd compression are detected from file magic bytes. When
+`--compress-format` is omitted, already-compressed input is preserved.
+Other input, including uncompressed tar and unrecognised content, is
+compressed with gzip.
 
 #### Media Type Inference
 
-Resolved after any compression is applied:
+Unless `--media-type` is supplied, the resulting compression determines
+the media type without prompting:
 
-| Resulting format | Proposed Media Type |
-|-----------------|---------------------|
-| gzip-compressed tar | `application/vnd.oci.image.layer.v1.tar+gzip` |
-| zstd-compressed tar | `application/vnd.oci.image.layer.v1.tar+zstd` |
-| uncompressed tar | `application/vnd.oci.image.layer.v1.tar` |
-| unknown | no default; user must supply `--media-type` |
-
-#### Interactive Prompting
-
-If `--media-type` is not given:
-
-```
-Detected media type for layer.tar.gz:
-  application/vnd.oci.image.layer.v1.tar+gzip
-Accept? [Y/n]:
-```
-
-If the user types `n`, they are prompted to enter the media type manually:
-
-```
-Enter media type: _
-```
+| Resulting format | Media Type |
+|-----------------|------------|
+| gzip-compressed content | `application/vnd.oci.image.layer.v1.tar+gzip` |
+| zstd-compressed content | `application/vnd.oci.image.layer.v1.tar+zstd` |
 
 #### Behaviour
 
 Read `--file`, prepare the layer content, and store its descriptor and
-annotations in the staging file. Print the staged descriptor and exit 0
-on success; on error, print the message and exit 1.
+annotations in the staging file. Print the staged layer's digest and size
+and exit 0 on success; command errors print a message and exit 1.
 
 #### Output (plain text)
 
 ```
-Staged layer:
-  digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-    size: 1048576
-    type: application/vnd.oci.image.layer.v1.tar+gzip
+Staged layer sha256:f11983b5ea3b5ef99245c861b7b8c44fa92b2c413f5891fa06aef289925fc73f (121 bytes)
 ```
 
 #### Output (`--json`)
 
+For `layer.tar` with `--compress-format zstd --json`:
+
 ```json
 {
-  "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "size": 1048576,
-  "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
-  "annotations": {}
+  "digest": "sha256:960b5940c8f880930aa8af744f2409cd4250fdc020c6a2ea7401fcf6b114f0f2",
+  "size": 103,
+  "media_type": "application/vnd.oci.image.layer.v1.tar+zstd"
 }
 ```
+
+`annotations` is included only when nonempty.
 
 #### Exit Codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Layer staged successfully |
-| 1 | Layout not found / not initialised, file not found, compression error, or I/O error |
+| 1 | Existing path is not initialised, malformed annotation, compression error, or I/O error |
+| 2 | Argument/option error, including a nonexistent `--path` or `--file`, or an unsupported compression choice |
 
 #### Examples
 
 ```bash
-# Already compressed: use as-is, confirm media type interactively
+# Already gzip-compressed: use as-is; media type is derived without prompting
 regshape layout add layer --path ./my-image --file ./layer.tar.gz
 
-# Raw tar input
+# Raw tar input: compressed with gzip by default
 regshape layout add layer --path ./my-image --file ./layer.tar
 
 # Raw tar: explicitly select zstd compression
@@ -353,7 +332,7 @@ regshape layout add layer \
   --annotation org.opencontainers.image.created=2026-03-08 \
   --annotation com.example.layer.role=base
 
-# Explicit media type, no interactive prompt
+# Explicit media type override
 regshape layout add layer \
   --path ./my-image \
   --file ./layer.tar.gz \
@@ -393,38 +372,27 @@ These annotations are embedded in the manifest's `layers` array when
 
 Check that `--index` identifies a staged layer, then merge the annotations
 or replace them when `--replace` is supplied. Update the staging file
-atomically and print the updated descriptor. Success exits 0;
-errors print a message and exit 1.
+atomically and print the layer index and digest. Success exits 0;
+command errors print a message and exit 1.
 
 #### Output (plain text)
 
 ```
-Updated layer [0]:
-  digest: sha256:e3b0...
-    type: application/vnd.oci.image.layer.v1.tar+gzip
-  annotations:
-    org.opencontainers.image.created = 2026-03-08
+Updated layer 0: sha256:f11983b5ea3b5ef99245c861b7b8c44fa92b2c413f5891fa06aef289925fc73f
 ```
 
 #### Output (`--json`)
 
-```json
-{
-  "index": 0,
-  "digest": "sha256:e3b0...",
-  "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
-  "annotations": {
-    "org.opencontainers.image.created": "2026-03-08"
-  }
-}
-```
+A JSON object containing `index`, `digest`, `size`, and `media_type`,
+plus `annotations` when nonempty.
 
 #### Exit Codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Annotations updated in staging file |
-| 1 | Layout or staging file not found, index out of range, or I/O error |
+| 1 | Existing path is not initialised, staging file missing, index out of range, malformed annotation, or I/O error |
+| 2 | Argument/option error, including a nonexistent `--path` |
 
 #### Examples
 
@@ -470,42 +438,27 @@ a new digest.
 Update the generated manifest's annotations and store a new manifest blob.
 Remove the old manifest blob, then update its descriptor in `index.json`
 and the staging file. Preserve the reference name and media type while
-updating the digest and size. Print the updated descriptor and exit 0
-on success; errors print a message and exit 1.
+updating the digest and size. Print the updated manifest digest and exit 0
+on success; command errors print a message and exit 1.
 
 #### Output (plain text)
 
 ```
-Updated manifest:
-      digest: sha256:newdigest...
-        size: 789
-  media-type: application/vnd.oci.image.manifest.v1+json
-    ref-name: latest
-  annotations:
-    org.opencontainers.image.version = 1.0.0
+Updated manifest annotations: sha256:04fd1c9d2b6a4f14f1b95e36cc87fecd8ca9711f72021462fda2b062625bfd61
 ```
 
 #### Output (`--json`)
 
-```json
-{
-  "digest": "sha256:newdigest...",
-  "size": 789,
-  "media_type": "application/vnd.oci.image.manifest.v1+json",
-  "ref_name": "latest",
-  "annotations": {
-    "org.opencontainers.image.version": "1.0.0",
-    "org.opencontainers.image.ref.name": "latest"
-  }
-}
-```
+A JSON object containing `digest` and `size`, plus `annotations` when
+nonempty. It does not include `media_type` or `ref_name`.
 
 #### Exit Codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Manifest updated; `index.json` reflects new digest |
-| 1 | Manifest not yet generated, layout not initialised, or I/O error |
+| 1 | Manifest not yet generated, existing path not initialised, malformed annotation, or I/O error |
+| 2 | Argument/option error, including a nonexistent `--path` |
 
 #### Examples
 
@@ -537,18 +490,23 @@ Reads the layers from the staging file, builds a config JSON containing the
 layer diff IDs, writes it to the blob store, and records the config descriptor
 in the staging file.
 
-If `--architecture` or `--os` are not provided, the command proposes sensible
-defaults and asks for confirmation.
+If `--architecture`, `--os`, or `--media-type` is omitted, the command
+prompts with a default value.
+
+`--annotation` values are written to the image config's `config.Labels`.
+These labels are part of the config content and affect its digest.
+They also appear in this command's JSON output as `annotations`, but are
+not retained as annotations on the config descriptor in the manifest.
 
 #### Options
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Root directory of an initialised OCI Image Layout |
-| `--architecture` | | string | `amd64` | Target CPU architecture (proposed as default; confirmed interactively if not given) |
-| `--os` | | string | `linux` | Target operating system (proposed as default; confirmed interactively if not given) |
-| `--media-type` | | string | `application/vnd.oci.image.config.v1+json` | Config media type; proposed as default and confirmed interactively if not given |
-| `--annotation` | | key=value (multiple) | `None` | Annotation to add to the config descriptor |
+| `--architecture` | | string | `amd64` | Target CPU architecture; prompted with this default if not given |
+| `--os` | | string | `linux` | Target operating system; prompted with this default if not given |
+| `--media-type` | | string | `application/vnd.oci.image.config.v1+json` | Config media type; prompted with this default if not given |
+| `--annotation` | | key=value (multiple) | `None` | Label to add to `config.Labels`; may be specified multiple times |
 | `--json` | | flag | `false` | Output JSON |
 
 #### Interactive Prompting
@@ -570,41 +528,46 @@ OS [linux]:
 If `--media-type` is not supplied:
 
 ```
-Config media type [application/vnd.oci.image.config.v1+json]:
+Media type [application/vnd.oci.image.config.v1+json]:
 ```
 
 #### Behaviour
 
 Require staged layers. Resolve architecture, operating system, and media type
 from the supplied options or interactive prompts, then generate and store
-the config. Print its descriptor and exit 0 on success;
-errors print a message and exit 1.
+the config. Print its digest and size and exit 0 on success;
+command errors print a message and exit 1.
 
 #### Output (plain text)
 
 ```
-Generated config:
-  digest: sha256:abc123...
-    size: 234
-    type: application/vnd.oci.image.config.v1+json
+Generated config sha256:bc302886a2dea1947e3998c259595eec152860f4e3bdf7840cf9972c546c3f1b (403 bytes)
 ```
 
 #### Output (`--json`)
 
+For the same config generated with `--annotation k=v --json`:
+
 ```json
 {
-  "digest": "sha256:abc123...",
-  "size": 234,
-  "media_type": "application/vnd.oci.image.config.v1+json"
+  "digest": "sha256:bc302886a2dea1947e3998c259595eec152860f4e3bdf7840cf9972c546c3f1b",
+  "size": 403,
+  "media_type": "application/vnd.oci.image.config.v1+json",
+  "annotations": {
+    "k": "v"
+  }
 }
 ```
+
+`annotations` is omitted when empty.
 
 #### Exit Codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Config generated and staged |
-| 1 | No layers staged, layout not initialised, or I/O error |
+| 1 | No layers staged, existing path not initialised, malformed annotation, or I/O error |
+| 2 | Argument/option error, including a nonexistent `--path` |
 
 #### Examples
 
@@ -632,8 +595,9 @@ Reads the config descriptor and layer descriptors from the staging file,
 builds a manifest JSON — including any `--annotation` values — writes it to
 the blob store, and appends its descriptor to `index.json`.
 
-If `--ref-name` or `--annotation` are not provided, the command prompts for
-values (user may leave them blank to skip). To add or update manifest
+If `--ref-name` or `--media-type` is omitted, the command prompts for that
+value. The reference name may be left blank. Manifest annotations are
+supplied through `--annotation`, not an interactive prompt. To add or update
 annotations after generation, use `layout annotate manifest`.
 
 #### Options
@@ -642,71 +606,47 @@ annotations after generation, use `layout annotate manifest`.
 |--------|-------|------|---------|-------------|
 | `--path` | `-p` | path | required | Root directory of an initialised OCI Image Layout |
 | `--ref-name` | | string | `None` | Human-readable reference name (e.g. `latest`, `v1.2.3`); prompted if not given |
-| `--media-type` | | string | `application/vnd.oci.image.manifest.v1+json` | Manifest media type; proposed as default and confirmed interactively if not given |
+| `--media-type` | | string | `application/vnd.oci.image.manifest.v1+json` | Manifest media type; prompted with this default if not given |
 | `--annotation` | | key=value (multiple) | `None` | Annotations embedded in the manifest JSON |
 | `--json` | | flag | `false` | Output JSON |
 
 #### Interactive Prompting
 
-If `--ref-name` is not supplied:
+If `--ref-name` is not supplied, the prompt label is
+`Reference name (blank for none)`; press Enter to omit the name.
 
-```
-Reference name (e.g. latest) [skip]:
-```
+If `--media-type` is not supplied, the prompt label is `Media type`,
+with `application/vnd.oci.image.manifest.v1+json` as the default.
 
-If `--media-type` is not supplied:
-
-```
-Manifest media type [application/vnd.oci.image.manifest.v1+json]:
-```
-
-If `--annotation` is not supplied:
-
-```
-Add manifest annotations? [y/N]:
-```
-
-If the user enters `y`, they are prompted for `key=value` pairs one at a
-time; an empty line finishes input.
+There is no annotation prompt; supply annotations with `--annotation`.
 
 #### Behaviour
 
 Require staged layers and a generated config; run `layout generate config`
-first if the config is missing. Resolve the reference name, media type,
-and annotations, then generate and register the manifest.
-Print its descriptor and exit 0 on success;
-errors print a message and exit 1.
+first if the config is missing. Resolve the reference name and media type
+from options or prompts, then generate and register the manifest with
+annotations supplied through `--annotation`.
+Print its digest and size, including the reference name when set, and exit 0
+on success; command errors print a message and exit 1.
 
 #### Output (plain text)
 
 ```
-Generated manifest:
-      digest: sha256:def456...
-        size: 742
-  media-type: application/vnd.oci.image.manifest.v1+json
-    ref-name: latest
+Generated manifest [latest] sha256:1aece4c8f4999962b0f513934d2e0017403703e1820b4b07696fc86d8dcc374b (910 bytes)
 ```
 
 #### Output (`--json`)
 
-```json
-{
-  "digest": "sha256:def456...",
-  "size": 742,
-  "media_type": "application/vnd.oci.image.manifest.v1+json",
-  "ref_name": "latest",
-  "annotations": {
-    "org.opencontainers.image.ref.name": "latest"
-  }
-}
-```
+A JSON object containing `digest`, `size`, and `media_type`, plus
+`ref_name` when set and `annotations` when nonempty.
 
 #### Exit Codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Manifest generated and registered in `index.json` |
-| 1 | Config not yet generated, layout not initialised, or I/O error |
+| 1 | Config not yet generated, existing path not initialised, malformed annotation, or I/O error |
+| 2 | Argument/option error, including a nonexistent `--path` |
 
 #### Examples
 
@@ -732,10 +672,11 @@ staging file, replacing the old blob and descriptor with a freshly generated one
 
 Re-generate the OCI Image Config with updated parameters.
 
-Useful when you want to change the architecture, OS, or labels after an initial
-`generate config` call, without re-starting the pipeline. The staging file is
-updated with the new config descriptor. If a manifest has already been generated,
-a warning is printed advising you to re-run `layout generate manifest`.
+Useful when you want to change the architecture, OS, or `config.Labels` after
+an initial `generate config` call, without re-starting the pipeline.
+Changes to config content affect its digest and update the staged descriptor.
+If an existing manifest references the old config digest, a warning is printed
+on stderr.
 
 **Only available after `layout generate config` has been called.**
 
@@ -746,48 +687,49 @@ a warning is printed advising you to re-run `layout generate manifest`.
 | `--path` | `-p` | path | required | Root directory of an initialised OCI Image Layout |
 | `--architecture` | | string | *(keep existing)* | New target CPU architecture; omit to keep current value |
 | `--os` | | string | *(keep existing)* | New target OS; omit to keep current value |
-| `--annotation` | | key=value | `None` | Annotation to merge into `config.Labels`; may be specified multiple times |
-| `--replace-annotations` | | flag | `False` | Replace all existing `config.Labels` with the `--annotation` values |
+| `--annotation` | | key=value | `None` | Label to merge into `config.Labels`; may be specified multiple times |
+| `--replace-annotations` | | flag | `False` | Replace all existing `config.Labels` with the supplied `--annotation` values |
 | `--json` | | flag | `false` | Output JSON |
 
 #### Behaviour
 
-Require a previously generated config. Update only explicitly supplied fields,
-store the new config blob, remove the old blob, and replace the staged config
-descriptor. If a manifest has already been generated, warn that
-`layout generate manifest` must be run again to reference the updated config.
-Print the updated descriptor and exit 0 on success;
-errors print a message and exit 1.
+Require a previously generated config. Update only explicitly supplied fields.
+When content changes, store the new config blob, remove the old blob, and
+replace the staged config descriptor. If an existing manifest references the
+old config digest, warn that it is stale; regenerate the manifest to reference
+the updated config. Print the config digest and size and exit 0 on success;
+command errors print a message and exit 1.
 
 #### Output (plain text)
 
 ```
-Updated config:
-  digest: sha256:newcfg...
-    size: 241
-    type: application/vnd.oci.image.config.v1+json
+Updated config sha256:bf5d6744ff6f40184b19080554c38b56339d491456a425872c9c1f7f52452a46 (411 bytes)
+```
 
-Warning: a manifest has already been generated. Re-run 'layout generate manifest'
-to reference the updated config.
+When the manifest is stale, the command also writes this warning to stderr:
+
+```
+Warning: manifest exists and references the old config digest.
 ```
 
 #### Output (`--json`)
 
-```json
-{
-  "digest": "sha256:newcfg...",
-  "size": 241,
-  "media_type": "application/vnd.oci.image.config.v1+json",
-  "warning": "manifest already generated; re-run 'layout generate manifest'"
-}
+A JSON object containing `digest` and `size`. When the manifest is stale,
+it also includes `warning` with this exact value:
+
 ```
+Manifest exists and references the old config digest; regenerate or update it.
+```
+
+There is no `media_type` field.
 
 #### Exit Codes
 
 | Code | Meaning |
 |------|---------|
-| 0 | Config updated in staging file |
-| 1 | Config not yet generated, layout not initialised, or I/O error |
+| 0 | Config updated in staging file, possibly with a manifest-staleness warning |
+| 1 | Config not yet generated, existing path not initialised, malformed annotation, or I/O error |
+| 2 | Argument/option error, including a nonexistent `--path` |
 
 #### Examples
 
@@ -830,39 +772,64 @@ pipeline.
 #### Behaviour
 
 Print the staging state and exit 0 on success.
-If the layout or staging file cannot be read, print the error message and exit 1.
+If the existing layout or staging file cannot be read, print the error message
+and exit 1. A nonexistent `--path` is rejected during option parsing with exit 2.
 
 #### Output (plain text)
 
 ```
-Staging state for /path/to/layout:
-
-  Layers (2):
-    [0] sha256:e3b0c44... (1048576 bytes, application/vnd.oci.image.layer.v1.tar+gzip)
-    [1] sha256:f5cd3d4... ( 524288 bytes, application/vnd.oci.image.layer.v1.tar+gzip)
-
-  Config:
-    sha256:abc123... (234 bytes, application/vnd.oci.image.config.v1+json)
-
-  Manifest:
-    sha256:def456... (742 bytes, application/vnd.oci.image.manifest.v1+json)
+Layers staged: 4
+  [0] sha256:f11983b5ea3b5ef99245c861b7b8c44fa92b2c413f5891fa06aef289925fc73f (121 bytes) application/vnd.oci.image.layer.v1.tar+gzip
+  [1] sha256:6b199e879a3213ecaddfc060924589b228f1d4f53896be8de211d864adc15fea (121 bytes) application/vnd.oci.image.layer.v1.tar+gzip
+  [2] sha256:960b5940c8f880930aa8af744f2409cd4250fdc020c6a2ea7401fcf6b114f0f2 (103 bytes) application/vnd.oci.image.layer.v1.tar+zstd
+  [3] sha256:d96912cae540a75b4520f1029005dc3c119d84356eb4aae5f41cb8ad5c3657bc (21 bytes) application/vnd.oci.image.layer.v1.tar+gzip
+Config:   set -> sha256:bc302886a2dea1947e3998c259595eec152860f4e3bdf7840cf9972c546c3f1b
+Manifest: not set
 ```
 
-If config or manifest have not been generated yet, those fields show `(not yet generated)`.
+Config and manifest fields show `not set` when absent, or `set -> <digest>` when set.
 
 #### Output (`--json`)
 
-The raw contents of `.regshape-stage.json`:
+The staging state as JSON:
 
 ```json
 {
   "schema_version": 1,
   "layers": [
-    {"digest": "sha256:e3b0c44...", "size": 1048576, "media_type": "application/vnd.oci.image.layer.v1.tar+gzip"},
-    {"digest": "sha256:f5cd3d4...", "size": 524288,  "media_type": "application/vnd.oci.image.layer.v1.tar+gzip"}
+    {
+      "digest": "sha256:f11983b5ea3b5ef99245c861b7b8c44fa92b2c413f5891fa06aef289925fc73f",
+      "size": 121,
+      "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "annotations": {
+        "a": "b"
+      }
+    },
+    {
+      "digest": "sha256:6b199e879a3213ecaddfc060924589b228f1d4f53896be8de211d864adc15fea",
+      "size": 121,
+      "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "annotations": {}
+    },
+    {
+      "digest": "sha256:960b5940c8f880930aa8af744f2409cd4250fdc020c6a2ea7401fcf6b114f0f2",
+      "size": 103,
+      "media_type": "application/vnd.oci.image.layer.v1.tar+zstd",
+      "annotations": {}
+    },
+    {
+      "digest": "sha256:d96912cae540a75b4520f1029005dc3c119d84356eb4aae5f41cb8ad5c3657bc",
+      "size": 21,
+      "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "annotations": {}
+    }
   ],
-  "config":   {"digest": "sha256:abc123...", "size": 234, "media_type": "application/vnd.oci.image.config.v1+json"},
-  "manifest": {"digest": "sha256:def456...", "size": 742, "media_type": "application/vnd.oci.image.manifest.v1+json"}
+  "config": {
+    "digest": "sha256:bc302886a2dea1947e3998c259595eec152860f4e3bdf7840cf9972c546c3f1b",
+    "size": 403,
+    "media_type": "application/vnd.oci.image.config.v1+json"
+  },
+  "manifest": null
 }
 ```
 
@@ -871,7 +838,8 @@ The raw contents of `.regshape-stage.json`:
 | Code | Meaning |
 |------|---------|
 | 0 | Status printed |
-| 1 | Layout not found or staging file missing/malformed |
+| 1 | Existing path is not initialised or staging file missing/malformed |
+| 2 | Argument/option error, including a nonexistent `--path` |
 
 #### Examples
 
@@ -917,24 +885,7 @@ color and is not suppressed by `NO_COLOR` or telemetry verbosity zero.
 
 #### Output
 
-Pretty-printed `index.json`:
-
-```json
-{
-  "schemaVersion": 2,
-  "mediaType": "application/vnd.oci.image.index.v1+json",
-  "manifests": [
-    {
-      "mediaType": "application/vnd.oci.image.manifest.v1+json",
-      "digest": "sha256:def456...",
-      "size": 742,
-      "annotations": {
-        "org.opencontainers.image.ref.name": "latest"
-      }
-    }
-  ]
-}
-```
+The layout's top-level `index.json` as pretty-printed JSON on stdout.
 
 #### Exit Codes
 
@@ -1040,13 +991,10 @@ separately; progress itself requires neither reports nor telemetry.
 
 Success:
 ```
-Layout at /path/to/layout is valid.
+Layout at ./l is valid.
 ```
 
-Failure (example):
-```
-Error: blob sha256:deadbeef... referenced by index.json does not exist
-```
+Validation failures are reported on stderr with path context and exit 1.
 
 #### Exit Codes
 
@@ -1054,7 +1002,7 @@ Error: blob sha256:deadbeef... referenced by index.json does not exist
 |------|---------|
 | 0 | Selected validation mode succeeded; only recursive mode establishes full closure integrity |
 | 1 | Validation, archive, budget, or filesystem failure |
-| 2 | Invalid command usage, including limits without `--recursive` |
+| 2 | Invalid command usage, including a nonexistent `--path` or limits without `--recursive` |
 
 #### Examples
 
@@ -1081,8 +1029,6 @@ regshape layout add layer \
   --file ./rootfs.tar \
   --compress-format gzip \
   --annotation com.example.layer.role=base
-# → "Input file is not compressed. Compressing with gzip..."
-# → "Accept media type application/vnd.oci.image.layer.v1.tar+gzip? [Y/n]:" → Y
 
 # 3. Add a second layer (already gzip — used as-is)
 regshape layout add layer \
@@ -1131,18 +1077,15 @@ regshape layout validate --path ./my-image
 
 ## Error Messages
 
+Recorded examples; paths, values, and indices reflect those commands.
+
 | Scenario | Message |
 |----------|---------|
-| `--path` already initialised | `Error: <path> is already an OCI Image Layout` |
-| `--path` not an initialised layout | `Error: <path> is not an OCI Image Layout (missing oci-layout file)` |
-| `--file` not found | `Error: File not found: <path>` |
-| Unknown extension, no `--media-type` given | `Error: cannot infer media type for '<ext>'; use --media-type` |
-| Compression error | `Error: failed to compress <path>: <reason>` |
-| Layer index out of range | `Error: layer index <N> out of range (staged layers: <count>)` |
-| No layers staged | `Error: no layers have been staged; run 'layout add layer' first` |
-| Config not yet generated | `Error: config not generated; run 'layout generate config' first` |
-| Manifest not yet generated | `Error: manifest not generated; run 'layout generate manifest' first` |
-| `index.json` malformed | `Error: index.json at <path> is not a valid OCI Image Index` |
-| Blob digest mismatch | `Error: digest mismatch for <digest>: expected <expected>, got <actual>` |
-| Missing blob during validate | `Error: blob <digest> referenced by <manifest-digest> does not exist` |
-
+| `--path` already initialised (exit 1) | `Error [./l]: l is already an OCI Image Layout : oci-layout file already exists` |
+| Existing `--path` not initialised (exit 1) | `Error [./d]: d is not an OCI Image Layout : missing oci-layout file` |
+| Nonexistent `--path` (exit 2) | `Error: Invalid value for '--path' / '-p': Path './nolayout' does not exist.` |
+| Nonexistent `--file` (exit 2) | `Error: Invalid value for '--file' / '-f': Path 'nope.tar' does not exist.` |
+| Unsupported compression choice (exit 2) | `Error: Invalid value for '--compress-format': 'bzip2' is not one of 'gzip', 'zstd'.` |
+| Malformed annotation (exit 1) | `Error [./l]: Expected KEY=VALUE, got 'broken'` |
+| Layer index out of range (exit 1) | `Error [./l]: Layer index 9 is out of range : staged layer count: 4` |
+| Config not yet generated (exit 1) | `Error [./l]: Config not yet generated : run generate_config first` |

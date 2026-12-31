@@ -48,15 +48,16 @@ Accepted by `tag list` and `tag delete`.
 ## Artifact Reference Format
 
 Both subcommands prefer `--artifact` / `-a` using the existing reference syntax
-with the registry always embedded. This page documents the unreleased 0.2
-interface; check installed command help before using it with older packages.
+with the registry always embedded.
+
+This page documents RegShape 0.2. Check installed command help before using it
+with older packages.
 
 Legacy `--image-ref` / `-i` remains supported, with the help/documentation
 notice **Deprecated in 0.2; use --artifact / -a. Retained for compatibility.**
 There is no runtime warning or scheduled removal. Older spellings remain
 valid; examples below prefer the new option. Identical repeats select one target; different values fail with usage
 exit 2 before credentials or network access. See the
-[artifact options](artifact-options.md) and
 [migration guide](../../docs/guides/artifact-options.md).
 
 | Subcommand | Accepted formats | Notes |

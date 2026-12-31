@@ -53,20 +53,21 @@ The `GET /v2/` endpoint is the OCI Distribution Spec API version check. A `200 O
 |--------|---------------|--------|
 | `200` | Registry reachable and authenticated | Reachable result; exit code 0 |
 | `401` | Authentication required or failed | Reachable result with a login hint; exit code 0 |
-| `403` | Authentication required or denied | Raw HTTP response is an error; exit code 1 |
+| `403` | Registry returns HTTP 403 | Error; exit code 1 |
 | Other 4xx/5xx | Registry responded but endpoint unsupported | Error; exit code 1 |
 | Connection error / timeout | Registry unreachable | Error; exit code 1 |
 
-Transport authentication errors are reported as reachable with a login hint
-and exit code 0, even when their diagnostic mentions a token-server HTTP 403.
+Authentication failures shown with the login hint below are reported as
+reachable and exit 0, including when the diagnostic mentions a token-server
+HTTP 403. An HTTP 403 response from the registry instead prints an error and
+exits 1.
 Local credential-construction failures exit 1 and are not reported as
 reachable, authentication-required results.
 
 ### Latency Measurement
 
-Round-trip latency is reported in milliseconds. Transport authentication
-errors provide no response metadata: status, API version, and latency are
-unknown. No status code is inferred from the error text.
+Latency is reported in milliseconds for successful (HTTP 200) pings only;
+text output rounds to whole milliseconds.
 
 ## Examples
 
@@ -93,7 +94,7 @@ Registry ghcr.io is reachable
   Latency:     42ms
 ```
 
-Failure (non-200 response):
+Failure (HTTP 503):
 
 ```
 Error: Registry ghcr.io is not reachable: HTTP 503
@@ -105,14 +106,14 @@ Failure (connection error):
 Error: Registry ghcr.io is not reachable: Connection refused
 ```
 
-HTTP 401 or transport authentication error (exit code 0):
+HTTP 401 or authentication failure with a login hint (exit code 0):
 
 ```
 Registry ghcr.io is reachable
   Note: Registry requires authentication. Run 'regshape auth login' to configure credentials.
 ```
 
-Raw HTTP 403 response (exit code 1):
+Registry returns HTTP 403 (exit code 1):
 
 ```
 Error: Registry ghcr.io is not reachable: HTTP 403
@@ -155,21 +156,20 @@ HTTP 401 authentication required:
 }
 ```
 
-Authentication JSON keeps API version and latency null and omits the HTTP
-status. JSON output does not include an `auth_required` field.
+Authentication JSON sets `api_version` and `latency_ms` to null and omits
+`status_code`.
 
-A raw HTTP 403 response instead retains the failure schema with
-`"reachable": false` and `"error": "HTTP 403"` (exit code 1). A transport
-authentication error retains the auth schema and exit code 0 even if its
-diagnostic mentions a token-server 403; no registry status is guessed from
-that text.
+An HTTP 403 response from the registry prints the failure JSON with
+`"reachable": false` and `"error": "HTTP 403"` and exits 1. The login-hint
+outcome described above prints the authentication JSON and exits 0, even if
+the diagnostic mentions a token-server HTTP 403.
 
 ## Exit Codes
 
 | Code | Meaning |
 |------|---------|
-| 0 | HTTP 200, HTTP 401 or a transport authentication error with the login hint |
-| 1 | Raw HTTP 403, other unsuccessful HTTP response, transport error, or local credential-construction failure |
+| 0 | HTTP 200, HTTP 401 or an authentication failure shown with the login hint |
+| 1 | Registry HTTP 403, other unsuccessful HTTP response, network/request error, or local credential-construction failure |
 | 2 | Usage error, including a missing required `--registry` |
 
 ## Error Messages
@@ -179,6 +179,7 @@ that text.
 | Connection refused | `Error: Registry <host> is not reachable: Connection refused` |
 | DNS resolution failed | `Error: Registry <host> is not reachable: Name resolution failed` |
 | Timeout | `Error: Registry <host> is not reachable: <original transport diagnostic>` |
-| HTTP 401 or transport authentication error | `Registry <host> is reachable` followed by the login hint above |
-| Raw HTTP 403 | `Error: Registry <host> is not reachable: HTTP 403` |
-| Other non-200 HTTP status | `Error: Registry <host> is not reachable: HTTP <code>` |
+| HTTP 401 or authentication failure with a login hint | `Registry <host> is reachable` followed by the login hint above |
+| Registry returns HTTP 403 | `Error: Registry <host> is not reachable: HTTP 403` |
+| Other unsuccessful HTTP status | `Error: Registry <host> is not reachable: HTTP <code>` |
+| Local credential-construction failure | `Error: Registry <host> is not reachable: <credential error detail>` |

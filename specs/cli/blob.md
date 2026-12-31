@@ -103,6 +103,22 @@ for direct library use and the explicit SDK-only conformance opt-out.
 
 ---
 
+## Diagnostic options
+
+All five blob subcommands accept the diagnostic options listed below.
+
+| Option | Description |
+|--------|-------------|
+| `--unsafe-urls` | Disable URL redaction in diagnostics, including logs; **can print live credentials and signed access tokens** |
+| `--telemetry-verbosity` (`-tv`) | Telemetry level: `0` off, `1` normal, `2` verbose |
+| `--telemetry-format` | Select `text` or `json` telemetry output |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request/response headers for each Hypertext Transfer Protocol (HTTP) call |
+| `--time-scenarios` | Print execution time for multi-step workflows |
+| `--time-methods` | Print execution time for individual method calls |
+
+---
+
 ## Subcommands
 
 ### `blob head`
@@ -209,9 +225,9 @@ size and a strong ETag; blobs below four range sizes use full receipt.
 Downloaded ranges are hashed in byte order. Verify-only does not save a whole
 blob. Capability limitations select an explicit one-time full-stream fallback.
 Malformed ranges, wrong lengths and digest failures fail. If an established
-ETag changes, the old attempt stops before output, digest verification and
-progress are reset for one fresh full GET. The original size and digest
-requirements still apply.
+ETag changes, RegShape stops the old attempt, resets the output, digest
+computation and progress, and verifies one fresh full GET against the original
+size and digest.
 
 `--sequential` conflicts with explicitly supplied `--concurrency` or
 `--ranges-per-blob`, even if their values match defaults. `--legacy-transport`
@@ -246,9 +262,10 @@ scratch. Finite socket-inactivity timeouts do not bound cancellation-to-join
 latency for a trickling peer; cleanup waits for workers to stop.
 
 The command emits any changed-ETag warning only after cleanup and the flushed
-JSON result. Failure warnings do not claim verification. Output-write failures
-preserve the original error; formatted errors or warnings are not retried on
-the failed stream.
+JSON result. Failure warnings do not claim verification. If writing progress or
+warnings to stderr fails, the original error is raised and no formatted error
+or warning is written to that stream; `--output` write failures are reported as
+normal errors (exit `1`).
 Warnings use plain stderr at normal verbosity, including `--no-progress`,
 nonterminal stderr and non-empty `NO_COLOR`. A successful warning asserts a
 verified full fallback; a failure warning says the operation did not complete.
@@ -299,9 +316,9 @@ regshape blob get --artifact "$REPO@$DIGEST" --legacy-transport
 
 #### Output Format
 
-The fields are unchanged; pooled receipt reports verified digest and consumed
-entity size, while legacy retains header-derived metadata. The digest below is
-abbreviated for display, not a valid input.
+Pooled receipt reports verified digest and consumed entity size, while legacy
+reports header-derived metadata. The digest below is abbreviated for display,
+not a valid input.
 
 ```json
 {
@@ -388,8 +405,6 @@ protocol (POST + N×PATCH + PUT), which is suitable for large blobs.
 
 Both modes verify the confirmed digest returned by the registry against
 the reference digest before reporting success.
-Use `--chunked` for pipe-backed or virtual files. Unverified file-size estimates
-are treated as unknown; genuinely empty regular files retain a known zero total.
 
 #### Options
 
@@ -438,12 +453,13 @@ are treated as unknown; genuinely empty regular files retain a known zero total.
 | Code | Condition |
 |------|-----------|
 | `0` | Blob uploaded successfully; confirmed digest matches |
-| `1` | File not found or not readable |
+| `1` | File-open error after path validation (for example, a directory) |
 | `1` | Confirmed digest does not match the reference digest |
 | `1` | Upload session not found (chunked: session expired mid-upload) |
 | `1` | Authentication error |
 | `1` | Any other error |
 | `2` | Missing, incomplete or mixed blob target, or an invalid or conflicting `--artifact` |
+| `2` | Missing or unreadable `--file` path |
 | `2` | `--max-offset-recoveries` outside `0`–`100`, or given (even as `3`) without `--chunked` |
 | `2` | `--final-chunk-in-put` or `--no-final-chunk-in-put` given without `--chunked` |
 
@@ -477,10 +493,9 @@ regshape blob upload \
 #### Output Format
 
 `size` is the logical payload bytes actually uploaded, excluding retry traffic,
-not a post-upload file stat. `location` now preserves the registry's final
+not a post-upload file stat. `location` preserves the registry's final
 `Location` header verbatim, including absolute URLs and query strings; only an
-absent/empty header uses the canonical path shown below. The JSON keys are
-unchanged.
+absent/empty header uses the canonical path shown below.
 
 ```json
 {
@@ -494,7 +509,8 @@ unchanged.
 
 | Condition | Message |
 |-----------|---------|
-| File not found | `Error [<reference>]: File not found: ./layer.tar.gz` |
+| Missing or unreadable `--file` path | Usage error (exit `2`), for example `Error: Invalid value for '--file' / '-f': Path './layer.tar.gz' does not exist.` |
+| File-open error after path validation | `Error [d]: [Errno 21] Is a directory: 'd'` (exit `1`) |
 | Digest mismatch | `Error [<reference>]: Digest mismatch: expected sha256:abc123, registry confirmed sha256:def456` |
 | Session not found | `Error [<reference>]: Upload session not found: <session-id>` |
 | Invalid digest | `Error [<reference>]: Invalid upload: <registry detail>` |
@@ -552,9 +568,9 @@ regshape blob mount \
 
 #### Output Format
 
-`location` now preserves the mount response's `Location` header verbatim, with
+`location` preserves the mount response's `Location` header verbatim, with
 the canonical path below only as an absent/empty-header fallback. Mount JSON
-retains `digest`, `status` and `location`; no content size is invented or queried.
+contains `digest`, `status` and `location`; no content size is invented or queried.
 
 ```json
 {
@@ -583,7 +599,7 @@ Known nonzero sizes show a percentage; unknown sizes show bytes without an
 invented total or estimated completion. Retries reset logical byte/rate tracking.
 Failed or cancelled transfers never receive a successful final label.
 
-Progress never enters stdout: the existing JSON result schema is unchanged.
+Progress never enters stdout; stdout contains the JSON result.
 Use `--no-progress` to disable the display without changing transfer protocols
 or validation. Noninteractive stderr and `--telemetry-format json` telemetry also
 disable animation and per-state progress lines. Text telemetry is coordinated
@@ -597,28 +613,19 @@ For examples and callback semantics, see the
 
 - Successful result data goes to **stdout** in JSON format; progress and
   enabled telemetry use their separate stderr destinations.
-- Operation errors go to **stderr** with an `Error [<reference>]: ` prefix, where `<reference>` is a diagnostic identifier.
-  Usage errors, including an invalid `--artifact`, start with `Error: ` and exit 2.
+- Formatted errors go to **stderr** with an `Error [<reference>]: ` prefix.
+  `<reference>` is the blob reference (`registry/repository@digest`) for
+  operation and credential failures, the local `--file` path for upload
+  file-open errors, or the rejected `--repo` value for repository errors.
+  Unsafe `--repo` input uses `Error [--repo]: ` without echoing the input.
+  Usage errors, including an invalid `--artifact` or a missing or unreadable
+  `--file` path, start with `Error: ` and exit 2.
 - Credential-construction failures exit `1` without emitting result JSON.
 - `get`, `upload` and `mount` additionally accept `--request-report` (off by
   default) to collect/print detailed request diagnostics. Reports use
   `--telemetry-format`; `--telemetry-verbosity 0` disables them even when requested.
-  Format/log settings do not enable reports. Normal results, progress,
-  warnings/errors and independent telemetry remain unchanged. See
+  Format/log settings do not enable reports. Enabling a request report does not
+  alter normal results, progress, warnings/errors or independent telemetry. See
   [report controls and migration](../../docs/cli/request-reports.md).
 - Blob commands do not expose `--dry-run`; `blob head` checks existence without
   downloading the body.
-
-## Diagnostic options
-
-All five blob subcommands accept the diagnostic options listed below.
-
-| Option | Description |
-|--------|-------------|
-| `--unsafe-urls` | Disable URL redaction in diagnostics, including logs; **can print live credentials and signed access tokens** |
-| `--telemetry-verbosity` (`-tv`) | Telemetry level: `0` off, `1` normal, `2` verbose |
-| `--telemetry-format` | Select `text` or `json` telemetry output |
-| `--metrics` | Display aggregate performance metrics |
-| `--debug-calls` | Print request/response headers for each Hypertext Transfer Protocol (HTTP) call |
-| `--time-scenarios` | Print execution time for multi-step workflows |
-| `--time-methods` | Print execution time for individual method calls |

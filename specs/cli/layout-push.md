@@ -162,14 +162,19 @@ HEAD or other network call. It does not claim that uploads were acknowledged or
 predict which blobs already exist:
 
 ```
-[dry-run] Layout ./my-image -> registry.io/myrepo/myimage
+[dry-run] Layout ./l -> localhost:1/demo
 
-[dry-run] Would upload blob sha256:aaa...bbb (1.0 MB)
-[dry-run] Would upload blob sha256:ccc...ddd (312 B)
-[dry-run] Would push manifest sha256:eee...fff as 'latest'
+[dry-run] Would upload blob sha256:f11983b5ea3b (121 B)
+[dry-run] Would upload blob sha256:6b199e879a32 (121 B)
+[dry-run] Would upload blob sha256:960b5940c8f8 (103 B)
+[dry-run] Would upload blob sha256:d96912cae540 (21 B)
+[dry-run] Would upload blob sha256:bf5d6744ff6f (411 B)
+[dry-run] Would push manifest sha256:04fd1c9d2b6a as 'latest'
 ```
 
-Digests and sizes are formatted the same way as in the normal push output.
+Dry-run shortens `sha256` digests to `sha256:` plus 12 hexadecimal characters,
+without an ellipsis. Sizes use 1024-based scaling with `B`, `KB`, `MB`, or
+`GB` labels.
 
 With `--dry-run --json`, the exact top-level keys are `dry_run` (true),
 `layout_path` (string), `destination` (registry/repository string, without the
@@ -221,7 +226,14 @@ digests. For executable real-operation captures without a registry, use the
 [mock-safe workflow](../../docs/guides/artifact-pull.md#try-the-workflow-without-a-registry).
 `destination` is the registry/repository without a tag; each `reference` records
 the exact tag/digest publication. `manifests` also includes indexes and required
-aliases, in publication order.
+aliases, in publication order. Index entries have `blobs: []`.
+
+The `summary` fields are:
+
+- `manifests_pushed`: acknowledged manifest/index publications, including required tag aliases; this can exceed the number of top-level roots.
+- `blobs_uploaded`: unique blobs uploaded.
+- `blobs_skipped`: skipped blob occurrences, including repeated references across manifests.
+- `bytes_uploaded`: total bytes of unique uploaded blobs.
 
 ```json
 {
@@ -272,7 +284,7 @@ aliases, in publication order.
 |------|---------|
 | 0 | All planned document publications acknowledged, or local dry-run completed (not uploaded) |
 | 1 | Validation failure, authentication error, blob upload error, manifest push error, or I/O error |
-| 2 | Invalid command usage or destination syntax |
+| 2 | Invalid command usage or destination syntax, including a nonexistent `--path` |
 
 ---
 

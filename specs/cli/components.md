@@ -61,8 +61,6 @@ cap, scoped authentication and safe redirects. Scratch is bounded by concurrency
 times range size in addition to saved bytes and metadata. No other layers are
 acquired. See [policy and fallback details](../../docs/library/downloads.md).
 
-Root `--insecure`, `--verbose`, and `--log-file` precede `config`/`layer`.
-
 ## Diagnostic options
 
 Both `config get` and `layer get` accept:
@@ -77,9 +75,11 @@ Both `config get` and `layer get` accept:
 | `--time-scenarios` | Print execution time for multi-step workflows; off by default. |
 | `--time-methods` | Print execution time for individual method calls; off by default. |
 
-Keep logs separate from component output, including path/hard-link aliases.
-On Linux, ambiguous absent same-parent case-/Unicode-equivalent names fail
-closed; use names differing beyond case. Diagnostics can be sensitive.
+Root `--insecure`, `--verbose`, and `--log-file` precede `config`/`layer`.
+`--log-file` must not alias `--output` through an equivalent path or hard link.
+On Linux, two absent same-directory log/output names equivalent after Unicode
+normalization and case folding are rejected; choose names differing beyond case.
+Diagnostics can be sensitive.
 
 `--request-report` opts into detailed transfer diagnostics on stderr (off by
 default), independently of timing/debug/metrics. Neither `--json`,

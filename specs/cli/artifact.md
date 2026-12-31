@@ -2,13 +2,12 @@
 
 <!-- doc-type: reference -->
 
-<a id="cli-artifact-pull"></a>
-
 The command-line interface (CLI) inspects artifact metadata and downloads a
-complete Open Container Initiative (OCI) graph. This reference describes
-unreleased 0.2 development builds; do not assume published 0.1.1 contains these
-commands. For the procedure, storage prerequisites, captured progress, and
-recovery, use the [complete-artifact guide](../../docs/guides/artifact-pull.md).
+complete Open Container Initiative (OCI) graph or one explicitly selected image.
+This reference describes unreleased 0.2 development builds; do not assume
+published 0.1.1 contains these commands. For the procedure, storage prerequisites,
+captured progress, and recovery, use the
+[complete-artifact guide](../../docs/guides/artifact-pull.md).
 
 **Native publication supports Linux/macOS on compatible filesystems only.
 Windows is unsupported and fails closed.** Private storage requires the
@@ -74,7 +73,11 @@ request collection/output on stderr (off by default). Format/log settings do not
 enable it, and verbosity zero overrides it.
 See [report controls and migration](../../docs/cli/request-reports.md).
 
-## Usage and options
+<a id="cli-artifact-pull"></a>
+
+## `artifact pull`
+
+### Usage and options
 
 ```text
 regshape artifact pull --artifact REGISTRY/REPOSITORY:TAG --output NEW_PATH [OPTIONS]
@@ -116,8 +119,8 @@ payload extraction, or resume is performed.
 | `--scratch-dir` | Private artifact staging | Existing caller-trusted root for private bounded range scratch |
 | `--help` | — | Installed command help |
 
-All byte/object/depth limit options require positive integers. Library-only budgets
-are listed in [artifact limits](../operations/artifacts.md#limits). The six shared
+All byte/object/depth limit options require positive integers. For library-only
+budgets, see the [library reference](../../docs/library/README.md). The six shared
 options `--max-manifest-bytes`, `--max-objects`, `--max-depth`,
 `--max-total-bytes`, `--max-archive-bytes` and `--max-archive-input-bytes`
 also apply to [recursive validation](layout.md#layout-validate) and
@@ -238,18 +241,18 @@ matching the original size/digest succeeds. It resets the affected blob's
 accepted count/attempt after old jobs drain; received bytes remain cumulative.
 See [warning wording and recovery](../../docs/guides/parallel-downloads.md#an-etag-changed-check-the-final-outcome).
 
-## Completed output
+### Completed output
 
 Human output for an unselected pull contains exactly these fields in this order:
 `Downloaded complete artifact.`, `Source`, `Resolved`, `Output`, `Format`,
-`Objects`, `Shared references reused`. `Output` is absolute. The following
-example uses `<temporary-parent>` for the temporary parent directory:
+`Objects`, `Shared references reused`. `Output` is absolute; the path in the
+following example is illustrative:
 
 ```text
 Downloaded complete artifact.
 Source: registry.example/source:moving
 Resolved: registry.example/source@sha256:43ba918cc708b178c6abafac3998bf336f1e5cfa270e29fb09ea26fb05c42352
-Output: <temporary-parent>/copy.tar.gz
+Output: /work/copy.tar.gz
 Format: oci-tar-gzip
 Objects: 3 indexes, 2 manifests, 2 blobs
 Shared references reused: 5
@@ -294,6 +297,6 @@ exit status rather than interpreting a partial record as success.
 ## Related surfaces
 
 - [How-to, directory/archive layouts, captured frames, mock-safe example](../../docs/guides/artifact-pull.md)
-- [Library signatures, observations, budgets, archive profile](../operations/artifacts.md)
+- [Library reference](../../docs/library/README.md)
 - [Layout validation](layout.md#layout-validate)
 - [Recursive push, destination tags, and partial outcomes](layout-push.md)

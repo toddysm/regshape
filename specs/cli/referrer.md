@@ -50,13 +50,15 @@ reference syntax with the registry always embedded. Tags are
 resolved to a digest with a manifest `HEAD` request before querying the referrers
 API. Digest references are used directly, with no manifest lookup.
 
-This page documents the unreleased 0.2 interface. Legacy `--image-ref` / `-i` remains supported
+This page documents RegShape 0.2. Check installed command help before using it
+with older packages.
+
+Legacy `--image-ref` / `-i` remains supported
 with the help/documentation notice **Deprecated in 0.2; use --artifact / -a.
 Retained for compatibility.** No runtime warning is emitted and no removal
 version is scheduled. Legacy spellings remain valid; examples below prefer the new option. Identical repeats
 select one target; differing values cause usage exit 2 before credential/network
 access. `--artifact-type` remains an independent filter. See the
-[artifact options](artifact-options.md) and
 [migration guide](../../docs/guides/artifact-options.md).
 
 | Subcommand | Accepted formats | Notes |
@@ -85,7 +87,7 @@ List referrers for the manifest identified by tag or digest in ARTIFACT.
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry and tag or digest; legacy aliases documented above |
 | `--artifact-type` | `-t` | string | none | Filter referrers to this artifact type (e.g., `application/vnd.example.sbom.v1`) |
 | `--all` | | flag | false | Follow pagination and return all referrers (default: single page only) |
-| `--json` | | flag | false | Output the full `ReferrerList` JSON object instead of one referrer per line |
+| `--json` | | flag | false | Output the full OCI Image Index JSON object instead of plain text |
 | `--output` | `-o` | path | stdout | Write output to this file instead of stdout |
 | `--help` | | flag | false | Show command help and exit |
 
@@ -109,11 +111,12 @@ List referrers for the manifest identified by tag or digest in ARTIFACT.
    server-side filtering (missing `OCI-Filters-Applied` header), results
    are filtered locally.
 6. If `--json` is set, print the full Image Index JSON object. Otherwise,
-   print one referrer per line in the format:
+   when referrers exist, print a table on stdout with `DIGEST`, `ARTIFACT TYPE`,
+   and `SIZE` headers. With `--output`, write one space-separated line per
+   referrer without headers:
    ```
    <digest> <artifactType> <size>
    ```
-   This tabular format is suitable for scripting with `awk`, `grep`, etc.
 7. If `--output` is given, write to that file instead of stdout.
 
 #### Exit Codes
@@ -155,9 +158,9 @@ regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... --json
 # Save referrer list to a file
 regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... -o referrers.txt
 
-# Combine with tools — count signatures
+# Count signatures (requires jq)
 regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... \
-    --artifact-type application/vnd.cncf.notary.signature | wc -l
+    --artifact-type application/vnd.cncf.notary.signature --json | jq '.manifests | length'
 ```
 
 ---
@@ -166,7 +169,10 @@ regshape referrer list -a acr.io/myrepo/myimage@sha256:abc123... \
 
 ### Plain text (default)
 
-One referrer per line with digest, artifact type, and size:
+When referrers exist, stdout displays a table with `DIGEST`, `ARTIFACT TYPE`,
+and `SIZE` headers, followed by one row per referrer.
+
+With `--output`, the file contains space-separated lines without headers:
 
 ```
 sha256:a1b2c3d4e5f6... application/vnd.example.sbom.v1 1234
@@ -209,4 +215,3 @@ Full OCI Image Index response:
 | Tag not found | `Error [<ref>]: Manifest not found: <registry>/<repo>:<tag>` | 1 |
 | Manifest not found | `Error [<ref>]: Manifest not found: <registry>/<repo>@<digest>` | 1 |
 | Connection error | `Error [<ref>]: <exception message>` | 1 |
-

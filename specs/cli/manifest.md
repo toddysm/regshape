@@ -124,6 +124,8 @@ No layers, descriptor URLs, subjects or reverse referrers are fetched.
 | `--max-total-bytes` | `67108864` examined metadata bytes |
 | `--max-objects`, `--max-depth` | `100000`, `64` |
 
+Also accepts the [diagnostic options](#diagnostic-options) and `--request-report`.
+
 All numeric limits require positive integers.
 
 Generic `--filter`/`--metadata` options are not accepted here; use
@@ -164,6 +166,8 @@ Manifest progress is available in unreleased 0.2 development builds; check insta
 | `--output` | `-o` | path | stdout | Write manifest (or extracted part) to this file instead of stdout; overwrites existing files, with no atomic rollback |
 | `--raw` | | flag | false | Skip model parsing; print decoded response text with the existing newline behavior (not byte-exact export) |
 | `--no-progress` | | flag | false | Disable interactive stderr progress without changing streamed consumption or telemetry |
+
+Also accepts the [diagnostic options](#diagnostic-options) and `--request-report`.
 
 #### Behavior
 
@@ -321,6 +325,8 @@ without downloading the manifest body.
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry (e.g., `registry/repo:tag`, `registry/repo@sha256:...`); legacy aliases documented above |
 | `--accept` | | string | all OCI+Docker types | Set a specific `Accept` header |
 
+Also accepts the [diagnostic options](#diagnostic-options).
+
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) to extract registry, repository, and tag or digest.
@@ -373,6 +379,8 @@ Return the OCI Descriptor for a given artifact reference as JSON.
 |---|---|---|---|---|
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry (e.g., `registry/repo:tag`, `registry/repo@sha256:...`); legacy aliases documented above |
 | `--accept` | | string | all OCI+Docker types | Set a specific `Accept` header |
+
+Also accepts the [diagnostic options](#diagnostic-options).
 
 #### Behavior
 
@@ -437,6 +445,8 @@ Push a manifest to the registry.
 | `--stdin` | | flag | false | Read manifest JSON from stdin (mutually exclusive with `--file`) |
 | `--content-type` | | string | inferred | Override the `Content-Type` header (useful for break mode testing) |
 
+Also accepts the [diagnostic options](#diagnostic-options) and `--request-report`.
+
 Exactly one of `--file` or `--stdin` must be given.
 The original file/stdin bytes are sent unchanged.
 
@@ -498,6 +508,8 @@ may disable either operation.
 |---|---|---|---|---|
 | `--artifact` | `-a` | string | required | Artifact reference with embedded registry; must be a digest reference (`registry/repo@sha256:...`); legacy aliases documented above |
 
+Also accepts the [diagnostic options](#diagnostic-options).
+
 #### Behavior
 
 1. Parse `--artifact` (or a legacy alias) — must contain a digest reference (`@sha256:...`).
@@ -549,4 +561,3 @@ returns HTTP 401, which the command surfaces as exit code 1.
 
 **Always run `regshape auth login` before using manifest commands against
 authenticated registries.**
-
