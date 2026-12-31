@@ -41,8 +41,15 @@
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
-    "node-html-parser": "^7.1.0",
+    "node-html-parser": "^9.0.23",
     "typescript": "^6.0.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0",
+      "domutils": "^4.1.0"
+    }
   }
 }

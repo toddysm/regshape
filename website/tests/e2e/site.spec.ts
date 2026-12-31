@@ -19,6 +19,7 @@ const examples: Array<{ name: string; path: string; section?: string }> = [
   { name: 'Home', path: sitePath('') },
   { name: 'Get started', path: sitePath('get-started') },
   { name: 'guide', path: sitePath('guides/artifact-pull'), section: 'Guides' },
+  { name: 'CLI page', path: sitePath('cli/manifest'), section: 'CLI' },
   { name: 'library page', path: sitePath('library/downloads'), section: 'Python library' },
 ];
 
@@ -176,7 +177,7 @@ test('an authored cross-page fragment link lands on its rendered heading', async
   await expect(heading).toBeInViewport();
 });
 
-for (const route of ['guides/artifact-pull', 'library/downloads']) {
+for (const route of ['guides/artifact-pull', 'cli/manifest', 'library/downloads']) {
   test(`${route} has working section-scoped previous and next links`, async ({ page }) => {
     const adjacent = neighbours(route);
     if (!adjacent.previous || !adjacent.next) {
@@ -253,9 +254,8 @@ test.describe('375px viewport without JavaScript', () => {
 
   for (const example of examples.filter((entry) => entry.section)) {
     test(`${example.section} menu opens and navigates using only the keyboard`, async ({ page }) => {
-      const route = example.path === sitePath('guides/artifact-pull')
-        ? 'guides/artifact-pull'
-        : 'library/downloads';
+      const route = listPages().find((entry) => sitePath(entry.path) === example.path)?.path;
+      if (!route) throw new Error(`Mobile fixture must be published: ${example.path}`);
       const next = neighbours(route).next;
       if (!next) throw new Error(`Mobile fixture must have a next page: ${route}`);
 

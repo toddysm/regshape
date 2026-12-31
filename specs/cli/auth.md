@@ -7,8 +7,7 @@
 The authentication command-line interface (CLI) manages credentials for
 Open Container Initiative (OCI) registries. `login` verifies credentials before
 persisting them; `logout` removes the requested exact key without contacting
-the registry. The library owns credential selection, verification and storage;
-the CLI handles input and presentation.
+the registry.
 
 This reference describes unreleased 0.2 development behavior. Check installed
 command help before using these examples with an older release.
@@ -27,9 +26,12 @@ Both auth subcommands emit plain text; they have no `--json` option.
 ## Usage
 
 ```
+regshape auth [OPTIONS] COMMAND [ARGS]...
 regshape auth login  [OPTIONS] --registry <registry>
 regshape auth logout [OPTIONS] --registry <registry>
 ```
+
+`--help` shows help for the group or either subcommand and exits.
 
 ## Subcommands
 
@@ -37,6 +39,20 @@ regshape auth logout [OPTIONS] --registry <registry>
 |------------|-------------|
 | `login`    | Authenticate against a registry and persist credentials |
 | `logout`   | Remove persisted credentials for a registry |
+
+## Diagnostic options
+
+Both `auth login` and `auth logout` accept these options.
+
+| Option | Description |
+|--------|-------------|
+| `--unsafe-urls` | Disable URL redaction in diagnostics, including logs; **can print live credentials and signed access tokens** |
+| `--telemetry-verbosity` (`-tv`) | Telemetry level: `0` off, `1` normal (default), `2` verbose |
+| `--telemetry-format` | Select `text` (default) or `json` telemetry; auth results are plain text |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request/response headers for each Hypertext Transfer Protocol (HTTP) call |
+| `--time-scenarios` | Print execution time for multi-step workflows |
+| `--time-methods` | Print execution time for individual method calls |
 
 ---
 
@@ -51,17 +67,11 @@ regshape auth logout [OPTIONS] --registry <registry>
 | `--password`        | `-p`  | string | none           | Explicit password or token; prefer stdin or hidden prompting |
 | `--password-stdin`  |       | flag   | false          | Read password from stdin instead of prompting |
 | `--docker-config`   |       | path   | none           | Alternate Docker config file path |
-| `--time-methods`    |       | flag   | false          | Print execution time for individual method calls |
-| `--time-scenarios`  |       | flag   | false          | Print execution time for multi-step workflows |
-| `--debug-calls`     |       | flag   | false          | Print request/response headers for each HTTP call |
-| `--telemetry-verbosity` | `-tv` | integer 0–2 | 1 | Telemetry verbosity; 0 disables telemetry |
-| `--telemetry-format` | | choice | text | Telemetry format: `text` or `json`; does not change auth result output |
-| `--metrics` | | flag | false | Display aggregate performance metrics |
 
 ### Behavior
 
 1. Reject simultaneous `--password` and `--password-stdin` with usage exit 2.
-2. Call library configuration preflight **before** prompts, stdin reads or
+2. Check credential configuration **before** prompts, stdin reads or
    credential lookup. For bare Hub hosts, default read and exact-write helpers
    must match; otherwise exit 1 with [recovery guidance](#helper-faults-and-recovery).
 3. Read `--password-stdin` if requested, trimming surrounding whitespace.
@@ -81,9 +91,7 @@ regshape auth logout [OPTIONS] --registry <registry>
    selects identity material (alone or alongside a pair), exit 1 **before
    prompting, verification or storage** instead of discarding it. A partial
    pair does not bypass this error; see [identity-token recovery](#identity-tokens-and-recovery).
-4. Delegate verification and persistence to
-   [`regshape.libs.auth.login`](../../docs/library/auth.md#login).
-   The library repeats preflight, then uses `RegistryClient` for `GET /v2/`,
+4. Repeat the configuration check, then verify credentials with `GET /v2/`,
    including the full authentication challenge/retry cycle. Only a final `200`
    succeeds.
 5. After successful verification, store only the exact requested key using its
@@ -92,8 +100,7 @@ regshape auth logout [OPTIONS] --registry <registry>
    encoding is not encryption. Complete explicit credentials do not bypass
    the configured persistence helper; if that executable is unavailable,
    storage fails without falling back to file storage.
-6. Print `Login succeeded.`. The CLI retains responsibility for input and
-   error rendering; it makes no HTTP requests itself.
+6. Print `Login succeeded.`.
 
 If only `https://index.docker.io/v1/` has credentials, `auth login -r docker.io`
 does not reuse or copy them and may prompt. Normal read commands do reuse them.
@@ -101,7 +108,7 @@ Complete explicit credentials skip resolution, **not** login's configuration
 preflight. Keep the configuration stable during login; no cross-process locking
 is provided. A final `/v2/` success does not prove repository pull/push scope.
 
-The helper `store` wrapper does **not check its exit status**. If the helper
+The credential helper's `store` exit status is **not checked**. If the helper
 launches and communication completes without an exception, login can print
 `Login succeeded.` even when the helper rejected the write. Confirm the intended
 native-store entry without revealing its secret and verify a later authenticated
@@ -163,12 +170,6 @@ Click's usage format and exit 2.
 |-------------------|-------|--------|----------|-------------|
 | `--registry`      | `-r`  | string | required | Registry hostname |
 | `--docker-config` |       | path   | none     | Alternate Docker config file path |
-| `--time-methods`  |       | flag   | false    | Print execution time for individual method calls |
-| `--time-scenarios`|       | flag   | false    | Print execution time for multi-step workflows |
-| `--debug-calls`   |       | flag   | false    | Print request/response headers for each HTTP call |
-| `--telemetry-verbosity` | `-tv` | integer 0–2 | 1 | Telemetry verbosity; 0 disables telemetry |
-| `--telemetry-format` | | choice | text | Telemetry format: `text` or `json`; does not change auth result output |
-| `--metrics` | | flag | false | Display aggregate performance metrics |
 
 ### Behavior
 
@@ -201,6 +202,7 @@ an existing Python client's in-memory snapshot.
 |------|---------|
 | 0    | Direct `auths` removal/no entry (including config load treated as empty), or helper invocation completed (helper exit status unchecked) |
 | 1    | A removal exception was reported; a nonzero helper exit alone is not detected |
+| 2    | Invalid command usage, including missing `--registry` |
 
 ### Examples
 
@@ -238,11 +240,11 @@ exact-key-only lookup; logout does not resolve credentials.
 | 3 | Docker config `auths` | Candidate-key order; for Hub, after helper misses or logged empty/incomplete successful results; other registries also fall back after logged ordinary helper `AuthError`, never an identity-material error |
 | 4 | Anonymous | Empty credential snapshot only when no supported material is found without a Hub helper fault or an identity-material error |
 
-Non-auth commands use the library's full `RegistryCredentials` snapshot;
-`auth login` uses the legacy pair projection, which rejects identity material.
-This adds no CLI flags or global authentication options. Partial explicit pairs
-are ignored rather than merged with stored material; source/key precedence is
-the same for passwords and identity tokens.
+Non-auth commands use the full credential snapshot; `auth login` accepts a
+username/password pair and rejects stored identity material. There is no CLI
+option for identity tokens and no global authentication option. Partial explicit
+pairs are ignored rather than merged with stored material; source/key precedence
+is the same for passwords and identity tokens.
 
 For **bare** `docker.io`, `index.docker.io` and `registry-1.docker.io`
 (ASCII case-insensitive), both ordinary and pooled transports contact
@@ -264,8 +266,8 @@ entry does not outrank an aliased helper.
 
 Explicit ports (`docker.io:443`, `docker.io:5000`), trailing dots, whitespace,
 paths, user information and lookalike hosts are not normalized into Hub aliases.
-Other authorities retain exact-key reads and existing logged ordinary helper-error
-fallback. Invalid identity material always propagates, including on non-Hub
+Other authorities use exact-key reads and logged ordinary helper-error fallback.
+Invalid identity material always propagates, including on non-Hub
 hosts. Credential aliases do not expand trusted authentication origins.
 
 The first existing configuration file wins: the auth command's `--docker-config`
@@ -286,12 +288,12 @@ does not automatically discover Podman's `auth.json` or honor
 
 If the selected file cannot be read or contains invalid JSON, the loader logs
 at debug level and treats it as no configuration; it does **not** retry the
-next file. Without explicit material, resolution returns an anonymous snapshot
-(`(None, None)` through the login resolver) and can proceed anonymously without
-a configuration error. No helper is
-selected, so the Hub helper-fault checks do not run. Logout also treats the
-failed load as empty configuration, returns `False` from `erase_credentials`,
-and prints `Not logged in to <registry>.` with exit 0 without invoking the
+next file. Without explicit material, non-auth commands can proceed anonymously
+without a configuration error. No helper is selected, so the Hub helper-fault
+checks do not run. Without a complete explicit pair, `auth login` finds no stored
+credentials and attempts to prompt (see step 3 of [auth login](#auth-login)).
+Logout also treats the failed load as empty configuration and prints
+`Not logged in to <registry>.` with exit 0 without invoking the
 intended helper. Its stored credentials can remain. Validate the selected
 file's JSON and readability privately before concluding that credentials are
 absent or removed.
@@ -325,14 +327,14 @@ to enter at a password prompt. See the library's
 for empty, malformed and conflicting declarations; helpers still outrank
 `auths`, and fields are never combined across keys or sources.
 
-The library handles Bearer challenges using a direct refresh-token POST and
-uses only the returned access token for registry requests. Ordinary requests
-(with or without middleware) and pooled downloads use the same selected
-identity; workers do not reread helpers. Non-auth commands never rewrite the
-store. Expiring access tokens can be renegotiated in the pooled path, but
-replacement refresh tokens are not stored. Without identity material, ordinary
-password authentication and the Azure Container Registry (ACR) all-zero-username
-refresh fallback remain unchanged.
+Identity-token authentication responds to Bearer challenges with a direct
+refresh-token POST and uses only the returned access token for registry requests.
+Ordinary requests and pooled downloads use the same selected identity throughout
+the command. Non-auth commands never rewrite the store. Expiring access tokens
+can be renegotiated during pooled downloads, but replacement refresh tokens are
+not stored. Without identity material, RegShape uses ordinary password
+authentication, including the Azure Container Registry (ACR) all-zero-username
+refresh fallback.
 
 A rejected or invalid identity token fails rather than falling back to a
 stored password or anonymous access, even for public content. Identity-only
@@ -430,7 +432,7 @@ do not bypass this guard. Fix the selected configuration, then retry the same
 operation. Do not delete the whole Docker config or unrelated credentials as
 a workaround.
 
-The new helper-read/preflight and identity-token errors omit credential values
+Helper-read/preflight and identity-token errors omit credential values
 and raw helper/token-response bodies; helper-read/preflight messages also omit
 helper suffixes. HTTP call diagnostics redact Authorization headers, and request
 reports contain authentication metadata rather than token payloads. Do not
@@ -443,4 +445,3 @@ complete configs, helper `get` output, token POST bodies or unreviewed logs.
 - [SDK authentication, signatures and lifecycle](../../docs/library/auth.md)
 - [SDK client setup](../../docs/library/README.md#client-setup)
 - [Manifest command and explicit artifact references](manifest.md#artifact-reference-format)
-- [Approved Docker Hub identity design](../auth/docker-hub-identity.md)

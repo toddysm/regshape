@@ -33,6 +33,10 @@ const versionText = docsVersion.released
           <p>Follow task-based instructions for {versionText}.</p>
         </li>
         <li>
+          <h3><a href={sitePath('cli')}>CLI</a></h3>
+          <p>Look up commands, options, output and exit codes for {versionText}.</p>
+        </li>
+        <li>
           <h3><a href={sitePath('library')}>Python library</a></h3>
           <p>Read the library overview and API documentation for {versionText}.</p>
         </li>
@@ -49,3 +53,15 @@ const versionText = docsVersion.released
     </p>
   </article>
 </PageLayout>
+
+<style>
+  .prose ul.route-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  @media (min-width: 48rem) {
+    .prose ul.route-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

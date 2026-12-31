@@ -1,0 +1,63 @@
+---
+/** Document root command options on the command-line section index. */
+---
+
+<h2 id="global-options">Global options</h2>
+<p>
+  Place global options before the command, for example
+  <code>regshape --insecure ping --registry localhost:5000</code>.
+</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Global options table">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Option</th>
+        <th scope="col">Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>--version</code></td>
+        <td>
+          Show the installed package version, build number, and release commit,
+          then exit. Unnumbered development builds show <code>dev</code>;
+          development or unknown builds report the commit as unavailable.
+        </td>
+      </tr>
+      <tr>
+        <td><code>--insecure</code></td>
+        <td>
+          Allow HTTP (Hypertext Transfer Protocol) connections without
+          TLS (Transport Layer Security).
+        </td>
+      </tr>
+      <tr>
+        <td><code>-v, --verbose</code></td>
+        <td>Accepted, but currently has no effect on output.</td>
+      </tr>
+      <tr>
+        <td><code>--break</code></td>
+        <td>
+          Accepted, but currently has no effect because
+          <a href="https://github.com/toddysm/regshape/issues/29">break mode is planned</a>.
+        </td>
+      </tr>
+      <tr>
+        <td><code>--break-rules PATH</code></td>
+        <td>
+          Accepted, but currently has no effect because
+          <a href="https://github.com/toddysm/regshape/issues/29">break mode is planned</a>.
+          The path must exist; otherwise the command fails with a usage error.
+        </td>
+      </tr>
+      <tr>
+        <td><code>--log-file PATH</code></td>
+        <td>Append request/response log output to the specified file.</td>
+      </tr>
+      <tr>
+        <td><code>--help</code></td>
+        <td>Show root command help and exit.</td>
+      </tr>
+    </tbody>
+  </table>
+</div>

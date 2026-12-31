@@ -2,11 +2,9 @@
 
 <!-- doc-type: reference -->
 
-Delivered command reference for **unreleased 0.2 development builds**. See the
+Command reference for **unreleased 0.2 development builds**. See the
 [workflow and recovery guide](../../docs/guides/artifact-components.md) and
-[SDK reference](../../docs/library/components.md). The
-[approved design](../operations/artifact-components.md) is historical design
-evidence; this reference describes the merged implementation.
+[SDK reference](../../docs/library/components.md).
 
 ## Usage and selection
 
@@ -39,7 +37,7 @@ simple child-manifest digest, not a host platform. Subjects are not layers.
 | `--no-progress` | Off | Suppress animation, not errors, verification, telemetry or warnings. |
 | `--help` | N/A | Show installed command help and exit 0. |
 
-There is no `--max-blob-bytes`, `--platform`, `--part`, `--raw`, payload
+There is no `--platform`, `--part`, `--raw`, payload
 conversion or integrity-disable option. Empty blobs still require digest and
 declared-size verification. A digest shared by manifest and selected blob counts
 once toward the total; otherwise both sizes count. Total-budget manifest
@@ -51,9 +49,9 @@ Other strict manifest/descriptor structural limits retain their library defaults
 | Option | Default | Contract |
 | --- | --- | --- |
 | `--concurrency` | `4` | Integer 1..32; per-invocation pooled request ceiling. |
-| `--ranges-per-blob` | `1` | Integer 1..concurrency; 1 uses full GET. Eligible range receipt starts at four times range size. |
+| `--ranges-per-blob` | `1` | Integer 1..32, no greater than concurrency; 1 uses full GET. Eligible range receipt starts at four times range size. |
 | `--range-size` | `8388608` | Integer 65536..67108864 bytes; separate from I/O chunk size. |
-| `--download-retries` | Unset (normally 3 pooled retries) | Integer 0..10; 0 disables request retries. |
+| `--download-retries` | `3` pooled retries | Integer 0..10; 0 disables request retries. |
 | `--scratch-dir` | Private component staging | Existing caller-trusted root for private bounded range spools. |
 | `--sequential` | Off | Pooled concurrency/ranges = 1; conflicts with explicitly supplied concurrency/ranges. Not legacy rollback. |
 | `--legacy-transport` | Off | Original serial transport; conflicts with explicit pooled concurrency/ranges, sequential, retry or scratch controls. Range size alone does not opt into pooled scheduling. |
@@ -63,13 +61,25 @@ cap, scoped authentication and safe redirects. Scratch is bounded by concurrency
 times range size in addition to saved bytes and metadata. No other layers are
 acquired. See [policy and fallback details](../../docs/library/downloads.md).
 
+## Diagnostic options
+
+Both `config get` and `layer get` accept:
+
+| Option | Description |
+| --- | --- |
+| `--unsafe-urls` | Disable all URL redaction in diagnostic output, including logs. **Can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity`, `-tv` | Set verbosity: `0` off, `1` normal, `2` verbose; default `1`. |
+| `--telemetry-format` | Select `text` or `json` telemetry output; default `text`. JSON telemetry suppresses animation. |
+| `--metrics` | Display aggregate performance metrics; off by default. |
+| `--debug-calls` | Print request/response headers for each HTTP call; off by default. |
+| `--time-scenarios` | Print execution time for multi-step workflows; off by default. |
+| `--time-methods` | Print execution time for individual method calls; off by default. |
+
 Root `--insecure`, `--verbose`, and `--log-file` precede `config`/`layer`.
-Leaf telemetry options are `--time-methods`, `--time-scenarios`, `--debug-calls`
-and `--metrics` (all off), `--telemetry-format [text|json]` (text), and
-`--telemetry-verbosity/-tv` (integer 0..2, default 1). JSON telemetry suppresses
-animation. Keep logs separate from component output, including path/hard-link
-aliases. On Linux, ambiguous absent same-parent case-/Unicode-equivalent names
-fail closed; use names differing beyond case. Diagnostics can be sensitive.
+`--log-file` must not alias `--output` through an equivalent path or hard link.
+On Linux, two absent same-directory log/output names equivalent after Unicode
+normalization and case folding are rejected; choose names differing beyond case.
+Diagnostics can be sensitive.
 
 `--request-report` opts into detailed transfer diagnostics on stderr (off by
 default), independently of timing/debug/metrics. Neither `--json`,

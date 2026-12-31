@@ -18,7 +18,7 @@ Usage: regshape blob [OPTIONS] COMMAND [ARGS]...
 | Command | Description |
 |---|---|
 | `head` | Check blob existence and retrieve metadata |
-| `get` | Download a blob to a file or inspect its metadata |
+| `get` | Download a blob and verify its digest |
 | `delete` | Delete a blob from the registry |
 | `upload` | Upload a blob (monolithic or chunked) |
 | `mount` | Mount a blob from another repository |
@@ -33,7 +33,7 @@ the [parallel-download guide](../../docs/guides/parallel-downloads.md).
 ```
 regshape blob [OPTIONS] COMMAND [ARGS]...
 
-  Manage blobs in an OCI registry.
+  Manage OCI blobs (head, get, delete, upload, mount).
 
 Options:
   --help  Show this message and exit.
@@ -41,10 +41,12 @@ Options:
 Commands:
   delete  Delete a blob from the registry.
   get     Download a blob and verify its digest.
-  head    Check blob existence and retrieve metadata.
-  mount   Mount a blob from another repository.
+  head    Check blob existence and retrieve metadata without downloading content.
+  mount   Mount a blob from another repository without a data transfer.
   upload  Upload a blob to a repository.
 ```
+
+`--help` shows help for the group or any subcommand and exits.
 
 ### Blob Reference Format
 
@@ -101,6 +103,22 @@ for direct library use and the explicit SDK-only conformance opt-out.
 
 ---
 
+## Diagnostic options
+
+All five blob subcommands accept the diagnostic options listed below.
+
+| Option | Description |
+|--------|-------------|
+| `--unsafe-urls` | Disable URL redaction in diagnostics, including logs; **can print live credentials and signed access tokens** |
+| `--telemetry-verbosity` (`-tv`) | Telemetry level: `0` off, `1` normal, `2` verbose |
+| `--telemetry-format` | Select `text` or `json` telemetry output |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request/response headers for each Hypertext Transfer Protocol (HTTP) call |
+| `--time-scenarios` | Print execution time for multi-step workflows |
+| `--time-methods` | Print execution time for individual method calls |
+
+---
+
 ## Subcommands
 
 ### `blob head`
@@ -112,15 +130,14 @@ downloading any content.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
+| `--artifact` | `-a` | `TEXT` | none | Blob reference, `registry/repository@digest`. Required unless `--repo` and `--digest` are given. See [deprecated options](#deprecated---repo-and---digest) |
 
 #### Behavior
 
 1. Resolve credentials for the registry embedded in `--artifact`.
 2. Issue `HEAD /v2/{name}/blobs/{digest}`.
-3. Construct a `BlobInfo` from the response headers.
-4. Print a JSON object containing the blob metadata to stdout.
-5. Exit `0` on success.
+3. Print a JSON object containing metadata from the response headers to stdout.
+4. Exit `0` on success.
 
 #### Exit Codes
 
@@ -156,9 +173,9 @@ regshape blob head -a "registry.example.com/myrepo@$DIGEST"
 
 | Condition | Message |
 |-----------|---------|
-| Blob not found | `Error: Blob not found: registry.example.com/myrepo@sha256:abc123` |
-| Auth failure | `Error: Authentication failed for registry.example.com` |
-| Registry error | `Error: Registry error for registry.example.com/myrepo` |
+| Blob not found | `Error [<reference>]: Blob not found: registry.example.com/myrepo@sha256:abc123` |
+| Auth failure | `Error [<reference>]: Authentication failed for registry.example.com` |
+| Registry error | `Error [<reference>]: Registry error for registry.example.com/myrepo` |
 
 ---
 
@@ -173,17 +190,18 @@ Unlike `blob head`, this transfers the entire blob.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
+| `--artifact` | `-a` | `TEXT` | none | Blob reference, `registry/repository@digest`. Required unless `--repo` and `--digest` are given. See [deprecated options](#deprecated---repo-and---digest) |
 | `--output` | `-o` | `PATH` | `None` | File path to write blob content to |
 | `--chunk-size` | | `INT` | `65536` | Positive streaming I/O buffer bytes, not HTTP range size |
 | `--no-progress` | | `FLAG` | `False` | Disable interactive stderr progress |
 | `--concurrency` | | `INT` | `4` | Global pooled request ceiling, 1..32 |
-| `--ranges-per-blob` | | `INT` | `1` | Per-blob ceiling, 1..concurrency; 1 uses full GET |
+| `--ranges-per-blob` | | `INT` | `1` | Per-blob ceiling, 1..32 and no greater than `--concurrency`; 1 uses full GET |
 | `--range-size` | | `BYTES` | `8388608` | Range/spool bytes, 65536..67108864 |
 | `--sequential` | | `FLAG` | `False` | Use pooled concurrency=1/ranges-per-blob=1 |
-| `--legacy-transport` | | `FLAG` | `False` | Bypass the new pool, coordinator and retry resolver |
+| `--legacy-transport` | | `FLAG` | `False` | Use the original serial transport without pooled status/retry controls |
 | `--download-retries` | | `N` | resolved `3` | Pooled retry override, 0..10; 0 disables retries |
 | `--scratch-dir` | | `PATH` | system temporary root | Existing trusted parent for private bounded range scratch |
+| `--request-report` | | `FLAG` | `False` | Collect and print a detailed request report; see [Global Behaviour](#global-behaviour) |
 
 #### Behavior
 
@@ -199,16 +217,17 @@ Unlike `blob head`, this transfers the entire blob.
    and discard the content without buffering the complete blob.
 6. Print the blob metadata JSON to stdout and exit `0`.
 
-Supported clients use shared pooled workers, with up to three retries by default,
-including HTTP 429. A full-stream failure after a file/hash prefix commits is
-not replayed. `--chunk-size` remains an I/O buffer size, not an HTTP range size.
-With `--ranges-per-blob` above one, the first real range negotiates size and a
-strong ETag; blobs below four range sizes use full receipt. Completed parts stay
-inside a bounded committed-prefix window and are hashed in byte order. Verify-only
-does not save a whole blob. Capability limitations select an explicit one-time
-full-stream fallback. Malformed ranges, wrong lengths and digest failures fail.
-An established ETag change drains the old attempt, safely resets sink/hash/progress
-and verifies one fresh full GET, retaining the original size/digest requirement.
+Pooled downloads retry failed requests up to three times by default,
+including HTTP 429. A full-stream failure after bytes have been written or
+hashed is not replayed. `--chunk-size` remains an I/O buffer size, not an HTTP
+range size. With `--ranges-per-blob` above one, the first real range negotiates
+size and a strong ETag; blobs below four range sizes use full receipt.
+Downloaded ranges are hashed in byte order. Verify-only does not save a whole
+blob. Capability limitations select an explicit one-time full-stream fallback.
+Malformed ranges, wrong lengths and digest failures fail. If an established
+ETag changes, RegShape stops the old attempt, resets the output, digest
+computation and progress, and verifies one fresh full GET against the original
+size and digest.
 
 `--sequential` conflicts with explicitly supplied `--concurrency` or
 `--ranges-per-blob`, even if their values match defaults. `--legacy-transport`
@@ -242,12 +261,11 @@ after hashing, but still downloads the full content and can use bounded range
 scratch. Finite socket-inactivity timeouts do not bound cancellation-to-join
 latency for a trickling peer; cleanup waits for workers to stop.
 
-The [batch/status APIs](../../docs/library/downloads.md#public-batch-downloads)
-are library APIs; this command's stdout JSON is unchanged.
-The command collects typed status independently of animation and emits any
-changed-ETag warning only after cleanup and the flushed JSON result. Failure
-warnings do not claim verification; failed renderer sinks retain their original
-exception rather than being reused for formatted errors/warnings.
+The command emits any changed-ETag warning only after cleanup and the flushed
+JSON result. Failure warnings do not claim verification. If writing progress or
+warnings to stderr fails, the original error is raised and no formatted error
+or warning is written to that stream; `--output` write failures are reported as
+normal errors (exit `1`).
 Warnings use plain stderr at normal verbosity, including `--no-progress`,
 nonterminal stderr and non-empty `NO_COLOR`. A successful warning asserts a
 verified full fallback; a failure warning says the operation did not complete.
@@ -298,9 +316,9 @@ regshape blob get --artifact "$REPO@$DIGEST" --legacy-transport
 
 #### Output Format
 
-The fields are unchanged; pooled receipt reports verified digest and consumed
-entity size, while legacy retains header-derived metadata. The digest below is
-abbreviated for display, not a valid input.
+Pooled receipt reports verified digest and consumed entity size, while legacy
+reports header-derived metadata. The digest below is abbreviated for display,
+not a valid input.
 
 ```json
 {
@@ -314,10 +332,10 @@ abbreviated for display, not a valid input.
 
 | Condition | Message |
 |-----------|---------|
-| Blob not found | `Error: Blob not found: registry.example.com/myrepo@sha256:abc123` |
-| Digest mismatch | `Error: Digest mismatch: expected sha256:abc123, got sha256:def456` |
-| Output path not writable | `Error: Cannot write to output path: ./layer.tar.gz` |
-| Auth failure | `Error: Authentication failed for registry.example.com` |
+| Blob not found | `Error [<reference>]: Blob not found: registry.example.com/myrepo@sha256:abc123` |
+| Digest mismatch | `Error [<reference>]: Digest mismatch: expected sha256:abc123, got sha256:def456` |
+| Output path not writable | `Error [<reference>]: Cannot write to output path: ./layer.tar.gz` |
+| Auth failure | `Error [<reference>]: Authentication failed for registry.example.com` |
 
 ---
 
@@ -333,14 +351,14 @@ response for a successful deletion).
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
+| `--artifact` | `-a` | `TEXT` | none | Blob reference, `registry/repository@digest`. Required unless `--repo` and `--digest` are given. See [deprecated options](#deprecated---repo-and---digest) |
 
 #### Behavior
 
 1. Resolve credentials for the registry.
 2. Issue `DELETE /v2/{name}/blobs/{digest}`.
 3. On `202 Accepted`: print a confirmation JSON object to stdout and exit `0`.
-4. On any other status: call the error helper and exit `1`.
+4. On any other status: print an error message to stderr and exit `1`.
 
 #### Exit Codes
 
@@ -373,9 +391,9 @@ regshape blob delete \
 
 | Condition | Message |
 |-----------|---------|
-| Blob not found | `Error: Blob not found: registry.example.com/myrepo@sha256:abc123` |
-| Not supported | `Error: Operation not supported by this registry` |
-| Auth failure | `Error: Authentication failed for registry.example.com` |
+| Blob not found | `Error [<reference>]: Blob not found: registry.example.com/myrepo@sha256:abc123` |
+| Not supported | `Error [<reference>]: Operation not supported by this registry` |
+| Auth failure | `Error [<reference>]: Authentication failed for registry.example.com` |
 
 ---
 
@@ -383,23 +401,18 @@ regshape blob delete \
 
 Upload a blob from a local file. By default uses the monolithic upload
 protocol (POST + PUT). When `--chunked` is specified, uses the chunked upload
-protocol (POST + N×PATCH + PUT), which is required for very large blobs or
-registries that do not support monolithic uploads.
+protocol (POST + N×PATCH + PUT), which is suitable for large blobs.
+
+Use `--chunked` for pipe-backed or virtual files.
 
 Both modes verify the confirmed digest returned by the registry against
 the reference digest before reporting success.
-Use `--chunked` for pipe-backed or virtual files. Regular-file size hints are
-checked at their boundaries without consuming upload bytes; unverified hints
-remain unknown rather than being treated as trusted zero or allocation sizes.
-Genuinely empty regular files retain a known zero total.
-Probing, counting payload bytes and deriving result locations are library
-responsibilities; the CLI renders the completed SDK result.
 
 #### Options
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--artifact` | `-a` | `TEXT` | required | Blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
+| `--artifact` | `-a` | `TEXT` | none | Blob reference, `registry/repository@digest`. Required unless `--repo` and `--digest` are given. See [deprecated options](#deprecated---repo-and---digest) |
 | `--file` | `-f` | `PATH` | required | Local file to upload |
 | `--media-type` | | `TEXT` | `application/octet-stream` | Content-Type for the blob |
 | `--chunked` | | `FLAG` | `False` | Use chunked (streaming) upload protocol |
@@ -407,6 +420,7 @@ responsibilities; the CLI renders the completed SDK result.
 | `--max-offset-recoveries` | | `INT` `0`–`100` | `3` | Offset reconciliations allowed per upload session; `0` fails fast (requires `--chunked`) |
 | `--final-chunk-in-put/--no-final-chunk-in-put` | | `FLAG` | `False` | Send the last chunk on the closing PUT instead of a PATCH (requires `--chunked`) |
 | `--no-progress` | | `FLAG` | `False` | Disable interactive stderr progress |
+| `--request-report` | | `FLAG` | `False` | Collect and print a detailed request report; see [Global Behaviour](#global-behaviour) |
 
 #### Behavior (monolithic, default)
 
@@ -427,8 +441,8 @@ responsibilities; the CLI renders the completed SDK result.
 4. Loop: read `--chunk-size` bytes, issue `PATCH <upload-url>` with
    `Content-Range` header; advance the session offset. A `416` or mismatched
    `Range` is reconciled through an upload-status `GET` up to
-   `--max-offset-recoveries` times per session, as described for
-   `upload_blob_chunked` in [blobs.md](../operations/blobs.md).
+   `--max-offset-recoveries` times per session; see the
+   [blob upload protocol](../operations/blobs.md).
 5. When the source is exhausted, issue `PUT <upload-url>?digest={digest}`
    with an empty body. With `--final-chunk-in-put`, the last chunk is sent
    on this PUT with `Content-Range` instead of a final PATCH.
@@ -441,12 +455,13 @@ responsibilities; the CLI renders the completed SDK result.
 | Code | Condition |
 |------|-----------|
 | `0` | Blob uploaded successfully; confirmed digest matches |
-| `1` | File not found or not readable |
+| `1` | File-open error after path validation (for example, a directory) |
 | `1` | Confirmed digest does not match the reference digest |
 | `1` | Upload session not found (chunked: session expired mid-upload) |
 | `1` | Authentication error |
 | `1` | Any other error |
 | `2` | Missing, incomplete or mixed blob target, or an invalid or conflicting `--artifact` |
+| `2` | Missing or unreadable `--file` path |
 | `2` | `--max-offset-recoveries` outside `0`–`100`, or given (even as `3`) without `--chunked` |
 | `2` | `--final-chunk-in-put` or `--no-final-chunk-in-put` given without `--chunked` |
 
@@ -480,10 +495,9 @@ regshape blob upload \
 #### Output Format
 
 `size` is the logical payload bytes actually uploaded, excluding retry traffic,
-not a post-upload file stat. `location` now preserves the registry's final
+not a post-upload file stat. `location` preserves the registry's final
 `Location` header verbatim, including absolute URLs and query strings; only an
-absent/empty header uses the canonical path shown below. The JSON keys are
-unchanged.
+absent/empty header uses the canonical path shown below.
 
 ```json
 {
@@ -497,11 +511,12 @@ unchanged.
 
 | Condition | Message |
 |-----------|---------|
-| File not found | `Error: File not found: ./layer.tar.gz` |
-| Digest mismatch | `Error: Digest mismatch: expected sha256:abc123, registry confirmed sha256:def456` |
-| Session not found | `Error: Upload session not found: <session-id>` |
-| Invalid digest | `Error: Invalid upload: <registry detail>` |
-| Auth failure | `Error: Authentication failed for registry.example.com` |
+| Missing or unreadable `--file` path | Usage error (exit `2`), for example `Error: Invalid value for '--file' / '-f': Path './layer.tar.gz' does not exist.` |
+| File-open error after path validation | `Error [d]: [Errno 21] Is a directory: 'd'` (exit `1`) |
+| Digest mismatch | `Error [<reference>]: Digest mismatch: expected sha256:abc123, registry confirmed sha256:def456` |
+| Session not found | `Error [<reference>]: Upload session not found: <session-id>` |
+| Invalid digest | `Error [<reference>]: Invalid upload: <registry detail>` |
+| Auth failure | `Error [<reference>]: Authentication failed for registry.example.com` |
 
 ---
 
@@ -519,8 +534,9 @@ the caller to use `blob upload` instead.
 
 | Option | Short | Type | Default | Description |
 |--------|-------|------|---------|-------------|
-| `--artifact` | `-a` | `TEXT` | required | Destination blob reference, `registry/repository@digest`. See [deprecated options](#deprecated---repo-and---digest) |
+| `--artifact` | `-a` | `TEXT` | none | Destination blob reference, `registry/repository@digest`. Required unless `--repo` and `--digest` are given. See [deprecated options](#deprecated---repo-and---digest) |
 | `--from-repo` | | `TEXT` | required | Source repository name (without registry prefix) |
+| `--request-report` | | `FLAG` | `False` | Collect and print a detailed request report; see [Global Behaviour](#global-behaviour) |
 
 #### Behavior
 
@@ -530,7 +546,7 @@ the caller to use `blob upload` instead.
 4. On `202 Accepted`: print an error message to stderr and exit `1` —
    the registry did not perform the mount; the caller must upload the blob
    directly.
-5. On any other status: call the error helper and exit `1`.
+5. On any other status: print an error message to stderr and exit `1`.
 
 #### Exit Codes
 
@@ -554,9 +570,9 @@ regshape blob mount \
 
 #### Output Format
 
-`location` now preserves the mount response's `Location` header verbatim, with
+`location` preserves the mount response's `Location` header verbatim, with
 the canonical path below only as an absent/empty-header fallback. Mount JSON
-retains `digest`, `status` and `location`; no content size is invented or queried.
+contains `digest`, `status` and `location`; no content size is invented or queried.
 
 ```json
 {
@@ -585,7 +601,7 @@ Known nonzero sizes show a percentage; unknown sizes show bytes without an
 invented total or estimated completion. Retries reset logical byte/rate tracking.
 Failed or cancelled transfers never receive a successful final label.
 
-Progress never enters stdout: the existing JSON result schema is unchanged.
+Progress never enters stdout; stdout contains the JSON result.
 Use `--no-progress` to disable the display without changing transfer protocols
 or validation. Noninteractive stderr and `--telemetry-format json` telemetry also
 disable animation and per-state progress lines. Text telemetry is coordinated
@@ -599,15 +615,20 @@ For examples and callback semantics, see the
 
 - Successful result data goes to **stdout** in JSON format; progress and
   enabled telemetry use their separate stderr destinations.
-- Operation errors go to **stderr** with an `Error [<reference>]: ` prefix, where `<reference>` is an implementation-defined diagnostic identifier.
-  Usage errors, including an invalid `--artifact`, start with `Error: ` and exit 2.
-- Command options `--time-methods`, `--time-scenarios`, `--debug-calls`,
-  `--metrics`, `--telemetry-format`, and `--telemetry-verbosity` control
-  instrumentation. There is no global `--telemetry` switch.
+- Formatted errors go to **stderr** with an `Error [<reference>]: ` prefix.
+  `<reference>` is the local `--file` path for upload local I/O and
+  network/transport errors, the blob reference (`registry/repository@digest`)
+  for other operation and credential failures, or the rejected `--repo` value
+  for repository errors.
+  Unsafe `--repo` input uses `Error [--repo]: ` without echoing the input.
+  Usage errors, including an invalid `--artifact` or a missing or unreadable
+  `--file` path, start with `Error: ` and exit 2.
+- Credential-construction failures exit `1` without emitting result JSON.
 - `get`, `upload` and `mount` additionally accept `--request-report` (off by
-  default) to collect/print detailed request diagnostics. Format/log settings do
-  not enable reports; verbosity zero overrides opt-in. Normal results, progress,
-  warnings/errors and independent telemetry remain unchanged. See
+  default) to collect/print detailed request diagnostics. Reports use
+  `--telemetry-format`; `--telemetry-verbosity 0` disables them even when requested.
+  Format/log settings do not enable reports. Enabling a request report does not
+  alter normal results, progress, warnings/errors or independent telemetry. See
   [report controls and migration](../../docs/cli/request-reports.md).
 - Blob commands do not expose `--dry-run`; `blob head` checks existence without
   downloading the body.

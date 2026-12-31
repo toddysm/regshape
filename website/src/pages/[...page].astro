@@ -4,6 +4,7 @@
 import type { GetStaticPaths } from 'astro';
 import { getCollection, render, type CollectionEntry } from 'astro:content';
 import GithubSlugger from 'github-slugger';
+import GlobalOptions from '../components/GlobalOptions.astro';
 import { description as markdownDescription } from '../lib/markdown.mjs';
 import { sitePath } from '../lib/paths.mjs';
 import DocsLayout from '../layouts/DocsLayout.astro';
@@ -89,11 +90,17 @@ const indexGroups = props.section.groups.map((group) => ({
   ...group,
   id: indexSlugger.slug(group.label),
 }));
-const headings = rendered?.headings ?? indexGroups.map((group) => ({
-  depth: 2,
-  slug: group.id,
-  text: group.label,
-}));
+const showGlobalOptions = props.kind === 'section' && props.section.id === 'cli';
+const headings = rendered?.headings ?? [
+  ...indexGroups.map((group) => ({
+    depth: 2,
+    slug: group.id,
+    text: group.label,
+  })),
+  ...(showGlobalOptions
+    ? [{ depth: 2, slug: 'global-options', text: 'Global options' }]
+    : []),
+];
 ---
 
 <DocsLayout
@@ -119,6 +126,7 @@ const headings = rendered?.headings ?? indexGroups.map((group) => ({
           </ul>
         </section>
       ))}
+      {showGlobalOptions && <GlobalOptions />}
     </>
   )}
 </DocsLayout>

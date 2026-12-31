@@ -26,25 +26,23 @@ is a bare registry hostname, not an image reference.
 regshape catalog list [OPTIONS]
 ```
 
----
-
-## Registration in `main.py`
-
-```python
-from regshape.cli.catalog import catalog
-regshape.add_command(catalog)
-```
-
-`catalog` is added alongside `auth`, `blob`, `manifest`, and `tag`.
+Use `regshape catalog --help` for command group help.
 
 ---
 
-## Module Structure
+## Diagnostic options
 
-```
-src/regshape/cli/
-└── catalog.py   # NEW: Click command group + catalog list subcommand
-```
+Accepted by `catalog list`.
+
+| Option | Description |
+|---|---|
+| `--unsafe-urls` | Disable URL redaction in diagnostic output, including logs. **Warning: can print live credentials and signed access tokens.** |
+| `--telemetry-verbosity INTEGER`, `-tv` | Telemetry verbosity: `0` off, `1` normal, `2` verbose |
+| `--telemetry-format [text\|json]` | Telemetry output format: `text` or `json` |
+| `--metrics` | Display aggregate performance metrics |
+| `--debug-calls` | Print request/response headers for each HTTP call |
+| `--time-scenarios` | Print execution time for multi-step workflows |
+| `--time-methods` | Print execution time for individual method calls |
 
 ---
 
@@ -60,22 +58,20 @@ List repositories hosted on a registry, with optional pagination.
 |---|---|---|---|---|
 | `--registry` | `-r` | string | required | Registry hostname (e.g. `registry.example.com` or `acr.io`) |
 | `--n` | | integer | none | Maximum number of repositories to return per page (OCI `n` parameter) |
-| `--last` | | string | none | Return repositories after this value — pagination cursor (OCI `last` parameter) |
+| `--last` | | string | none | Return repositories lexicographically after this value — pagination cursor (OCI `last` parameter) |
 | `--all` | | flag | false | Fetch all pages and return the merged result; incompatible with `--last` |
 | `--json` | | flag | false | Output the full `RepositoryCatalog` JSON object instead of one repository per line |
 | `--output` | `-o` | path | stdout | Write output to this file instead of stdout |
-| `--time-methods` | | flag | false | Print execution time for individual method calls |
-| `--time-scenarios` | | flag | false | Print execution time for multi-step workflows |
-| `--debug-calls` | | flag | false | Print request/response headers for each HTTP call |
+| `--help` | | flag | false | Show command help and exit |
 
 #### Behavior
 
 1. Validate options: if both `--all` and `--last` are supplied, print an
    error and exit `2`.
-2. Construct a `RegistryClient` for `--registry` using `TransportConfig`.
-3. If `--all` is set, call `list_catalog_all(client, page_size=n)`.
-   Otherwise call `list_catalog(client, page_size=n, last=last)`.
-4. If `--json` is set, output `json.dumps(catalog.to_dict(), indent=2)`.
+2. Connect to the registry specified by `--registry` using stored credentials.
+3. If `--all` is set, follow pagination and return a single merged list.
+   Otherwise, retrieve one page using `--n` and `--last` when provided.
+4. If `--json` is set, output the full response as a JSON object.
    Otherwise print one repository name per line.
 5. If `--output` is given, write to that file instead of stdout.
 
@@ -88,8 +84,8 @@ for authenticated registries.
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | HTTP error (auth failure, transport error, or other non-2xx) |
-| `2` | Usage error (`--all` and `--last` supplied together) |
+| `1` | Credential-construction failure, authentication failure, HTTP error, or transport error |
+| `2` | Usage error (including `--all` and `--last` supplied together) |
 | `3` | Registry does not support the catalog API (`404` / `405`) |
 
 Exit code `3` is specific to catalog so that scripts can distinguish
@@ -158,77 +154,8 @@ used by `tag`, `blob`, and `manifest` command groups.
 
 ---
 
-## Exception-to-Exit-Code Mapping
-
-| Exception | Exit code |
-|---|---|
-| `CatalogNotSupportedError` | `3` |
-| `AuthError` | `1` |
-| `CatalogError` | `1` |
-| `requests.exceptions.RequestException` | `1` |
-
-`CatalogNotSupportedError` is caught first (it is a subclass of
-`CatalogError`), then the broader `CatalogError`, then transport exceptions.
-
----
-
-## Implementation Skeleton
-
-```python
-@catalog.command("list")
-@telemetry_options
-@click.option("--registry", "-r", required=True, ...)
-@click.option("--n", "page_size", type=int, default=None, ...)
-@click.option("--last", default=None, ...)
-@click.option("--all", "fetch_all", is_flag=True, default=False, ...)
-@click.option("--json", "as_json", is_flag=True, default=False, ...)
-@click.option("--output", "-o", type=click.Path(), default=None, ...)
-@click.pass_context
-@track_scenario("catalog list")
-def catalog_list(ctx, registry, page_size, last, fetch_all, as_json, output):
-    if fetch_all and last:
-        _error(registry, "--all and --last are mutually exclusive")
-        sys.exit(2)
-
-    insecure = ctx.obj.get("insecure", False) if ctx.obj else False
-    client = RegistryClient(TransportConfig(registry=registry, insecure=insecure))
-
-    try:
-        if fetch_all:
-            result = list_catalog_all(client, page_size=page_size)
-        else:
-            result = list_catalog(client, page_size=page_size, last=last)
-    except CatalogNotSupportedError as exc:
-        _error(registry, str(exc))
-        sys.exit(3)
-    except (AuthError, CatalogError, requests.exceptions.RequestException) as exc:
-        _error(registry, str(exc))
-        sys.exit(1)
-
-    if as_json:
-        _write(output, json.dumps(result.to_dict(), indent=2))
-    else:
-        _write(output, "\n".join(result.repositories))
-```
-
----
-
 ## OCI Spec References
 
 - **Listing repositories**: `GET /v2/_catalog` — non-normative, widely
   implemented. Supports `?n=<count>&last=<last-repo>` pagination with
   `Link` response header for the next page.
-
----
-
-## Dependencies
-
-**Internal:**
-- `regshape.libs.catalog` — `list_catalog`, `list_catalog_all`
-- `regshape.libs.errors` — `AuthError`, `CatalogError`, `CatalogNotSupportedError`
-- `regshape.libs.transport` — `RegistryClient`, `TransportConfig`
-- `regshape.cli.telemetry` — `telemetry_options`
-- `regshape.libs.decorators.scenario` — `track_scenario`
-
-**External:**
-- `click`, `json`, `sys`, `requests`

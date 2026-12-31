@@ -137,6 +137,94 @@ export const sections = [
     ],
   },
   {
+    id: 'cli',
+    label: 'CLI',
+    path: 'cli',
+    indexed: true,
+    groups: [
+      {
+        label: 'Artifacts',
+        pages: [
+          {
+            source: 'specs/cli/artifact.md',
+            path: 'cli/artifact',
+            label: 'artifact',
+          },
+          {
+            source: 'specs/cli/manifest.md',
+            path: 'cli/manifest',
+            label: 'manifest',
+          },
+          {
+            source: 'specs/cli/components.md',
+            path: 'cli/components',
+            label: 'config and layer',
+          },
+          {
+            source: 'specs/cli/blob.md',
+            path: 'cli/blob',
+            label: 'blob',
+          },
+          {
+            source: 'specs/cli/tag.md',
+            path: 'cli/tag',
+            label: 'tag',
+          },
+          {
+            source: 'specs/cli/referrer.md',
+            path: 'cli/referrer',
+            label: 'referrer',
+          },
+        ],
+      },
+      {
+        label: 'Registry',
+        pages: [
+          {
+            source: 'specs/cli/auth.md',
+            path: 'cli/auth',
+            label: 'auth',
+          },
+          {
+            source: 'specs/cli/catalog.md',
+            path: 'cli/catalog',
+            label: 'catalog',
+          },
+          {
+            source: 'specs/cli/ping.md',
+            path: 'cli/ping',
+            label: 'ping',
+          },
+        ],
+      },
+      {
+        label: 'Local layouts',
+        pages: [
+          {
+            source: 'specs/cli/layout.md',
+            path: 'cli/layout',
+            label: 'layout',
+          },
+          {
+            source: 'specs/cli/layout-push.md',
+            path: 'cli/layout-push',
+            label: 'layout push',
+          },
+        ],
+      },
+      {
+        label: 'Shared options',
+        pages: [
+          {
+            source: 'docs/cli/request-reports.md',
+            path: 'cli/request-reports',
+            label: 'Request reports',
+          },
+        ],
+      },
+    ],
+  },
+  {
     id: 'library',
     label: 'Python library',
     path: 'library',
