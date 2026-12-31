@@ -83,6 +83,7 @@ Update `docsVersion` in [src/site.config.mjs](src/site.config.mjs):
 - `label`: the version described by the documentation.
 - `released`: `true` only when that documented version has been released.
 - `latestRelease`: the actual latest published package version.
+- `path`: keep `''` for the main site, including on release or when changing the documented version, so URLs and the absolute links in [README.md](../README.md) stay unchanged. Publishing older versions under a path is planned in [#396](https://github.com/toddysm/regshape/issues/396).
 
 Currently, the site documents unreleased `0.2`, with `released: false` and `latestRelease: '0.1.1'`. A new package release does not automatically mean the documentation's version has shipped. If the site moves on to another development version, update its label and keep `released: false`.
 
@@ -95,8 +96,11 @@ Compare the target theme release notes with those of the release currently pinne
 From the website directory, download the target release's tarball, then verify its provenance. Replace `<version>` with the target version before running:
 
 ```sh
+gh release download site-theme-v<version> --repo toddysm/toddysm.github.io --pattern 'toddysm-site-theme-<version>.tgz'
 gh attestation verify toddysm-site-theme-<version>.tgz --repo toddysm/toddysm.github.io --signer-workflow toddysm/toddysm.github.io/.github/workflows/release-theme.yml
 ```
+
+After successful verification, run `rm toddysm-site-theme-<version>.tgz` so the tarball is not committed with the dependency changes.
 
 Set `@toddysm/site-theme` in [package.json](package.json) to the target release's published tarball URL. In [scripts/lib/lockfile-registry.mjs](scripts/lib/lockfile-registry.mjs), set `THEME_URL` to that URL and `THEME_INTEGRITY` to the authoritative `sha512-...` value printed in the release notes' **Verify** section, not a value copied from npm's generated lockfile. Apply any required theme integration changes.
 
@@ -114,9 +118,9 @@ The theme tarball is the only permitted non-registry package download; mirror re
 
 ## Maintain the svgo overrides
 
-The `svgo`-scoped overrides in [package.json](package.json) exist because `svgo` still requests versions of `css-select`, `css-what`, and `domutils` with published vulnerabilities. They force these newer ranges: `css-select` `^7.0.0`, `css-what` `^8.1.0`, and `domutils` `^4.1.0`.
+The `svgo`-scoped overrides in [package.json](package.json) avoid vulnerable dependencies. `svgo` 4.1.0 requests `css-select` `^6` and `css-what` `^7`; `css-select` 6 requests affected `domutils` 3. Fixed versions are `css-what` `8.1.0` and `domutils` `4.1.0`. The overrides enforce `css-select` `^7.0.0`, `css-what` `^8.1.0`, and `domutils` `^4.1.0`.
 
-Remove them only once `svgo` itself requests fixed, compatible versions, not merely after a theme upgrade. After removal, run `npm install`, `npm run fix:lockfile`, and `npm run validate` from the website directory, and review the regenerated lockfile. Restore the overrides if vulnerable versions return or validation fails.
+Remove each override only when its upstream requests a compatible range excluding older versions: for `css-select`, `svgo` must require at least `7.0.0`; for `css-what`, `svgo` must require at least `8.1.0`; for `domutils`, the selected `css-select` must require at least `4.1.0`. A theme upgrade alone is not sufficient. After each removal, run `npm install`, `npm run fix:lockfile`, and `npm run validate` from the website directory, and review the regenerated lockfile. Restore the removed overrides if vulnerable versions return or validation fails.
 
 ## Deploy
 
@@ -129,15 +133,27 @@ The repository's Pages source must be **GitHub Actions**. To deploy manually, us
 ```sh
 gh workflow run docs-site-deploy.yml --ref main
 gh run list --workflow docs-site-deploy.yml --branch main --limit 5
-gh run watch --exit-status
-gh run view
 ```
 
-Select the newly started `Deploy docs site` run on `main` in the interactive prompts. If it has already finished, use `gh run view` instead of watching it. Confirm that both `build` and `deploy` succeeded, then open the [published site](https://toddysm.github.io/regshape/). For a failed run, inspect its logs:
+Take `<run-id>` from the list for the newly started `Deploy docs site` run on `main` and use that same ID throughout. To wait for completion:
 
 ```sh
-gh run view --log-failed
+gh run watch <run-id> --exit-status
 ```
+
+For an already-finished run, inspect it instead:
+
+```sh
+gh run view <run-id>
+```
+
+For a failed run, inspect its logs:
+
+```sh
+gh run view <run-id> --log-failed
+```
+
+Confirm that both `build` and `deploy` succeeded, then open the [published site](https://toddysm.github.io/regshape/).
 
 Manual runs on other branches build and check the site but **do not deploy**.
 
@@ -145,4 +161,4 @@ Manual runs on other branches build and check the site but **do not deploy**.
 
 Open a pull request reverting the change that caused the problem. For a dependency rollback, revert the dependency URL, lockfile, and matching policy pins together.
 
-Validate the revert and merge it into `main`. Because the revert changes site-related paths matched by the deployment workflow, the merge redeploys the reverted site.
+Validate the revert and merge it into `main`. If no `Deploy docs site` run starts after the merge, follow the [manual deployment steps](#deploy). Confirm that both `build` and `deploy` succeeded and that the [published site](https://toddysm.github.io/regshape/) shows the reverted content.

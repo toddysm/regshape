@@ -76,8 +76,11 @@ Tag pagination uses `--n` and `--last`.
 ### 0.2 development builds (unreleased)
 
 The following examples require development builds targeting 0.2, not the
-published 0.1.1 release. A development build can still report `0.1.1` as its
-installed package version.
+published 0.1.1 release. Follow the **From source** commands in
+[Installation](#installation) to install a development checkout; Homebrew and
+PyPI currently install 0.1.1. A development build can still report `0.1.1` as its
+installed package version. If `regshape --version` fails with `No such option`,
+you are on the 0.1.1 release.
 
 Development builds targeting 0.2 can report the installed package identity offline:
 
