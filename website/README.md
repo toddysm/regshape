@@ -100,7 +100,7 @@ gh release download site-theme-v<version> --repo toddysm/toddysm.github.io --pat
 gh attestation verify toddysm-site-theme-<version>.tgz --repo toddysm/toddysm.github.io --signer-workflow toddysm/toddysm.github.io/.github/workflows/release-theme.yml
 ```
 
-After successful verification, run `rm toddysm-site-theme-<version>.tgz` so the tarball is not committed with the dependency changes.
+Delete the tarball with `rm toddysm-site-theme-<version>.tgz` whether or not verification passes. If verification fails, stop and do not change [package.json](package.json).
 
 Set `@toddysm/site-theme` in [package.json](package.json) to the target release's published tarball URL. In [scripts/lib/lockfile-registry.mjs](scripts/lib/lockfile-registry.mjs), set `THEME_URL` to that URL and `THEME_INTEGRITY` to the authoritative `sha512-...` value printed in the release notes' **Verify** section, not a value copied from npm's generated lockfile. Apply any required theme integration changes.
 
@@ -132,8 +132,10 @@ The repository's Pages source must be **GitHub Actions**. To deploy manually, us
 
 ```sh
 gh workflow run docs-site-deploy.yml --ref main
-gh run list --workflow docs-site-deploy.yml --branch main --limit 5
+gh run list --workflow docs-site-deploy.yml --branch main --event workflow_dispatch --limit 5
 ```
+
+If the newly dispatched run with event `workflow_dispatch` is not listed, wait a few seconds and rerun the list command above.
 
 Take `<run-id>` from the list for the newly started `Deploy docs site` run on `main` and use that same ID throughout. To wait for completion:
 
