@@ -42,7 +42,7 @@
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "node-html-parser": "^9.0.23",
-    "typescript": "^6.0.0",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "yaml": "^2.8.0"
   },
