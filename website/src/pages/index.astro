@@ -3,7 +3,7 @@
 
 import { homeHeadingIds } from '../lib/home.mjs';
 import { sitePath } from '../lib/paths.mjs';
-import { REPO_URL } from '../site.config.mjs';
+import { docsVersion, REPO_URL } from '../site.config.mjs';
 import PageLayout from '../layouts/PageLayout.astro';
 ---
 
@@ -26,11 +26,11 @@ import PageLayout from '../layouts/PageLayout.astro';
         </li>
         <li>
           <h3><a href={sitePath('guides')}>Guides</a></h3>
-          <p>Follow task-based instructions for the unreleased 0.2 version.</p>
+          <p>Follow task-based instructions for {docsVersion.label}.</p>
         </li>
         <li>
           <h3><a href={sitePath('library')}>Python library</a></h3>
-          <p>Read the library overview and API documentation for the unreleased 0.2 version.</p>
+          <p>Read the library overview and API documentation for {docsVersion.label}.</p>
         </li>
       </ul>
     </nav>

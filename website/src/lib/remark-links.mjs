@@ -1,4 +1,4 @@
-/** Rewrite Markdown links and their definitions, leaving image-only definitions untouched. */
+/** Rewrite Markdown links without changing reference definitions or images. */
 
 import { isAbsolute, relative, sep } from 'node:path';
 import { visit } from 'unist-util-visit';
@@ -31,21 +31,31 @@ export default function remarkLinks() {
     const root = repoRoot();
     const source = relative(root, file.path).split(sep).join('/');
     const pages = listPages();
-    /** @type {Set<string>} */
-    const references = new Set();
-
-    visit(tree, ['link', 'linkReference'], (node) => {
-      if (node.type === 'link') {
-        node.url = resolveLink({ source, href: node.url, root, pages });
-      } else if (node.type === 'linkReference') {
-        references.add(node.identifier.toUpperCase());
-      }
-    });
+    /** @type {Map<string, import('mdast').Definition>} */
+    const definitions = new Map();
 
     // Markdown uses only the first definition for each reference identifier.
     visit(tree, 'definition', (node) => {
-      if (references.delete(node.identifier.toUpperCase())) {
+      const identifier = node.identifier.toUpperCase();
+      if (!definitions.has(identifier)) {
+        definitions.set(identifier, node);
+      }
+    });
+
+    visit(tree, ['link', 'linkReference'], (node, index, parent) => {
+      if (node.type === 'link') {
         node.url = resolveLink({ source, href: node.url, root, pages });
+      } else if (node.type === 'linkReference' && parent && index !== undefined) {
+        const definition = definitions.get(node.identifier.toUpperCase());
+        if (definition) {
+          parent.children[index] = {
+            type: 'link',
+            children: node.children,
+            url: resolveLink({ source, href: definition.url, root, pages }),
+            title: definition.title,
+            position: node.position,
+          };
+        }
       }
     });
   }

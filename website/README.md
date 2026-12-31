@@ -10,7 +10,7 @@ npm ci
 npm run dev
 ```
 
-Open [http://localhost:4321/regshape/](http://localhost:4321/regshape/) to view the development site.
+Open [http://localhost:4321/regshape/](http://localhost:4321/regshape/) to view the development site (include the `docsVersion.path` segment when configured, for example [http://localhost:4321/regshape/0.2/](http://localhost:4321/regshape/0.2/)).
 
 Documentation content lives in [docs/](../docs/) and is rendered in place. The publication allowlist and sidebar ordering live in [src/navigation.mjs](src/navigation.mjs); unlisted repository files are not published. Deployment and the single documentation version are configured in [src/site.config.mjs](src/site.config.mjs).
 
