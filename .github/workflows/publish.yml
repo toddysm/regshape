@@ -72,7 +72,7 @@ jobs:
           python .github/scripts/release.py manifest \
             --capture "$RUNNER_TEMP/capture.json" --bundle dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: bundle
         with:
           name: release-${{ github.run_id }}-${{ github.run_attempt }}
@@ -172,7 +172,7 @@ jobs:
         run: python .github/scripts/release.py verify-published --bundle canonical
 
       - name: Retain the approved local evidence for this publication attempt
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: homebrew-approval-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/homebrew-evidence.json
