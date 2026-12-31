@@ -12,6 +12,7 @@ on:
       - 'SECURITY.md'
       - 'src/**'
       - '.github/workflows/docs-site.yml'
+      - '.github/workflows/docs-site-deploy.yml'
   push:
     branches:
       - main
@@ -24,6 +25,7 @@ on:
       - 'SECURITY.md'
       - 'src/**'
       - '.github/workflows/docs-site.yml'
+      - '.github/workflows/docs-site-deploy.yml'
   workflow_dispatch:
 
 permissions:
