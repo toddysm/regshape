@@ -2,6 +2,7 @@
 /** Link project maintenance resources and distinguish planned break-mode work. */
 
 import PageLayout from '../layouts/PageLayout.astro';
+import { repositoryFiles, repositoryFileUrl } from '../lib/repository-files.mjs';
 import { REPO_URL } from '../site.config.mjs';
 ---
 
@@ -12,20 +13,23 @@ import { REPO_URL } from '../site.config.mjs';
   <article class="prose">
     <h1 id="project">Project</h1>
     <p>
-      RegShape is an early-development Python project. Its API is not stable yet.
+      RegShape is an early-development Python project. Its command-line options
+      and Python API can change between releases.
       The repository records release history, contribution guidance, and
       implemented capabilities.
     </p>
     <ul>
       <li><a href={`${REPO_URL}/releases`}>Releases</a></li>
       <li><a href={`${REPO_URL}/issues`}>Issues</a></li>
-      <li><a href={`${REPO_URL}/blob/main/CONTRIBUTING.md`}>Contributing</a></li>
-      <li><a href={`${REPO_URL}/blob/main/SECURITY.md`}>Security policy</a></li>
-      <li><a href={`${REPO_URL}/blob/main/LICENSE`}>Apache 2.0 license</a></li>
-      <li><a href={`${REPO_URL}/blob/main/docs/project-state.md`}>Capability state</a></li>
+      <li><a href={repositoryFileUrl(repositoryFiles.contributing)}>Contributing</a></li>
+      <li><a href={repositoryFileUrl(repositoryFiles.security)}>Security policy</a></li>
+      <li><a href={repositoryFileUrl(repositoryFiles.license)}>Apache 2.0 license</a></li>
+      <li><a href={repositoryFileUrl(repositoryFiles.projectState)}>Capability state</a></li>
     </ul>
     <h2 id="break-mode">Break mode</h2>
     <p>
+      Break mode is intended to deliberately change Hypertext Transfer Protocol
+      (HTTP) requests to test how registry implementations respond.
       Break mode is planned, not available. Its scope and status are tracked in
       <a href={`${REPO_URL}/issues/29`}>the break-mode issue</a>.
     </p>

@@ -1,4 +1,4 @@
-/** Rewrite Markdown link nodes while leaving images for Astro's image pipeline. */
+/** Rewrite Markdown links and their definitions, leaving image-only definitions untouched. */
 
 import { isAbsolute, relative, sep } from 'node:path';
 import { visit } from 'unist-util-visit';
@@ -31,9 +31,22 @@ export default function remarkLinks() {
     const root = repoRoot();
     const source = relative(root, file.path).split(sep).join('/');
     const pages = listPages();
+    /** @type {Set<string>} */
+    const references = new Set();
 
-    visit(tree, 'link', (node) => {
-      node.url = resolveLink({ source, href: node.url, root, pages });
+    visit(tree, ['link', 'linkReference'], (node) => {
+      if (node.type === 'link') {
+        node.url = resolveLink({ source, href: node.url, root, pages });
+      } else if (node.type === 'linkReference') {
+        references.add(node.identifier.toUpperCase());
+      }
+    });
+
+    // Markdown uses only the first definition for each reference identifier.
+    visit(tree, 'definition', (node) => {
+      if (references.delete(node.identifier.toUpperCase())) {
+        node.url = resolveLink({ source, href: node.url, root, pages });
+      }
     });
   }
 

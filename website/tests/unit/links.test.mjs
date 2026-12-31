@@ -1,4 +1,4 @@
-/** Verify repository link resolution and cache-independent link/image validation. */
+/** Verify repository link resolution and cache-independent link/image/file validation. */
 
 import {
   mkdirSync,
@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkPages, LinkError, resolveLink } from '../../src/lib/links.mjs';
+import { repositoryFiles } from '../../src/lib/repository-files.mjs';
 import { listPages } from '../../src/navigation.mjs';
 
 /** @type {string} */
@@ -52,6 +53,9 @@ function resolveFixture(href, source = 'docs/guides/start.md') {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'regshape-links-'));
   fixtureRoots.push(root);
+  for (const source of Object.values(repositoryFiles)) {
+    writeFixture(source, '# Repository file\n');
+  }
   for (const page of listPages()) {
     writeFixture(page.source, '# Page\n\n## Details\n');
   }
@@ -83,7 +87,9 @@ describe('resolveLink', () => {
     ['next.md?view=plain#install', '/regshape/guides/next/?view=plain#install'],
     ['../library/README.md#usage', '/regshape/library/#usage'],
     ['../index.md', '/regshape/'],
-    ['../index.md#introduction', '/regshape/#introduction'],
+    ['../index.md#regshape-overview', '/regshape/#regshape-overview'],
+    ['../index.md#guides-and-references', '/regshape/#guides-and-references'],
+    ['../index.md#break-mode', '/regshape/#break-mode'],
     ['#overview', '/regshape/guides/start/#overview'],
     ['#overview-1', '/regshape/guides/start/#overview-1'],
     ['#caf%C3%A9', '/regshape/guides/start/#caf%C3%A9'],
@@ -139,6 +145,7 @@ describe('resolveLink', () => {
     ['next.md#absent', 'no heading or explicit id'],
     ['next.md#install-2', 'no heading or explicit id'],
     ['#absent', 'no heading or explicit id'],
+    ['../index.md#absent', 'home page has no heading or explicit id'],
     ['../../specs/guide.md#absent', 'no heading or explicit id'],
     ['bad%ZZ.md', 'invalid percent-encoded path'],
     ['next.md#bad%ZZ', 'invalid percent-encoded fragment'],
@@ -206,6 +213,23 @@ describe('checkPages', () => {
     );
   });
 
+  it('validates home fragments against rendered ids and names the linking source', () => {
+    writeFixture(
+      'docs/guides/homebrew-install.md',
+      [
+        '# Homebrew',
+        '',
+        '[Home](../index.md#regshape-overview)',
+        '',
+        '[Unpublished heading](../index.md#introduction)',
+      ].join('\n'),
+    );
+
+    expect(checkPages(root)).toEqual([
+      'docs/guides/homebrew-install.md: link "../index.md#introduction": home page has no heading or explicit id "introduction"',
+    ]);
+  });
+
   it('accepts existing images and ignores fenced examples and external images', () => {
     writeFixture(
       'docs/guides/homebrew-install.md',
@@ -240,6 +264,25 @@ describe('checkPages', () => {
     writeFixture('docs/guides/artifact-pull.md', '# Pull\n\n## Renamed\n');
     expect(checkPages(root)).toEqual([
       expect.stringContaining('link "artifact-pull.md#details"'),
+    ]);
+  });
+
+  it.each(Object.values(repositoryFiles))(
+    'reports a missing page-linked repository file: %s',
+    (source) => {
+      unlinkSync(join(root, source));
+      expect(checkPages(root)).toContain(
+        `Repository file ${JSON.stringify(source)}: target does not exist`,
+      );
+    },
+  );
+
+  it('rejects a directory in place of a page-linked repository file', () => {
+    unlinkSync(join(root, repositoryFiles.license));
+    mkdirSync(join(root, repositoryFiles.license));
+
+    expect(checkPages(root)).toEqual([
+      'Repository file "LICENSE": target is not a file',
     ]);
   });
 

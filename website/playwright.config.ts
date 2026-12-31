@@ -1,10 +1,10 @@
 /** Run Chromium checks against a separately started production Astro preview. */
 
 import { defineConfig, devices } from '@playwright/test';
-import { BASE } from './src/site.config.mjs';
+import { sitePath } from './src/lib/paths.mjs';
 
 const port = 4331;
-const baseURL = `http://localhost:${port}${BASE}/`;
+const baseURL = new URL(sitePath(''), `http://localhost:${port}`).href;
 
 export default defineConfig({
   testDir: './tests/e2e',

@@ -21,9 +21,14 @@ import PageLayout from '../layouts/PageLayout.astro';
     <p>On macOS or Linux with Homebrew:</p>
     <pre tabindex="0"><code>brew install toddysm/regshape/regshape</code></pre>
     <p>Alternatively, install the package from the Python Package Index (PyPI):</p>
+    <p>
+      Prerequisite for the PyPI option: Python 3.10 or newer with pip.
+      RegShape is tested on Python 3.10 through 3.12.
+    </p>
     <pre tabindex="0"><code>pip install regshape</code></pre>
     <p>Check that the executable is available:</p>
     <pre tabindex="0"><code>regshape --help</code></pre>
+    <p>The command prints help text listing the commands shown under Explore commands.</p>
 
     <h2 id="ping-a-registry">Ping a registry</h2>
     <p>Check connectivity to Docker Hub's registry endpoint:</p>
@@ -36,6 +41,7 @@ import PageLayout from '../layouts/PageLayout.astro';
     <h2 id="list-tags">List tags</h2>
     <p>List the tags for the Alpine image repository:</p>
     <pre tabindex="0"><code>regshape tag list -i registry-1.docker.io/library/alpine</code></pre>
+    <p>The output lists the repository's tags.</p>
     <p>
       Use <code>registry-1.docker.io</code>, not <code>docker.io</code>, in
       Docker Hub references passed to <code>-i</code> on 0.1.1.

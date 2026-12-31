@@ -1,13 +1,16 @@
 <!-- Local development and validation instructions for the documentation site. -->
 # RegShape documentation site
 
-Requires Node.js 26 and npm. Run all commands from this directory:
+Requires Node.js 26 and npm. From the repository root, run:
 
 ```sh
 cd website
+npm run check:lockfile
 npm ci
 npm run dev
 ```
+
+Open [http://localhost:4321/regshape/](http://localhost:4321/regshape/) to view the development site.
 
 Documentation content lives in [docs/](../docs/) and is rendered in place. The publication allowlist and sidebar ordering live in [src/navigation.mjs](src/navigation.mjs); unlisted repository files are not published. Deployment and the single documentation version are configured in [src/site.config.mjs](src/site.config.mjs).
 
@@ -22,9 +25,9 @@ Documentation content lives in [docs/](../docs/) and is rendered in place. The p
 | `npm run preview` | Preview an existing production build. |
 | `npm run test:e2e` | Install Chromium and run browser tests against an existing build. |
 | `npm test` | Run unit tests, build, check output, and run browser tests. |
-| `npm run validate` | Reinstall locked dependencies and run the complete validation sequence. |
+| `npm run validate` | Check lockfile policy, reinstall locked dependencies, and run the complete validation sequence. |
 
-Playwright starts its own production preview at `http://localhost:4331/regshape/`. Keep port 4331 available; it never reuses an existing server. On Linux, install browser system dependencies first with `npx playwright install --with-deps chromium`.
+Playwright starts its own production preview at `http://localhost:4331/regshape/` by default. When `docsVersion.path` is configured, the preview includes that version segment, for example `http://localhost:4331/regshape/0.2/` or `http://localhost:4331/regshape/dev/`. Keep port 4331 available; it never reuses an existing server. On Linux, install browser system dependencies first with `npx playwright install --with-deps chromium`.
 
 The theme tarball is the only permitted non-registry package download. Mirror repair does not modify its URL or integrity. Commit dependency changes with an npm-generated lockfile.
 

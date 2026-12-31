@@ -4,6 +4,7 @@
 import SiteLayout from '@toddysm/site-theme/SiteLayout.astro';
 import VersionNotice from '../components/VersionNotice.astro';
 import { sitePath } from '../lib/paths.mjs';
+import { repositoryFiles, repositoryFileUrl } from '../lib/repository-files.mjs';
 import { sections } from '../navigation.mjs';
 import { REPO_URL } from '../site.config.mjs';
 import '../styles/global.css';
@@ -32,7 +33,7 @@ const footerLinks = [
   { label: 'Source', href: REPO_URL },
   { label: 'Issues', href: `${REPO_URL}/issues` },
   { label: 'Releases', href: `${REPO_URL}/releases` },
-  { label: 'License', href: `${REPO_URL}/blob/main/LICENSE` },
+  { label: 'License', href: repositoryFileUrl(repositoryFiles.license) },
 ];
 ---
 

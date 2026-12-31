@@ -19,7 +19,7 @@
     "pretest:e2e": "playwright install chromium",
     "test:e2e": "playwright test",
     "test": "npm run test:unit && npm run build && npm run check:dist && npm run test:e2e",
-    "validate": "npm ci && npm run check:lockfile && npm run check && npm run test:unit && npm run build && npm run check:dist && npm run test:e2e"
+    "validate": "npm run check:lockfile && npm ci && npm run check && npm run test:unit && npm run build && npm run check:dist && npm run test:e2e"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.4.0",

@@ -1,11 +1,13 @@
-/** Resolve repository links and independently validate every published Markdown page. */
+/** Resolve repository links and validate published Markdown and page-linked files. */
 
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { listPages } from '../navigation.mjs';
 import { REPO_URL } from '../site.config.mjs';
+import { homeHeadingIds } from './home.mjs';
 import { headingIds, linkTargets } from './markdown.mjs';
 import { repoRoot, sitePath } from './paths.mjs';
+import { repositoryFiles, repositoryFileUrl } from './repository-files.mjs';
 
 /**
  * Context required to locate an authored relative URL.
@@ -184,7 +186,7 @@ function readMarkdown(target, source, href) {
  * Resolve an authored link to a published route or GitHub repository URL.
  * @param {LinkOptions} options Source and link, plus optional root and allowlist.
  * @returns {string} Site pathname or untouched/external URL, retaining URL suffixes.
- * @throws {LinkError} For missing targets, unsafe paths, or missing Markdown anchors.
+ * @throws {LinkError} For missing targets, unsafe paths, or missing page anchors.
  */
 export function resolveLink({
   source,
@@ -208,11 +210,15 @@ export function resolveLink({
     target.hash.length > 1
   ) {
     const id = decode(target.hash.slice(1), source, href, 'fragment');
-    if (!headingIds(readMarkdown(target.target, source, href)).has(id)) {
+    /** @type {Set<string>} */
+    const ids = isHome
+      ? new Set(Object.values(homeHeadingIds))
+      : headingIds(readMarkdown(target.target, source, href));
+    if (!ids.has(id)) {
       throw new LinkError(
         source,
         href,
-        `Markdown target has no heading or explicit id ${JSON.stringify(id)}`,
+        `${isHome ? 'home page' : 'Markdown target'} has no heading or explicit id ${JSON.stringify(id)}`,
       );
     }
   }
@@ -220,25 +226,37 @@ export function resolveLink({
   const suffix = target.query + target.hash;
   if (isHome) return sitePath('') + suffix;
   if (page) return sitePath(page.path) + suffix;
+  if (target.stats.isFile()) return repositoryFileUrl(target.repoPath) + suffix;
 
-  const kind = target.stats.isDirectory() ? 'tree' : 'blob';
   const encodedPath = target.repoPath
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
-  return `${REPO_URL}/${kind}/main${encodedPath ? `/${encodedPath}` : ''}${suffix}`;
+  return `${REPO_URL}/tree/main${encodedPath ? `/${encodedPath}` : ''}${suffix}`;
 }
 
 /**
- * Re-read and validate all published source pages, independently of Astro's cache.
+ * Validate page-linked repository files and re-read published Markdown independently of caching.
  * @param {string} root Repository root.
- * @returns {string[]} All source, link, and relative-image validation problems.
+ * @returns {string[]} All repository-file, source, link, and relative-image validation problems.
  * @throws {Error} Unexpected parser/programming errors are not suppressed.
  */
 export function checkPages(root) {
   const pages = listPages();
   /** @type {string[]} */
   const problems = [];
+
+  for (const path of Object.values(repositoryFiles)) {
+    try {
+      const target = localTarget({ source: path, href: '', root });
+      if (!target.stats.isFile()) {
+        throw new LinkError(path, '<repository file>', 'target is not a file');
+      }
+    } catch (error) {
+      if (!(error instanceof LinkError)) throw error;
+      problems.push(`Repository file ${JSON.stringify(path)}: ${error.reason}`);
+    }
+  }
 
   for (const page of pages) {
     /** @type {string} */

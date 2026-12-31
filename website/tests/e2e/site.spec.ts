@@ -94,8 +94,9 @@ for (const mode of ['light', 'dark'] as const) {
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 
       const notice = page.getByRole('complementary', { name: 'Documentation version' });
+      await expect(notice).toContainText(`RegShape ${docsVersion.label}`);
       await expect(notice).toContainText(
-        `These docs describe RegShape ${docsVersion.label}, which isn't released yet. The latest release is ${docsVersion.latestRelease}.`,
+        `The latest release is ${docsVersion.latestRelease}.`,
       );
       await expect(notice.getByRole('link', { name: docsVersion.latestRelease, exact: true }))
         .toHaveAttribute('href', `${REPO_URL}/releases/tag/v${docsVersion.latestRelease}`);
@@ -276,6 +277,7 @@ test.describe('375px viewport without JavaScript', () => {
       await expect(sidebar.locator('a[aria-current="page"]'))
         .toHaveAttribute('href', example.path);
       const destination = sidebar.getByRole('link', { name: next.label, exact: true });
+      await expect(destination).toBeVisible();
       await tabTo(page, destination);
       await expect(destination).toBeFocused();
       await page.keyboard.press('Enter');
