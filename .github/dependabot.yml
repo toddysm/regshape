@@ -18,6 +18,10 @@ updates:
     # Wait a week before proposing a new release (security updates aren't delayed).
     cooldown:
       default-days: 7
+    # @astrojs/check doesn't support TypeScript 7 yet; remove this rule with #407.
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-and-patch:
         update-types:
