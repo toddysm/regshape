@@ -8,6 +8,12 @@ Create an `.env` file in the root directory of the project and add the following
 PYTHONPATH=<your_workspace_folder_path>/src
 ```
 
+## Documentation site
+
+See the [site contributor guide](website/README.md) for prerequisites, local
+preview and validation, page changes, releases, theme upgrades, deployment,
+and rollback.
+
 ## Testing
 
 Install the package and its test dependencies, then run the test suite:

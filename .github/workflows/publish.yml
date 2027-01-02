@@ -45,7 +45,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -72,7 +72,7 @@ jobs:
           python .github/scripts/release.py manifest \
             --capture "$RUNNER_TEMP/capture.json" --bundle dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: bundle
         with:
           name: release-${{ github.run_id }}-${{ github.run_attempt }}
@@ -115,7 +115,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -135,7 +135,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
             --jq '{reviews: .}' > "$RUNNER_TEMP/approvals.json"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ inputs.bundle_artifact_id }}
           run-id: ${{ inputs.bundle_run_id }}
@@ -172,7 +172,7 @@ jobs:
         run: python .github/scripts/release.py verify-published --bundle canonical
 
       - name: Retain the approved local evidence for this publication attempt
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: homebrew-approval-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/homebrew-evidence.json
@@ -193,7 +193,7 @@ jobs:
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
