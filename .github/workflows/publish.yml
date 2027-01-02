@@ -40,7 +40,7 @@ jobs:
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -110,7 +110,7 @@ jobs:
       BUILDING_ATTEMPT: ${{ inputs.building_attempt }}
       BUNDLE_ARTIFACT_ID: ${{ inputs.bundle_artifact_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -184,10 +184,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout regshape
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Checkout Homebrew tap
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: toddysm/homebrew-regshape
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
